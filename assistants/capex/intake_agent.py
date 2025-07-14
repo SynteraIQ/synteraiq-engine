@@ -14,7 +14,7 @@ import logging
 from datetime import datetime
 import uuid
 
-from apps.api.models.capex_aop import AOPProject as AOPProjectModel, ProjectType
+from apps.api.models.capex import AOPProject as AOPProjectModel, ProjectType
 from apps.api.db.database import get_db
 
 logger = logging.getLogger(__name__)

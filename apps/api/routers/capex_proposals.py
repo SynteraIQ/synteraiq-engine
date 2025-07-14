@@ -14,7 +14,7 @@ import uuid
 
 from apps.api.db.database import get_db
 from apps.api.middleware.auth import get_current_user, User
-from models.capex import CapExProposal, AOPProject, ApprovalStatus, ProjectType, RiskLevel, ApprovalLevel
+from apps.api.models.capex import CapExProposal, AOPProject, ApprovalStatus, ProjectType, RiskLevel, ApprovalLevel
 from sqlalchemy import and_
 
 logger = logging.getLogger(__name__)

@@ -5,7 +5,7 @@ from uuid import UUID
 from decimal import Decimal
 from enum import Enum
 
-from models.capex import (
+from apps.api.models.capex import (
     ProjectCategory, RiskLevel, ProjectStatus, AOPStatus, 
     ProposalStatus, ApprovalStatus, WBSStatus
 )

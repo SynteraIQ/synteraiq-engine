@@ -11,7 +11,7 @@ from db.database import test_db_connection
 from db.init_db import init_db
 
 # Import models to ensure they are registered
-from models import account, organization, user, assistant, capex, workflow, approval_workflow, user_group, conversation, file_upload, example, enums
+import models
 
 # Import routers
 from routers.accounts import router as accounts_router

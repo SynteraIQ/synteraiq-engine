@@ -3,8 +3,8 @@ from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 
+from apps.api.models.account import Account
 from models.user import User, UserRole
-from models.account import Account
 from models.organization import Organization
 
 class AuthService:

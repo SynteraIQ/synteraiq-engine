@@ -7,7 +7,7 @@ import uuid
 import re
 import logging
 
-from models.account import Account, AccountStatus, AccountSignupRequest, SignupRequestStatus, AccountAdmin, AccountInvitation
+import models
 from schemas.account import (
     AccountCreate, AccountUpdate, AccountResponse,
     AccountSignupRequestCreate, AccountSignupRequestUpdate, AccountSignupRequestResponse,
@@ -16,6 +16,7 @@ from schemas.account import (
     AccountListResponse, AccountSignupRequestListResponse, AccountAdminListResponse, AccountInvitationListResponse
 )
 from db.database import get_db
+from apps.api.models.account import Account, AccountStatus, SignupRequestStatus, AccountAdmin, AccountSignupRequest, AccountInvitation
 
 
 class AccountService:
@@ -277,7 +278,7 @@ class AccountService:
             slug=org_slug,
             description=f"Default organization for {signup_request.organization_name}",
             email=signup_request.contact_email,
-            status=OrganizationStatus.ACTIVE
+            status=models.organization.OrganizationStatus.ACTIVE
         )
         
         default_org = org_service.create_organization(org_data, created_by=provisioned_by)

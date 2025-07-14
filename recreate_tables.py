@@ -9,7 +9,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'apps', 'api'))
 
 from db.database import engine, drop_tables, create_tables
-from models import account, organization, user, assistant, capex, user_group, file_upload, example, enums
+from apps.api.models import account, organization, user, assistant, capex, user_group, file_upload, example, enums
 
 def main():
     print("Dropping all existing tables...")

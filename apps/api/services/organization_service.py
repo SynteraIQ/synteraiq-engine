@@ -5,8 +5,9 @@ from uuid import UUID
 import uuid
 from datetime import datetime, timedelta
 
+import models
 from models.organization import Organization, OrganizationStatus, OrganizationAdmin, OrganizationInvitation
-from models.account import Account, AccountStatus
+from apps.api.models.account import Account, AccountStatus
 from models.user import User
 from schemas.organization import (
     OrganizationCreate, OrganizationUpdate, OrganizationResponse,

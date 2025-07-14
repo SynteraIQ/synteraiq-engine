@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import math
 
-from models.capex import (
+from apps.api.models.capex import (
     CapExProject, CapExBudgetAllocation, CapExApprovalThreshold, CapExFinancialModel,
     ProjectCategory, RiskLevel, ProjectStatus
 )

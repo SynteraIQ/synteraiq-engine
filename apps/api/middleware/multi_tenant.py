@@ -8,7 +8,7 @@ from functools import wraps
 
 from db.database import get_db
 from models.user import User
-from models.account import Account, AccountStatus
+import models
 from models.organization import Organization, OrganizationStatus
 from models.enums import UserRole
 

@@ -39,6 +39,11 @@ from .enums import UserRole
 class Account(Base):
     """Multi-tenant account model - represents the top-level organization"""
     __tablename__ = "accounts"
+    __table_args__ = (
+        Index('idx_accounts_status', 'status'),
+        Index('idx_accounts_created_at', 'created_at'),
+        {'extend_existing': True}
+    )
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String(255), nullable=False, index=True)

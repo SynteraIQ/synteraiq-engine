@@ -12,7 +12,7 @@ from datetime import datetime
 
 from apps.api.db.database import get_db
 from apps.api.middleware.auth import get_current_user, User
-from models.capex import AOPProject
+from apps.api.models.capex import AOPProject
 from sqlalchemy import and_
 
 logger = logging.getLogger(__name__)
