@@ -18,6 +18,10 @@ from routers.accounts import router as accounts_router
 from routers.auth import router as auth_router
 from routers.oauth import router as oauth_router
 from routers.public import router as public_router
+from routers.capex_intake import router as capex_intake_router
+from routers.capex_aop import router as capex_aop_router
+from routers.capex_proposals import router as capex_proposals_router
+from routers.capex_approved import router as capex_approved_router
 # (Add other routers here as needed)
 
 # Load environment variables
@@ -60,6 +64,10 @@ app.include_router(public_router, prefix="/public", tags=["Public"])
 app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
 app.include_router(oauth_router, prefix="/oauth", tags=["OAuth"])
 app.include_router(accounts_router, prefix="/accounts", tags=["Accounts"])
+app.include_router(capex_intake_router, tags=["CapEx Intake"])
+app.include_router(capex_aop_router, tags=["CapEx AOP Projects"])
+app.include_router(capex_proposals_router, tags=["CapEx Proposals"])
+app.include_router(capex_approved_router, tags=["CapEx Approved Projects"])
 # (Include other routers here)
 
 @app.get("/")

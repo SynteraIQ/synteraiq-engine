@@ -1,0 +1,425 @@
+"""
+CapEx Proposals Router
+
+This module provides FastAPI endpoints for CapEx proposals management.
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from typing import List, Dict, Optional
+import logging
+from datetime import datetime
+from pydantic import BaseModel
+import uuid
+
+from apps.api.db.database import get_db
+from apps.api.middleware.auth import get_current_user, User
+from models.capex import CapExProposal, AOPProject, ApprovalStatus, ProjectType, RiskLevel, ApprovalLevel
+from sqlalchemy import and_
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/capex/proposals", tags=["CapEx Proposals"])
+
+
+class CapExProposalCreate(BaseModel):
+    """Model for creating a CapEx proposal"""
+    project_name: str
+    department: str
+    amount: float
+    description: Optional[str] = None
+    aop_project_id: Optional[str] = None
+    project_type: Optional[ProjectType] = None
+    category: Optional[str] = None
+    risk_level: Optional[RiskLevel] = None
+    timeline_months: Optional[int] = None
+    start_date: Optional[datetime] = None
+    end_date: Optional[datetime] = None
+    business_case: Optional[str] = None
+
+
+class CapExProposalUpdate(BaseModel):
+    """Model for updating a CapEx proposal"""
+    project_name: Optional[str] = None
+    department: Optional[str] = None
+    amount: Optional[float] = None
+    description: Optional[str] = None
+    aop_project_id: Optional[str] = None
+    project_type: Optional[ProjectType] = None
+    category: Optional[str] = None
+    risk_level: Optional[RiskLevel] = None
+    timeline_months: Optional[int] = None
+    start_date: Optional[datetime] = None
+    end_date: Optional[datetime] = None
+    business_case: Optional[str] = None
+
+
+@router.post("/")
+async def create_capex_proposal(
+    proposal: CapExProposalCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Create a new CapEx proposal
+    
+    Args:
+        proposal: Proposal data
+        db: Database session
+        current_user: Current authenticated user
+        
+    Returns:
+        Created proposal details
+    """
+    try:
+        # Check if linked AOP project exists and is not approved
+        if proposal.aop_project_id:
+            aop_project = db.query(AOPProject).filter(
+                and_(
+                    AOPProject.id == proposal.aop_project_id,
+                    AOPProject.account_id == current_user.account_id,
+                    AOPProject.organization_id == current_user.organization_id
+                )
+            ).first()
+            
+            if not aop_project:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Linked AOP project not found"
+                )
+        
+        # Create new proposal
+        new_proposal = CapExProposal(
+            proposal_id=f"CAPEX-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}",
+            project_name=proposal.project_name,
+            department=proposal.department,
+            amount=proposal.amount,
+            description=proposal.description,
+            aop_project_id=proposal.aop_project_id,
+            project_type=proposal.project_type,
+            category=proposal.category,
+            risk_level=proposal.risk_level,
+            timeline_months=proposal.timeline_months,
+            start_date=proposal.start_date,
+            end_date=proposal.end_date,
+            business_case=proposal.business_case,
+            approval_status=ApprovalStatus.DRAFT,
+            account_id=current_user.account_id,
+            organization_id=current_user.organization_id,
+            created_by=current_user.id
+        )
+        
+        db.add(new_proposal)
+        db.commit()
+        db.refresh(new_proposal)
+        
+        return {
+            "success": True,
+            "message": "CapEx proposal created successfully",
+            "proposal": {
+                "id": str(new_proposal.id),
+                "proposal_id": new_proposal.proposal_id,
+                "project_name": new_proposal.project_name,
+                "department": new_proposal.department,
+                "amount": float(new_proposal.amount),
+                "approval_status": new_proposal.approval_status.value,
+                "created_at": new_proposal.created_at.isoformat()
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error creating CapEx proposal: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to create CapEx proposal: {str(e)}"
+        )
+
+
+@router.get("/")
+async def get_capex_proposals(
+    status: Optional[ApprovalStatus] = Query(None, description="Filter by approval status"),
+    department: Optional[str] = Query(None, description="Filter by department"),
+    aop_project_id: Optional[str] = Query(None, description="Filter by AOP project"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get CapEx proposals for the current organization
+    
+    Args:
+        status: Optional approval status filter
+        department: Optional department filter
+        aop_project_id: Optional AOP project filter
+        db: Database session
+        current_user: Current authenticated user
+        
+    Returns:
+        List of CapEx proposals
+    """
+    try:
+        # Build query filters
+        filters = [
+            CapExProposal.account_id == current_user.account_id,
+            CapExProposal.organization_id == current_user.organization_id
+        ]
+        
+        if status:
+            filters.append(CapExProposal.approval_status == status)
+        
+        if department:
+            filters.append(CapExProposal.department == department)
+        
+        if aop_project_id:
+            filters.append(CapExProposal.aop_project_id == aop_project_id)
+        
+        # Query proposals
+        proposals = db.query(CapExProposal).filter(and_(*filters)).all()
+        
+        # Convert to dict format
+        proposal_list = []
+        for proposal in proposals:
+            proposal_dict = {
+                "id": str(proposal.id),
+                "proposal_id": proposal.proposal_id,
+                "project_name": proposal.project_name,
+                "department": proposal.department,
+                "amount": float(proposal.amount),
+                "description": proposal.description,
+                "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
+                "project_type": proposal.project_type.value if proposal.project_type else None,
+                "category": proposal.category,
+                "risk_level": proposal.risk_level.value if proposal.risk_level else None,
+                "timeline_months": proposal.timeline_months,
+                "start_date": proposal.start_date.isoformat() if proposal.start_date else None,
+                "end_date": proposal.end_date.isoformat() if proposal.end_date else None,
+                "approval_status": proposal.approval_status.value,
+                "approval_level": proposal.approval_level.value if proposal.approval_level else None,
+                "business_case": proposal.business_case,
+                "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
+                "updated_at": proposal.updated_at.isoformat() if proposal.updated_at else None
+            }
+            proposal_list.append(proposal_dict)
+        
+        return {
+            "success": True,
+            "proposals": proposal_list,
+            "total_count": len(proposal_list)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error retrieving CapEx proposals: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to retrieve CapEx proposals: {str(e)}"
+        )
+
+
+@router.get("/{proposal_id}")
+async def get_capex_proposal(
+    proposal_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get a specific CapEx proposal by ID
+    
+    Args:
+        proposal_id: ID of the proposal to retrieve
+        db: Database session
+        current_user: Current authenticated user
+        
+    Returns:
+        CapEx proposal details
+    """
+    try:
+        proposal = db.query(CapExProposal).filter(
+            and_(
+                CapExProposal.id == proposal_id,
+                CapExProposal.account_id == current_user.account_id,
+                CapExProposal.organization_id == current_user.organization_id
+            )
+        ).first()
+        
+        if not proposal:
+            raise HTTPException(
+                status_code=404,
+                detail="CapEx proposal not found"
+            )
+        
+        proposal_dict = {
+            "id": str(proposal.id),
+            "proposal_id": proposal.proposal_id,
+            "project_name": proposal.project_name,
+            "department": proposal.department,
+            "amount": float(proposal.amount),
+            "description": proposal.description,
+            "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
+            "project_type": proposal.project_type.value if proposal.project_type else None,
+            "category": proposal.category,
+            "risk_level": proposal.risk_level.value if proposal.risk_level else None,
+            "timeline_months": proposal.timeline_months,
+            "start_date": proposal.start_date.isoformat() if proposal.start_date else None,
+            "end_date": proposal.end_date.isoformat() if proposal.end_date else None,
+            "approval_status": proposal.approval_status.value,
+            "approval_level": proposal.approval_level.value if proposal.approval_level else None,
+            "business_case": proposal.business_case,
+            "validation_result": proposal.validation_result,
+            "budget_result": proposal.budget_result,
+            "aop_match_result": proposal.aop_match_result,
+            "overall_status": proposal.overall_status,
+            "recommendations": proposal.recommendations,
+            "compliance_notes": proposal.compliance_notes,
+            "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
+            "updated_at": proposal.updated_at.isoformat() if proposal.updated_at else None
+        }
+        
+        return {
+            "success": True,
+            "proposal": proposal_dict
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error retrieving CapEx proposal: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to retrieve CapEx proposal: {str(e)}"
+        )
+
+
+@router.put("/{proposal_id}")
+async def update_capex_proposal(
+    proposal_id: str,
+    proposal_update: CapExProposalUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Update a CapEx proposal
+    
+    Args:
+        proposal_id: ID of the proposal to update
+        proposal_update: Updated proposal data
+        db: Database session
+        current_user: Current authenticated user
+        
+    Returns:
+        Updated proposal details
+    """
+    try:
+        # Get existing proposal
+        proposal = db.query(CapExProposal).filter(
+            and_(
+                CapExProposal.id == proposal_id,
+                CapExProposal.account_id == current_user.account_id,
+                CapExProposal.organization_id == current_user.organization_id
+            )
+        ).first()
+        
+        if not proposal:
+            raise HTTPException(
+                status_code=404,
+                detail="CapEx proposal not found"
+            )
+        
+        # Check if proposal is approved (should not allow editing)
+        if proposal.approval_status == ApprovalStatus.APPROVED:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot edit approved proposals"
+            )
+        
+        # Update fields
+        update_data = proposal_update.dict(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(proposal, field, value)
+        
+        proposal.updated_at = datetime.utcnow()
+        
+        db.commit()
+        db.refresh(proposal)
+        
+        return {
+            "success": True,
+            "message": "CapEx proposal updated successfully",
+            "proposal": {
+                "id": str(proposal.id),
+                "proposal_id": proposal.proposal_id,
+                "project_name": proposal.project_name,
+                "approval_status": proposal.approval_status.value,
+                "updated_at": proposal.updated_at.isoformat()
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error updating CapEx proposal: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to update CapEx proposal: {str(e)}"
+        )
+
+
+@router.delete("/{proposal_id}")
+async def delete_capex_proposal(
+    proposal_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Delete a CapEx proposal
+    
+    Args:
+        proposal_id: ID of the proposal to delete
+        db: Database session
+        current_user: Current authenticated user
+        
+    Returns:
+        Success message
+    """
+    try:
+        # Get existing proposal
+        proposal = db.query(CapExProposal).filter(
+            and_(
+                CapExProposal.id == proposal_id,
+                CapExProposal.account_id == current_user.account_id,
+                CapExProposal.organization_id == current_user.organization_id
+            )
+        ).first()
+        
+        if not proposal:
+            raise HTTPException(
+                status_code=404,
+                detail="CapEx proposal not found"
+            )
+        
+        # Check if proposal is approved (should not allow deletion)
+        if proposal.approval_status == ApprovalStatus.APPROVED:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete approved proposals"
+            )
+        
+        db.delete(proposal)
+        db.commit()
+        
+        return {
+            "success": True,
+            "message": "CapEx proposal deleted successfully"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error deleting CapEx proposal: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to delete CapEx proposal: {str(e)}"
+        ) 
