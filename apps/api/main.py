@@ -14,14 +14,15 @@ from db.init_db import init_db
 import models
 
 # Import routers
-from routers.accounts import router as accounts_router
-from routers.auth import router as auth_router
-from routers.oauth import router as oauth_router
-from routers.public import router as public_router
-from routers.capex_intake import router as capex_intake_router
-from routers.capex_aop import router as capex_aop_router
-from routers.capex_proposals import router as capex_proposals_router
-from routers.capex_approved import router as capex_approved_router
+from apps.api.routers.accounts import router as accounts_router
+from apps.api.routers.auth import router as auth_router
+from apps.api.routers.oauth import router as oauth_router
+from apps.api.routers.public import router as public_router
+from apps.api.routers.capex_intake import router as capex_intake_router
+from apps.api.routers.capex_aop import router as capex_aop_router
+from apps.api.routers.capex_proposals import router as capex_proposals_router
+from apps.api.routers.capex_approved import router as capex_approved_router
+from apps.api.routers.conversation import router as chat_router
 # (Add other routers here as needed)
 
 # Load environment variables
@@ -68,6 +69,7 @@ app.include_router(capex_intake_router, tags=["CapEx Intake"])
 app.include_router(capex_aop_router, tags=["CapEx AOP Projects"])
 app.include_router(capex_proposals_router, tags=["CapEx Proposals"])
 app.include_router(capex_approved_router, tags=["CapEx Approved Projects"])
+app.include_router(chat_router, tags=["Chat"])
 # (Include other routers here)
 
 @app.get("/")
