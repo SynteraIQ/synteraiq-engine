@@ -103,6 +103,7 @@ class AOPProject(TenantScopedWithMetadata):
         Index('idx_aop_is_active', 'is_active'),
         Index('idx_aop_created_at', 'created_at'),
         Index('idx_aop_import_batch', 'import_batch_id'),
+        {'extend_existing': True}
     )
 
 
@@ -171,6 +172,7 @@ class CapExProposal(TenantScopedWithMetadata):
         Index('idx_capex_amount', 'amount'),
         Index('idx_capex_created_at', 'created_at'),
         Index('idx_capex_aop_project', 'aop_project_id'),
+        {'extend_existing': True}
     )
 
 
@@ -210,4 +212,5 @@ class CapExApproval(TenantScopedWithMetadata):
         Index('idx_approval_status', 'status'),
         Index('idx_approval_level', 'approval_level'),
         Index('idx_approval_created_at', 'created_at'),
+        {'extend_existing': True}
     )

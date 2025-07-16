@@ -43,6 +43,7 @@ class ApprovalWorkflow(TenantScopedWithMetadata):
         Index('idx_approval_workflows_account_id', 'account_id'),
         Index('idx_approval_workflows_organization_id', 'organization_id'),
         Index('idx_approval_workflows_created_at', 'created_at'),
+        {'extend_existing': True}
     )
 
 
@@ -80,6 +81,7 @@ class ApprovalWorkflowStep(Base):
         UniqueConstraint('workflow_id', 'step_number', name='uq_workflow_step_number'),
         Index('idx_workflow_steps_workflow_id', 'workflow_id'),
         Index('idx_workflow_steps_approval_level', 'approval_level'),
+        {'extend_existing': True}
     )
 
 
@@ -125,6 +127,7 @@ class ApprovalRequest(TenantScopedWithMetadata):
         Index('idx_approval_requests_requester_id', 'requester_id'),
         Index('idx_approval_requests_status', 'status'),
         Index('idx_approval_requests_requested_at', 'requested_at'),
+        {'extend_existing': True}
     )
 
 
@@ -161,4 +164,5 @@ class ApprovalDecision(Base):
         Index('idx_approval_decisions_approver_id', 'approver_id'),
         Index('idx_approval_decisions_decision', 'decision'),
         Index('idx_approval_decisions_decided_at', 'decided_at'),
+        {'extend_existing': True}
     ) 

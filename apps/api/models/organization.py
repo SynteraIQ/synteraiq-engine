@@ -72,6 +72,7 @@ class Organization(Base):
         Index('idx_organizations_account_id', 'account_id'),
         Index('idx_organizations_status', 'status'),
         Index('idx_organizations_created_at', 'created_at'),
+        {'extend_existing': True}
     )
 
 
@@ -100,6 +101,7 @@ class OrganizationAdmin(TenantScopedWithMetadata):
         Index('idx_organization_admins_account_id', 'account_id'),
         Index('idx_organization_admins_organization_id', 'organization_id'),
         Index('idx_organization_admins_user_id', 'user_id'),
+        {'extend_existing': True}
     )
 
 
@@ -132,5 +134,6 @@ class OrganizationInvitation(TenantScopedWithMetadata):
         Index('idx_organization_invitations_organization_id', 'organization_id'),
         Index('idx_organization_invitations_email', 'email'),
         Index('idx_organization_invitations_expires_at', 'expires_at'),
+        {'extend_existing': True}
     )
  

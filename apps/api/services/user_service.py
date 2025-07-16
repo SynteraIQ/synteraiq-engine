@@ -3,7 +3,7 @@ from typing import Optional, List
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 
-from models.user import User, UserRole
+from apps.api.models.user import User, UserRole
 
 class UserService:
     def __init__(self, db: Session):

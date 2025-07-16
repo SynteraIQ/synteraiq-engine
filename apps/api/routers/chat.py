@@ -13,10 +13,10 @@ import uuid
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from ..dependencies import get_db, get_current_user
-from ..services.chat_service import ChatService
-from ..models.database import ChatChannel
-from ..models.auth import User
+from dependencies import get_db, get_current_user
+from services.chat_service import ChatService
+from models.database import ChatChannel
+from models.user import User
 
 logger = logging.getLogger(__name__)
 

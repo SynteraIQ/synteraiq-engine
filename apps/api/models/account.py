@@ -80,17 +80,19 @@ class Account(Base):
     # Relationships
     organizations = relationship("Organization", back_populates="account", cascade="all, delete-orphan")
     account_admins = relationship("AccountAdmin", back_populates="account", cascade="all, delete-orphan")
-    
-    # Indexes
-    __table_args__ = (
-        Index('idx_accounts_status', 'status'),
-        Index('idx_accounts_created_at', 'created_at'),
-    )
 
 
 class AccountSignupRequest(Base):
     """Account signup request model - handles public signup requests"""
     __tablename__ = "account_signup_requests"
+    __table_args__ = (
+        Index('idx_account_signup_requests_status', 'status'),
+        Index('idx_account_signup_requests_contact_email', 'contact_email'),
+        Index('idx_account_signup_requests_organization_name', 'organization_name'),
+        Index('idx_account_signup_requests_submitted_at', 'submitted_at'),
+        Index('idx_account_signup_requests_reviewed_at', 'reviewed_at'),
+        {'extend_existing': True}
+    )
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     
@@ -129,18 +131,17 @@ class AccountSignupRequest(Base):
     provisioned_account = relationship("Account")
     
     # Constraints
-    __table_args__ = (
-        Index('idx_account_signup_requests_status', 'status'),
-        Index('idx_account_signup_requests_contact_email', 'contact_email'),
-        Index('idx_account_signup_requests_organization_name', 'organization_name'),
-        Index('idx_account_signup_requests_submitted_at', 'submitted_at'),
-        Index('idx_account_signup_requests_reviewed_at', 'reviewed_at'),
-    )
 
 
 class AccountAdmin(MultiTenantBase):
     """Account admin model - manages account-level administrators"""
     __tablename__ = "account_admins"
+    __table_args__ = (
+        UniqueConstraint('account_id', 'user_id', name='uq_account_admin'),
+        Index('idx_account_admins_account_id', 'account_id'),
+        Index('idx_account_admins_user_id', 'user_id'),
+        {'extend_existing': True}
+    )
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), nullable=False)  # References users table
@@ -152,18 +153,17 @@ class AccountAdmin(MultiTenantBase):
     
     # Relationships
     account = relationship("Account", back_populates="account_admins")
-    
-    # Constraints
-    __table_args__ = (
-        UniqueConstraint('account_id', 'user_id', name='uq_account_admin'),
-        Index('idx_account_admins_account_id', 'account_id'),
-        Index('idx_account_admins_user_id', 'user_id'),
-    )
 
 
 class AccountInvitation(MultiTenantBase):
     """Account invitation model - manages invitations to join accounts"""
     __tablename__ = "account_invitations"
+    __table_args__ = (
+        Index('idx_account_invitations_account_id', 'account_id'),
+        Index('idx_account_invitations_email', 'email'),
+        Index('idx_account_invitations_expires_at', 'expires_at'),
+        {'extend_existing': True}
+    )
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     
@@ -181,8 +181,3 @@ class AccountInvitation(MultiTenantBase):
     expires_at = Column(DateTime, nullable=False)
     
     # Constraints
-    __table_args__ = (
-        Index('idx_account_invitations_account_id', 'account_id'),
-        Index('idx_account_invitations_email', 'email'),
-        Index('idx_account_invitations_expires_at', 'expires_at'),
-    )

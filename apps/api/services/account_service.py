@@ -17,6 +17,9 @@ from schemas.account import (
 )
 from db.database import get_db
 from apps.api.models.account import Account, AccountStatus, SignupRequestStatus, AccountAdmin, AccountSignupRequest, AccountInvitation
+from apps.api.models.organization import Organization
+from apps.api.models.user import User
+from utils.auth import get_password_hash
 
 
 class AccountService:
@@ -232,7 +235,7 @@ class AccountService:
         return signup_request
     
     def provision_account_from_request(self, request_id: UUID, provisioned_by: UUID) -> Optional[Account]:
-        """Provision an account from an approved signup request"""
+        """Provision an account from a signup request"""
         signup_request = self.get_signup_request(request_id)
         if not signup_request:
             return None
@@ -261,9 +264,9 @@ class AccountService:
         # Now create the organization...
         
         # Create a default organization for the account
-        from .organization_service import OrganizationService
+        from apps.api.services.organization_service import OrganizationService
         from schemas.organization import OrganizationCreate
-        from models.organization import OrganizationStatus
+        from apps.api.models.organization import OrganizationStatus
         
         org_service = OrganizationService(self.db)
         org_slug = self._generate_slug(signup_request.organization_name)
@@ -287,7 +290,7 @@ class AccountService:
         org_service.activate_organization(default_org.id, account.id)
         
         # Create an admin user for the account
-        from .user_service import UserService
+        from apps.api.services.user_service import UserService
         from models.user import User
         from utils.auth import get_password_hash
         import uuid

@@ -7,23 +7,26 @@ from dotenv import load_dotenv
 from datetime import datetime
 
 # Import database
-from db.database import test_db_connection
-from db.init_db import init_db
+from apps.api.db.database import test_db_connection
+from apps.api.db.init_db import init_db
 
 # Import models to ensure they are registered
-import models
+# import models  # Commented out to avoid conflicts
+# Import specific models instead
+from apps.api.models.account import Account, AccountSignupRequest, AccountAdmin, AccountInvitation
+from apps.api.models.organization import Organization
+from apps.api.models.user import User, UserRole
+from apps.api.models.capex import AOPProject, CapExProposal, CapExApproval
+from apps.api.models.approval_workflow import ApprovalWorkflow
+from apps.api.models.user_group import UserGroup
+from apps.api.models.conversation import Conversation
+from apps.api.models.file_upload import FileUpload
+from apps.api.models.enums import *
 
 # Import routers
-from apps.api.routers.accounts import router as accounts_router
 from apps.api.routers.auth import router as auth_router
-from apps.api.routers.oauth import router as oauth_router
+from apps.api.routers.accounts import router as accounts_router
 from apps.api.routers.public import router as public_router
-from apps.api.routers.capex_intake import router as capex_intake_router
-from apps.api.routers.capex_aop import router as capex_aop_router
-from apps.api.routers.capex_proposals import router as capex_proposals_router
-from apps.api.routers.capex_approved import router as capex_approved_router
-from apps.api.routers.conversation import router as chat_router
-# (Add other routers here as needed)
 
 # Load environment variables
 load_dotenv()
@@ -63,14 +66,8 @@ app.add_middleware(
 # Include routers
 app.include_router(public_router, prefix="/public", tags=["Public"])
 app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
-app.include_router(oauth_router, prefix="/oauth", tags=["OAuth"])
 app.include_router(accounts_router, prefix="/accounts", tags=["Accounts"])
-app.include_router(capex_intake_router, tags=["CapEx Intake"])
-app.include_router(capex_aop_router, tags=["CapEx AOP Projects"])
-app.include_router(capex_proposals_router, tags=["CapEx Proposals"])
-app.include_router(capex_approved_router, tags=["CapEx Approved Projects"])
-app.include_router(chat_router, tags=["Chat"])
-# (Include other routers here)
+
 
 @app.get("/")
 def read_root():
