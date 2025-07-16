@@ -1,0 +1,103 @@
+{
+  "info": {
+    "_postman_id": "capex-intake-collection-001",
+    "name": "CapEx Intake API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Upload AOP Excel File",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "file",
+              "type": "file",
+              "src": ""
+            }
+          ]
+        },
+        "url": {
+          "raw": "http://localhost:8000/capex/intake/upload-aop",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["capex", "intake", "upload-aop"]
+        }
+      }
+    },
+    {
+      "name": "Get All AOP Projects",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "http://localhost:8000/capex/intake/projects",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["capex", "intake", "projects"]
+        }
+      }
+    },
+    {
+      "name": "Delete AOP Project",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "http://localhost:8000/capex/intake/projects/{{project_id}}",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["capex", "intake", "projects", "{{project_id}}"]
+        }
+      }
+    },
+    {
+      "name": "Download AOP Template",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8000/capex/intake/template",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["capex", "intake", "template"]
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "access_token",
+      "value": "YOUR_TOKEN_HERE"
+    },
+    {
+      "key": "project_id",
+      "value": "YOUR_PROJECT_ID_HERE"
+    }
+  ]
+} 
