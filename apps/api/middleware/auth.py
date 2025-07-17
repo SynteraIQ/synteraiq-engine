@@ -11,8 +11,8 @@ from pydantic import BaseModel
 import uuid
 
 from apps.api.db.database import get_db
-from utils.jwt import decode_jwt_token
-from services.user_service import UserService
+from apps.api.utils.jwt import decode_jwt_token
+from apps.api.services.user_service import UserService
 
 
 class User(BaseModel):

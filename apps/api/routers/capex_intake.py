@@ -17,7 +17,7 @@ from assistants.capex.intake_agent import create_intake_agent, IntakeAgent
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/capex/intake", tags=["CapEx Intake"])
+router = APIRouter(tags=["CapEx Intake"])
 
 
 @router.post("/upload-aop")

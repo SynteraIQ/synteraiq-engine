@@ -291,8 +291,8 @@ class AccountService:
         
         # Create an admin user for the account
         from apps.api.services.user_service import UserService
-        from models.user import User
-        from utils.auth import get_password_hash
+        from apps.api.models.user import User
+        from apps.api.utils.auth import get_password_hash
         import uuid
         
         user_service = UserService(self.db)

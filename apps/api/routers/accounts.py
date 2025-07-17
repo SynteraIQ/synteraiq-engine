@@ -15,7 +15,7 @@ from schemas.account import (
     AccountStatus, SignupRequestStatus
 )
 from apps.api.models.account import AccountStatus
-from models.organization import Organization
+from apps.api.models.organization import Organization
 
 router = APIRouter(tags=["accounts"])
 

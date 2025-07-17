@@ -8,11 +8,10 @@ from decimal import Decimal
 import math
 
 from apps.api.models.capex import (
-    CapExProject, CapExBudgetAllocation, CapExApprovalThreshold, CapExFinancialModel,
-    ProjectCategory, RiskLevel, ProjectStatus
+    AOPProject, CapExProposal, CapExApproval, ApprovalStatus, ProjectType, RiskLevel
 )
-from models.workflow import WorkflowRequest, WorkflowType, WorkflowStatus
-from models.assistant import Assistant, AssistantType
+from apps.api.models.workflow import WorkflowRequest, WorkflowType, WorkflowStatus
+from apps.api.models.assistant import Assistant, AssistantType
 from schemas.capex import (
     CapExProjectCreate, CapExProjectUpdate, CapExProjectResponse,
     CapExBudgetAllocationCreate, CapExBudgetAllocationResponse,

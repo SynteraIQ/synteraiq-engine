@@ -17,6 +17,7 @@ from apps.api.models.account import Account, AccountSignupRequest, AccountAdmin,
 from apps.api.models.organization import Organization
 from apps.api.models.user import User, UserRole
 from apps.api.models.capex import AOPProject, CapExProposal, CapExApproval
+from apps.api.models.assistant import Assistant, AssistantType
 from apps.api.models.approval_workflow import ApprovalWorkflow
 from apps.api.models.user_group import UserGroup
 from apps.api.models.conversation import Conversation
@@ -27,6 +28,9 @@ from apps.api.models.enums import *
 from apps.api.routers.auth import router as auth_router
 from apps.api.routers.accounts import router as accounts_router
 from apps.api.routers.public import router as public_router
+from apps.api.routers.capex_aop import router as capex_aop_router
+from apps.api.routers.capex_intake import router as capex_intake_router
+from apps.api.routers.capex_proposals import router as capex_proposals_router
 
 # Load environment variables
 load_dotenv()
@@ -67,6 +71,9 @@ app.add_middleware(
 app.include_router(public_router, prefix="/public", tags=["Public"])
 app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
 app.include_router(accounts_router, prefix="/accounts", tags=["Accounts"])
+app.include_router(capex_aop_router, prefix="/capex/aop", tags=["CapEx AOP Projects"])
+app.include_router(capex_intake_router, prefix="/capex/intake", tags=["CapEx Intake"])
+app.include_router(capex_proposals_router, prefix="/capex/proposals", tags=["CapEx Proposals"])
 
 
 @app.get("/")

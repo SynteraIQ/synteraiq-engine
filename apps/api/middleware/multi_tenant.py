@@ -7,10 +7,10 @@ import jwt
 from functools import wraps
 
 from db.database import get_db
-from models.user import User
-import models
-from models.organization import Organization, OrganizationStatus
-from models.enums import UserRole
+from apps.api.models.user import User
+from apps.api.models.account import Account
+from apps.api.models.organization import Organization, OrganizationStatus
+from apps.api.models.enums import UserRole
 
 
 class MultiTenantMiddleware:

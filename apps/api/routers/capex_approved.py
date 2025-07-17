@@ -17,7 +17,7 @@ from sqlalchemy import and_
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/capex/approved", tags=["CapEx Approved Projects"])
+router = APIRouter(tags=["CapEx Approved Projects"])
 
 
 @router.get("/projects")

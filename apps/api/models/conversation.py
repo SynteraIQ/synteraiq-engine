@@ -54,7 +54,7 @@ class Conversation(TenantScopedWithMetadata):
     account = relationship("Account", foreign_keys='[Conversation.account_id]')
     organization = relationship("Organization", foreign_keys='[Conversation.organization_id]')
     assistant = relationship("Assistant", back_populates="conversations")
-    workflow_requests = relationship("WorkflowRequest", back_populates="conversation", cascade="all, delete-orphan")
+    # workflow_requests = relationship("WorkflowRequest", back_populates="conversation", cascade="all, delete-orphan")
     
     # Constraints
     __table_args__ = (
