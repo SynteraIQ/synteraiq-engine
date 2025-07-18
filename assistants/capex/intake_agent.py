@@ -27,7 +27,7 @@ VALID_DEPARTMENTS = {
 }
 
 # Required columns for AOP Excel files
-REQUIRED_COLUMNS = {"Department", "Project Name", "Budget Amount", "Type"}
+REQUIRED_COLUMNS = {"Department", "Project Name", "Budget Amount", "Project Type"}
 
 
 class AOPProject:
