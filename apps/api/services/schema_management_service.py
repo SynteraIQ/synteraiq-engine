@@ -8,8 +8,8 @@ from config.upload_schemas import (
     UploadSchema, FieldDefinition, FieldType, ValidationRule,
     UPLOAD_SCHEMAS, get_schema, validate_schema_exists
 )
-from models.assistant import Assistant
-from models.user import User
+from apps.api.models.assistant import Assistant
+from apps.api.models.user import User
 
 logger = logging.getLogger(__name__)
 

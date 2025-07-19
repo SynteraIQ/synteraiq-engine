@@ -6,7 +6,7 @@ from uuid import UUID
 import jwt
 from functools import wraps
 
-from db.database import get_db
+from apps.api.db.database import get_db
 from apps.api.models.user import User
 from apps.api.models.account import Account
 from apps.api.models.organization import Organization, OrganizationStatus

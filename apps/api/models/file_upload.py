@@ -39,6 +39,7 @@ class FileUpload(TenantScopedWithMetadata):
     module = Column(String(100), nullable=False, index=True)  # e.g., "capex", "opex", "general"
     reference_id = Column(UUID(as_uuid=True), nullable=True)  # ID of related entity (AOP plan, proposal, etc.)
     reference_type = Column(String(100), nullable=True)  # Type of related entity
+    uploaded_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)  # ID of user who uploaded the file
     
     # Processing Information
     status = Column(Enum(UploadStatus), nullable=False, default=UploadStatus.PENDING)
@@ -67,12 +68,14 @@ class FileUpload(TenantScopedWithMetadata):
     account = relationship("Account", foreign_keys='[FileUpload.account_id]')
     organization = relationship("Organization", foreign_keys='[FileUpload.organization_id]')
     assistant = relationship("Assistant")
+    user = relationship("User", foreign_keys='[FileUpload.uploaded_by]')
     
     # Constraints
     __table_args__ = (
         Index('idx_file_uploads_account_id', 'account_id'),
         Index('idx_file_uploads_organization_id', 'organization_id'),
         Index('idx_file_uploads_assistant_id', 'assistant_id'),
+        Index('idx_file_uploads_uploaded_by', 'uploaded_by'),
         Index('idx_file_uploads_status', 'status'),
         Index('idx_file_uploads_purpose', 'upload_purpose'),
         Index('idx_file_uploads_module', 'module'),

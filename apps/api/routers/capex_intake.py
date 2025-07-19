@@ -11,8 +11,8 @@ from typing import List, Dict, Optional
 import logging
 from datetime import datetime
 
-from db.database import get_db
-from middleware.auth import get_current_user, User
+from apps.api.db.database import get_db
+from apps.api.middleware.auth import get_current_user, User
 from assistants.capex.intake_agent import create_intake_agent, IntakeAgent
 
 logger = logging.getLogger(__name__)

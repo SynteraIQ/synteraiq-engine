@@ -11,8 +11,8 @@ import json
 from pathlib import Path
 import logging
 
-from models.base import TenantScopedWithMetadata
-from models.file_upload import FileUpload, UploadStatus
+from apps.api.models.base import TenantScopedWithMetadata
+from apps.api.models.file_upload import FileUpload, UploadStatus
 
 logger = logging.getLogger(__name__)
 

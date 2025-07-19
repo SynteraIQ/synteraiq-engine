@@ -57,6 +57,15 @@ class RiskLevel(enum.Enum):
     CRITICAL = "critical"
 
 
+class ProjectPriority(enum.Enum):
+    """Project priority levels"""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+    URGENT = "urgent"
+
+
 class AOPProject(TenantScopedWithMetadata):
     """
     Annual Operating Plan Project model - represents budgeted projects from Excel imports.

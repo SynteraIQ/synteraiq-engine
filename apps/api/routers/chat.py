@@ -2,7 +2,7 @@
 Enhanced Chat Routes for Enterprise-Grade Chatbot
 """
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status, Query
 from fastapi.responses import StreamingResponse
 from typing import Dict, List, Optional, Any
 import json
@@ -15,8 +15,9 @@ from pydantic import BaseModel
 
 from dependencies import get_db, get_current_user
 from services.chat_service import ChatService
-from models.database import ChatChannel
-from models.user import User
+from apps.api.models.database import ChatChannel
+from apps.api.models.user import User
+from apps.api.utils.pagination import PaginationParams, PaginationResponse, PaginationFilters
 
 logger = logging.getLogger(__name__)
 
@@ -146,12 +147,21 @@ def create_channel(
         member_count=member_count
     )
 
-@router.get("/channels", response_model=List[ChannelResponse])
+@router.get("/channels", response_model=PaginationResponse[ChannelResponse])
 def get_channels(
+    # Pagination parameters
+    page: int = Query(default=1, ge=1, description="Page number (1-based)"),
+    page_size: int = Query(default=20, ge=1, le=1000, description="Number of items per page"),
+    
+    # Search and sort parameters
+    search: Optional[str] = Query(None, description="Search in channel name and description"),
+    sort_by: Optional[str] = Query(default="name", description="Sort field (name, created_at, member_count)"),
+    sort_order: Optional[str] = Query(default="asc", description="Sort order (asc/desc)"),
+    
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Get all channels the user has access to"""
+    """Get paginated channels the user has access to"""
     chat_service = ChatService(db)
     
     # For development, if no user is authenticated, return all public channels
@@ -160,8 +170,33 @@ def get_channels(
     else:
         channels = chat_service.get_channels(current_user["id"])
     
+    # Apply search if provided
+    if search:
+        filtered_channels = []
+        for channel in channels:
+            if (search.lower() in channel.name.lower() or 
+                search.lower() in channel.description.lower()):
+                filtered_channels.append(channel)
+        channels = filtered_channels
+    
+    # Apply sorting
+    if sort_by and sort_order:
+        reverse = sort_order.lower() == "desc"
+        if sort_by == "name":
+            channels.sort(key=lambda x: x.name, reverse=reverse)
+        elif sort_by == "created_at":
+            channels.sort(key=lambda x: x.created_at, reverse=reverse)
+        elif sort_by == "member_count":
+            # Sort by member count (this would need to be calculated)
+            channels.sort(key=lambda x: len(chat_service.get_channel_members(x.id)), reverse=reverse)
+    
+    # Apply pagination
+    total = len(channels)
+    offset = (page - 1) * page_size
+    paginated_channels = channels[offset:offset + page_size]
+    
     result = []
-    for channel in channels:
+    for channel in paginated_channels:
         member_count = len(chat_service.get_channel_members(channel.id))
         result.append(ChannelResponse(
             id=channel.id,
@@ -173,7 +208,12 @@ def get_channels(
             member_count=member_count
         ))
     
-    return result
+    return PaginationResponse.create(
+        items=result,
+        total=total,
+        page=page,
+        page_size=page_size
+    )
 
 @router.post("/channels/{channel_id}/join")
 def join_channel(
@@ -262,54 +302,82 @@ def send_channel_message(
         reactions=[]
     )
 
-@router.get("/channels/{channel_id}/messages", response_model=List[MessageResponse])
+@router.get("/channels/{channel_id}/messages", response_model=PaginationResponse[MessageResponse])
 def get_channel_messages(
     channel_id: int,
-    limit: int = 50,
-    offset: int = 0,
+    # Pagination parameters
+    page: int = Query(default=1, ge=1, description="Page number (1-based)"),
+    page_size: int = Query(default=50, ge=1, le=1000, description="Number of items per page"),
+    
+    # Search and sort parameters
+    search: Optional[str] = Query(None, description="Search in message content"),
+    sort_by: Optional[str] = Query(default="created_at", description="Sort field (created_at)"),
+    sort_order: Optional[str] = Query(default="desc", description="Sort order (asc/desc)"),
+    
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Get messages from a channel"""
+    """Get paginated messages from a channel"""
     chat_service = ChatService(db)
     
-    # For development, allow access to public channels without authentication
-    if current_user:
-        # Check if user is a member of the channel
+    # Check if channel exists
+    channel = db.query(ChatChannel).filter(ChatChannel.id == channel_id).first()
+    if not channel:
+        raise HTTPException(status_code=404, detail="Channel not found")
+    
+    # Check if user has access to the channel
+    if channel.is_private:
         members = chat_service.get_channel_members(channel_id)
-        if current_user["id"] not in members:
-            raise HTTPException(status_code=403, detail="Not a member of this channel")
-    else:
-        # For unauthenticated users, only allow access to public channels
-        channel = db.query(ChatChannel).filter(ChatChannel.id == channel_id).first()
-        if not channel or channel.is_private:
+        if current_user["id"] not in [member.user_id for member in members]:
             raise HTTPException(status_code=403, detail="Access denied to private channel")
     
-    messages = chat_service.get_channel_messages(channel_id, limit, offset)
+    # Get messages
+    messages = chat_service.get_channel_messages(channel_id)
+    
+    # Apply search if provided
+    if search:
+        filtered_messages = []
+        for message in messages:
+            if search.lower() in message.content.lower():
+                filtered_messages.append(message)
+        messages = filtered_messages
+    
+    # Apply sorting (messages are typically sorted by created_at desc by default)
+    if sort_by == "created_at" and sort_order == "asc":
+        messages = list(reversed(messages))
+    
+    # Apply pagination
+    total = len(messages)
+    offset = (page - 1) * page_size
+    paginated_messages = messages[offset:offset + page_size]
     
     result = []
-    for message in messages:
-        reactions = chat_service.get_message_reactions(message.id)
-        reaction_data = []
-        for reaction in reactions:
-            reaction_data.append({
-                "emoji": reaction.emoji,
-                "user_id": reaction.user_id
-            })
+    for msg in paginated_messages:
+        # Get sender name
+        sender = db.query(User).filter(User.id == msg.sender_id).first()
+        sender_name = sender.name if sender else "Unknown User"
+        
+        # Get reactions
+        reactions = chat_service.get_message_reactions(msg.id)
         
         result.append(MessageResponse(
-            id=message.id,
-            channel_id=message.channel_id,
-            sender_id=message.sender_id,
-            sender_name=message.sender_name,
-            content=message.content,
-            message_type=message.message_type,
-            is_edited=message.is_edited,
-            created_at=message.created_at,
-            reactions=reaction_data
+            id=msg.id,
+            channel_id=msg.channel_id,
+            sender_id=msg.sender_id,
+            sender_name=sender_name,
+            content=msg.content,
+            message_type=msg.message_type,
+            is_edited=msg.is_edited,
+            created_at=msg.created_at,
+            reactions=reactions
         ))
     
-    return result
+    return PaginationResponse.create(
+        items=result,
+        total=total,
+        page=page,
+        page_size=page_size
+    )
 
 @router.put("/messages/{message_id}")
 def edit_message(
@@ -384,37 +452,65 @@ def send_direct_message(
         created_at=message.created_at
     )
 
-@router.get("/direct-messages/{user_id}", response_model=List[DirectMessageResponse])
+@router.get("/direct-messages/{user_id}", response_model=PaginationResponse[DirectMessageResponse])
 def get_direct_messages(
     user_id: str,
-    limit: int = 50,
-    offset: int = 0,
+    # Pagination parameters
+    page: int = Query(default=1, ge=1, description="Page number (1-based)"),
+    page_size: int = Query(default=50, ge=1, le=1000, description="Number of items per page"),
+    
+    # Search and sort parameters
+    search: Optional[str] = Query(None, description="Search in message content"),
+    sort_by: Optional[str] = Query(default="created_at", description="Sort field (created_at)"),
+    sort_order: Optional[str] = Query(default="desc", description="Sort order (asc/desc)"),
+    
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Get direct messages between two users"""
+    """Get paginated direct messages between current user and another user"""
     chat_service = ChatService(db)
+    current_user_id = current_user["id"]
     
-    # For development, use a default user if not authenticated
-    current_user_id = current_user["id"] if current_user else "dev_user"
+    # Get messages
+    messages = chat_service.get_direct_messages(current_user_id, user_id)
     
-    messages = chat_service.get_direct_messages(current_user_id, user_id, limit, offset)
+    # Apply search if provided
+    if search:
+        filtered_messages = []
+        for message in messages:
+            if search.lower() in message.content.lower():
+                filtered_messages.append(message)
+        messages = filtered_messages
+    
+    # Apply sorting (messages are typically sorted by created_at desc by default)
+    if sort_by == "created_at" and sort_order == "asc":
+        messages = list(reversed(messages))
+    
+    # Apply pagination
+    total = len(messages)
+    offset = (page - 1) * page_size
+    paginated_messages = messages[offset:offset + page_size]
     
     # Mark messages as read
     chat_service.mark_direct_messages_read(user_id, current_user_id)
     
-    return [
-        DirectMessageResponse(
-            id=msg.id,
-            sender_id=msg.sender_id,
-            receiver_id=msg.receiver_id,
-            content=msg.content,
-            message_type=msg.message_type,
-            is_read=msg.is_read,
-            created_at=msg.created_at
-        )
-        for msg in messages
-    ]
+    return PaginationResponse.create(
+        items=[
+            DirectMessageResponse(
+                id=msg.id,
+                sender_id=msg.sender_id,
+                receiver_id=msg.receiver_id,
+                content=msg.content,
+                message_type=msg.message_type,
+                is_read=msg.is_read,
+                created_at=msg.created_at
+            )
+            for msg in paginated_messages
+        ],
+        total=total,
+        page=page,
+        page_size=page_size
+    )
 
 @router.get("/direct-messages/unread/count")
 def get_unread_dm_count(
@@ -444,7 +540,7 @@ def update_status(
     
     return {"message": "Status updated successfully"}
 
-@router.get("/status/online", response_model=List[UserStatusResponse])
+@router.get("/status/online", response_model=PaginationResponse[UserStatusResponse])
 def get_online_users(
     db: Session = Depends(get_db)
 ):
@@ -452,14 +548,19 @@ def get_online_users(
     chat_service = ChatService(db)
     online_users = chat_service.get_online_users()
     
-    return [
-        UserStatusResponse(
-            user_id=user.user_id,
-            status=user.status,
-            last_seen=user.last_seen
-        )
-        for user in online_users
-    ]
+    return PaginationResponse(
+        items=[
+            UserStatusResponse(
+                user_id=user.user_id,
+                status=user.status,
+                last_seen=user.last_seen
+            )
+            for user in online_users
+        ],
+        total=len(online_users),
+        page=1,
+        page_size=len(online_users)
+    )
 
 @router.get("/status/{user_id}", response_model=UserStatusResponse)
 def get_user_status(

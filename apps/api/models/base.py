@@ -3,7 +3,7 @@ from sqlalchemy import Column, DateTime, UUID, ForeignKey
 # from sqlalchemy.ext.declarative import declarative_base
 import uuid
 
-from db.database import Base
+from apps.api.db.database import Base
 
 # Base = declarative_base()
 

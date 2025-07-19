@@ -6,61 +6,129 @@ This module provides FastAPI endpoints for AOP (Annual Operating Plan) projects 
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import and_, func
 from typing import List, Dict, Optional
 import logging
 from datetime import datetime
+from pydantic import BaseModel
 
 from apps.api.db.database import get_db
 from apps.api.middleware.auth import get_current_user, User
 from apps.api.models.capex import AOPProject
-from sqlalchemy import and_
+from apps.api.utils.pagination import PaginationParams, PaginationResponse, PaginationFilters
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["CapEx AOP Projects"])
 
 
-@router.get("/projects")
+class AOPProjectResponse(BaseModel):
+    """Response model for AOP project"""
+    id: str
+    project_name: str
+    department: str
+    budget_amount: float
+    project_type: Optional[str] = None
+    description: Optional[str] = None
+    fiscal_year: Optional[int] = None
+    priority: Optional[str] = None
+    is_active: bool
+    excel_row_number: Optional[int] = None
+    excel_sheet_name: Optional[str] = None
+    import_batch_id: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+@router.get("/projects", response_model=PaginationResponse[AOPProjectResponse])
 async def get_aop_projects(
+    # Pagination parameters
+    page: int = Query(default=1, ge=1, description="Page number (1-based)"),
+    page_size: int = Query(default=20, ge=1, le=1000, description="Number of items per page"),
+    
+    # Filter parameters
     department: Optional[str] = Query(None, description="Filter by department"),
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
-    is_active: Optional[bool] = Query(True, description="Filter by active status"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    project_type: Optional[str] = Query(None, description="Filter by project type"),
+    
+    # Search and sort parameters
+    search: Optional[str] = Query(None, description="Search in project name, description, and department"),
+    sort_by: Optional[str] = Query(default="created_at", description="Sort field (project_name, budget_amount, fiscal_year, created_at)"),
+    sort_order: Optional[str] = Query(default="desc", description="Sort order (asc/desc)"),
+    
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    Get AOP projects for the current organization
+    Get paginated AOP projects for the current organization
     
     Args:
+        page: Page number (1-based)
+        page_size: Number of items per page
         department: Optional department filter
         fiscal_year: Optional fiscal year filter
         is_active: Filter by active status
+        project_type: Optional project type filter
+        search: Optional search term
+        sort_by: Sort field
+        sort_order: Sort order
         db: Database session
         current_user: Current authenticated user
         
     Returns:
-        List of AOP projects
+        Paginated list of AOP projects
     """
     try:
-        # Build query filters
-        filters = [
-            AOPProject.account_id == current_user.account_id,
-            AOPProject.organization_id == current_user.organization_id
-        ]
+        # Build base query
+        query = db.query(AOPProject).filter(
+            and_(
+                AOPProject.account_id == current_user.account_id,
+                AOPProject.organization_id == current_user.organization_id
+            )
+        )
         
+        # Apply filters
         if department:
-            filters.append(AOPProject.department == department)
+            query = query.filter(AOPProject.department == department)
         
         if fiscal_year:
-            filters.append(AOPProject.fiscal_year == fiscal_year)
+            query = query.filter(AOPProject.fiscal_year == fiscal_year)
         
         if is_active is not None:
-            filters.append(AOPProject.is_active == is_active)
+            query = query.filter(AOPProject.is_active == is_active)
+            
+        if project_type:
+            query = query.filter(AOPProject.project_type == project_type)
         
-        # Query projects
-        projects = db.query(AOPProject).filter(and_(*filters)).all()
+        # Apply search
+        if search:
+            search_conditions = [
+                AOPProject.project_name.ilike(f"%{search}%"),
+                AOPProject.description.ilike(f"%{search}%"),
+                AOPProject.department.ilike(f"%{search}%")
+            ]
+            from sqlalchemy import or_
+            query = query.filter(or_(*search_conditions))
         
-        # Convert to dict format
+        # Apply sorting
+        allowed_sort_fields = ["project_name", "budget_amount", "fiscal_year", "created_at", "updated_at", "department", "priority"]
+        if sort_by in allowed_sort_fields:
+            sort_column = getattr(AOPProject, sort_by)
+            if sort_order and sort_order.lower() == "desc":
+                query = query.order_by(sort_column.desc())
+            else:
+                query = query.order_by(sort_column.asc())
+        else:
+            # Default sorting by created_at desc
+            query = query.order_by(AOPProject.created_at.desc())
+        
+        # Apply pagination
+        total = query.count()
+        offset = (page - 1) * page_size
+        projects = query.offset(offset).limit(page_size).all()
+        
+        # Convert to response format
         project_list = []
         for project in projects:
             project_dict = {
@@ -73,16 +141,21 @@ async def get_aop_projects(
                 "fiscal_year": project.fiscal_year,
                 "priority": project.priority,
                 "is_active": project.is_active,
+                "excel_row_number": project.excel_row_number,
+                "excel_sheet_name": project.excel_sheet_name,
+                "import_batch_id": project.import_batch_id,
                 "created_at": project.created_at.isoformat() if project.created_at else None,
                 "updated_at": project.updated_at.isoformat() if project.updated_at else None
             }
-            project_list.append(project_dict)
+            project_list.append(AOPProjectResponse(**project_dict))
         
-        return {
-            "success": True,
-            "projects": project_list,
-            "total_count": len(project_list)
-        }
+        # Return paginated response
+        return PaginationResponse.create(
+            items=project_list,
+            total=total,
+            page=page,
+            page_size=page_size
+        )
         
     except Exception as e:
         logger.error(f"Error retrieving AOP projects: {str(e)}")
@@ -242,8 +315,8 @@ async def get_aop_stats(
         # Get projects by department
         dept_stats = db.query(
             AOPProject.department,
-            db.func.count(AOPProject.id).label('count'),
-            db.func.sum(AOPProject.budget_amount).label('total_budget')
+            func.count(AOPProject.id).label('count'),
+            func.sum(AOPProject.budget_amount).label('total_budget')
         ).filter(
             and_(
                 AOPProject.account_id == current_user.account_id,

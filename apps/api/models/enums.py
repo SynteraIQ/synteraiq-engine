@@ -6,4 +6,21 @@ class UserRole(enum.Enum):
     SUPER_ADMIN = "super_admin"
     ORGANIZATION_ADMIN = "organization_admin"
     USER = "user"
-    VIEWER = "viewer" 
+    VIEWER = "viewer"
+
+
+class ProjectPriority(enum.Enum):
+    """Project priority enumeration"""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class ProjectType(enum.Enum):
+    """Project type enumeration"""
+    CAPEX = "capex"
+    OPEX = "opex"
+    STRATEGIC = "strategic"
+    OPERATIONAL = "operational"
+    OTHER = "other" 

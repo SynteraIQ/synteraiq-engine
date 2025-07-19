@@ -6,9 +6,9 @@ import uuid
 from datetime import datetime
 
 from apps.api.models.assistant import Assistant, AssistantType
-from apps.api.models.workflow import AssistantWorkflow, WorkflowType, WorkflowStatus
+from apps.api.models.approval_workflow import ApprovalWorkflow
 from apps.api.models.conversation import Conversation, ConversationStatus, MessageRole
-from schemas.assistant import AssistantCreate, AssistantUpdate, AssistantResponse
+from apps.api.schemas.assistant import AssistantCreate, AssistantUpdate, AssistantResponse
 
 
 class AssistantService:

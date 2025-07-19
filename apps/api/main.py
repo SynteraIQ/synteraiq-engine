@@ -31,6 +31,7 @@ from apps.api.routers.public import router as public_router
 from apps.api.routers.capex_aop import router as capex_aop_router
 from apps.api.routers.capex_intake import router as capex_intake_router
 from apps.api.routers.capex_proposals import router as capex_proposals_router
+from apps.api.routers.smart_upload import router as smart_upload_router
 
 # Load environment variables
 load_dotenv()
@@ -74,6 +75,7 @@ app.include_router(accounts_router, prefix="/accounts", tags=["Accounts"])
 app.include_router(capex_aop_router, prefix="/capex/aop", tags=["CapEx AOP Projects"])
 app.include_router(capex_intake_router, prefix="/capex/intake", tags=["CapEx Intake"])
 app.include_router(capex_proposals_router, prefix="/capex/proposals", tags=["CapEx Proposals"])
+app.include_router(smart_upload_router, tags=["Smart Upload"])
 
 
 @app.get("/")

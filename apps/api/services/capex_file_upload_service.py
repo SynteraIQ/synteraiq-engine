@@ -8,7 +8,7 @@ import logging
 from .file_upload_service import FileUploadService
 from .schema_validator_service import SchemaValidatorService
 from apps.api.models.capex import AOPPlan, AOPItem, ProjectCategory
-from models.file_upload import FileUpload, UploadStatus
+from apps.api.models.file_upload import FileUpload, UploadStatus
 from config.upload_schemas import get_schema
 
 logger = logging.getLogger(__name__)

@@ -11,7 +11,7 @@ import enum
 
 from .base import Base, MultiTenantBase
 from .enums import UserRole
-from schemas.account import AccountStatus, SignupRequestStatus
+from apps.api.schemas.account import AccountStatus, SignupRequestStatus
 
 
 # Remove the local enum definitions since we're importing them
@@ -67,10 +67,6 @@ class Account(Base):
     status = Column(Enum(AccountStatus), default=AccountStatus.PENDING, nullable=False)
     max_organizations = Column(Integer, default=1, nullable=False)
     max_users_per_organization = Column(Integer, default=10, nullable=False)
-    
-    # Billing and subscription
-    subscription_plan = Column(String(100), nullable=True)
-    billing_email = Column(String(255), nullable=True)
     
     # Metadata
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

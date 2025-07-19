@@ -15,6 +15,7 @@ import uuid
 from apps.api.db.database import get_db
 from apps.api.middleware.auth import get_current_user, User
 from apps.api.models.capex import CapExProposal, AOPProject, ApprovalStatus, ProjectType, RiskLevel, ApprovalLevel
+from apps.api.utils.pagination import PaginationParams, PaginationResponse, PaginationFilters, PaginationHelper, apply_sorting, apply_search
 from sqlalchemy import and_
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,29 @@ class CapExProposalUpdate(BaseModel):
     start_date: Optional[datetime] = None
     end_date: Optional[datetime] = None
     business_case: Optional[str] = None
+
+
+class CapExProposalResponse(BaseModel):
+    """Response model for CapEx proposal"""
+    id: str
+    proposal_id: str
+    project_name: str
+    department: str
+    amount: float
+    description: Optional[str] = None
+    aop_project_id: Optional[str] = None
+    project_type: Optional[str] = None
+    category: Optional[str] = None
+    risk_level: Optional[str] = None
+    timeline_months: Optional[int] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    approval_status: str
+    approval_level: Optional[str] = None
+    business_case: Optional[str] = None
+    created_at: str
+    updated_at: str
+    created_by: str
 
 
 @router.post("/")
@@ -138,47 +162,101 @@ async def create_capex_proposal(
         )
 
 
-@router.get("/")
+@router.get("/", response_model=PaginationResponse[CapExProposalResponse])
 async def get_capex_proposals(
+    # Pagination parameters
+    page: int = Query(default=1, ge=1, description="Page number (1-based)"),
+    page_size: int = Query(default=20, ge=1, le=1000, description="Number of items per page"),
+    
+    # Filter parameters
     status: Optional[ApprovalStatus] = Query(None, description="Filter by approval status"),
     department: Optional[str] = Query(None, description="Filter by department"),
     aop_project_id: Optional[str] = Query(None, description="Filter by AOP project"),
+    project_type: Optional[ProjectType] = Query(None, description="Filter by project type"),
+    risk_level: Optional[RiskLevel] = Query(None, description="Filter by risk level"),
+    
+    # Search and sort parameters
+    search: Optional[str] = Query(None, description="Search in project name, description, and department"),
+    sort_by: Optional[str] = Query(default="created_at", description="Sort field (project_name, amount, created_at, updated_at)"),
+    sort_order: Optional[str] = Query(default="desc", description="Sort order (asc/desc)"),
+    
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
     """
-    Get CapEx proposals for the current organization
+    Get paginated CapEx proposals for the current organization
     
     Args:
+        page: Page number (1-based)
+        page_size: Number of items per page
         status: Optional approval status filter
         department: Optional department filter
         aop_project_id: Optional AOP project filter
+        project_type: Optional project type filter
+        risk_level: Optional risk level filter
+        search: Optional search term
+        sort_by: Sort field
+        sort_order: Sort order
         db: Database session
         current_user: Current authenticated user
         
     Returns:
-        List of CapEx proposals
+        Paginated list of CapEx proposals
     """
     try:
-        # Build query filters
-        filters = [
-            CapExProposal.account_id == current_user.account_id,
-            CapExProposal.organization_id == current_user.organization_id
-        ]
+        # Build base query
+        query = db.query(CapExProposal).filter(
+            and_(
+                CapExProposal.account_id == current_user.account_id,
+                CapExProposal.organization_id == current_user.organization_id
+            )
+        )
         
+        # Apply filters
         if status:
-            filters.append(CapExProposal.approval_status == status)
+            query = query.filter(CapExProposal.approval_status == status)
         
         if department:
-            filters.append(CapExProposal.department == department)
+            query = query.filter(CapExProposal.department.ilike(f"%{department}%"))
         
         if aop_project_id:
-            filters.append(CapExProposal.aop_project_id == aop_project_id)
+            query = query.filter(CapExProposal.aop_project_id == aop_project_id)
+            
+        if project_type:
+            query = query.filter(CapExProposal.project_type == project_type)
+            
+        if risk_level:
+            query = query.filter(CapExProposal.risk_level == risk_level)
         
-        # Query proposals
-        proposals = db.query(CapExProposal).filter(and_(*filters)).all()
+        # Apply search
+        if search:
+            search_conditions = [
+                CapExProposal.project_name.ilike(f"%{search}%"),
+                CapExProposal.description.ilike(f"%{search}%"),
+                CapExProposal.department.ilike(f"%{search}%"),
+                CapExProposal.category.ilike(f"%{search}%")
+            ]
+            from sqlalchemy import or_
+            query = query.filter(or_(*search_conditions))
         
-        # Convert to dict format
+        # Apply sorting
+        allowed_sort_fields = ["project_name", "amount", "created_at", "updated_at", "department", "approval_status"]
+        if sort_by in allowed_sort_fields:
+            sort_column = getattr(CapExProposal, sort_by)
+            if sort_order and sort_order.lower() == "desc":
+                query = query.order_by(sort_column.desc())
+            else:
+                query = query.order_by(sort_column.asc())
+        else:
+            # Default sorting by created_at desc
+            query = query.order_by(CapExProposal.created_at.desc())
+        
+        # Apply pagination
+        total = query.count()
+        offset = (page - 1) * page_size
+        proposals = query.offset(offset).limit(page_size).all()
+        
+        # Convert to response format
         proposal_list = []
         for proposal in proposals:
             proposal_dict = {
@@ -198,22 +276,25 @@ async def get_capex_proposals(
                 "approval_status": proposal.approval_status.value,
                 "approval_level": proposal.approval_level.value if proposal.approval_level else None,
                 "business_case": proposal.business_case,
-                "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
-                "updated_at": proposal.updated_at.isoformat() if proposal.updated_at else None
+                "created_at": proposal.created_at.isoformat(),
+                "updated_at": proposal.updated_at.isoformat(),
+                "created_by": str(proposal.created_by)
             }
-            proposal_list.append(proposal_dict)
+            proposal_list.append(CapExProposalResponse(**proposal_dict))
         
-        return {
-            "success": True,
-            "proposals": proposal_list,
-            "total_count": len(proposal_list)
-        }
+        # Return paginated response
+        return PaginationResponse.create(
+            items=proposal_list,
+            total=total,
+            page=page,
+            page_size=page_size
+        )
         
     except Exception as e:
-        logger.error(f"Error retrieving CapEx proposals: {str(e)}")
+        logger.error(f"Error fetching CapEx proposals: {str(e)}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to retrieve CapEx proposals: {str(e)}"
+            detail=f"Failed to fetch CapEx proposals: {str(e)}"
         )
 
 

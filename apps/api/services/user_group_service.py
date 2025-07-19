@@ -5,12 +5,12 @@ from uuid import UUID
 import uuid
 from datetime import datetime, timedelta
 
-from models.user_group import UserGroup, UserGroupMember, GroupType, ApprovalLevel
-from models.approval_workflow import (
+from apps.api.models.user_group import UserGroup, UserGroupMember, GroupType, ApprovalLevel
+from apps.api.models.approval_workflow import (
     ApprovalWorkflow, ApprovalWorkflowStep, ApprovalRequest, ApprovalDecision
 )
-from models.user import User
-from schemas.user_group import (
+from apps.api.models.user import User
+from apps.api.schemas.user_group import (
     UserGroupCreate, UserGroupUpdate, UserGroupResponse,
     UserGroupMemberCreate, UserGroupMemberUpdate, UserGroupMemberResponse,
     ApprovalWorkflowCreate, ApprovalWorkflowUpdate, ApprovalWorkflowResponse,

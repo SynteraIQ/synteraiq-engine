@@ -5,8 +5,8 @@ Dependencies for FastAPI endpoints
 from typing import Optional
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from db.database import get_db as get_db_session
-from middleware.auth import get_current_user as get_user
+from apps.api.db.database import get_db as get_db_session
+from apps.api.middleware.auth import get_current_user as get_user
 
 def get_db() -> Session:
     """Get database session"""

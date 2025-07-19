@@ -12,7 +12,7 @@ from apps.api.models.capex import (
 )
 from apps.api.models.workflow import WorkflowRequest, WorkflowType, WorkflowStatus
 from apps.api.models.assistant import Assistant, AssistantType
-from schemas.capex import (
+from apps.api.schemas.capex import (
     CapExProjectCreate, CapExProjectUpdate, CapExProjectResponse,
     CapExBudgetAllocationCreate, CapExBudgetAllocationResponse,
     CapExApprovalThresholdCreate, CapExApprovalThresholdResponse,

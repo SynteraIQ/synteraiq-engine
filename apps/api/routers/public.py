@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import Optional
 
-from db.database import get_db
-from services.account_service import AccountService
-from schemas.account import AccountSignupRequestCreate, AccountSignupRequestResponse
+from apps.api.db.database import get_db
+from apps.api.services.account_service import AccountService
+from apps.api.schemas.account import AccountSignupRequestCreate, AccountSignupRequestResponse
 
 router = APIRouter()
 

@@ -19,19 +19,36 @@ class AuthService:
         Authenticate user by email and return tenant information
         """
         try:
+            print(f"🔍 Authenticating user: {email}")
+            
             # Find user by email
             user = self.db.query(User).filter(User.email == email).first()
             if not user:
+                print(f"❌ User not found: {email}")
                 return None
+            
+            print(f"✅ User found: {user.id}")
             
             # Check if user is active
             if not user.is_active:
+                print(f"❌ User not active: {user.id}")
                 return None
+            
+            print(f"✅ User is active: {user.id}")
             
             # Get account information
             account = self.db.query(Account).filter(Account.id == user.account_id).first()
-            if not account or account.status.value != "active":
+            if not account:
+                print(f"❌ Account not found: {user.account_id}")
                 return None
+            
+            print(f"✅ Account found: {account.id}, status: {account.status.value}")
+            
+            if account.status.value.lower() != "active":
+                print(f"❌ Account not active: {account.status.value}")
+                return None
+            
+            print(f"✅ Account is active: {account.id}")
             
             # Get organization information (if applicable)
             organization = None
@@ -47,6 +64,8 @@ class AuthService:
                     UserRole.account_id == user.account_id
                 )
             ).all()
+            
+            print(f"✅ Found {len(user_roles)} roles for user")
             
             # Prepare response
             auth_data = {
@@ -75,10 +94,11 @@ class AuthService:
                     "slug": organization.slug
                 }
             
+            print(f"✅ Authentication successful for user: {user.id}")
             return auth_data
             
         except Exception as e:
-            print(f"Authentication error: {str(e)}")
+            print(f"❌ Authentication error: {str(e)}")
             return None
     
     def resolve_tenant_context(self, user_id: str, account_id: str) -> Dict[str, Any]:

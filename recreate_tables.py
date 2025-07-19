@@ -1,35 +1,41 @@
 #!/usr/bin/env python3
 """
-Script to drop and recreate database tables with only working models
+Recreate Database Tables with Updated Schema
 """
+
 import sys
 import os
 
-# Add the apps/api directory to the Python path
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'apps', 'api'))
+# Add the project root to the Python path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from db.database import engine, drop_tables, create_tables
-from apps.api.models import account, organization, user, assistant, capex, user_group, file_upload, example, enums
+from apps.api.db.database import drop_tables, create_tables
+from apps.api.db.init_db import init_db
 
 def main():
-    print("Dropping all existing tables...")
-    drop_tables()
+    """Drop and recreate all database tables"""
+    print("🗑️  Dropping existing tables...")
+    try:
+        drop_tables()
+        print("✅ Tables dropped successfully")
+    except Exception as e:
+        print(f"⚠️  Warning: Could not drop tables: {str(e)}")
     
-    print("Creating tables for working models...")
-    create_tables()
+    print("\n🏗️  Creating new tables with updated schema...")
+    try:
+        create_tables()
+        print("✅ Tables created successfully")
+    except Exception as e:
+        print(f"❌ Error creating tables: {str(e)}")
+        return False
     
-    print("Database tables recreated successfully!")
-    print("Working models:")
-    print("- account")
-    print("- organization") 
-    print("- user")
-    print("- assistant")
-    print("- capex")
-    print("- user_group")
-    print("- file_upload")
-    print("- example")
-    print("- enums")
-    print("\nNote: workflow, approval_workflow, and conversation models are temporarily disabled due to circular import issues.")
+    print("\n🎉 Database schema updated successfully!")
+    print("📋 New schema includes:")
+    print("   - FileUpload.uploaded_by field")
+    print("   - Proper foreign key constraints")
+    print("   - Updated indexes")
+    
+    return True
 
 if __name__ == "__main__":
     main() 

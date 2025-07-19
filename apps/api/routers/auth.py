@@ -31,13 +31,13 @@ async def generate_test_token(
         if not auth_data:
             # Create a mock token for testing
             token_payload = {
-                "user_id": "test-user-id",
+                "user_id": "550e8400-e29b-41d4-a716-446655440000",
                 "email": email,
-                "account_id": "test-account-id",
+                "account_id": "550e8400-e29b-41d4-a716-446655440001",
                 "account_slug": "test-account",
-                "organization_id": "test-org-id",
+                "organization_id": "550e8400-e29b-41d4-a716-446655440002",
                 "organization_slug": "test-org",
-                "roles": ["admin", "capex_admin"]
+                "roles": ["super_admin", "organization_admin"]
             }
         else:
             # Use real user data
@@ -107,4 +107,89 @@ async def get_current_user_info(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to get user info: {str(e)}"
+        )
+
+@router.post("/setup-tier")
+async def setup_tier(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """
+    Setup tier for user (placeholder endpoint)
+    """
+    try:
+        # Get token from Authorization header
+        auth_header = request.headers.get("Authorization")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(
+                status_code=401,
+                detail="Missing or invalid Authorization header"
+            )
+        
+        token = auth_header.replace("Bearer ", "")
+        
+        # Decode JWT token
+        payload = decode_jwt_token(token)
+        if not payload:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid token"
+            )
+        
+        # For now, just return success
+        return {
+            "success": True,
+            "message": "Tier setup completed",
+            "user": payload
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error setting up tier: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to setup tier: {str(e)}"
+        )
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """
+    Logout user (placeholder endpoint)
+    """
+    try:
+        # Get token from Authorization header
+        auth_header = request.headers.get("Authorization")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            raise HTTPException(
+                status_code=401,
+                detail="Missing or invalid Authorization header"
+            )
+        
+        token = auth_header.replace("Bearer ", "")
+        
+        # Decode JWT token to validate
+        payload = decode_jwt_token(token)
+        if not payload:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid token"
+            )
+        
+        # For now, just return success
+        return {
+            "success": True,
+            "message": "Logout successful"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error during logout: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to logout: {str(e)}"
         ) 

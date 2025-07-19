@@ -6,7 +6,7 @@ from datetime import datetime
 import logging
 
 from .file_upload_service import FileUploadService
-from models.file_upload import FileUpload, UploadStatus
+from apps.api.models.file_upload import FileUpload, UploadStatus
 
 logger = logging.getLogger(__name__)
 

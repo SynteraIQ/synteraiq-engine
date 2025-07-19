@@ -4,12 +4,12 @@ from sqlalchemy.orm import Session
 import logging
 from typing import Optional
 
-from services.oauth_service import oauth_service
-from config.oauth import validate_oauth_config
-from services.auth_service import AuthService
-from services.user_service import UserService
-from db.database import get_db
-from utils.jwt import create_jwt_token
+from apps.api.services.oauth_service import oauth_service
+from apps.api.config.oauth import validate_oauth_config
+from apps.api.services.auth_service import AuthService
+from apps.api.services.user_service import UserService
+from apps.api.db.database import get_db
+from apps.api.utils.jwt import create_jwt_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/oauth", tags=["OAuth"])

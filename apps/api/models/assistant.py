@@ -50,14 +50,23 @@ class Assistant(TenantScopedWithMetadata):
     # Workflow Integration
     default_workflow_id = Column(UUID(as_uuid=True), nullable=True)  # Default workflow to trigger
     
+    # Hierarchy
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id"), nullable=False, index=True)
+    organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False, index=True)
+    
+    # Settings and Configuration
+    settings = Column(JSON, nullable=True)  # Assistant-specific settings
+    assistant_metadata = Column(JSON, nullable=True)  # Additional metadata
+    
     # Metadata
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
-    created_by = Column(UUID(as_uuid=True), nullable=True)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     
     # Relationships
     account = relationship("Account", foreign_keys='[Assistant.account_id]')
     organization = relationship("Organization", foreign_keys='[Assistant.organization_id]')
+    user = relationship("User", foreign_keys='[Assistant.created_by]')
     # workflows = relationship("AssistantWorkflow", back_populates="assistant", cascade="all, delete-orphan")
     conversations = relationship("Conversation", back_populates="assistant", cascade="all, delete-orphan")
     

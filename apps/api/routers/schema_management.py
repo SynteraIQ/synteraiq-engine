@@ -3,11 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from db.database import get_db
-from middleware.auth import get_current_user
-from models.user import User
-from schemas.enums import UserRole
-from services.schema_management_service import SchemaManagementService
+from apps.api.db.database import get_db
+from apps.api.middleware.auth import get_current_user
+from apps.api.models.user import User
+from apps.api.schemas.enums import UserRole
+from apps.api.services.schema_management_service import SchemaManagementService
 
 router = APIRouter(prefix="/admin/schemas", tags=["Schema Management"])
 

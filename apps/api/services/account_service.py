@@ -7,20 +7,78 @@ import uuid
 import re
 import logging
 
-import models
-from schemas.account import (
+from apps.api.schemas.account import (
     AccountCreate, AccountUpdate, AccountResponse,
     AccountSignupRequestCreate, AccountSignupRequestUpdate, AccountSignupRequestResponse,
     AccountAdminCreate, AccountAdminResponse,
     AccountInvitationCreate, AccountInvitationResponse,
     AccountListResponse, AccountSignupRequestListResponse, AccountAdminListResponse, AccountInvitationListResponse
 )
-from db.database import get_db
+from apps.api.db.database import get_db
 from apps.api.models.account import Account, AccountStatus, SignupRequestStatus, AccountAdmin, AccountSignupRequest, AccountInvitation
 from apps.api.models.organization import Organization
 from apps.api.models.user import User
-from utils.auth import get_password_hash
+from apps.api.utils.auth import get_password_hash
 
+
+class PricingTiers:
+    """Static pricing and tier definitions"""
+    FREE = {
+        "name": "Free",
+        "price": 0,
+        "currency": "USD",
+        "renewal_period": "monthly",
+        "features": [
+            "basic_uploads", "basic_ai_processing"
+        ],
+        "limits": {
+            # Free tier limits
+            "organizations": 1,
+            "users": 5,
+            "assistants": 1,
+            "storage_gb": 1,
+            "uploads_per_month": 10
+        }
+    }
+    PROFESSIONAL = {
+        "name": "Professional",
+        "price": 4900,  # $49.00
+        "currency": "USD",
+        "renewal_period": "monthly",
+        "features": [
+            "advanced_uploads", "full_ai_processing", "collaboration"
+        ],
+        "limits": {
+            # Professional tier limits
+            "organizations": 3,
+            "users": 25,
+            "assistants": 5,
+            "storage_gb": 10,
+            "uploads_per_month": 100
+        }
+    }
+    ENTERPRISE = {
+        "name": "Enterprise",
+        "price": 29900,  # $299.00
+        "currency": "USD",
+        "renewal_period": "monthly",
+        "features": [
+            "unlimited_uploads", "advanced_ai_processing", "team_collaboration", "priority_support"
+        ],
+        "limits": {
+            # Enterprise tier limits
+            "organizations": None,  # Unlimited
+            "users": None,  # Unlimited
+            "assistants": None,  # Unlimited
+            "storage_gb": None,  # Unlimited
+            "uploads_per_month": None  # Unlimited
+        }
+    }
+    TIERS = {
+        "free": FREE,
+        "professional": PROFESSIONAL,
+        "enterprise": ENTERPRISE
+    }
 
 class AccountService:
     """Service for managing accounts and signup requests"""
@@ -265,7 +323,7 @@ class AccountService:
         
         # Create a default organization for the account
         from apps.api.services.organization_service import OrganizationService
-        from schemas.organization import OrganizationCreate
+        from apps.api.schemas.organization import OrganizationCreate
         from apps.api.models.organization import OrganizationStatus
         
         org_service = OrganizationService(self.db)
@@ -463,3 +521,45 @@ class AccountService:
             "created_at": account.created_at,
             "updated_at": account.updated_at
         } 
+
+    def get_tier(self, account: Account) -> Dict[str, Any]:
+        tier_key = (account.tier or "free").lower()
+        return PricingTiers.TIERS.get(tier_key, PricingTiers.FREE)
+
+    def has_feature(self, account: Account, feature: str) -> bool:
+        tier = self.get_tier(account)
+        return feature in tier["features"]
+
+    def get_limit(self, account: Account, limit_key: str) -> Optional[int]:
+        tier = self.get_tier(account)
+        return tier["limits"].get(limit_key)
+
+    def check_limit(self, account: Account, limit_key: str, current_value: int) -> bool:
+        limit = self.get_limit(account, limit_key)
+        if limit is None:
+            return True  # Unlimited
+        return current_value < limit
+
+    def upgrade_tier(self, account: Account, new_tier: str, plan_name: Optional[str] = None):
+        tier = PricingTiers.TIERS.get(new_tier)
+        if not tier:
+            raise ValueError(f"Invalid tier: {new_tier}")
+        account.tier = new_tier
+        account.plan_name = plan_name or tier["name"]
+        account.plan_price = tier["price"]
+        account.plan_currency = tier["currency"]
+        account.plan_renewal_period = tier["renewal_period"]
+        account.plan_features = tier["features"]
+        account.plan_limits = tier["limits"]
+        account.plan_status = "active"
+        account.plan_started_at = datetime.utcnow()
+        account.plan_expires_at = None
+        account.plan_trial_ends_at = None
+        account.plan_last_payment_at = None
+        account.plan_next_payment_at = None
+        self.db.commit()
+        self.db.refresh(account)
+        return account
+
+    def is_within_limit(self, account: Account, limit_key: str, current_value: int) -> bool:
+        return self.check_limit(account, limit_key, current_value) 
