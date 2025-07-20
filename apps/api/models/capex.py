@@ -66,6 +66,52 @@ class ProjectPriority(enum.Enum):
     URGENT = "urgent"
 
 
+class ProjectStatus(enum.Enum):
+    """Project status enumeration"""
+    DRAFT = "draft"
+    SUBMITTED = "submitted"
+    IN_PROGRESS = "in_progress"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+    ON_HOLD = "on_hold"
+
+
+class AOPStatus(enum.Enum):
+    """AOP (Annual Operating Plan) status enumeration"""
+    DRAFT = "draft"
+    SUBMITTED = "submitted"
+    UNDER_REVIEW = "under_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+
+
+class ProposalStatus(enum.Enum):
+    """Proposal status enumeration"""
+    DRAFT = "draft"
+    SUBMITTED = "submitted"
+    UNDER_REVIEW = "under_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    WITHDRAWN = "withdrawn"
+
+
+class WBSStatus(enum.Enum):
+    """WBS (Work Breakdown Structure) status enumeration"""
+    PLANNED = "planned"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    ON_HOLD = "on_hold"
+    CANCELLED = "cancelled"
+    DELAYED = "delayed"
+
+
 class AOPProject(TenantScopedWithMetadata):
     """
     Annual Operating Plan Project model - represents budgeted projects from Excel imports.
@@ -198,7 +244,6 @@ class CapExApproval(TenantScopedWithMetadata):
     approver_id = Column(UUID(as_uuid=True), nullable=False)
     approver_name = Column(String(255), nullable=False)
     approval_level = Column(Enum(ApprovalLevel), nullable=False)
-    status = Column(Enum(ApprovalStatus), nullable=False)
     
     # Approval Content
     comments = Column(Text, nullable=True)
@@ -216,10 +261,175 @@ class CapExApproval(TenantScopedWithMetadata):
     
     # Constraints
     __table_args__ = (
-        UniqueConstraint('account_id', 'organization_id', 'proposal_id', 'approval_level', name='uq_capex_approval_account_org_level'),
-        Index('idx_approval_proposal_id', 'proposal_id'),
-        Index('idx_approval_status', 'status'),
-        Index('idx_approval_level', 'approval_level'),
-        Index('idx_approval_created_at', 'created_at'),
+        UniqueConstraint('account_id', 'organization_id', 'proposal_id', 'approver_id', name='uq_capex_approval_account_org_proposal_approver'),
+        Index('idx_capex_approval_proposal', 'proposal_id'),
+        Index('idx_capex_approval_approver', 'approver_id'),
+        Index('idx_capex_approval_created_at', 'created_at'),
+        {'extend_existing': True}
+    )
+
+
+class CapExProject(TenantScopedWithMetadata):
+    """CapEx Project model - represents approved and executed projects"""
+    __tablename__ = "capex_projects"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workflow_request_id = Column(UUID(as_uuid=True), ForeignKey("workflow_requests.id"), nullable=False)
+    
+    # Project Details
+    project_name = Column(String(255), nullable=False, index=True)
+    project_description = Column(Text, nullable=True)
+    project_category = Column(Enum(ProjectType), nullable=True)
+    business_case = Column(Text, nullable=True)
+    
+    # Financial Information
+    total_cost = Column(Numeric(15, 2), nullable=False)
+    currency = Column(String(3), default="USD", nullable=False)
+    expected_roi = Column(Numeric(5, 2), nullable=True)  # Percentage
+    payback_period_months = Column(Integer, nullable=True)
+    annual_savings = Column(Numeric(15, 2), nullable=True)
+    
+    # Timeline
+    start_date = Column(DateTime, nullable=True)
+    end_date = Column(DateTime, nullable=True)
+    timeline_months = Column(Integer, nullable=True)
+    
+    # Risk Assessment
+    risk_level = Column(Enum(RiskLevel), nullable=True)
+    risk_assessment = Column(Text, nullable=True)
+    mitigation_strategy = Column(Text, nullable=True)
+    
+    # Status and Progress
+    status = Column(Enum(ProjectStatus), default=ProjectStatus.DRAFT, nullable=False)
+    
+    # Financial Analysis Results
+    npv = Column(Numeric(15, 2), nullable=True)  # Net Present Value
+    irr = Column(Numeric(5, 2), nullable=True)   # Internal Rate of Return
+    payback_period = Column(Numeric(5, 2), nullable=True)  # Payback period in years
+    
+    # Attachments and Metadata
+    attachments = Column(JSON, nullable=True)
+    
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+    
+    # Relationships
+    account = relationship("Account", foreign_keys='[CapExProject.account_id]')
+    organization = relationship("Organization", foreign_keys='[CapExProject.organization_id]')
+    workflow_request = relationship("WorkflowRequest")
+    
+    # Constraints
+    __table_args__ = (
+        UniqueConstraint('account_id', 'organization_id', 'project_name', name='uq_capex_project_account_org_name'),
+        Index('idx_capex_project_status', 'status'),
+        Index('idx_capex_project_category', 'project_category'),
+        Index('idx_capex_project_created_at', 'created_at'),
+        Index('idx_capex_project_workflow_request', 'workflow_request_id'),
+        {'extend_existing': True}
+    )
+
+
+class CapExBudgetAllocation(TenantScopedWithMetadata):
+    """CapEx Budget Allocation model - manages budget allocations for projects"""
+    __tablename__ = "capex_budget_allocations"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("capex_projects.id"), nullable=False)
+    
+    # Budget Details
+    budget_category = Column(String(100), nullable=False)
+    allocated_amount = Column(Numeric(15, 2), nullable=False)
+    description = Column(Text, nullable=True)
+    
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+    
+    # Relationships
+    account = relationship("Account", foreign_keys='[CapExBudgetAllocation.account_id]')
+    organization = relationship("Organization", foreign_keys='[CapExBudgetAllocation.organization_id]')
+    project = relationship("CapExProject")
+    
+    # Constraints
+    __table_args__ = (
+        UniqueConstraint('account_id', 'organization_id', 'project_id', 'budget_category', name='uq_capex_budget_allocation_account_org_project_category'),
+        Index('idx_capex_budget_allocation_project', 'project_id'),
+        Index('idx_capex_budget_allocation_category', 'budget_category'),
+        Index('idx_capex_budget_allocation_created_at', 'created_at'),
+        {'extend_existing': True}
+    )
+
+
+class CapExApprovalThreshold(TenantScopedWithMetadata):
+    """CapEx Approval Threshold model - manages approval thresholds for different amounts"""
+    __tablename__ = "capex_approval_thresholds"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    
+    # Threshold Details
+    min_amount = Column(Numeric(15, 2), nullable=False)
+    max_amount = Column(Numeric(15, 2), nullable=True)  # NULL means no upper limit
+    currency = Column(String(3), default="USD", nullable=False)
+    
+    # Approval Requirements
+    required_approvals = Column(JSON, nullable=False)  # List of approval levels
+    auto_approve = Column(Boolean, default=False, nullable=False)
+    
+    # Analysis Requirements
+    requires_financial_analysis = Column(Boolean, default=True, nullable=False)
+    requires_risk_assessment = Column(Boolean, default=True, nullable=False)
+    requires_business_case = Column(Boolean, default=True, nullable=False)
+    
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+    
+    # Relationships
+    account = relationship("Account", foreign_keys='[CapExApprovalThreshold.account_id]')
+    organization = relationship("Organization", foreign_keys='[CapExApprovalThreshold.organization_id]')
+    
+    # Constraints
+    __table_args__ = (
+        UniqueConstraint('account_id', 'organization_id', 'min_amount', 'max_amount', name='uq_capex_approval_threshold_account_org_amount_range'),
+        Index('idx_capex_approval_threshold_min_amount', 'min_amount'),
+        Index('idx_capex_approval_threshold_max_amount', 'max_amount'),
+        Index('idx_capex_approval_threshold_created_at', 'created_at'),
+        {'extend_existing': True}
+    )
+
+
+class CapExFinancialModel(TenantScopedWithMetadata):
+    """CapEx Financial Model - manages financial analysis parameters"""
+    __tablename__ = "capex_financial_models"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    
+    # Model Details
+    model_name = Column(String(255), nullable=False)
+    discount_rate = Column(Numeric(5, 2), nullable=False)  # Percentage
+    tax_rate = Column(Numeric(5, 2), nullable=True)  # Percentage
+    inflation_rate = Column(Numeric(5, 2), nullable=True)  # Percentage
+    cash_flow_years = Column(Integer, default=5, nullable=False)
+    salvage_value_percentage = Column(Numeric(5, 2), nullable=True)  # Percentage
+    risk_premium = Column(Numeric(5, 2), nullable=True)  # Percentage
+    
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+    
+    # Relationships
+    account = relationship("Account", foreign_keys='[CapExFinancialModel.account_id]')
+    organization = relationship("Organization", foreign_keys='[CapExFinancialModel.organization_id]')
+    
+    # Constraints
+    __table_args__ = (
+        UniqueConstraint('account_id', 'organization_id', 'model_name', name='uq_capex_financial_model_account_org_name'),
+        Index('idx_capex_financial_model_name', 'model_name'),
+        Index('idx_capex_financial_model_created_at', 'created_at'),
         {'extend_existing': True}
     )

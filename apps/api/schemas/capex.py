@@ -6,7 +6,7 @@ from decimal import Decimal
 from enum import Enum
 
 from apps.api.models.capex import (
-    ProjectCategory, RiskLevel, ProjectStatus, AOPStatus, 
+    ProjectType, RiskLevel, ProjectStatus, AOPStatus, 
     ProposalStatus, ApprovalStatus, WBSStatus
 )
 
@@ -94,7 +94,7 @@ class AOPItemBase(BaseModel):
     io_wbs_issued: Optional[bool] = None
     wbs_number: Optional[str] = None
     project_cost: Optional[Decimal] = None
-    category: ProjectCategory
+    category: ProjectType
     budgeted_amount: Decimal
     planned_start_date: Optional[date] = None
     planned_end_date: Optional[date] = None
@@ -126,7 +126,7 @@ class AOPItemUpdate(BaseModel):
     io_wbs_issued: Optional[bool] = None
     wbs_number: Optional[str] = None
     project_cost: Optional[Decimal] = None
-    category: Optional[ProjectCategory] = None
+    category: Optional[ProjectType] = None
     budgeted_amount: Optional[Decimal] = None
     planned_start_date: Optional[date] = None
     planned_end_date: Optional[date] = None
@@ -154,7 +154,7 @@ class CapExProposalBase(BaseModel):
     """Base schema for CapEx Proposal"""
     proposal_title: str = Field(..., min_length=1, max_length=255)
     proposal_description: Optional[str] = None
-    proposal_category: ProjectCategory
+    proposal_category: ProjectType
     business_case: Optional[str] = None
     problem_statement: Optional[str] = None
     proposed_solution: Optional[str] = None
@@ -189,7 +189,7 @@ class CapExProposalUpdate(BaseModel):
     """Schema for updating CapEx Proposal"""
     proposal_title: Optional[str] = Field(None, min_length=1, max_length=255)
     proposal_description: Optional[str] = None
-    proposal_category: Optional[ProjectCategory] = None
+    proposal_category: Optional[ProjectType] = None
     business_case: Optional[str] = None
     problem_statement: Optional[str] = None
     proposed_solution: Optional[str] = None
@@ -292,7 +292,7 @@ class ApprovedProjectBase(BaseModel):
     """Base schema for Approved Project"""
     project_name: str = Field(..., min_length=1, max_length=255)
     project_description: Optional[str] = None
-    project_category: ProjectCategory
+    project_category: ProjectType
     approval_id: Optional[UUID] = None
     approved_amount: Decimal = Field(..., ge=0)
     currency: str = Field(default="USD", min_length=3, max_length=3)
@@ -332,7 +332,7 @@ class ApprovedProjectUpdate(BaseModel):
     """Schema for updating Approved Project"""
     project_name: Optional[str] = Field(None, min_length=1, max_length=255)
     project_description: Optional[str] = None
-    project_category: Optional[ProjectCategory] = None
+    project_category: Optional[ProjectType] = None
     project_manager: Optional[UUID] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
@@ -504,7 +504,7 @@ class CapExProjectBase(BaseModel):
     """Base schema for CapEx Project"""
     project_name: str = Field(..., min_length=1, max_length=255)
     project_description: Optional[str] = None
-    project_category: ProjectCategory
+    project_category: ProjectType
     business_case: Optional[str] = None
     total_cost: Decimal = Field(..., ge=0)
     currency: str = Field(default="USD", min_length=3, max_length=3)
@@ -530,7 +530,7 @@ class CapExProjectUpdate(BaseModel):
     """Schema for updating CapEx Project"""
     project_name: Optional[str] = Field(None, min_length=1, max_length=255)
     project_description: Optional[str] = None
-    project_category: Optional[ProjectCategory] = None
+    project_category: Optional[ProjectType] = None
     business_case: Optional[str] = None
     total_cost: Optional[Decimal] = Field(None, ge=0)
     currency: Optional[str] = Field(None, min_length=3, max_length=3)

@@ -6,6 +6,7 @@ from . import organization
 from . import user
 from . import assistant
 from . import capex
+from . import workflow
 from . import approval_workflow
 from . import user_group
 from . import conversation

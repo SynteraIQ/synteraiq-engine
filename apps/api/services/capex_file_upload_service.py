@@ -7,7 +7,7 @@ import logging
 
 from .file_upload_service import FileUploadService
 from .schema_validator_service import SchemaValidatorService
-from apps.api.models.capex import AOPPlan, AOPItem, ProjectCategory
+from apps.api.models.capex import AOPPlan, AOPItem, ProjectType
 from apps.api.models.file_upload import FileUpload, UploadStatus
 from config.upload_schemas import get_schema
 
@@ -338,48 +338,48 @@ class CapExFileUploadService(FileUploadService):
         
         return None
     
-    def _parse_project_category(self, value) -> ProjectCategory:
+    def _parse_project_category(self, value) -> ProjectType:
         """Parse project category from string"""
         if value is None:
-            return ProjectCategory.OTHER
+            return ProjectType.OTHER
         
-        if isinstance(value, ProjectCategory):
+        if isinstance(value, ProjectType):
             return value
         
         if isinstance(value, str):
             value = value.lower().strip()
             try:
-                return ProjectCategory(value)
+                return ProjectType(value)
             except ValueError:
                 # Map common variations
                 category_mapping = {
-                    'equipment': ProjectCategory.EQUIPMENT,
-                    'software': ProjectCategory.SOFTWARE,
-                    'infrastructure': ProjectCategory.INFRASTRUCTURE,
-                    'building': ProjectCategory.BUILDING,
-                    'vehicle': ProjectCategory.VEHICLE,
-                    'technology': ProjectCategory.TECHNOLOGY,
-                    'tech': ProjectCategory.TECHNOLOGY,
-                    'hardware': ProjectCategory.EQUIPMENT,
-                    'system': ProjectCategory.SOFTWARE,
-                    'construction': ProjectCategory.BUILDING,
-                    'facility': ProjectCategory.BUILDING,
-                    'machinery': ProjectCategory.EQUIPMENT,
-                    'tool': ProjectCategory.EQUIPMENT,
-                    'application': ProjectCategory.SOFTWARE,
-                    'platform': ProjectCategory.SOFTWARE,
-                    'network': ProjectCategory.INFRASTRUCTURE,
-                    'server': ProjectCategory.INFRASTRUCTURE,
-                    'car': ProjectCategory.VEHICLE,
-                    'truck': ProjectCategory.VEHICLE,
-                    'transport': ProjectCategory.VEHICLE
+                    'equipment': ProjectType.EQUIPMENT,
+                    'software': ProjectType.SOFTWARE,
+                    'infrastructure': ProjectType.INFRASTRUCTURE,
+                    'building': ProjectType.BUILDING,
+                    'vehicle': ProjectType.VEHICLE,
+                    'technology': ProjectType.TECHNOLOGY,
+                    'tech': ProjectType.TECHNOLOGY,
+                    'hardware': ProjectType.EQUIPMENT,
+                    'system': ProjectType.SOFTWARE,
+                    'construction': ProjectType.BUILDING,
+                    'facility': ProjectType.BUILDING,
+                    'machinery': ProjectType.EQUIPMENT,
+                    'tool': ProjectType.EQUIPMENT,
+                    'application': ProjectType.SOFTWARE,
+                    'platform': ProjectType.SOFTWARE,
+                    'network': ProjectType.INFRASTRUCTURE,
+                    'server': ProjectType.INFRASTRUCTURE,
+                    'car': ProjectType.VEHICLE,
+                    'truck': ProjectType.VEHICLE,
+                    'transport': ProjectType.VEHICLE
                 }
                 
                 for key, category in category_mapping.items():
                     if key in value:
                         return category
         
-        return ProjectCategory.OTHER
+        return ProjectType.OTHER
     
     def _parse_date(self, value) -> Optional[datetime]:
         """Parse date from various formats"""

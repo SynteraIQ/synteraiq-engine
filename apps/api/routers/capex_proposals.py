@@ -16,6 +16,8 @@ from apps.api.db.database import get_db
 from apps.api.middleware.auth import get_current_user, User
 from apps.api.models.capex import CapExProposal, AOPProject, ApprovalStatus, ProjectType, RiskLevel, ApprovalLevel
 from apps.api.utils.pagination import PaginationParams, PaginationResponse, PaginationFilters, PaginationHelper, apply_sorting, apply_search
+from apps.api.services.temporal_client import temporal_client
+from apps.api.models.workflow import WorkflowRequest, WorkflowType, WorkflowStatus
 from sqlalchemy import and_
 
 logger = logging.getLogger(__name__)
@@ -85,7 +87,7 @@ async def create_capex_proposal(
     current_user: User = Depends(get_current_user)
 ):
     """
-    Create a new CapEx proposal
+    Create a new CapEx proposal and trigger approval workflow
     
     Args:
         proposal: Proposal data
@@ -93,7 +95,7 @@ async def create_capex_proposal(
         current_user: Current authenticated user
         
     Returns:
-        Created proposal details
+        Created proposal details with workflow information
     """
     try:
         # Check if linked AOP project exists and is not approved
@@ -137,19 +139,86 @@ async def create_capex_proposal(
         db.commit()
         db.refresh(new_proposal)
         
-        return {
-            "success": True,
-            "message": "CapEx proposal created successfully",
-            "proposal": {
-                "id": str(new_proposal.id),
-                "proposal_id": new_proposal.proposal_id,
-                "project_name": new_proposal.project_name,
-                "department": new_proposal.department,
-                "amount": float(new_proposal.amount),
-                "approval_status": new_proposal.approval_status.value,
-                "created_at": new_proposal.created_at.isoformat()
+        # Create workflow request record
+        workflow_request = WorkflowRequest(
+            id=uuid.uuid4(),
+            account_id=current_user.account_id,
+            organization_id=current_user.organization_id,
+            created_by=current_user.id,
+            workflow_type=WorkflowType.CAPEX_APPROVAL,
+            status=WorkflowStatus.PENDING,
+            title=f"CapEx Approval: {proposal.project_name}",
+            description=proposal.description or "",
+            amount=str(proposal.amount),
+            currency="USD",
+            workflow_metadata={
+                "department": proposal.department,
+                "project_type": proposal.project_type.value if proposal.project_type else None,
+                "risk_level": proposal.risk_level.value if proposal.risk_level else None,
+                "aop_project_id": proposal.aop_project_id
+            },
+            workflow_data={
+                "proposal_id": str(new_proposal.id),
+                "proposal_id_display": new_proposal.proposal_id
             }
-        }
+        )
+        
+        db.add(workflow_request)
+        db.commit()
+        db.refresh(workflow_request)
+        
+        # Trigger Temporal workflow
+        workflow_id = f"capex-approval-{uuid.uuid4().hex[:8]}"
+        
+        try:
+            await temporal_client.connect()
+            handle = await temporal_client.client.start_workflow(
+                "CapExApprovalWorkflow",
+                str(new_proposal.id),  # Pass proposal ID as workflow input
+                id=workflow_id,
+                task_queue="CAPEX_TASK_QUEUE",
+            )
+            
+            logger.info(f"Temporal workflow started: {workflow_id} for proposal: {new_proposal.proposal_id}")
+            
+            return {
+                "success": True,
+                "message": "CapEx proposal created and approval workflow started",
+                "proposal": {
+                    "id": str(new_proposal.id),
+                    "proposal_id": new_proposal.proposal_id,
+                    "project_name": new_proposal.project_name,
+                    "department": new_proposal.department,
+                    "amount": float(new_proposal.amount),
+                    "approval_status": new_proposal.approval_status.value,
+                    "created_at": new_proposal.created_at.isoformat()
+                },
+                "workflow": {
+                    "workflow_id": workflow_id,
+                    "status": "STARTED",
+                    "workflow_request_id": str(workflow_request.id)
+                }
+            }
+            
+        except Exception as workflow_error:
+            logger.error(f"Failed to start Temporal workflow: {workflow_error}")
+            # Don't fail the proposal creation if workflow fails
+            return {
+                "success": True,
+                "message": "CapEx proposal created successfully (workflow failed to start)",
+                "proposal": {
+                    "id": str(new_proposal.id),
+                    "proposal_id": new_proposal.proposal_id,
+                    "project_name": new_proposal.project_name,
+                    "department": new_proposal.department,
+                    "amount": float(new_proposal.amount),
+                    "approval_status": new_proposal.approval_status.value,
+                    "created_at": new_proposal.created_at.isoformat()
+                },
+                "workflow": {
+                    "error": "Failed to start approval workflow"
+                }
+            }
         
     except HTTPException:
         raise

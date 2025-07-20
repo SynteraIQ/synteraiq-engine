@@ -17,11 +17,17 @@ services:
     networks:
       - synteraiq_network
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d synteraiq_engine"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
-  # Redis for caching (optional)
+  # Redis for caching and sessions
   redis:
     image: redis:7-alpine
     container_name: synteraiq_redis
+    command: redis-server --appendonly yes
     ports:
       - "6379:6379"
     volumes:
@@ -29,6 +35,62 @@ services:
     networks:
       - synteraiq_network
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Temporal Server (Development mode)
+  temporal:
+    image: temporalio/auto-setup:1.22.3
+    container_name: synteraiq_temporal
+    ports:
+      - "7233:7233"
+    command: temporal server start-dev
+    networks:
+      - synteraiq_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "tctl", "cluster", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Temporal Web UI
+  temporal-web:
+    image: temporalio/web:1.15.0
+    container_name: synteraiq_temporal_web
+    environment:
+      - TEMPORAL_GRPC_ENDPOINT=temporal:7233
+      - TEMPORAL_PERMIT_WRITE_API=true
+    ports:
+      - "8088:8088"
+    depends_on:
+      - temporal
+    networks:
+      - synteraiq_network
+    restart: unless-stopped
+
+  # Temporal Worker
+  temporal-worker:
+    build:
+      context: ./apps/temporal-worker
+      dockerfile: Dockerfile
+    container_name: synteraiq_temporal_worker
+    environment:
+      - TEMPORAL_HOST=temporal:7233
+    depends_on:
+      temporal:
+        condition: service_healthy
+    networks:
+      - synteraiq_network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ps", "aux", "|", "grep", "main"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
 volumes:
   postgres_data:

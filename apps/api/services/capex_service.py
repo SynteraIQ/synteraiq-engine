@@ -8,7 +8,8 @@ from decimal import Decimal
 import math
 
 from apps.api.models.capex import (
-    AOPProject, CapExProposal, CapExApproval, ApprovalStatus, ProjectType, RiskLevel
+    AOPProject, CapExProposal, CapExApproval, CapExProject, CapExBudgetAllocation, 
+    CapExApprovalThreshold, CapExFinancialModel, ApprovalStatus, ProjectType, RiskLevel, ProjectStatus
 )
 from apps.api.models.workflow import WorkflowRequest, WorkflowType, WorkflowStatus
 from apps.api.models.assistant import Assistant, AssistantType
@@ -81,7 +82,7 @@ class CapExService:
         self, 
         account_id: UUID,
         organization_id: UUID,
-        category: Optional[ProjectCategory] = None,
+        category: Optional[ProjectType] = None,
         status: Optional[ProjectStatus] = None,
         min_amount: Optional[Decimal] = None,
         max_amount: Optional[Decimal] = None,
@@ -364,7 +365,7 @@ class CapExService:
         
         # Projects by category
         category_counts = {}
-        for category in ProjectCategory:
+        for category in ProjectType:
             count = self.db.query(CapExProject).filter(
                 and_(
                     CapExProject.account_id == account_id,
