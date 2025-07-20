@@ -1,19 +1,18 @@
 #!/bin/bash
 
-# 🚀 Synteraiq Engine - Fresh Installation Script
-# ===============================================
-# This script provides a complete fresh installation for the backend
-# Includes cleanup, dependency installation, and configuration setup
+# Synteraiq Engine - Fresh Install Setup Script
+# This script installs all required tools and software for development
 
 set -e  # Exit on any error
+
+echo "🚀 Starting Synteraiq Engine Fresh Install Setup..."
+echo "=================================================="
 
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
 # Function to print colored output
@@ -33,289 +32,410 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-print_header() {
-    echo -e "${PURPLE}================================${NC}"
-    echo -e "${PURPLE}$1${NC}"
-    echo -e "${PURPLE}================================${NC}"
-}
-
 # Check if running on macOS
 if [[ "$OSTYPE" != "darwin"* ]]; then
-    print_error "This script is designed for macOS. Please use the appropriate script for your OS."
+    print_error "This script is designed for macOS. Please use the appropriate setup script for your OS."
     exit 1
 fi
 
-print_header "Synteraiq Engine - Fresh Installation"
-echo "This script will perform a complete fresh installation including:"
-echo "• System cleanup and dependency removal"
-echo "• Fresh dependency installation"
-echo "• Database setup and initialization"
-echo "• Development environment configuration"
-echo ""
-
-# Confirmation
-read -p "Do you want to proceed with fresh installation? (y/N): " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    print_warning "Installation cancelled."
-    exit 0
-fi
-
-print_header "Step 1: System Cleanup"
-
-# Stop any running services
-print_status "Stopping running services..."
-pkill -f "python.*run_server" || true
-pkill -f "temporal" || true
-pkill -f "uvicorn" || true
-
-# Remove existing virtual environments
-print_status "Removing existing virtual environments..."
-rm -rf venv/ || true
-rm -rf .venv/ || true
-rm -rf env/ || true
-
-# Clean Python cache
-print_status "Cleaning Python cache..."
-find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
-find . -type f -name "*.pyc" -delete 2>/dev/null || true
-find . -type f -name "*.pyo" -delete 2>/dev/null || true
-
-# Clean build artifacts
-print_status "Cleaning build artifacts..."
-rm -rf *.egg-info/ || true
-rm -rf .pytest_cache/ || true
-rm -rf .coverage || true
-rm -rf htmlcov/ || true
-
-# Clean logs
-print_status "Cleaning logs..."
-rm -rf logs/ || true
-rm -f *.log || true
-
-# Clean Docker containers and images (if using Docker)
-print_status "Cleaning Docker resources..."
-docker system prune -f || true
-docker volume prune -f || true
-
-print_success "System cleanup completed!"
-
-print_header "Step 2: System Dependencies Check"
-
-# Check and install Homebrew
+# Check if Homebrew is installed
 if ! command -v brew &> /dev/null; then
     print_status "Installing Homebrew..."
     /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    print_success "Homebrew installed successfully"
 else
-    print_status "Updating Homebrew..."
-    brew update
+    print_success "Homebrew is already installed"
 fi
 
-# Install/Update system dependencies
-print_status "Installing/Updating system dependencies..."
-brew install python@3.11 postgresql@15 go || true
-brew upgrade python@3.11 postgresql@15 go || true
+# Update Homebrew
+print_status "Updating Homebrew..."
+brew update
 
-# Install Temporal CLI
-if ! command -v temporal &> /dev/null; then
-    print_status "Installing Temporal CLI..."
-    brew install temporal
+# Install PostgreSQL
+print_status "Installing PostgreSQL..."
+if ! brew list postgresql@14 &> /dev/null; then
+    brew install postgresql@14
+    print_success "PostgreSQL 14 installed successfully"
+else
+    print_success "PostgreSQL 14 is already installed"
 fi
 
-print_success "System dependencies ready!"
+# Start PostgreSQL service
+print_status "Starting PostgreSQL service..."
+brew services start postgresql@14
+print_success "PostgreSQL service started"
 
-print_header "Step 3: Python Environment Setup"
+# Install Node.js and npm (if not already installed)
+print_status "Checking Node.js installation..."
+if ! command -v node &> /dev/null; then
+    print_status "Installing Node.js..."
+    brew install node
+    print_success "Node.js installed successfully"
+else
+    print_success "Node.js is already installed ($(node --version))"
+fi
 
-# Create fresh virtual environment
-print_status "Creating fresh Python virtual environment..."
-python3.11 -m venv venv
-source venv/bin/activate
+# Install Python 3.11 (if not already installed)
+print_status "Checking Python installation..."
+if ! command -v python3.11 &> /dev/null; then
+    print_status "Installing Python 3.11..."
+    brew install python@3.11
+    print_success "Python 3.11 installed successfully"
+else
+    print_success "Python 3.11 is already installed"
+fi
 
-# Upgrade pip
-print_status "Upgrading pip..."
-pip install --upgrade pip
+# Create virtual environment
+print_status "Setting up Python virtual environment..."
+if [ ! -d "venv" ]; then
+    python3.11 -m venv venv
+    print_success "Virtual environment created"
+else
+    print_success "Virtual environment already exists"
+fi
 
-# Install Python dependencies
+# Activate virtual environment and install Python dependencies
 print_status "Installing Python dependencies..."
+source venv/bin/activate
+pip install --upgrade pip
 pip install -r requirements.txt
 
-print_success "Python environment setup completed!"
+# Install additional dependencies that might be missing
+print_status "Installing additional Python dependencies..."
+pip install itsdangerous email-validator PyJWT
 
-print_header "Step 4: Database Setup"
+print_success "Python dependencies installed successfully"
 
-# Start PostgreSQL
-print_status "Starting PostgreSQL..."
-brew services start postgresql@15
+# Install Node.js dependencies for the monorepo
+print_status "Installing Node.js dependencies..."
+npm install
 
-# Wait for PostgreSQL to be ready
-print_status "Waiting for PostgreSQL to be ready..."
-sleep 5
+# Install dependencies in each app
+print_status "Installing dependencies in apps..."
+cd synteraiq-ui
+npm install
+cd apps/admin && npm install && cd ../..
+cd apps/runtime && npm install && cd ../..
+cd apps/website && npm install && cd ../..
 
-# Create database
-print_status "Creating database..."
-createdb synteraiq_engine 2>/dev/null || print_warning "Database might already exist"
+# Install dependencies in packages
+print_status "Installing dependencies in packages..."
+cd packages/ui-kit && npm install && cd ../..
+cd packages/utils && npm install && cd ../..
+cd packages/config && npm install && cd ../..
+cd packages/hooks && npm install && cd ../..
 
-# Initialize database
-print_status "Initializing database schema..."
-python init-db.sql
+cd ..
 
-print_success "Database setup completed!"
+print_success "Node.js dependencies installed successfully"
 
-print_header "Step 5: Development Environment Configuration"
+# Set up PostgreSQL database
+print_status "Setting up PostgreSQL database..."
 
-# Create environment files
-print_status "Creating environment configuration files..."
+# Create postgres user if it doesn't exist
+if ! psql postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" | grep -q 1; then
+    print_status "Creating postgres user..."
+    createuser -s postgres
+    print_success "Postgres user created"
+else
+    print_success "Postgres user already exists"
+fi
 
-# Backend environment
-cat > .env << EOF
+# Create database if it doesn't exist
+if ! psql -U postgres -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
+    print_status "Creating synteraiq_engine database..."
+    createdb -U postgres synteraiq_engine
+    print_success "Database synteraiq_engine created"
+else
+    print_success "Database synteraiq_engine already exists"
+fi
+
+# Set up environment variables
+print_status "Setting up environment variables..."
+if [ ! -f ".env" ]; then
+    cat > .env << EOF
 # Database Configuration
-DATABASE_URL=postgresql://localhost/synteraiq_engine
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=synteraiq_engine
-DB_USER=$(whoami)
-DB_PASSWORD=
-
-# API Configuration
-API_HOST=0.0.0.0
-API_PORT=5001
-DEBUG=true
+DATABASE_URL=postgresql://postgres@localhost:5432/synteraiq_engine
 
 # JWT Configuration
-JWT_SECRET_KEY=your-super-secret-jwt-key-change-in-production
-JWT_ALGORITHM=HS256
-JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
+JWT_SECRET_KEY=your-secret-key-change-in-production
 
-# Temporal Configuration
-TEMPORAL_HOST=localhost
-TEMPORAL_PORT=7233
-TEMPORAL_NAMESPACE=default
+# Session Configuration
+SESSION_SECRET_KEY=your-session-secret-key-change-in-production
 
-# File Upload Configuration
-UPLOAD_DIR=./uploads
-MAX_FILE_SIZE=10485760  # 10MB
+# OAuth Configuration (optional)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+MICROSOFT_TENANT_ID=
+
+# Development Configuration
+DB_ECHO=False
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
+DB_POOL_TIMEOUT=30
+DB_POOL_RECYCLE=1800
+
+# Testing Configuration
+TESTING=False
+EOF
+    print_success "Environment file created"
+else
+    print_success "Environment file already exists"
+fi
+
+# Test database connection
+print_status "Testing database connection..."
+if source venv/bin/activate && python -c "
+import sys
+sys.path.append('.')
+from apps.api.db.database import test_db_connection
+if test_db_connection():
+    print('Database connection successful')
+else:
+    print('Database connection failed')
+    sys.exit(1)
+"; then
+    print_success "Database connection test passed"
+else
+    print_error "Database connection test failed"
+    exit 1
+fi
+
+# Create a script to initialize test data
+print_status "Creating test data initialization script..."
+cat > init-test-data.sh << 'EOF'
+#!/bin/bash
+
+# Synteraiq Engine - Test Data Initialization Script
+# This script initializes the database with test data
+
+set -e
+
+echo "🧪 Initializing Test Data..."
+echo "============================"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+print_status() {
+    echo -e "${BLUE}[INFO]${NC} $1"
+}
+
+print_success() {
+    echo -e "${GREEN}[SUCCESS]${NC} $1"
+}
+
+print_warning() {
+    echo -e "${YELLOW}[WARNING]${NC} $1"
+}
+
+print_error() {
+    echo -e "${RED}[ERROR]${NC} $1"
+}
+
+# Activate virtual environment
+source venv/bin/activate
+
+# Initialize database with test data
+print_status "Creating database tables..."
+./venv/bin/python -c "
+import sys
+sys.path.append('.')
+from apps.api.db.init_db import init_db
+init_db()
+print('Database tables created successfully')
+"
+
+print_status "Inserting test data..."
+./venv/bin/python -c "
+import sys
+sys.path.append('.')
+from apps.api.db.database import SessionLocal
+from apps.api.models.account import Account, AccountStatus
+from apps.api.models.user import User
+from apps.api.models.organization import Organization
+from apps.api.models.user_group import UserGroup
+from apps.api.models.enums import UserRole
+import uuid
+
+db = SessionLocal()
+
+try:
+    # Create test account
+    test_account = Account(
+        id=uuid.uuid4(),
+        name='Test Account',
+        slug='test-account',
+        status=AccountStatus.ACTIVE,
+        description='Test account for development'
+    )
+    db.add(test_account)
+    db.commit()
+    db.refresh(test_account)
+    print(f'Created test account: {test_account.name}')
+
+    # Create test organization
+    test_org = Organization(
+        id=uuid.uuid4(),
+        name='Test Organization',
+        slug='test-org',
+        account_id=test_account.id,
+        description='Test organization for development'
+    )
+    db.add(test_org)
+    db.commit()
+    db.refresh(test_org)
+    print(f'Created test organization: {test_org.name}')
+
+    # Create test user
+    test_user = User(
+        id=uuid.uuid4(),
+        email='test@example.com',
+        first_name='Test',
+        last_name='User',
+        account_id=test_account.id,
+        organization_id=test_org.id,
+        is_verified=True,
+        is_active=True
+    )
+    db.add(test_user)
+    db.commit()
+    db.refresh(test_user)
+    print(f'Created test user: {test_user.email}')
+
+    # Create user role
+    from apps.api.models.user import UserRole
+    user_role = UserRole(
+        user_id=test_user.id,
+        account_id=test_account.id,
+        role=UserRole.SUPER_ADMIN
+    )
+    db.add(user_role)
+    db.commit()
+    print(f'Created user role: {user_role.role.value}')
+
+    print('Test data inserted successfully')
+
+except Exception as e:
+    print(f'Error inserting test data: {e}')
+    db.rollback()
+    raise
+finally:
+    db.close()
+"
+
+print_success "Test data initialization completed!"
+echo ""
+echo "Test Account Details:"
+echo "  - Email: test@example.com"
+echo "  - Account: Test Account"
+echo "  - Organization: Test Organization"
+echo "  - Role: Super Admin"
+echo ""
+echo "You can now start the backend server with: ./scripts/start_backend.sh"
 EOF
 
-print_success "Environment configuration completed!"
+chmod +x init-test-data.sh
+print_success "Test data initialization script created"
 
-print_header "Step 6: Development Scripts Setup"
-
-# Create development scripts
-print_status "Creating development scripts..."
-
-# Backend start script
+# Create a development startup script
+print_status "Creating development startup script..."
 cat > start-dev.sh << 'EOF'
 #!/bin/bash
-cd "$(dirname "$0")"
-source venv/bin/activate
-echo "🚀 Starting Synteraiq Engine Backend..."
-python run_server.py
-EOF
-chmod +x start-dev.sh
 
-# Temporal start script
-cat > start-temporal.sh << 'EOF'
-#!/bin/bash
-echo "🚀 Starting Temporal Server..."
-temporal server start-dev --db-filename /tmp/temporal.db
-EOF
-chmod +x start-temporal.sh
+# Synteraiq Engine - Development Startup Script
+# This script starts all development services
 
-# Temporal worker start script
-cat > start-worker.sh << 'EOF'
-#!/bin/bash
-cd apps/temporal-worker
-echo "🚀 Starting Temporal Worker..."
-go run main.go
-EOF
-chmod +x start-worker.sh
+set -e
 
-# Full backend environment start script
-cat > start-all.sh << 'EOF'
-#!/bin/bash
-echo "🚀 Starting Complete Synteraiq Engine Environment..."
+echo "🚀 Starting Synteraiq Engine Development Environment..."
+echo "======================================================"
 
-# Start Temporal server in background
-echo "Starting Temporal server..."
-./start-temporal.sh &
-TEMPORAL_PID=$!
+# Colors for output
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+NC='\033[0m'
 
-# Wait for Temporal to be ready
-sleep 5
+print_status() {
+    echo -e "${BLUE}[INFO]${NC} $1"
+}
 
-# Start Temporal worker in background
-echo "Starting Temporal worker..."
-./start-worker.sh &
-WORKER_PID=$!
+print_success() {
+    echo -e "${GREEN}[SUCCESS]${NC} $1"
+}
 
-# Wait for worker to be ready
-sleep 3
+# Check if PostgreSQL is running
+if ! brew services list | grep postgresql@14 | grep started > /dev/null; then
+    print_status "Starting PostgreSQL..."
+    brew services start postgresql@14
+    sleep 2
+fi
 
-# Start backend
-echo "Starting backend..."
-./start-dev.sh &
+# Start backend server
+print_status "Starting backend server..."
+./scripts/start_backend.sh &
 BACKEND_PID=$!
 
-echo "✅ All backend services started!"
-echo "🔗 Backend API: http://localhost:5001"
-echo "⚡ Temporal UI: http://localhost:8233"
+# Wait for backend to start
+sleep 5
+
+# Start frontend development server
+print_status "Starting frontend development server..."
+cd synteraiq-ui
+npm run dev &
+FRONTEND_PID=$!
+
+cd ..
+
+print_success "Development environment started!"
+echo ""
+echo "Services running:"
+echo "  - Backend API: http://localhost:5001"
+echo "  - Frontend Admin: http://localhost:3001"
+echo "  - Frontend Runtime: http://localhost:3002"
+echo "  - Frontend Website: http://localhost:3003"
 echo ""
 echo "Press Ctrl+C to stop all services"
 
-# Wait for interrupt
-trap "echo 'Stopping all services...'; kill $TEMPORAL_PID $WORKER_PID $BACKEND_PID 2>/dev/null; exit" INT
+# Function to cleanup on exit
+cleanup() {
+    echo ""
+    print_status "Stopping development services..."
+    kill $BACKEND_PID 2>/dev/null || true
+    kill $FRONTEND_PID 2>/dev/null || true
+    print_success "Development services stopped"
+    exit 0
+}
+
+# Set up signal handlers
+trap cleanup SIGINT SIGTERM
+
+# Wait for background processes
 wait
 EOF
-chmod +x start-all.sh
 
-print_success "Development scripts created!"
+chmod +x start-dev.sh
+print_success "Development startup script created"
 
-print_header "Step 7: Verification"
-
-# Test installations
-print_status "Verifying installations..."
-
-# Test Python
-python3.11 --version
-pip --version
-
-# Test PostgreSQL
-psql --version
-
-# Test Temporal
-temporal --version
-
-# Test Go
-go version
-
-print_success "All verifications passed!"
-
-print_header "Installation Complete! 🎉"
-
-echo -e "${GREEN}✅ Fresh installation completed successfully!${NC}"
+print_success "🎉 Fresh install setup completed successfully!"
 echo ""
-echo -e "${CYAN}📋 Next Steps:${NC}"
-echo "1. Start the complete backend environment:"
-echo "   ./start-all.sh"
+echo "Next steps:"
+echo "1. Initialize test data: ./scripts/init-test-data.sh"
+echo "2. Start development environment: ./scripts/start-dev.sh"
+echo "3. Or start backend only: ./scripts/start_backend.sh"
 echo ""
-echo "2. Or start services individually:"
-echo "   ./start-temporal.sh     # Temporal server"
-echo "   ./start-worker.sh       # Temporal worker"
-echo "   ./start-dev.sh          # Backend API"
+echo "Environment URLs:"
+echo "  - Backend API: http://localhost:5001"
+echo "  - API Documentation: http://localhost:5001/docs"
+echo "  - Frontend Admin: http://localhost:3001"
 echo ""
-echo -e "${CYAN}🌐 Access URLs:${NC}"
-echo "• Backend API: http://localhost:5001"
-echo "• API Documentation: http://localhost:5001/docs"
-echo "• Temporal UI: http://localhost:8233"
-echo ""
-echo -e "${CYAN}📁 Project Structure:${NC}"
-echo "• API: ./apps/api/"
-echo "• Temporal Worker: ./apps/temporal-worker/"
-echo "• Database: PostgreSQL (synteraiq_engine)"
-echo ""
-echo -e "${YELLOW}⚠️  Important Notes:${NC}"
-echo "• Update .env file with your specific configuration"
-echo "• Change default secrets in production"
-echo "• Database is pre-configured for development"
-echo ""
-echo -e "${GREEN}🚀 Happy coding!${NC}" 
+echo "Test credentials:"
+echo "  - Email: test@example.com"
+echo "  - Account: Test Account"
+echo "  - Role: Super Admin" 

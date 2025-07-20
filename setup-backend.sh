@@ -1,0 +1,185 @@
+#!/bin/bash
+
+# Synteraiq Engine - Backend Setup Script
+# This script sets up the backend with PostgreSQL
+
+set -e  # Exit on any error
+
+echo "🚀 Starting Synteraiq Engine Backend Setup..."
+echo "============================================="
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+print_status() {
+    echo -e "${BLUE}[INFO]${NC} $1"
+}
+
+print_success() {
+    echo -e "${GREEN}[SUCCESS]${NC} $1"
+}
+
+print_warning() {
+    echo -e "${YELLOW}[WARNING]${NC} $1"
+}
+
+print_error() {
+    echo -e "${RED}[ERROR]${NC} $1"
+}
+
+# Check if running on macOS
+if [[ "$OSTYPE" != "darwin"* ]]; then
+    print_error "This script is designed for macOS. Please use the appropriate setup script for your OS."
+    exit 1
+fi
+
+# Check if Homebrew is installed
+if ! command -v brew &> /dev/null; then
+    print_status "Installing Homebrew..."
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    print_success "Homebrew installed successfully"
+else
+    print_success "Homebrew is already installed"
+fi
+
+# Update Homebrew
+print_status "Updating Homebrew..."
+brew update
+
+# Install PostgreSQL
+print_status "Installing PostgreSQL..."
+if ! brew list postgresql@14 &> /dev/null; then
+    brew install postgresql@14
+    print_success "PostgreSQL 14 installed successfully"
+else
+    print_success "PostgreSQL 14 is already installed"
+fi
+
+# Start PostgreSQL service
+print_status "Starting PostgreSQL service..."
+brew services start postgresql@14
+print_success "PostgreSQL service started"
+
+# Install Python 3.11 (if not already installed)
+print_status "Checking Python installation..."
+if ! command -v python3.11 &> /dev/null; then
+    print_status "Installing Python 3.11..."
+    brew install python@3.11
+    print_success "Python 3.11 installed successfully"
+else
+    print_success "Python 3.11 is already installed"
+fi
+
+# Create virtual environment
+print_status "Setting up Python virtual environment..."
+if [ ! -d "venv" ]; then
+    python3.11 -m venv venv
+    print_success "Virtual environment created"
+else
+    print_success "Virtual environment already exists"
+fi
+
+# Activate virtual environment and install Python dependencies
+print_status "Installing Python dependencies..."
+source venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+
+# Install additional dependencies that might be missing
+print_status "Installing additional Python dependencies..."
+pip install itsdangerous email-validator PyJWT
+
+print_success "Python dependencies installed successfully"
+
+# Set up PostgreSQL database
+print_status "Setting up PostgreSQL database..."
+
+# Create postgres user if it doesn't exist
+if ! psql postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" | grep -q 1; then
+    print_status "Creating postgres user..."
+    createuser -s postgres
+    print_success "Postgres user created"
+else
+    print_success "Postgres user already exists"
+fi
+
+# Create database if it doesn't exist
+if ! psql -U postgres -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
+    print_status "Creating synteraiq_engine database..."
+    createdb -U postgres synteraiq_engine
+    print_success "Database synteraiq_engine created"
+else
+    print_success "Database synteraiq_engine already exists"
+fi
+
+# Set up environment variables
+print_status "Setting up environment variables..."
+if [ ! -f ".env" ]; then
+    cat > .env << EOF
+# Database Configuration
+DATABASE_URL=postgresql://postgres@localhost:5432/synteraiq_engine
+
+# JWT Configuration
+JWT_SECRET_KEY=your-secret-key-change-in-production
+
+# Session Configuration
+SESSION_SECRET_KEY=your-session-secret-key-change-in-production
+
+# OAuth Configuration (optional)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+MICROSOFT_TENANT_ID=
+
+# Development Configuration
+DB_ECHO=False
+DB_POOL_SIZE=10
+DB_MAX_OVERFLOW=20
+DB_POOL_TIMEOUT=30
+DB_POOL_RECYCLE=1800
+
+# Testing Configuration
+TESTING=False
+EOF
+    print_success "Environment file created"
+else
+    print_success "Environment file already exists"
+fi
+
+# Test database connection
+print_status "Testing database connection..."
+if source venv/bin/activate && python -c "
+import sys
+sys.path.append('.')
+from apps.api.db.database import test_db_connection
+if test_db_connection():
+    print('Database connection successful')
+else:
+    print('Database connection failed')
+    sys.exit(1)
+"; then
+    print_success "Database connection test passed"
+else
+    print_error "Database connection test failed"
+    exit 1
+fi
+
+print_success "🎉 Backend setup completed successfully!"
+echo ""
+echo "Next steps:"
+echo "1. Initialize test data: ./init-test-data.sh"
+echo "2. Start backend server: ./start_backend.sh"
+echo ""
+echo "Environment URLs:"
+echo "  - Backend API: http://localhost:5001"
+echo "  - API Documentation: http://localhost:5001/docs"
+echo ""
+echo "Test credentials:"
+echo "  - Email: test@example.com"
+echo "  - Account: Test Account"
+echo "  - Role: Super Admin" 
