@@ -268,6 +268,70 @@ async def get_aop_departments(
         )
 
 
+@router.get("/projects-for-proposals")
+async def get_aop_projects_for_proposals(
+    department: Optional[str] = Query(None, description="Filter by department"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get AOP projects for proposal form selection
+    
+    Args:
+        department: Optional department filter
+        db: Database session
+        current_user: Current authenticated user
+        
+    Returns:
+        List of AOP projects with budget information
+    """
+    try:
+        # Build base query for active projects
+        query = db.query(AOPProject).filter(
+            and_(
+                AOPProject.account_id == current_user.account_id,
+                AOPProject.organization_id == current_user.organization_id,
+                AOPProject.is_active == True
+            )
+        )
+        
+        # Apply department filter if provided
+        if department:
+            query = query.filter(AOPProject.department == department)
+        
+        # Get all matching projects
+        projects = query.order_by(AOPProject.project_name.asc()).all()
+        
+        # Convert to response format
+        project_list = []
+        for project in projects:
+            project_dict = {
+                "id": str(project.id),
+                "project_name": project.project_name,
+                "department": project.department,
+                "budget_amount": float(project.budget_amount),
+                "budget_available": float(project.budget_amount),  # For now, assume full budget is available
+                "project_type": project.project_type.value if project.project_type else None,
+                "description": project.description,
+                "fiscal_year": project.fiscal_year,
+                "priority": project.priority
+            }
+            project_list.append(project_dict)
+        
+        return {
+            "success": True,
+            "projects": project_list,
+            "total": len(project_list)
+        }
+        
+    except Exception as e:
+        logger.error(f"Error retrieving AOP projects for proposals: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to retrieve AOP projects for proposals: {str(e)}"
+        )
+
+
 @router.get("/stats")
 async def get_aop_stats(
     db: Session = Depends(get_db),

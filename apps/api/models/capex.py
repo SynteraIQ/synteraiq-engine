@@ -206,6 +206,11 @@ class CapExProposal(TenantScopedWithMetadata):
     compliance_notes = Column(Text, nullable=True)
     business_case = Column(Text, nullable=True)
     
+    # Financial Analysis
+    expected_roi = Column(Numeric(5, 2), nullable=True)  # ROI percentage
+    cost_details = Column(JSON, nullable=True)  # Detailed cost breakdown
+    attachments = Column(JSON, nullable=True)  # File attachments
+    
     # Metadata
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

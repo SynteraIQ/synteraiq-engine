@@ -6,7 +6,7 @@ This module provides FastAPI endpoints for CapEx proposals management.
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 import logging
 from datetime import datetime
 from pydantic import BaseModel
@@ -33,12 +33,15 @@ class CapExProposalCreate(BaseModel):
     description: Optional[str] = None
     aop_project_id: Optional[str] = None
     project_type: Optional[ProjectType] = None
-    category: Optional[str] = None
+    category: Optional[str] = None  # "budgeted" or "unbudgeted"
     risk_level: Optional[RiskLevel] = None
     timeline_months: Optional[int] = None
     start_date: Optional[datetime] = None
     end_date: Optional[datetime] = None
     business_case: Optional[str] = None
+    expected_roi: Optional[float] = None  # ROI percentage
+    cost_details: Optional[Dict[str, Any]] = None  # Detailed cost breakdown
+    attachments: Optional[List[Dict[str, Any]]] = None  # File attachments
 
 
 class CapExProposalUpdate(BaseModel):
@@ -55,6 +58,10 @@ class CapExProposalUpdate(BaseModel):
     start_date: Optional[datetime] = None
     end_date: Optional[datetime] = None
     business_case: Optional[str] = None
+    expected_roi: Optional[float] = None
+    cost_details: Optional[Dict[str, Any]] = None
+    attachments: Optional[List[Dict[str, Any]]] = None
+    approval_status: Optional[ApprovalStatus] = None
 
 
 class CapExProposalResponse(BaseModel):
@@ -75,6 +82,9 @@ class CapExProposalResponse(BaseModel):
     approval_status: str
     approval_level: Optional[str] = None
     business_case: Optional[str] = None
+    expected_roi: Optional[float] = None
+    cost_details: Optional[Dict[str, Any]] = None
+    attachments: Optional[List[Dict[str, Any]]] = None
     created_at: str
     updated_at: str
     created_by: str
@@ -129,6 +139,9 @@ async def create_capex_proposal(
             start_date=proposal.start_date,
             end_date=proposal.end_date,
             business_case=proposal.business_case,
+            expected_roi=proposal.expected_roi,
+            cost_details=proposal.cost_details,
+            attachments=proposal.attachments,
             approval_status=ApprovalStatus.DRAFT,
             account_id=current_user.account_id,
             organization_id=current_user.organization_id,
@@ -345,6 +358,9 @@ async def get_capex_proposals(
                 "approval_status": proposal.approval_status.value,
                 "approval_level": proposal.approval_level.value if proposal.approval_level else None,
                 "business_case": proposal.business_case,
+                "expected_roi": float(proposal.expected_roi) if proposal.expected_roi else None,
+                "cost_details": proposal.cost_details,
+                "attachments": proposal.attachments,
                 "created_at": proposal.created_at.isoformat(),
                 "updated_at": proposal.updated_at.isoformat(),
                 "created_by": str(proposal.created_by)
@@ -416,6 +432,9 @@ async def get_capex_proposal(
             "approval_status": proposal.approval_status.value,
             "approval_level": proposal.approval_level.value if proposal.approval_level else None,
             "business_case": proposal.business_case,
+            "expected_roi": float(proposal.expected_roi) if proposal.expected_roi else None,
+            "cost_details": proposal.cost_details,
+            "attachments": proposal.attachments,
             "validation_result": proposal.validation_result,
             "budget_result": proposal.budget_result,
             "aop_match_result": proposal.aop_match_result,

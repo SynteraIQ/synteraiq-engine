@@ -19,6 +19,7 @@ from apps.api.models.user import User, UserRole
 from apps.api.models.capex import AOPProject, CapExProposal, CapExApproval
 from apps.api.models.assistant import Assistant, AssistantType
 from apps.api.models.approval_workflow import ApprovalWorkflow
+from apps.api.models.workflow import WorkflowRequest, WorkflowType, WorkflowStatus
 from apps.api.models.user_group import UserGroup
 from apps.api.models.conversation import Conversation
 from apps.api.models.file_upload import FileUpload
@@ -34,6 +35,7 @@ from apps.api.routers.capex_proposals import router as capex_proposals_router
 from apps.api.routers.smart_upload import router as smart_upload_router
 from apps.api.routers.capex_workflow import router as capex_workflow_router
 from apps.api.routers.temporal_capex import router as temporal_capex_router
+from apps.api.routers.approvals import router as approvals_router
 
 # Load environment variables
 load_dotenv()
@@ -98,4 +100,4 @@ def health_check():
         "status": "healthy",
         "message": "Synteraiq Engine API is running",
         "timestamp": datetime.utcnow().isoformat()
-    } 
+    }
