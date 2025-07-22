@@ -41,23 +41,23 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-print_header "⚠️  WARNING: This will remove existing installations!"
+# print_header "⚠️  WARNING: This will remove existing installations!"
 
-echo ""
-print_warning "This script will perform a clean installation by:"
-echo "  🗑️  Removing existing virtual environment"
-echo "  🗑️  Removing existing node_modules"
-echo "  🗑️  Stopping and removing Docker containers"
-echo "  🗑️  Removing Docker volumes (database data)"
-echo "  🗑️  Removing Temporal worker and Go cache"
-echo "  🗑️  Cleaning up temporary files"
-echo ""
+# echo ""
+# print_warning "This script will perform a clean installation by:"
+# echo "  🗑️  Removing existing virtual environment"
+# echo "  🗑️  Removing existing node_modules"
+# echo "  🗑️  Stopping and removing Docker containers"
+# echo "  🗑️  Removing Docker volumes (database data)"
+# echo "  🗑️  Removing Temporal worker and Go cache"
+# echo "  🗑️  Cleaning up temporary files"
+# echo ""
 
-read -p "Are you sure you want to continue? This will DELETE ALL DATA! (type 'YES' to confirm): " -r
-if [[ ! $REPLY =~ ^YES$ ]]; then
-    print_error "Clean installation cancelled."
-    exit 1
-fi
+# read -p "Are you sure you want to continue? This will DELETE ALL DATA! (type 'YES' to confirm): " -r
+# if [[ ! $REPLY =~ ^YES$ ]]; then
+#     print_error "Clean installation cancelled."
+#     exit 1
+# fi
 
 print_header "Stopping Running Services..."
 
@@ -66,7 +66,25 @@ print_info "Stopping infrastructure services..."
 if command_exists docker && docker info &> /dev/null; then
     docker-compose down -v 2>/dev/null || true
     print_status "Docker services stopped and volumes removed"
+
+     # Remove containers
+    docker-compose down -v --remove-orphans 2>/dev/null || true
+    
+    # Remove volumes
+    docker volume prune -f 2>/dev/null || true
+    
+    # Remove unused images
+    docker image prune -f 2>/dev/null || true
+    
+    # Remove unused networks
+    docker network prune -f 2>/dev/null || true
+    
+    # Remove Temporal worker image specifically
+    docker rmi synteraiq_temporal_worker 2>/dev/null || true
+    
+    print_status "Docker resources cleaned"
 fi
+
 
 # Kill any running Python processes
 print_info "Stopping Python processes..."
@@ -111,28 +129,6 @@ rm -rf apps/temporal-worker/build 2>/dev/null || true
 go clean -cache 2>/dev/null || true
 go clean -modcache 2>/dev/null || true
 print_status "Go cache and build files cleaned"
-
-# Remove Docker volumes and images
-if command_exists docker && docker info &> /dev/null; then
-    print_info "Cleaning Docker resources..."
-    
-    # Remove containers
-    docker-compose down -v --remove-orphans 2>/dev/null || true
-    
-    # Remove volumes
-    docker volume prune -f 2>/dev/null || true
-    
-    # Remove unused images
-    docker image prune -f 2>/dev/null || true
-    
-    # Remove unused networks
-    docker network prune -f 2>/dev/null || true
-    
-    # Remove Temporal worker image specifically
-    docker rmi synteraiq_temporal_worker 2>/dev/null || true
-    
-    print_status "Docker resources cleaned"
-fi
 
 # Remove database files
 print_info "Cleaning database files..."

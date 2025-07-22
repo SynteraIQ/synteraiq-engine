@@ -32,57 +32,127 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# Check if running on macOS
-if [[ "$OSTYPE" != "darwin"* ]]; then
-    print_error "This script is designed for macOS. Please use the appropriate setup script for your OS."
+# Helper to run PostgreSQL admin commands as the right user
+run_psql_admin() {
+    if [[ "$OS_TYPE" == "linux" ]]; then
+        sudo -u postgres "$@"
+    else
+        "$@"
+    fi
+}
+
+# Detect OS
+OS_TYPE=""
+if [[ "$OSTYPE" == "darwin"* ]]; then
+    OS_TYPE="macos"
+elif [[ "$OSTYPE" == "linux"* ]]; then
+    OS_TYPE="linux"
+else
+    print_error "Unsupported OS: $OSTYPE. This script supports macOS and Linux (Debian/Ubuntu)."
     exit 1
 fi
 
-# Check if Homebrew is installed
-if ! command -v brew &> /dev/null; then
-    print_status "Installing Homebrew..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-    print_success "Homebrew installed successfully"
-else
-    print_success "Homebrew is already installed"
-fi
+# macOS block
+if [[ "$OS_TYPE" == "macos" ]]; then
+    # Check if Homebrew is installed
+    if ! command -v brew &> /dev/null; then
+        print_status "Installing Homebrew..."
+        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        print_success "Homebrew installed successfully"
+    else
+        print_success "Homebrew is already installed"
+    fi
 
-# Update Homebrew
-print_status "Updating Homebrew..."
-brew update
+    # Update Homebrew
+    print_status "Updating Homebrew..."
+    brew update
 
-# Install PostgreSQL
-print_status "Installing PostgreSQL..."
-if ! brew list postgresql@14 &> /dev/null; then
-    brew install postgresql@14
-    print_success "PostgreSQL 14 installed successfully"
-else
-    print_success "PostgreSQL 14 is already installed"
-fi
+    # Install PostgreSQL
+    print_status "Installing PostgreSQL..."
+    if ! brew list postgresql@14 &> /dev/null; then
+        brew install postgresql@14
+        print_success "PostgreSQL 14 installed successfully"
+    else
+        print_success "PostgreSQL 14 is already installed"
+    fi
 
-# Start PostgreSQL service
-print_status "Starting PostgreSQL service..."
-brew services start postgresql@14
-print_success "PostgreSQL service started"
+    # Start PostgreSQL service
+    print_status "Starting PostgreSQL service..."
+    brew services start postgresql@14
+    print_success "PostgreSQL service started"
 
-# Install Node.js and npm (if not already installed)
-print_status "Checking Node.js installation..."
-if ! command -v node &> /dev/null; then
-    print_status "Installing Node.js..."
-    brew install node
-    print_success "Node.js installed successfully"
-else
-    print_success "Node.js is already installed ($(node --version))"
-fi
+    # Install Node.js and npm (if not already installed)
+    print_status "Checking Node.js installation..."
+    if ! command -v node &> /dev/null; then
+        print_status "Installing Node.js..."
+        brew install node
+        print_success "Node.js installed successfully"
+    else
+        print_success "Node.js is already installed ($(node --version))"
+    fi
 
-# Install Python 3.11 (if not already installed)
-print_status "Checking Python installation..."
-if ! command -v python3.11 &> /dev/null; then
-    print_status "Installing Python 3.11..."
-    brew install python@3.11
-    print_success "Python 3.11 installed successfully"
-else
-    print_success "Python 3.11 is already installed"
+    # Install Python 3.11 (if not already installed)
+    print_status "Checking Python installation..."
+    if ! command -v python3.11 &> /dev/null; then
+        print_status "Installing Python 3.11..."
+        brew install python@3.11
+        print_success "Python 3.11 installed successfully"
+    else
+        print_success "Python 3.11 is already installed"
+    fi
+
+elif [[ "$OS_TYPE" == "linux" ]]; then
+    # Linux (Debian/Ubuntu) block
+    print_status "Updating apt package list..."
+    # sudo apt update
+
+    # # Install dependencies
+    print_status "Installing required packages (curl, build-essential, libssl-dev, zlib1g-dev, etc.)..."
+    sudo apt install -y curl build-essential libssl-dev zlib1g-dev libbz2-dev libreadline-dev libsqlite3-dev wget llvm libncurses5-dev libncursesw5-dev xz-utils tk-dev libffi-dev liblzma-dev python3-venv python3-pip git
+
+    # Install PostgreSQL
+    print_status "Installing PostgreSQL..."
+    if ! command -v psql &> /dev/null; then
+        sudo apt install -y postgresql postgresql-contrib
+        print_success "PostgreSQL installed successfully"
+    else
+        print_success "PostgreSQL is already installed"
+    fi
+
+    # Start PostgreSQL service
+    print_status "Starting PostgreSQL service..."
+    sudo systemctl enable postgresql
+    sudo systemctl start postgresql
+    print_success "PostgreSQL service started"
+
+    # Install Node.js (LTS) and npm
+    print_status "Checking Node.js installation..."
+    if ! command -v node &> /dev/null; then
+        print_status "Installing Node.js (LTS)..."
+        curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
+        sudo apt install -y nodejs
+        print_success "Node.js installed successfully"
+    else
+        print_success "Node.js is already installed ($(node --version))"
+    fi
+
+    # Install Python 3.11 (if not already installed)
+    print_status "Checking Python 3.11 installation..."
+    if ! command -v python3.11 &> /dev/null; then
+        print_status "Installing Python 3.11..."
+        sudo add-apt-repository ppa:deadsnakes/ppa -y
+        sudo apt update
+        sudo apt install -y python3.11 python3.11-venv python3.11-distutils
+        print_success "Python 3.11 installed successfully"
+    else
+        print_success "Python 3.11 is already installed"
+    fi
+
+    # Set python3.11 as default python3 if not already
+    if ! python3 --version | grep -q "3.11"; then
+        print_status "Setting python3.11 as default python3 (requires sudo update-alternatives)..."
+        sudo update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 2
+    fi
 fi
 
 # Create virtual environment
@@ -106,45 +176,23 @@ pip install itsdangerous email-validator PyJWT
 
 print_success "Python dependencies installed successfully"
 
-# Install Node.js dependencies for the monorepo
-print_status "Installing Node.js dependencies..."
-npm install
-
-# Install dependencies in each app
-print_status "Installing dependencies in apps..."
-cd synteraiq-ui
-npm install
-cd apps/admin && npm install && cd ../..
-cd apps/runtime && npm install && cd ../..
-cd apps/website && npm install && cd ../..
-
-# Install dependencies in packages
-print_status "Installing dependencies in packages..."
-cd packages/ui-kit && npm install && cd ../..
-cd packages/utils && npm install && cd ../..
-cd packages/config && npm install && cd ../..
-cd packages/hooks && npm install && cd ../..
-
-cd ..
-
-print_success "Node.js dependencies installed successfully"
 
 # Set up PostgreSQL database
 print_status "Setting up PostgreSQL database..."
 
 # Create postgres user if it doesn't exist
-if ! psql postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" | grep -q 1; then
+if ! run_psql_admin psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" | grep -q 1; then
     print_status "Creating postgres user..."
-    createuser -s postgres
+    run_psql_admin createuser -s postgres
     print_success "Postgres user created"
 else
     print_success "Postgres user already exists"
 fi
 
 # Create database if it doesn't exist
-if ! psql -U postgres -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
+if ! run_psql_admin psql -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
     print_status "Creating synteraiq_engine database..."
-    createdb -U postgres synteraiq_engine
+    run_psql_admin createdb synteraiq_engine
     print_success "Database synteraiq_engine created"
 else
     print_success "Database synteraiq_engine already exists"
@@ -155,7 +203,8 @@ print_status "Setting up environment variables..."
 if [ ! -f ".env" ]; then
     cat > .env << EOF
 # Database Configuration
-DATABASE_URL=postgresql://postgres@localhost:5432/synteraiq_engine
+# NOTE: Default password is set for local development. Change in production!
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/synteraiq_engine
 
 # JWT Configuration
 JWT_SECRET_KEY=your-secret-key-change-in-production
