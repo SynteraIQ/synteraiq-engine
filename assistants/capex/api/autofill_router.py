@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import logging
-from chains.autofill_chain import get_autofill_chain
+from assistants.capex.chains.autofill_chain import get_autofill_chain
 import re
 
 router = APIRouter()

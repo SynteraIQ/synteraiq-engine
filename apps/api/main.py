@@ -82,10 +82,9 @@ app.include_router(capex_proposals_router, prefix="/capex/proposals", tags=["Cap
 app.include_router(smart_upload_router, tags=["Smart Upload"])
 app.include_router(capex_workflow_router, tags=["CapEx Workflow"])
 app.include_router(temporal_capex_router, tags=["Temporal CapEx"])
-from fastapi import FastAPI
-from apps.assistants.capex.api import autofill_router
 
-app = FastAPI()
+# Add autofill_router to the same app instance
+from assistants.capex.api import autofill_router
 app.include_router(autofill_router.router, prefix="/api/capex")
 
 
