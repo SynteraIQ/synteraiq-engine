@@ -25,6 +25,7 @@ async def generate_test_token(
     Generate a test JWT token for development/testing purposes
     """
     try:
+        logger.info(f"Generating test token for email: {email}")
         auth_service = AuthService(db)
         auth_data = auth_service.authenticate_user(email)
         
