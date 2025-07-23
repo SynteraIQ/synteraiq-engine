@@ -93,10 +93,10 @@ print_header "Checking Prerequisites..."
 
 # Check Python
 print_info "Checking Python installation..."
-if command_exists python3.11; then
-    python_version=$(python3.11 --version 2>&1 | cut -d' ' -f2)
+if command_exists python3; then
+    python_version=$(python3 --version 2>&1 | cut -d' ' -f2)
     check_version "Python 3.11" "3.11.0" "$python_version"
-    PYTHON_CMD="python3.11"
+    PYTHON_CMD="python3"
 elif command_exists python3; then
     python_version=$(python3 --version 2>&1 | cut -d' ' -f2)
     check_version "Python 3" "3.8.0" "$python_version"

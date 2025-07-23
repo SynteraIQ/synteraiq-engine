@@ -277,7 +277,7 @@ npm install
 ```bash
 # Recreate virtual environment
 rm -rf venv/
-python3.11 -m venv venv
+python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```

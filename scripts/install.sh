@@ -95,7 +95,7 @@ fi
 print_header "Installing System Dependencies..."
 
 # Install Python 3.11
-if ! command_exists python3.11; then
+if ! command_exists python3; then
     print_info "Installing Python 3.11..."
     if [[ "$OSTYPE" == "darwin"* ]]; then
         brew install python@3.11
@@ -209,7 +209,7 @@ print_header "Setting up Python Environment..."
 # Create virtual environment if it doesn't exist
 if [ ! -d "venv" ]; then
     print_info "Creating Python virtual environment..."
-    python3.11 -m venv venv
+    python3 -m venv venv
     print_status "Virtual environment created"
 else
     print_status "Virtual environment already exists"

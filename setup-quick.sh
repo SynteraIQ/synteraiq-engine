@@ -31,7 +31,7 @@ echo ""
 # Check if virtual environment exists
 if [ ! -d "venv" ]; then
     print_status "Creating Python virtual environment..."
-    python3.11 -m venv venv
+    python3 -m venv venv
 fi
 
 # Activate virtual environment

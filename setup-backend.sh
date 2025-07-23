@@ -66,7 +66,7 @@ print_success "PostgreSQL service started"
 
 # Install Python 3.11 (if not already installed)
 print_status "Checking Python installation..."
-if ! command -v python3.11 &> /dev/null; then
+if ! command -v python3 &> /dev/null; then
     print_status "Installing Python 3.11..."
     brew install python@3.11
     print_success "Python 3.11 installed successfully"
@@ -77,7 +77,7 @@ fi
 # Create virtual environment
 print_status "Setting up Python virtual environment..."
 if [ ! -d "venv" ]; then
-    python3.11 -m venv venv
+    python3 -m venv venv
     print_success "Virtual environment created"
 else
     print_success "Virtual environment already exists"
