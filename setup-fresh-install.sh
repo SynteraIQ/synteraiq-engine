@@ -98,7 +98,7 @@ if [[ "$OS_TYPE" == "macos" ]]; then
 
     # Install Python 3.11 (if not already installed)
     print_status "Checking Python installation..."
-    if ! command -v python3.11 &> /dev/null; then
+    if ! command -v python3 &> /dev/null; then
         print_status "Installing Python 3.11..."
         brew install python@3.11
         print_success "Python 3.11 installed successfully"
@@ -142,28 +142,19 @@ elif [[ "$OS_TYPE" == "linux" ]]; then
     fi
 
     # Install Python 3.11 (if not already installed)
-    print_status "Checking Python 3.11 installation..."
-    if ! command -v python3.11 &> /dev/null; then
-        print_status "Installing Python 3.11..."
-        sudo add-apt-repository ppa:deadsnakes/ppa -y
-        sudo apt update
-        sudo apt install -y python3.11 python3.11-venv python3.11-distutils
-        print_success "Python 3.11 installed successfully"
+    print_status "Checking Python 3 installation..."
+    if ! command -v python3 &> /dev/null; then
+        print_error "Python 3 is not installed. Please install first."
+        exit 1
     else
-        print_success "Python 3.11 is already installed"
-    fi
-
-    # Set python3.11 as default python3 if not already
-    if ! python3 --version | grep -q "3.11"; then
-        print_status "Setting python3.11 as default python3 (requires sudo update-alternatives)..."
-        sudo update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 2
+        print_success "Python 3 is already installed ($(python3 --version))"
     fi
 fi
 
 # Create virtual environment
 print_status "Setting up Python virtual environment..."
 if [ ! -d "venv" ]; then
-    python3.11 -m venv venv
+    python3 -m venv venv
     print_success "Virtual environment created"
 else
     print_success "Virtual environment already exists"
