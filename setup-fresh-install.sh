@@ -37,7 +37,12 @@ run_psql_admin() {
     if [[ "$OS_TYPE" == "linux" ]]; then
         sudo -u postgres "$@"
     else
-        "$@"
+        # On macOS, connect to the postgres database explicitly
+        if [[ "$1" == "psql" ]]; then
+            psql -d postgres "${@:2}"
+        else
+            "$@"
+        fi
     fi
 }
 
@@ -180,23 +185,39 @@ print_success "Python dependencies installed successfully"
 # Set up PostgreSQL database
 print_status "Setting up PostgreSQL database..."
 
-# Create postgres user if it doesn't exist
-if ! run_psql_admin psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" | grep -q 1; then
-    print_status "Creating postgres user..."
-    run_psql_admin createuser -s postgres
-    print_success "Postgres user created"
-else
-    print_success "Postgres user already exists"
+# On macOS, ensure we can connect to postgres database
+if [[ "$OS_TYPE" == "macos" ]]; then
+    # Create postgres database if it doesn't exist (needed for admin commands)
+    if ! psql -lqt | cut -d \| -f 1 | grep -qw postgres; then
+        print_status "Creating postgres database for admin operations..."
+        createdb postgres
+        print_success "Postgres database created"
+    fi
 fi
 
-# Create database if it doesn't exist
-if ! run_psql_admin psql -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
-    print_status "Creating synteraiq_engine database..."
-    run_psql_admin createdb synteraiq_engine
-    print_success "Database synteraiq_engine created"
-else
-    print_success "Database synteraiq_engine already exists"
+# Drop existing postgres user if it exists (fresh install)
+if psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" 2>/dev/null | grep -q 1; then
+    print_status "Dropping existing postgres user..."
+    dropuser postgres
+    print_success "Existing postgres user dropped"
 fi
+
+# Create fresh postgres user
+print_status "Creating fresh postgres user..."
+createuser -s postgres
+print_success "Fresh postgres user created"
+
+# Drop existing database if it exists (fresh install)
+if psql -d postgres -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
+    print_status "Dropping existing synteraiq_engine database..."
+    dropdb synteraiq_engine
+    print_success "Existing database dropped"
+fi
+
+# Create fresh database
+print_status "Creating fresh synteraiq_engine database..."
+createdb synteraiq_engine
+print_success "Fresh database synteraiq_engine created"
 
 # Set up environment variables
 print_status "Setting up environment variables..."

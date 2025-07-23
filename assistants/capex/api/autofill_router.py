@@ -1,8 +1,10 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 import logging
 from assistants.capex.chains.autofill_chain import get_autofill_chain
+from assistants.capex.services.full_autofill_service import handle_full_autofill
 import re
+from typing import List
 
 router = APIRouter()
 
@@ -70,4 +72,23 @@ Uploaded Document Content:
     except Exception as e:
         logging.error(f"Autofill proposal error: {e}")
         raise HTTPException(status_code=500, detail="Autofill proposal failed.")
+
+
+@router.post("/autofill/full")
+async def autofill_with_files(
+    files: List[UploadFile] = File(...),
+    user_notes: str = Form("")
+):
+    """
+    Full autofill endpoint that processes multiple file uploads and user notes.
+    
+    Args:
+        files: List of uploaded files (Excel, PDF, Word, etc.)
+        user_notes: Additional notes from the user
+        
+    Returns:
+        Dict containing structured autofill suggestions
+    """
+    result = await handle_full_autofill(files=files, user_notes=user_notes)
+    return {"suggestion": result}
 
