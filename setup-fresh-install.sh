@@ -96,14 +96,14 @@ if [[ "$OS_TYPE" == "macos" ]]; then
         print_success "Node.js is already installed ($(node --version))"
     fi
 
-    # Install Python 3.11 (if not already installed)
+    # Install Python 3 (if not already installed)
     print_status "Checking Python installation..."
     if ! command -v python3 &> /dev/null; then
-        print_status "Installing Python 3.11..."
+        print_status "Installing Python 3..."
         brew install python@3.11
-        print_success "Python 3.11 installed successfully"
+        print_success "Python 3 installed successfully"
     else
-        print_success "Python 3.11 is already installed"
+        print_success "Python 3 is already installed"
     fi
 
 elif [[ "$OS_TYPE" == "linux" ]]; then
@@ -141,7 +141,7 @@ elif [[ "$OS_TYPE" == "linux" ]]; then
         print_success "Node.js is already installed ($(node --version))"
     fi
 
-    # Install Python 3.11 (if not already installed)
+    # Install Python 3 (if not already installed)
     print_status "Checking Python 3 installation..."
     if ! command -v python3 &> /dev/null; then
         print_error "Python 3 is not installed. Please install first."

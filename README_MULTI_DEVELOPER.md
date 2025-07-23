@@ -4,7 +4,7 @@
 
 This repository contains a comprehensive multi-developer setup for the Synteraiq Platform, featuring:
 
-- **Backend**: FastAPI with Python 3.11
+- **Backend**: FastAPI with Python 3
 - **Frontend**: Next.js 14 with TypeScript
 - **Database**: PostgreSQL 15
 - **Workflow Engine**: Temporal

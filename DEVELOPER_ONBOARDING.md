@@ -30,7 +30,7 @@ chmod +x setup-quick.sh
 ## 🏗️ Architecture Overview
 
 ### Tech Stack
-- **Backend**: FastAPI (Python 3.11)
+- **Backend**: FastAPI (Python 3)
 - **Database**: PostgreSQL 15
 - **Workflow Engine**: Temporal
 - **Package Manager**: pip (Python)

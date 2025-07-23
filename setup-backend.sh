@@ -64,14 +64,14 @@ print_status "Starting PostgreSQL service..."
 brew services start postgresql@14
 print_success "PostgreSQL service started"
 
-# Install Python 3.11 (if not already installed)
+# Install Python 3 (if not already installed)
 print_status "Checking Python installation..."
 if ! command -v python3 &> /dev/null; then
-    print_status "Installing Python 3.11..."
+    print_status "Installing Python 3..."
     brew install python@3.11
-    print_success "Python 3.11 installed successfully"
+    print_success "Python 3 installed successfully"
 else
-    print_success "Python 3.11 is already installed"
+    print_success "Python 3 is already installed"
 fi
 
 # Create virtual environment
