@@ -33,7 +33,7 @@ Performs a complete installation of the Synteraiq Engine development environment
 ```
 
 **What it installs:**
-- ✅ **System Dependencies**: Python 3.11, Node.js, Go, PostgreSQL, Redis, Docker
+- ✅ **System Dependencies**: Python 3, Node.js, Go, PostgreSQL, Redis, Docker
 - ✅ **Python Environment**: Virtual environment with all dependencies
 - ✅ **Go Environment**: Go modules and dependencies for Temporal worker
 - ✅ **Database Setup**: PostgreSQL database creation and initialization

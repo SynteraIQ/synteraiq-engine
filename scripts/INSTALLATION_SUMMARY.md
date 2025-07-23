@@ -26,7 +26,7 @@ All scripts include:
 ### 🔧 Installation Capabilities
 
 **System Dependencies:**
-- ✅ **Python 3.11+**: Virtual environment and dependency management
+- ✅ **Python 3+**: Virtual environment and dependency management
 - ✅ **Node.js 18+**: Frontend development tools
 - ✅ **PostgreSQL 13+**: Database server
 - ✅ **Redis 6+**: Caching and session storage

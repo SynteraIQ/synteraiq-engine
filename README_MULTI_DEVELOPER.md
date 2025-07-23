@@ -4,7 +4,7 @@
 
 This repository contains a comprehensive multi-developer setup for the Synteraiq Platform, featuring:
 
-- **Backend**: FastAPI with Python 3.11
+- **Backend**: FastAPI with Python 3
 - **Frontend**: Next.js 14 with TypeScript
 - **Database**: PostgreSQL 15
 - **Workflow Engine**: Temporal
@@ -277,7 +277,7 @@ npm install
 ```bash
 # Recreate virtual environment
 rm -rf venv/
-python3.11 -m venv venv
+python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```
