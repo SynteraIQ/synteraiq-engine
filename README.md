@@ -5,7 +5,7 @@
 Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
 
 - **FastAPI**: Modern, fast web framework for building APIs
-- **PostgreSQL**: Robust relational database
+- **PostgreSQL**: Robust relational database  
 - **Temporal**: Workflow orchestration engine
 - **SQLAlchemy**: Database ORM
 - **Pydantic**: Data validation and serialization
@@ -13,54 +13,39 @@ Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
 ## 🎯 Quick Start
 
 ### Prerequisites
-- macOS (recommended) or Linux
-- Git
-- Homebrew (macOS) or equivalent package manager
+- [Task](https://taskfile.dev/installation/) - Task runner
+- [Docker & Docker Compose](https://docs.docker.com/get-docker/) - Container runtime
+- Python 3.11+
 
-### Fresh Installation
+### Installation
 ```bash
 # Clone the repository
 git clone <repository-url>
 cd synteraiq-engine
 
-# Run fresh installation (recommended for new developers)
-./setup-fresh-install.sh
+# Install system dependencies (optional - installs Python, Docker)
+task install
+
+# Setup the project (creates venv, installs dependencies, starts services)
+task setup
+
+# Start development environment
+task dev
 ```
 
-### Quick Setup (for existing developers)
+### Alternative: Manual Setup
 ```bash
-# Quick setup for existing developers
-./setup-quick.sh
-```
+# 1. Create virtual environment and install dependencies
+task setup:python
 
-## 🧹 Environment Management
+# 2. Start infrastructure services
+task services:up
 
-### Cleanup (when you need a fresh start)
-```bash
-# Clean up the entire environment
-./cleanup.sh
+# 3. Initialize database
+task db:init
 
-# Then run fresh installation
-./setup-fresh-install.sh
-```
-
-## 🚀 Development Workflow
-
-### Start All Services (Recommended)
-```bash
-./start-all.sh
-```
-
-### Start Services Individually
-```bash
-# Terminal 1: Temporal Server
-./start-temporal.sh
-
-# Terminal 2: Temporal Worker
-./start-worker.sh
-
-# Terminal 3: Backend API
-./start-dev.sh
+# 4. Start development server
+task api:dev
 ```
 
 ## 🌐 Access URLs
@@ -91,75 +76,43 @@ synteraiq-engine/
 └── DEVELOPER_ONBOARDING.md
 ```
 
-## 🛠️ Development Guidelines
+## 🛠️ Development
 
-### Backend Development (FastAPI)
-
-#### Key Commands
+### Common Tasks
 ```bash
-# Activate virtual environment
-source venv/bin/activate
+# Development workflow
+task dev                    # Start full development environment
+task api:dev               # Start only FastAPI server
+task worker                # Start Python Temporal worker
 
-# Run server
-python run_server.py
+# Service management
+task services:up           # Start infrastructure (DB, Temporal)
+task services:down         # Stop all services
+task services:status       # Check service status
+task services:logs         # View service logs
 
-# Run tests
-pytest
+# Database operations
+task db:reset              # Reset database (drop/recreate) 
+task db:init               # Initialize with test data
+task db:shell              # Open PostgreSQL shell (via Docker)
 
-# Database migrations
-python -m alembic upgrade head
+# Testing
+task test                  # Run all tests
+task test:api              # Test API endpoints
+task test:auth             # Test authentication
+task test:capex            # Test CapEx workflows
+
+# Maintenance
+task clean                 # Clean cache and temp files
+task clean:all             # Clean everything including Docker volumes
+task info                  # Show project URLs and info
 ```
 
-#### Project Structure
-```
-apps/api/
-├── routers/          # API endpoints
-├── models/           # Database models
-├── schemas/          # Pydantic schemas
-├── services/         # Business logic
-├── middleware/       # Custom middleware
-└── utils/           # Utility functions
-```
-
-### Database Development
-
-#### PostgreSQL Setup
+### Environment Configuration
 ```bash
-# Start PostgreSQL
-brew services start postgresql@15
-
-# Connect to database
-psql synteraiq_engine
-
-# Create new migration
-python -m alembic revision --autogenerate -m "description"
-```
-
-#### Database Guidelines
-- Use SQLAlchemy ORM
-- Implement proper foreign key relationships
-- Add database indexes for performance
-- Use transactions for data consistency
-
-### Workflow Development (Temporal)
-
-#### Project Structure
-```
-apps/temporal-worker/
-├── main.go          # Worker entry point
-├── workflows/       # Workflow definitions
-└── activities/      # Activity implementations
-```
-
-#### Key Commands
-```bash
-cd apps/temporal-worker
-
-# Run worker
-go run main.go
-
-# Build worker
-go build -o worker main.go
+# Copy environment template and customize
+cp .env.example .env
+# Edit .env with your specific settings
 ```
 
 ## 🔧 Configuration
