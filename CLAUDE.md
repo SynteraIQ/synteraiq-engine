@@ -23,6 +23,7 @@ task services:logs         # View service logs
 # Database operations
 task db:init               # Initialize with test data (creates DB if needed)
 task db:reset              # Drop and recreate database
+task db:migrate            # Run database migrations
 task db:shell              # Open PostgreSQL shell via Docker
 
 # Testing
@@ -47,6 +48,7 @@ python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port 5001
 docker-compose exec postgres createdb -U postgres synteraiq-engine
 docker-compose exec postgres psql -U postgres -d synteraiq-engine < init-db.sql
 python -c "from apps.api.db.init_db import init_db; init_db()"
+python run_migration.py  # Run custom migrations
 
 # Testing
 python test_auth.py

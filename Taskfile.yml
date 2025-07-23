@@ -62,6 +62,9 @@ tasks:
       - |
         echo "Running Python database initialization..."
         ./venv/bin/python -c "from apps.api.db.init_db import init_db; init_db()" || echo "Database already initialized"
+      - |
+        echo "Running database migrations..."
+        ./venv/bin/python run_migration.py || echo "Migration completed or not needed"
 
   db:reset:
     desc: "Reset database (drop and recreate)"
@@ -77,6 +80,14 @@ tasks:
     deps: [services:up]
     cmds:
       - docker-compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
+
+  db:migrate:
+    desc: "Run database migrations"
+    deps: [services:up]
+    cmds:
+      - |
+        echo "Running database migrations..."
+        DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python run_migration.py
 
   # Service management
   services:up:
