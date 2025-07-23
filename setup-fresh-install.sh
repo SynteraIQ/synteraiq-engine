@@ -86,15 +86,6 @@ if [[ "$OS_TYPE" == "macos" ]]; then
     brew services start postgresql@14
     print_success "PostgreSQL service started"
 
-    # Install Node.js and npm (if not already installed)
-    print_status "Checking Node.js installation..."
-    if ! command -v node &> /dev/null; then
-        print_status "Installing Node.js..."
-        brew install node
-        print_success "Node.js installed successfully"
-    else
-        print_success "Node.js is already installed ($(node --version))"
-    fi
 
     # Install Python 3 (if not already installed)
     print_status "Checking Python installation..."
@@ -106,7 +97,9 @@ if [[ "$OS_TYPE" == "macos" ]]; then
         print_success "Python 3 is already installed"
     fi
 
+
 elif [[ "$OS_TYPE" == "linux" ]]; then
+    
     # Linux (Debian/Ubuntu) block
     print_status "Updating apt package list..."
     # sudo apt update
@@ -130,16 +123,6 @@ elif [[ "$OS_TYPE" == "linux" ]]; then
     sudo systemctl start postgresql
     print_success "PostgreSQL service started"
 
-    # Install Node.js (LTS) and npm
-    print_status "Checking Node.js installation..."
-    if ! command -v node &> /dev/null; then
-        print_status "Installing Node.js (LTS)..."
-        curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
-        sudo apt install -y nodejs
-        print_success "Node.js installed successfully"
-    else
-        print_success "Node.js is already installed ($(node --version))"
-    fi
 
     # Install Python 3 (if not already installed)
     print_status "Checking Python 3 installation..."
@@ -184,31 +167,24 @@ if [[ "$OS_TYPE" == "macos" ]]; then
         createdb postgres
         print_success "Postgres database created"
     fi
-fi
 
-# Drop existing postgres user if it exists (fresh install)
-if psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='postgres'" 2>/dev/null | grep -q 1; then
-    print_status "Dropping existing postgres user..."
-    dropuser postgres
-    print_success "Existing postgres user dropped"
-fi
-
-# Create fresh postgres user
-print_status "Creating fresh postgres user..."
-createuser -s postgres
-print_success "Fresh postgres user created"
-
-# Drop existing database if it exists (fresh install)
-if psql -d postgres -lqt | cut -d \| -f 1 | grep -qw synteraiq_engine; then
     print_status "Dropping existing synteraiq_engine database..."
     dropdb synteraiq_engine
     print_success "Existing database dropped"
-fi
 
-# Create fresh database
-print_status "Creating fresh synteraiq_engine database..."
-createdb synteraiq_engine
-print_success "Fresh database synteraiq_engine created"
+    print_status "Creating fresh synteraiq_engine database..."
+    createdb synteraiq_engine
+    print_success "Fresh database synteraiq_engine created"
+
+elif [[ "$OS_TYPE" == "linux" ]]; then
+    print_status "Dropping existing synteraiq_engine database..."
+    sudo -u postgres dropdb synteraiq_engine
+    print_success "Existing database dropped"
+
+    print_status "Creating fresh synteraiq_engine database..."
+    sudo -u postgres createdb synteraiq_engine
+    print_success "Fresh database synteraiq_engine created"
+fi
 
 # Set up environment variables
 print_status "Setting up environment variables..."
