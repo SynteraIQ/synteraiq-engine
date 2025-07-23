@@ -24,34 +24,45 @@ services:
       retries: 5
       start_period: 10s
 
-  # Temporal Server with built-in Web UI (SQLite storage)
+  # Temporal Server (Development mode)
   temporal:
-    image: temporalio/server:1.22.0
+    image: temporalio/auto-setup:1.22.3
     container_name: synteraiq_temporal
     ports:
       - "7233:7233"
-      - "8233:8233"
-    command: temporal server start-dev --db-filename /data/temporal.db --enable-ui
-    volumes:
-      - temporal_data:/data
+    command: temporal server start-dev
     networks:
       - synteraiq
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "temporal:7233"]
+      test: ["CMD", "tctl", "cluster", "health"]
       interval: 30s
       timeout: 10s
-      retries: 5
-      start_period: 30s
+      retries: 3
 
-  # Go Temporal Worker
+  # Temporal Web UI
+  temporal-web:
+    image: temporalio/web:1.15.0
+    container_name: synteraiq_temporal_web
+    environment:
+      - TEMPORAL_GRPC_ENDPOINT=temporal:7233
+      - TEMPORAL_PERMIT_WRITE_API=true
+    ports:
+      - "8088:8088"
+    depends_on:
+      - temporal
+    networks:
+      - synteraiq
+    restart: unless-stopped
+
+  # Temporal Worker
   temporal-worker:
     build:
       context: ./apps/temporal-worker
       dockerfile: Dockerfile
     container_name: synteraiq_temporal_worker
     environment:
-      - TEMPORAL_HOST_PORT=temporal:7233
+      - TEMPORAL_HOST=temporal:7233
     depends_on:
       temporal:
         condition: service_healthy
@@ -59,7 +70,7 @@ services:
       - synteraiq
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "pgrep", "-f", "main"]
+      test: ["CMD", "ps", "aux", "|", "grep", "main"]
       interval: 30s
       timeout: 10s
       retries: 3

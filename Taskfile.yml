@@ -82,10 +82,7 @@ tasks:
   services:up:
     desc: "Start all infrastructure services"
     cmds:
-      - docker-compose up -d postgres temporal temporal-web
-      - echo "Waiting for services to be ready..."
-      - sleep 10
-      - docker-compose up -d temporal-worker
+      - docker-compose up -d postgres temporal temporal-web temporal-worker
 
   services:down:
     desc: "Stop all infrastructure services"
@@ -120,7 +117,7 @@ tasks:
         echo "🏥 Health: http://localhost:{{.API_PORT}}/health"
         echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
         echo ""
-        source venv/bin/activate && PYTHONPATH=. python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
+        source venv/bin/activate && PYTHONPATH=. python -m apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
     preconditions:
       - sh: test -d venv
         msg: "Virtual environment not found. Run 'task setup:python' first."
@@ -188,6 +185,26 @@ tasks:
       - task: clean
       - docker-compose down -v
       - docker system prune -f
+
+  docker:fix:
+    desc: "Fix common Docker issues"
+    cmds:
+      - |
+        echo "🔧 Fixing Docker issues..."
+        echo "1. Checking Docker daemon status..."
+        docker info >/dev/null 2>&1 || (echo "❌ Docker daemon not running. Please start Docker Desktop." && exit 1)
+        echo "✅ Docker daemon is running"
+        
+        echo "2. Cleaning Docker contexts..."
+        rm -rf ~/.docker/contexts/meta 2>/dev/null || true
+        
+        echo "3. Testing Docker Compose..."
+        docker compose version
+        
+        echo "4. Cleaning up any stale containers..."
+        docker compose down 2>/dev/null || true
+        
+        echo "✅ Docker troubleshooting complete!"
 
   install:
     desc: "Install system dependencies (requires sudo)"
