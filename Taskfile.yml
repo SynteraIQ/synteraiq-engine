@@ -1,7 +1,7 @@
 version: '3'
 
 env:
-  PYTHON_VERSION: 3
+  PYTHON_VERSION: 3.12
   PROJECT_NAME: synteraiq-engine
   API_PORT: 5001
   POSTGRES_PORT: 5432
@@ -117,7 +117,7 @@ tasks:
         echo "🏥 Health: http://localhost:{{.API_PORT}}/health"
         echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
         echo ""
-        source venv/bin/activate && PYTHONPATH=. python -m apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
+        source venv/bin/activate && PYTHONPATH=. python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
     preconditions:
       - sh: test -d venv
         msg: "Virtual environment not found. Run 'task setup:python' first."
