@@ -30,7 +30,7 @@ chmod +x setup-quick.sh
 ## 🏗️ Architecture Overview
 
 ### Tech Stack
-- **Backend**: FastAPI (Python 3.11)
+- **Backend**: FastAPI (Python 3)
 - **Database**: PostgreSQL 15
 - **Workflow Engine**: Temporal
 - **Package Manager**: pip (Python)
@@ -293,7 +293,7 @@ psql -l | grep synteraiq_engine
 ```bash
 # Recreate virtual environment
 rm -rf venv/
-python3.11 -m venv venv
+python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```

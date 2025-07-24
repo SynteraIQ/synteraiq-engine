@@ -1,16 +1,16 @@
-# 🚀 Synteraiq Engine - Backend API
+# 🚀 Synteraiq Platform - Multi-Developer Setup
 
 ## Overview
 
-Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
+This repository contains a comprehensive multi-developer setup for the Synteraiq Platform, featuring:
 
-- **FastAPI**: Modern, fast web framework for building APIs
-- **PostgreSQL**: Robust relational database
-- **Temporal**: Workflow orchestration engine
-- **SQLAlchemy**: Database ORM
-- **Pydantic**: Data validation and serialization
+- **Backend**: FastAPI with Python 3
+- **Frontend**: Next.js 14 with TypeScript
+- **Database**: PostgreSQL 15
+- **Workflow Engine**: Temporal
+- **Package Management**: npm (frontend), pip (backend)
 
-## 🎯 Quick Start
+## 🎯 Quick Start for New Developers
 
 ### Prerequisites
 - macOS (recommended) or Linux
@@ -21,7 +21,7 @@ Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
 ```bash
 # Clone the repository
 git clone <repository-url>
-cd synteraiq-engine
+cd synteraiq-platform
 
 # Run fresh installation (recommended for new developers)
 ./setup-fresh-install.sh
@@ -60,11 +60,17 @@ cd synteraiq-engine
 ./start-worker.sh
 
 # Terminal 3: Backend API
+cd synteraiq-engine
+./start-dev.sh
+
+# Terminal 4: Frontend
+cd synteraiq-ui
 ./start-dev.sh
 ```
 
 ## 🌐 Access URLs
 
+- **Frontend (Admin Dashboard)**: http://localhost:3000
 - **Backend API**: http://localhost:5001
 - **API Documentation**: http://localhost:5001/docs
 - **Temporal UI**: http://localhost:8233
@@ -72,23 +78,25 @@ cd synteraiq-engine
 ## 📁 Project Structure
 
 ```
-synteraiq-engine/
-├── apps/
-│   ├── api/              # FastAPI application
-│   │   ├── routers/      # API endpoints
-│   │   ├── models/       # Database models
-│   │   ├── schemas/      # Pydantic schemas
-│   │   ├── services/     # Business logic
-│   │   ├── middleware/   # Custom middleware
-│   │   └── utils/        # Utility functions
-│   └── temporal-worker/  # Temporal workflows
-├── requirements.txt
-├── run_server.py
-├── setup-fresh-install.sh
-├── setup-quick.sh
-├── cleanup.sh
-├── start-all.sh
-└── DEVELOPER_ONBOARDING.md
+synteraiq-platform/
+├── synteraiq-engine/          # Backend API
+│   ├── apps/
+│   │   ├── api/              # FastAPI application
+│   │   └── temporal-worker/  # Temporal workflows
+│   ├── requirements.txt
+│   └── run_server.py
+├── synteraiq-ui/             # Frontend applications
+│   ├── apps/
+│   │   ├── admin/           # Admin dashboard
+│   │   ├── runtime/         # Runtime application
+│   │   └── website/         # Public website
+│   ├── packages/            # Shared packages
+│   └── package.json
+├── setup-fresh-install.sh   # Complete installation
+├── setup-quick.sh          # Quick setup
+├── cleanup.sh              # Environment cleanup
+├── start-all.sh            # Start all services
+└── DEVELOPER_ONBOARDING.md # Detailed developer guide
 ```
 
 ## 🛠️ Development Guidelines
@@ -97,7 +105,7 @@ synteraiq-engine/
 
 #### Key Commands
 ```bash
-# Activate virtual environment
+cd synteraiq-engine
 source venv/bin/activate
 
 # Run server
@@ -112,7 +120,7 @@ python -m alembic upgrade head
 
 #### Project Structure
 ```
-apps/api/
+synteraiq-engine/apps/api/
 ├── routers/          # API endpoints
 ├── models/           # Database models
 ├── schemas/          # Pydantic schemas
@@ -121,45 +129,35 @@ apps/api/
 └── utils/           # Utility functions
 ```
 
-### Database Development
-
-#### PostgreSQL Setup
-```bash
-# Start PostgreSQL
-brew services start postgresql@15
-
-# Connect to database
-psql synteraiq_engine
-
-# Create new migration
-python -m alembic revision --autogenerate -m "description"
-```
-
-#### Database Guidelines
-- Use SQLAlchemy ORM
-- Implement proper foreign key relationships
-- Add database indexes for performance
-- Use transactions for data consistency
-
-### Workflow Development (Temporal)
-
-#### Project Structure
-```
-apps/temporal-worker/
-├── main.go          # Worker entry point
-├── workflows/       # Workflow definitions
-└── activities/      # Activity implementations
-```
+### Frontend Development (Next.js)
 
 #### Key Commands
 ```bash
-cd apps/temporal-worker
+cd synteraiq-ui
 
-# Run worker
-go run main.go
+# Install dependencies
+npm install
 
-# Build worker
-go build -o worker main.go
+# Start development server
+npm run dev
+
+# Build for production
+npm run build
+
+# Run tests
+npm test
+```
+
+#### Project Structure
+```
+synteraiq-ui/
+├── apps/admin/       # Admin dashboard
+├── apps/runtime/     # Runtime application
+├── apps/website/     # Public website
+└── packages/         # Shared packages
+    ├── ui-kit/      # UI components
+    ├── utils/       # Utility functions
+    └── hooks/       # Custom hooks
 ```
 
 ## 🔧 Configuration
@@ -189,11 +187,26 @@ TEMPORAL_HOST=localhost
 TEMPORAL_PORT=7233
 ```
 
+#### Frontend (.env.local)
+```bash
+# API
+NEXT_PUBLIC_API_URL=http://localhost:5001
+NEXT_PUBLIC_APP_URL=http://localhost:3000
+
+# Authentication
+NEXTAUTH_URL=http://localhost:3000
+NEXTAUTH_SECRET=your-secret-key
+
+# Development
+NODE_ENV=development
+DEBUG=true
+```
+
 ## 🧪 Testing
 
 ### Backend Testing
 ```bash
-# Activate virtual environment
+cd synteraiq-engine
 source venv/bin/activate
 
 # Run all tests
@@ -206,6 +219,20 @@ pytest tests/test_api.py
 pytest --cov=apps
 ```
 
+### Frontend Testing
+```bash
+cd synteraiq-ui
+
+# Run all tests
+npm test
+
+# Run tests in watch mode
+npm test -- --watch
+
+# Run tests with coverage
+npm test -- --coverage
+```
+
 ## 🐛 Troubleshooting
 
 ### Common Issues
@@ -214,6 +241,7 @@ pytest --cov=apps
 ```bash
 # Find process using port
 lsof -i :5001
+lsof -i :3000
 lsof -i :7233
 
 # Kill process
@@ -232,23 +260,26 @@ brew services restart postgresql@15
 psql -l | grep synteraiq_engine
 ```
 
+#### Node Modules Issues
+```bash
+# Clear npm cache
+npm cache clean --force
+
+# Remove node_modules
+rm -rf node_modules/
+rm -rf */node_modules/
+
+# Reinstall
+npm install
+```
+
 #### Python Environment Issues
 ```bash
 # Recreate virtual environment
 rm -rf venv/
-python3.11 -m venv venv
+python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-```
-
-#### Temporal Issues
-```bash
-# Check Temporal server
-temporal server status
-
-# Restart Temporal
-pkill -f temporal
-temporal server start-dev --db-filename /tmp/temporal.db
 ```
 
 ## 📚 Useful Commands
@@ -261,6 +292,7 @@ temporal server start-dev --db-filename /tmp/temporal.db
 # Stop all services
 pkill -f "python.*run_server"
 pkill -f "temporal"
+pkill -f "node.*dev"
 
 # Reset database
 dropdb synteraiq_engine
@@ -270,6 +302,8 @@ python init-db.sql
 # Clean cache
 find . -type d -name "__pycache__" -exec rm -rf {} +
 find . -type f -name "*.pyc" -delete
+rm -rf node_modules/
+rm -rf .next/
 ```
 
 ### Git Workflow
@@ -298,15 +332,16 @@ git push origin feature/your-feature-name
 
 ### Useful Resources
 - [FastAPI Documentation](https://fastapi.tiangolo.com/)
+- [Next.js Documentation](https://nextjs.org/docs)
 - [Temporal Documentation](https://docs.temporal.io/)
 - [PostgreSQL Documentation](https://www.postgresql.org/docs/)
-- [SQLAlchemy Documentation](https://docs.sqlalchemy.org/)
 
 ## 🎉 Success!
 
 Once you've completed the setup, you should have:
 
 ✅ **Backend API** running on http://localhost:5001  
+✅ **Frontend Admin** running on http://localhost:3000  
 ✅ **Temporal UI** running on http://localhost:8233  
 ✅ **Database** initialized and ready  
 ✅ **All dependencies** installed and configured  
@@ -315,4 +350,4 @@ Once you've completed the setup, you should have:
 
 **Happy coding! 🚀**
 
-For detailed development guidelines, see [DEVELOPER_ONBOARDING.md](DEVELOPER_ONBOARDING.md)
+For detailed development guidelines, see [DEVELOPER_ONBOARDING.md](DEVELOPER_ONBOARDING.md) 
