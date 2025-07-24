@@ -93,8 +93,7 @@ tasks:
   services:up:
     desc: "Start all infrastructure services"
     cmds:
-      - docker-compose up -d postgres temporal temporal-web temporal-worker
-
+      - docker-compose up -d
   services:down:
     desc: "Stop all infrastructure services"
     cmds:
@@ -127,8 +126,7 @@ tasks:
         echo "📚 Docs: http://localhost:{{.API_PORT}}/docs"
         echo "🏥 Health: http://localhost:{{.API_PORT}}/health"
         echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        echo ""
-        source venv/bin/activate && PYTHONPATH=. python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
+        ./venv/bin/python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
     preconditions:
       - sh: test -d venv
         msg: "Virtual environment not found. Run 'task setup:python' first."

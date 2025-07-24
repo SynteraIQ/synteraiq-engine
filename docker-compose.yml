@@ -56,24 +56,24 @@ services:
     restart: unless-stopped
 
   # Temporal Worker
-  temporal-worker:
-    build:
-      context: ./apps/temporal-worker
-      dockerfile: Dockerfile
-    container_name: synteraiq_temporal_worker
-    environment:
-      - TEMPORAL_HOST=temporal:7233
-    depends_on:
-      temporal:
-        condition: service_healthy
-    networks:
-      - synteraiq
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "ps", "aux", "|", "grep", "main"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+  # temporal-worker:
+  #   build:
+  #     context: ./apps/temporal-worker
+  #     dockerfile: Dockerfile
+  #   container_name: synteraiq_temporal_worker
+  #   environment:
+  #     - TEMPORAL_HOST=temporal:7233
+  #   depends_on:
+  #     temporal:
+  #       condition: service_healthy
+  #   networks:
+  #     - synteraiq
+  #   restart: unless-stopped
+  #   healthcheck:
+  #     test: ["CMD", "ps", "aux", "|", "grep", "main"]
+  #     interval: 30s
+  #     timeout: 10s
+  #     retries: 3
 
 volumes:
   postgres_data:
