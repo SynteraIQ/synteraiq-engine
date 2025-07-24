@@ -6,7 +6,7 @@ This guide covers setting up PostgreSQL for Synteraiq Engine in both local devel
 
 - Docker and Docker Compose (recommended)
 - PostgreSQL 15+ (if not using Docker)
-- Python 3.11+
+- Python 3+
 
 ## Local Development Setup
 
