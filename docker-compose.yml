@@ -3,43 +3,26 @@ version: '3.8'
 services:
   # PostgreSQL Database
   postgres:
-    image: postgres:15
+    image: postgres:15-alpine
     container_name: synteraiq_postgres
     environment:
-      POSTGRES_DB: synteraiq_engine
+      POSTGRES_DB: synteraiq-engine
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     networks:
-      - synteraiq_network
+      - synteraiq
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d synteraiq_engine"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # Redis for caching and sessions
-  redis:
-    image: redis:7-alpine
-    container_name: synteraiq_redis
-    command: redis-server --appendonly yes
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - synteraiq_network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      test: ["CMD-SHELL", "pg_isready -U postgres -d synteraiq-engine"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   # Temporal Server (Development mode)
   temporal:
@@ -49,7 +32,7 @@ services:
       - "7233:7233"
     command: temporal server start-dev
     networks:
-      - synteraiq_network
+      - synteraiq
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "tctl", "cluster", "health"]
@@ -69,33 +52,36 @@ services:
     depends_on:
       - temporal
     networks:
-      - synteraiq_network
+      - synteraiq
     restart: unless-stopped
 
   # Temporal Worker
-  temporal-worker:
-    build:
-      context: ./apps/temporal-worker
-      dockerfile: Dockerfile
-    container_name: synteraiq_temporal_worker
-    environment:
-      - TEMPORAL_HOST=temporal:7233
-    depends_on:
-      temporal:
-        condition: service_healthy
-    networks:
-      - synteraiq_network
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "ps", "aux", "|", "grep", "main"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+  # temporal-worker:
+  #   build:
+  #     context: ./apps/temporal-worker
+  #     dockerfile: Dockerfile
+  #   container_name: synteraiq_temporal_worker
+  #   environment:
+  #     - TEMPORAL_HOST=temporal:7233
+  #   depends_on:
+  #     temporal:
+  #       condition: service_healthy
+  #   networks:
+  #     - synteraiq
+  #   restart: unless-stopped
+  #   healthcheck:
+  #     test: ["CMD", "ps", "aux", "|", "grep", "main"]
+  #     interval: 30s
+  #     timeout: 10s
+  #     retries: 3
 
 volumes:
   postgres_data:
-  redis_data:
+    driver: local
+  temporal_data:
+    driver: local
 
 networks:
-  synteraiq_network:
-    driver: bridge 
+  synteraiq:
+    driver: bridge
+    name: synteraiq_network

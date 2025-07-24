@@ -1,0 +1,284 @@
+version: '3'
+
+env:
+  PYTHON_VERSION: 3.12
+  PROJECT_NAME: synteraiq-engine
+  API_PORT: 5001
+  POSTGRES_PORT: 5432
+  TEMPORAL_PORT: 7233
+  TEMPORAL_WEB_PORT: 8233
+
+tasks:
+  # Setup tasks
+  setup:
+    desc: "Complete project setup (first time)"
+    cmds:
+      - task: setup:python
+      - task: setup:docker
+      - task: services:up
+      - task: db:init
+    
+  setup:python:
+    desc: "Setup Python environment"
+    cmds:
+      - python{{.PYTHON_VERSION}} -m venv venv
+      - ./venv/bin/pip install --upgrade pip
+      - ./venv/bin/pip install -r requirements.txt
+    status:
+      - test -d venv
+      - test -f venv/bin/python
+
+  setup:docker:
+    desc: "Check Docker availability"
+    cmds:
+      - docker --version
+      - docker-compose --version
+    preconditions:
+      - sh: which docker
+        msg: "Docker is not installed. Please install Docker first."
+      - sh: which docker-compose
+        msg: "Docker Compose is not installed. Please install Docker Compose first."
+
+  # Database tasks
+  db:init:
+    desc: "Initialize database with test data"
+    dir: "."
+    deps: [services:up]
+    cmds:
+      - |
+        echo "Waiting for PostgreSQL to be ready..."
+        until docker-compose exec -T postgres pg_isready -U postgres -d {{.PROJECT_NAME}}; do
+          echo "Waiting for PostgreSQL..."
+          sleep 2
+        done
+      - |
+        echo "Creating database if it doesn't exist..."
+        docker-compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} || echo "Database already exists"
+      - |
+        if [ -f "init-db.sql" ]; then
+          echo "Running SQL initialization..."
+          docker-compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < init-db.sql
+        fi
+      - |
+        echo "Running Python database initialization..."
+        ./venv/bin/python -c "from apps.api.db.init_db import init_db; init_db()" || echo "Database already initialized"
+      - |
+        echo "Running database migrations..."
+        ./venv/bin/python run_migration.py || echo "Migration completed or not needed"
+      - ./scripts/init-test-data.sh
+
+  db:reset:
+    desc: "Reset database (drop and recreate)"
+    deps: [services:up]
+    cmds:
+      - |
+        echo "Dropping database..."
+        docker-compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
+      - task: db:init
+
+  db:shell:
+    desc: "Open PostgreSQL shell"
+    deps: [services:up]
+    cmds:
+      - docker-compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
+
+  db:migrate:
+    desc: "Run database migrations"
+    deps: [services:up]
+    cmds:
+      - |
+        echo "Running database migrations..."
+        DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python run_migration.py
+
+  # Service management
+  services:up:
+    desc: "Start all infrastructure services"
+    cmds:
+      - docker-compose up -d
+  services:down:
+    desc: "Stop all infrastructure services"
+    cmds:
+      - docker-compose down
+
+  services:logs:
+    desc: "Show service logs"
+    cmds:
+      - docker-compose logs -f {{.CLI_ARGS | default "postgres temporal temporal-web temporal-worker"}}
+
+  services:status:
+    desc: "Show service status"
+    cmds:
+      - docker-compose ps
+
+  # Development tasks
+  dev:
+    desc: "Start development environment"
+    deps: [services:up]
+    cmds:
+      - task: api:dev
+
+  api:dev:
+    desc: "Start FastAPI development server"
+    dir: "."
+    cmds:
+      - |
+        echo "🚀 Starting FastAPI development server..."
+        echo "📍 API: http://localhost:{{.API_PORT}}"
+        echo "📚 Docs: http://localhost:{{.API_PORT}}/docs"
+        echo "🏥 Health: http://localhost:{{.API_PORT}}/health"
+        echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
+        ./venv/bin/python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
+    preconditions:
+      - sh: test -d venv
+        msg: "Virtual environment not found. Run 'task setup:python' first."
+      - sh: docker-compose ps postgres | grep -q "Up"
+        msg: "PostgreSQL not running. Run 'task services:up' first."
+
+  worker:
+    desc: "Start Python Temporal worker"
+    dir: "."
+    cmds:
+      - |
+        echo "🔧 Starting Temporal Python worker..."
+        echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
+        source venv/bin/activate && PYTHONPATH=. python run_worker.py
+    preconditions:
+      - sh: docker-compose ps temporal | grep -q "Up"
+        msg: "Temporal server not running. Run 'task services:up' first."
+
+  # Testing tasks
+  test:
+    desc: "Run all tests"
+    cmds:
+      - task: test:api
+      - task: test:auth
+      - task: test:capex
+
+  test:api:
+    desc: "Test API endpoints"
+    dir: "."
+    cmds:
+      - source venv/bin/activate && python test_server.py
+
+  test:auth:
+    desc: "Test authentication"
+    dir: "."
+    cmds:
+      - source venv/bin/activate && python test_auth.py
+
+  test:capex:
+    desc: "Test CapEx workflow"
+    dir: "."
+    cmds:
+      - source venv/bin/activate && python test_capex_workflow.py
+
+  test:integration:
+    desc: "Run integration tests"
+    dir: "."
+    cmds:
+      - source venv/bin/activate && python test_frontend_integration.py
+      - source venv/bin/activate && python test_pagination_integration.py
+
+  # Utility tasks
+  clean:
+    desc: "Clean up temporary files and caches"
+    cmds:
+      - find . -type d -name "__pycache__" -delete 2>/dev/null || true
+      - find . -type f -name "*.pyc" -delete 2>/dev/null || true
+      - find . -type d -name ".pytest_cache" -delete 2>/dev/null || true
+      - rm -f *.log 2>/dev/null || true
+
+  clean:all:
+    desc: "Clean everything including Docker volumes"
+    cmds:
+      - task: services:down
+      - task: clean
+      - docker-compose down -v
+      - docker system prune -f
+
+  docker:fix:
+    desc: "Fix common Docker issues"
+    cmds:
+      - |
+        echo "🔧 Fixing Docker issues..."
+        echo "1. Checking Docker daemon status..."
+        docker info >/dev/null 2>&1 || (echo "❌ Docker daemon not running. Please start Docker Desktop." && exit 1)
+        echo "✅ Docker daemon is running"
+        
+        echo "2. Cleaning Docker contexts..."
+        rm -rf ~/.docker/contexts/meta 2>/dev/null || true
+        
+        echo "3. Testing Docker Compose..."
+        docker compose version
+        
+        echo "4. Cleaning up any stale containers..."
+        docker compose down 2>/dev/null || true
+        
+        echo "✅ Docker troubleshooting complete!"
+
+  install:
+    desc: "Install system dependencies (requires sudo)"
+    cmds:
+      - |
+        echo "Installing system dependencies..."
+        if [[ "$OSTYPE" == "darwin"* ]]; then
+          # macOS with Homebrew
+          brew install python@{{.PYTHON_VERSION}} docker docker-compose
+        elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
+          # Linux with apt
+          sudo apt-get update
+          sudo apt-get install -y python{{.PYTHON_VERSION}} python{{.PYTHON_VERSION}}-venv docker.io docker-compose
+        else
+          echo "Unsupported OS. Please install dependencies manually:"
+          echo "- Python {{.PYTHON_VERSION}}"
+          echo "- Docker & Docker Compose"
+        fi
+
+  # Information tasks
+  info:
+    desc: "Show project information and URLs"
+    cmds:
+      - |
+        echo "🚀 Synteraiq Engine - Project Information"
+        echo "========================================"
+        echo ""
+        echo "📍 API Server: http://localhost:{{.API_PORT}}"
+        echo "📚 API Documentation: http://localhost:{{.API_PORT}}/docs"
+        echo "🏥 Health Check: http://localhost:{{.API_PORT}}/health"
+        echo "🌐 Temporal Web UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
+        echo ""
+        echo "🗄️  Database: postgresql://postgres:postgres@localhost:{{.POSTGRES_PORT}}/{{.PROJECT_NAME}} (Docker)"
+        echo "⚡ Temporal Server: localhost:{{.TEMPORAL_PORT}}"
+        echo ""
+        echo "🔧 Common Commands:"
+        echo "   task dev           # Start development environment"
+        echo "   task services:up   # Start infrastructure services"
+        echo "   task test          # Run all tests"
+        echo "   task clean         # Clean temporary files"
+        echo ""
+
+  help:
+    desc: "Show available tasks"
+    cmds:
+      - task --list
+
+  # Shortcuts for common operations
+  up:
+    desc: "Start everything (alias for dev)"
+    cmds:
+      - task: dev
+
+  down:
+    desc: "Stop everything (alias for services:down)"
+    cmds:
+      - task: services:down
+
+  logs:
+    desc: "Show all service logs (alias for services:logs)"
+    cmds:
+      - task: services:logs
+
+  status:
+    desc: "Show service status (alias for services:status)"
+    cmds:
+      - task: services:status
