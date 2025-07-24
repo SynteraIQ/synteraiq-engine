@@ -11,22 +11,28 @@ The autofill service was encountering rate limit errors (429) when processing la
 Implemented comprehensive token management and rate limit handling:
 
 ### 1. Token Counting and Limits
-- Added `tiktoken` library for accurate token counting
-- Set configurable token limits (default: 100,000 input tokens)
-- Implemented intelligent text truncation when limits are exceeded
+- Added `tiktoken` library with `cl100k_base` encoding for accurate token counting
+- Set 25,000 token limit for input processing
+- Implemented intelligent text processing when limits are exceeded
 
-### 2. File Size and Content Limits
+### 2. Text Processing Strategy
+When input exceeds 25,000 tokens:
+1. **Direct Summarization**: Use `get_summarization_chain()` to generate a summarized version
+2. **Replace Input**: Replace the full input with the summary
+3. **Log Warnings**: Log when summarization is triggered
+
+### 3. File Size and Content Limits
 - **File Size**: Maximum 10MB per file (configurable)
 - **Excel Files**: Maximum 1,000 rows, 20 columns (configurable)
 - **PDF Files**: Maximum 50 pages (configurable)
 - **Word Files**: Maximum 500 paragraphs (configurable)
 
-### 3. Model Selection Strategy
+### 4. Model Selection Strategy
 - **Small inputs** (< 50,000 tokens): Use GPT-4o
-- **Large inputs** (50,000-100,000 tokens): Use GPT-3.5-turbo-16k
+- **Large inputs** (50,000+ tokens): Use GPT-3.5-turbo-16k
 - **Rate limit fallback**: Automatically switch to GPT-3.5-turbo-16k if rate limited
 
-### 4. Configuration
+### 5. Configuration
 All limits are configurable via environment variables:
 
 ```bash
@@ -54,22 +60,73 @@ AUTOFILL_TEMPERATURE=0.3
 
 ### Core Service
 - `assistants/capex/services/full_autofill_service.py` - Main service with token management
+- `assistants/capex/chains/summarization_chain.py` - Summarization chain for large inputs
 - `assistants/capex/config.py` - Configuration management
 - `requirements.txt` - Added tiktoken dependency
 
 ### Key Features Added
-1. **Token Counting**: Accurate token estimation using tiktoken
-2. **Smart Truncation**: Intelligent text truncation with truncation notices
+1. **Token Counting**: Accurate token estimation using tiktoken with cl100k_base encoding
+2. **Smart Processing**: Intelligent text trimming and summarization
 3. **File Processing Limits**: Prevents processing of excessively large files
 4. **Model Fallback**: Automatic fallback to cheaper models for large inputs
 5. **Rate Limit Handling**: Graceful handling of 429 errors
 6. **Detailed Logging**: Comprehensive logging for debugging
 
+## Implementation Details
+
+### Token Counting Function
+```python
+def token_count(text: str) -> int:
+    """Count tokens in text using tiktoken with cl100k_base encoding."""
+    try:
+        encoding = tiktoken.get_encoding("cl100k_base")
+        return len(encoding.encode(text))
+    except Exception as e:
+        logger.warning(f"Could not count tokens: {e}")
+        return len(text) // 4  # Fallback estimate
+```
+
+### Implementation in handle_full_autofill
+```python
+# Count tokens with tiktoken
+total_input_tokens = token_count(full_input)
+logger.info(f"Total input tokens: {total_input_tokens}")
+
+# If token count exceeds 25,000, summarize the combined text
+if total_input_tokens > 25000:
+    logger.warning("Summarization triggered: input exceeded token limit")
+    summarization_chain = get_summarization_chain()
+    
+    # Use async if available
+    if hasattr(summarization_chain, "arun"):
+        summarized_text = await summarization_chain.arun({"raw_text": full_input})
+    else:
+        summarized_text = summarization_chain.run({"raw_text": full_input})
+    
+    # Replace full_input with the summary
+    full_input = summarized_text
+    total_input_tokens = token_count(full_input)
+    logger.info(f"Summarized input tokens: {total_input_tokens}")
+```
+
+### Summarization Chain
+```python
+def get_summarization_chain(temperature: float = 0.2, model: str = "gpt-4o-mini") -> LLMChain:
+    """Returns an LLMChain for summarizing CapEx request content."""
+    prompt_template = PromptTemplate.from_template(
+        "Summarize the following CapEx request content to retain only the most important details (project type, cost info, business purpose). Keep the summary concise (max ~2000 words) and focused on key information needed for autofill processing.\n\nRaw Text: {raw_text}\n\nSummary:"
+    )
+    
+    llm = ChatOpenAI(model=model, temperature=temperature)
+    return LLMChain(llm=llm, prompt=prompt_template)
+```
+
 ## Usage
 
 The service now automatically:
-- Counts tokens before processing
-- Truncates content if necessary
+- Counts tokens using cl100k_base encoding
+- Summarizes content if it exceeds 25,000 tokens using get_summarization_chain()
+- Replaces full input with summary when needed
 - Chooses appropriate model based on input size
 - Falls back to alternative models if rate limited
 - Provides detailed feedback about processing
@@ -83,7 +140,7 @@ The service returns additional information:
   "text_extracted": true,
   "suggestion": {...},
   "tokens_used": 45000,
-  "files_skipped": 1
+  "summarization_applied": true
 }
 ```
 
@@ -91,12 +148,14 @@ The service returns additional information:
 
 To test the fix:
 1. Upload large files (>10MB or with many rows/pages)
-2. Check logs for truncation warnings
+2. Check logs for processing warnings
 3. Verify rate limit errors are handled gracefully
-4. Confirm fallback to GPT-3.5-turbo-16k works
+4. Confirm summarization with GPT-4o-mini works
+5. Test token counting accuracy
 
 ## Performance Impact
 
 - **Positive**: Prevents rate limit errors, more reliable processing
 - **Minimal**: Token counting adds ~1-2ms per file
-- **Configurable**: All limits can be adjusted based on needs 
+- **Configurable**: All limits can be adjusted based on needs
+- **Smart**: Uses summarization to preserve key information 

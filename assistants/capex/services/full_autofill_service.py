@@ -8,6 +8,7 @@ import docx
 import re
 import tiktoken
 from assistants.capex.chains.autofill_chain import get_autofill_chain
+from assistants.capex.chains.summarization_chain import get_summarization_chain
 from assistants.capex.config import AutofillConfig
 
 logger = logging.getLogger(__name__)
@@ -24,39 +25,15 @@ DEFAULT_MODEL = AutofillConfig.DEFAULT_MODEL
 FALLBACK_MODEL = AutofillConfig.FALLBACK_MODEL
 DEFAULT_TEMPERATURE = AutofillConfig.DEFAULT_TEMPERATURE
 
-def count_tokens(text: str, model: str = "gpt-4o") -> int:
-    """Count tokens in text using tiktoken."""
+def token_count(text: str) -> int:
+    """Count tokens in text using tiktoken with cl100k_base encoding."""
     try:
-        encoding = tiktoken.encoding_for_model(model)
+        encoding = tiktoken.get_encoding("cl100k_base")
         return len(encoding.encode(text))
     except Exception as e:
         logger.warning(f"Could not count tokens: {e}")
         # Fallback: rough estimate (1 token ≈ 4 characters)
         return len(text) // 4
-
-def truncate_text_to_tokens(text: str, max_tokens: int, model: str = "gpt-4o") -> str:
-    """Truncate text to fit within token limit."""
-    try:
-        encoding = tiktoken.encoding_for_model(model)
-        tokens = encoding.encode(text)
-        if len(tokens) <= max_tokens:
-            return text
-        
-        # Truncate to max_tokens
-        truncated_tokens = tokens[:max_tokens]
-        truncated_text = encoding.decode(truncated_tokens)
-        
-        # Add truncation notice
-        truncated_text += "\n\n[Content truncated due to length limits]"
-        
-        logger.warning(f"Text truncated from {len(tokens)} to {max_tokens} tokens")
-        return truncated_text
-    except Exception as e:
-        logger.warning(f"Could not truncate tokens: {e}")
-        # Fallback: character-based truncation
-        if len(text) <= max_tokens * 4:
-            return text
-        return text[:max_tokens * 4] + "\n\n[Content truncated due to length limits]"
 
 async def handle_full_autofill(files: List[UploadFile], user_notes: str = "") -> Dict[str, Any]:
     """
@@ -72,23 +49,12 @@ async def handle_full_autofill(files: List[UploadFile], user_notes: str = "") ->
     try:
         # Extract text from all uploaded files
         extracted_texts = []
-        total_tokens = 0
         
         for file in files:
             try:
                 text = await extract_text_from_file(file)
                 if text:
-                    file_text = f"File: {file.filename}\n{text}"
-                    file_tokens = count_tokens(file_text)
-                    
-                    # Check if adding this file would exceed limits
-                    if total_tokens + file_tokens > MAX_INPUT_TOKENS:
-                        logger.warning(f"Skipping {file.filename} - would exceed token limit")
-                        continue
-                    
-                    extracted_texts.append(file_text)
-                    total_tokens += file_tokens
-                    
+                    extracted_texts.append(f"File: {file.filename}\n{text}")
             except Exception as e:
                 logger.warning(f"Failed to extract text from {file.filename}: {e}")
                 continue
@@ -96,8 +62,8 @@ async def handle_full_autofill(files: List[UploadFile], user_notes: str = "") ->
         # Combine all extracted text
         combined_text = "\n\n".join(extracted_texts)
         
-        # Prepare input for AI processing
-        user_input = f"""
+        # Prepare full input for AI processing
+        full_input = f"""
 User Notes:
 {user_notes}
 
@@ -105,16 +71,55 @@ Extracted Document Content:
 {combined_text}
 """
         
-        # Check total token count and truncate if necessary
-        total_input_tokens = count_tokens(user_input)
-        logger.info(f"Total input tokens: {total_input_tokens}")
+        # Count tokens with tiktoken
+        raw_input_tokens = token_count(full_input)
+        logger.warning(f"Number of tokens in raw input: {raw_input_tokens}")
+        
+        # If token count exceeds 25,000, summarize the combined text
+        summarization_triggered = False
+        if raw_input_tokens > 25000:
+            summarization_triggered = True
+            logger.warning("Summarization triggered: input exceeded token limit")
+            summarization_chain = get_summarization_chain()
+            
+            # Use async if available
+            if hasattr(summarization_chain, "arun"):
+                summarized_text = await summarization_chain.arun({"raw_text": full_input})
+            else:
+                summarized_text = summarization_chain.run({"raw_text": full_input})
+            
+            # Replace full_input with the summary
+            full_input = summarized_text
+            total_input_tokens = token_count(full_input)
+            logger.warning(f"Number of tokens after summarization: {total_input_tokens}")
+
+            # If still too large, summarize again
+            if total_input_tokens > 25000:
+                logger.warning("Final summarization triggered: merged summary exceeded token limit.")
+                if hasattr(summarization_chain, "arun"):
+                    summarized_text = await summarization_chain.arun({"raw_text": full_input})
+                else:
+                    summarized_text = summarization_chain.run({"raw_text": full_input})
+                full_input = summarized_text
+                total_input_tokens = token_count(full_input)
+                logger.warning(f"Number of tokens after final summarization: {total_input_tokens}")
+
+            # Ensure final input is under 25,000 tokens (truncate if needed)
+            if total_input_tokens > 25000:
+                logger.warning("Truncating final summary to 25,000 tokens.")
+                encoding = tiktoken.get_encoding("cl100k_base")
+                tokens = encoding.encode(full_input)
+                truncated_tokens = tokens[:25000]
+                full_input = encoding.decode(truncated_tokens)
+                total_input_tokens = token_count(full_input)
+                logger.warning(f"Number of tokens after truncation: {total_input_tokens}")
+        else:
+            total_input_tokens = raw_input_tokens
+        
+        logger.warning(f"Summarization was triggered: {summarization_triggered}")
         
         # Choose model based on token count
-        if total_input_tokens > MAX_INPUT_TOKENS:
-            user_input = truncate_text_to_tokens(user_input, MAX_INPUT_TOKENS)
-            logger.warning(f"Input truncated to {MAX_INPUT_TOKENS} tokens")
-            model_name = DEFAULT_MODEL
-        elif total_input_tokens > GPT35_THRESHOLD_TOKENS:  # Use GPT-3.5-turbo for large inputs
+        if total_input_tokens > GPT35_THRESHOLD_TOKENS:  # Use GPT-3.5-turbo for large inputs
             model_name = FALLBACK_MODEL
             logger.info(f"Using {FALLBACK_MODEL} for large input ({total_input_tokens} tokens)")
         else:
@@ -127,12 +132,12 @@ Extracted Document Content:
             # Use async if available
             if hasattr(chain, "arun"):
                 result = await chain.arun({
-                    "user_input": user_input,
+                    "user_input": full_input,
                     "similar_examples": ""
                 })
             else:
                 result = chain.run({
-                    "user_input": user_input,
+                    "user_input": full_input,
                     "similar_examples": ""
                 })
         except Exception as e:
@@ -143,12 +148,12 @@ Extracted Document Content:
                 
                 if hasattr(fallback_chain, "arun"):
                     result = await fallback_chain.arun({
-                        "user_input": user_input,
+                        "user_input": full_input,
                         "similar_examples": ""
                     })
                 else:
                     result = fallback_chain.run({
-                        "user_input": user_input,
+                        "user_input": full_input,
                         "similar_examples": ""
                     })
             else:
@@ -164,7 +169,7 @@ Extracted Document Content:
             "text_extracted": bool(combined_text.strip()),
             "suggestion": parsed,
             "tokens_used": total_input_tokens,
-            "files_skipped": len(files) - len(extracted_texts)
+            "summarization_applied": summarization_triggered
         }
         
     except Exception as e:
