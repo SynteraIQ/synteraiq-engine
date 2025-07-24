@@ -1,4 +1,4 @@
-import jwt
+from jwt import encode, decode, ExpiredSignatureError, InvalidTokenError
 import os
 from datetime import datetime, timedelta
 from typing import Dict, Any, Optional
@@ -19,16 +19,16 @@ def create_jwt_token(payload: Dict[str, Any]) -> str:
         "iss": "synteraiq-engine"
     }
     
-    return jwt.encode(token_payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    return encode(token_payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
 
 def decode_jwt_token(token: str) -> Optional[Dict[str, Any]]:
     """Decode and validate a JWT token."""
     try:
-        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        payload = decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
         return payload
-    except jwt.ExpiredSignatureError:
+    except ExpiredSignatureError:
         return None
-    except jwt.InvalidTokenError:
+    except InvalidTokenError:
         return None
 
 def verify_jwt_token(token: str) -> bool:
