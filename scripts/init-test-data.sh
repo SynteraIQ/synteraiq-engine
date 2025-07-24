@@ -5,6 +5,9 @@
 
 set -e
 
+# Change to project root directory
+cd "$(dirname "$0")/.."
+
 echo "🧪 Initializing Test Data..."
 echo "============================"
 
@@ -34,14 +37,26 @@ print_error() {
 # Activate virtual environment
 source venv/bin/activate
 
-# Initialize database with test data
-print_status "Creating database tables..."
+# Drop and recreate all tables for a clean slate
+print_status "Dropping and recreating all tables..."
 ./venv/bin/python -c "
 import sys
 sys.path.append('.')
-from apps.api.db.init_db import init_db
-init_db()
-print('Database tables created successfully')
+# Import models to register them
+from apps.api.models.account import Account, AccountSignupRequest, AccountAdmin, AccountInvitation
+from apps.api.models.organization import Organization
+from apps.api.models.user import User, UserRole as UserRoleModel
+from apps.api.models.capex import AOPProject, CapExProposal, CapExApproval
+from apps.api.models.assistant import Assistant, AssistantType
+from apps.api.models.approval_workflow import ApprovalWorkflow
+from apps.api.models.user_group import UserGroup
+from apps.api.models.conversation import Conversation
+from apps.api.models.file_upload import FileUpload
+from apps.api.models.enums import *
+from apps.api.db.database import drop_tables, create_tables
+drop_tables()
+create_tables()
+print('Database tables dropped and recreated successfully')
 "
 
 print_status "Inserting test data..."
@@ -50,10 +65,10 @@ import sys
 sys.path.append('.')
 from apps.api.db.database import SessionLocal
 from apps.api.models.account import Account, AccountStatus
-from apps.api.models.user import User
+from apps.api.models.user import User, UserRole as UserRoleModel
 from apps.api.models.organization import Organization
 from apps.api.models.user_group import UserGroup
-from apps.api.models.enums import UserRole
+from apps.api.models.enums import UserRole as UserRoleEnum
 import uuid
 
 db = SessionLocal()
@@ -65,7 +80,8 @@ try:
         name='Test Account',
         slug='test-account',
         status=AccountStatus.ACTIVE,
-        description='Test account for development'
+        description='Test account for development',
+        email='admin@test-account.com'
     )
     db.add(test_account)
     db.commit()
@@ -86,6 +102,7 @@ try:
     print(f'Created test organization: {test_org.name}')
 
     # Create test user
+    from passlib.hash import bcrypt
     test_user = User(
         id=uuid.uuid4(),
         email='test@example.com',
@@ -94,7 +111,8 @@ try:
         account_id=test_account.id,
         organization_id=test_org.id,
         is_verified=True,
-        is_active=True
+        is_active=True,
+        password_hash=bcrypt.hash('testpassword123')
     )
     db.add(test_user)
     db.commit()
@@ -102,11 +120,10 @@ try:
     print(f'Created test user: {test_user.email}')
 
     # Create user role
-    from apps.api.models.user import UserRole
-    user_role = UserRole(
+    user_role = UserRoleModel(
         user_id=test_user.id,
         account_id=test_account.id,
-        role=UserRole.SUPER_ADMIN
+        role=UserRoleEnum.SUPER_ADMIN
     )
     db.add(user_role)
     db.commit()
