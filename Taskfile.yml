@@ -2,7 +2,7 @@ version: '3'
 
 env:
   PYTHON_VERSION: 3.12
-  PROJECT_NAME: synteraiq-engine
+  PROJECT_NAME: synteraiq_engine
   API_PORT: 5001
   POSTGRES_PORT: 5432
   TEMPORAL_PORT: 7233
