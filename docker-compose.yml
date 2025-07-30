@@ -86,8 +86,7 @@ services:
       DB_NAME: synteraiq_engine
       RUN_MIGRATIONS: true
       INIT_TEST_DATA: true
-      TEMPORAL_HOST: temporal.beezops.ai:7233
-      # - TEMPORAL_HOST=temporal:7233
+      TEMPORAL_HOST: "temporal:7233"
     networks:
       - synteraiq
 
@@ -98,8 +97,7 @@ services:
       dockerfile: Dockerfile
     container_name: synteraiq_temporal_worker
     environment:
-      - TEMPORAL_HOST=temporal.beezops.ai:7233
-      # - TEMPORAL_HOST=temporal:7233
+      - TEMPORAL_HOST=temporal:7233
     depends_on:
       - temporal
     networks:
