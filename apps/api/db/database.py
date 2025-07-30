@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 # Database URL from environment variable
 DATABASE_URL = os.getenv(
     "DATABASE_URL", 
-    "postgresql://postgres:password@localhost:5432/synteraiq_engine"
+    "postgresql://postgres:postgres@localhost:5432/synteraiq_engine"
 )
 
 # Create SQLAlchemy engine with PostgreSQL-specific configuration
