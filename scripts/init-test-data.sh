@@ -34,12 +34,9 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# Activate virtual environment
-source venv/bin/activate
-
 # Drop and recreate all tables for a clean slate
 print_status "Dropping and recreating all tables..."
-./venv/bin/python -c "
+python -c "
 import sys
 sys.path.append('.')
 # Import models to register them
@@ -60,7 +57,7 @@ print('Database tables dropped and recreated successfully')
 "
 
 print_status "Inserting test data..."
-./venv/bin/python -c "
+python -c "
 import sys
 sys.path.append('.')
 from apps.api.db.database import SessionLocal

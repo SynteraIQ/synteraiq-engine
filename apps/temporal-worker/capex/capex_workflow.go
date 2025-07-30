@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -84,8 +85,16 @@ func UpdateProposalStatus(ctx context.Context, proposalID string, status string)
 		return fmt.Errorf("failed to marshal payload: %v", err)
 	}
 
+	// Get API URL from environment variable, default to host.docker.internal for Docker
+	apiHost := os.Getenv("API_HOST")
+	if apiHost == "" {
+		apiHost = "engineapi"
+	}
+
 	// Make HTTP call to update status
-	url := "http://localhost:5001/temporal/capex/update-proposal-status"
+	url := fmt.Sprintf("http://%s/temporal/capex/update-proposal-status", apiHost)
+	log.Printf("Making request to: %s", url)
+
 	resp, err := http.Post(url, "application/json", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return fmt.Errorf("failed to make HTTP request: %v", err)
