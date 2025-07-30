@@ -1,4 +1,5 @@
 import asyncio
+import os
 from typing import Optional
 from temporalio.client import Client
 from temporalio import workflow
@@ -8,8 +9,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 class TemporalCapExClient:
-    def __init__(self, temporal_host: str = "localhost:7233"):
-        self.temporal_host = temporal_host
+    def __init__(self, temporal_host: Optional[str] = None):
+        # Use environment variable if provided, otherwise fall back to parameter or default
+        self.temporal_host = os.getenv("TEMPORAL_HOST", "localhost:7233")
         self.client: Optional[Client] = None
     
     async def connect(self):
@@ -19,7 +21,7 @@ class TemporalCapExClient:
                 self.client = await Client.connect(self.temporal_host)
                 logger.info(f"Connected to Temporal server at {self.temporal_host}")
             except Exception as e:
-                logger.error(f"Failed to connect to Temporal server: {e}")
+                logger.error(f"Failed to connect asdfdas to Temporal server: {e} at {self.temporal_host}")
                 raise
     
     async def trigger_capex_approval(self, request_id: str, project_name: str, amount: float) -> str:

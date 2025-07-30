@@ -6,6 +6,7 @@ This service integrates with Temporal to manage CapEx approval workflows.
 
 import asyncio
 import logging
+import os
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from uuid import UUID, uuid4
@@ -40,8 +41,9 @@ class CapExWorkflowService:
     async def _init_temporal_client(self):
         """Initialize Temporal client"""
         try:
-            self.temporal_client = await Client.connect("localhost:7233")
-            logger.info("Temporal client connected successfully")
+            temporal_host = os.getenv("TEMPORAL_HOST", "localhost:7233")
+            self.temporal_client = await Client.connect(temporal_host)
+            logger.info(f"Temporal client connected successfully to {temporal_host}")
         except Exception as e:
             logger.error(f"Failed to connect to Temporal: {e}")
             self.temporal_client = None

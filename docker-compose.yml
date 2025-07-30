@@ -35,14 +35,19 @@ services:
       - POSTGRES_PWD=postgres
       - POSTGRES_SEEDS=postgres
       - POSTGRES_DB=synteraiq_engine
+      - TEMPORAL_ADDRESS=0.0.0.0:7233
     ports:
       - "7233:7233"
     depends_on:
-      postgres:
-        condition: service_healthy
+      - postgres
     networks:
       - synteraiq
     restart: unless-stopped
+    # healthcheck:
+    #   test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
 
   # Temporal Web UI
   temporal-web:
@@ -51,6 +56,7 @@ services:
     environment:
       - TEMPORAL_GRPC_ENDPOINT=temporal:7233
       - TEMPORAL_PERMIT_WRITE_API=true
+      - TEMPORAL_ADDRESS=temporal:7233
     ports:
       - "8233:8088"
     depends_on:
@@ -59,45 +65,51 @@ services:
       - synteraiq
     restart: unless-stopped
 
-  # engine:
-  #   image: synteraiq/engine:1.0.3
-  #   container_name: synteraiq_engine
-  #   ports:
-  #     - "5001:5001"
-  #   networks:
-  #     - synteraiq
-  #   depends_on:
-  #     - postgres
-  #   environment:
-  #           # Match .env.example database environment variables
-  #     DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/synteraiq_engine"
-  #     DB_HOST: postgres
-  #     DB_PORT: 5432
-  #     DB_USER: postgres
-  #     DB_PASSWORD: postgres
-  #     DB_NAME: synteraiq_engine
-  #     RUN_MIGRATIONS: true
-  #     INIT_TEST_DATA: true
+  engineapi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: synteraiq_engine
+    ports:
+      - "5001:5001"
+    depends_on:
+      - postgres
+      - temporal
+    environment:
+            # Match .env.example database environment variables
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/synteraiq_engine"
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: postgres
+      OPENAI_API_KEY: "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"
+      DB_PASSWORD: postgres
+      DB_NAME: synteraiq_engine
+      RUN_MIGRATIONS: true
+      INIT_TEST_DATA: true
+      TEMPORAL_HOST: temporal.beezops.ai:7233
+      # - TEMPORAL_HOST=temporal:7233
+    networks:
+      - synteraiq
 
   # Temporal Worker
-  # temporal-worker:
-  #   build:
-  #     context: ./apps/temporal-worker
-  #     dockerfile: Dockerfile
-  #   container_name: synteraiq_temporal_worker
-  #   environment:
-  #     - TEMPORAL_HOST=temporal:7233
-  #   depends_on:
-  #     temporal:
-  #       condition: service_healthy
-  #   networks:
-  #     - synteraiq
-  #   restart: unless-stopped
-  #   healthcheck:
-  #     test: ["CMD", "ps", "aux", "|", "grep", "main"]
-  #     interval: 30s
-  #     timeout: 10s
-  #     retries: 3
+  temporal-worker:
+    build:
+      context: ./apps/temporal-worker
+      dockerfile: Dockerfile
+    container_name: synteraiq_temporal_worker
+    environment:
+      - TEMPORAL_HOST=temporal.beezops.ai:7233
+      # - TEMPORAL_HOST=temporal:7233
+    depends_on:
+      - temporal
+    networks:
+      - synteraiq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ps", "aux", "|", "grep", "main"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
 volumes:
   postgres_data:

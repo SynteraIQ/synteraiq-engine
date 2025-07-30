@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"temporal-worker/capex"
 
 	"go.temporal.io/sdk/client"
@@ -9,8 +10,15 @@ import (
 )
 
 func main() {
+	temporalHost := os.Getenv("TEMPORAL_HOST")
+	if temporalHost == "" {
+		temporalHost = "temporal:7233"
+	}
+	
+	log.Printf("Connecting to Temporal at: %s", temporalHost)
+	
 	c, err := client.NewClient(client.Options{
-		HostPort: "localhost:7233",
+		HostPort: temporalHost,
 	})
 	if err != nil {
 		log.Fatalln("failed to create Temporal client", err)
