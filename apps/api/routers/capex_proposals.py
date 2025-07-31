@@ -179,12 +179,19 @@ async def create_capex_proposal(
         db.add(workflow_request)
         db.commit()
         db.refresh(workflow_request)
+        logger.info(f"POST /capex/proposals - Workflow request created successfully")
         
         # Trigger Temporal workflow
         workflow_id = f"capex-approval-{uuid.uuid4().hex[:8]}"
+        logger.info(f"POST /capex/proposals - Starting Temporal workflow with ID: {workflow_id}")
         
         try:
+            print("alooo")
+            logger.info(f"POST /capex/proposals - Connecting to Temporal client")
             await temporal_client.connect()
+            logger.info(f"POST /capex/proposals - Connected to Temporal client successfully")
+            
+            logger.info(f"POST /capex/proposals - Starting CapExApprovalWorkflow for proposal: {new_proposal.id}")
             handle = await temporal_client.client.start_workflow(
                 "CapExApprovalWorkflow",
                 str(new_proposal.id),  # Pass proposal ID as workflow input
@@ -192,9 +199,9 @@ async def create_capex_proposal(
                 task_queue="CAPEX_TASK_QUEUE",
             )
             
-            logger.info(f"Temporal workflow started: {workflow_id} for proposal: {new_proposal.proposal_id}")
+            logger.info(f"POST /capex/proposals - Temporal workflow started successfully: {workflow_id} for proposal: {new_proposal.proposal_id}")
             
-            return {
+            response = {
                 "success": True,
                 "message": "CapEx proposal created and approval workflow started",
                 "proposal": {
@@ -212,11 +219,14 @@ async def create_capex_proposal(
                     "workflow_request_id": str(workflow_request.id)
                 }
             }
+            logger.info(f"POST /capex/proposals - Returning successful response for proposal: {new_proposal.proposal_id}")
+            return response
             
         except Exception as workflow_error:
-            logger.error(f"Failed to start Temporal workflow: {workflow_error}")
+            print(workflow_error)
+            logger.error(f"POST /capex/proposals - Failed to start Temporal workflow: {workflow_error}", exc_info=True)
             # Don't fail the proposal creation if workflow fails
-            return {
+            response = {
                 "success": True,
                 "message": "CapEx proposal created successfully (workflow failed to start)",
                 "proposal": {
@@ -232,12 +242,19 @@ async def create_capex_proposal(
                     "error": "Failed to start approval workflow"
                 }
             }
+            logger.warning(f"POST /capex/proposals - Returning partial success response due to workflow failure")
+            return response
         
-    except HTTPException:
+    except HTTPException as http_exc:
+        print(http_exc)
+        logger.error(f"POST /capex/proposals - HTTP Exception occurred: {http_exc.detail}", exc_info=True)
         raise
     except Exception as e:
+        logger.error(f"POST /capex/proposals - Unexpected error creating CapEx proposal: {str(e)}", exc_info=True)
+        logger.error(f"POST /capex/proposals - Error type: {type(e).__name__}")
+        logger.error(f"POST /capex/proposals - Rolling back database transaction")
         db.rollback()
-        logger.error(f"Error creating CapEx proposal: {str(e)}")
+        
         raise HTTPException(
             status_code=500,
             detail=f"Failed to create CapEx proposal: {str(e)}"

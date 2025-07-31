@@ -21,7 +21,7 @@ class TemporalCapExClient:
                 self.client = await Client.connect(self.temporal_host)
                 logger.info(f"Connected to Temporal server at {self.temporal_host}")
             except Exception as e:
-                logger.error(f"Failed to connect asdfdas to Temporal server: {e} at {self.temporal_host}")
+                logger.error(f"Failed to connect to Temporal server: {e} at {self.temporal_host}")
                 raise
     
     async def trigger_capex_approval(self, request_id: str, project_name: str, amount: float) -> str:

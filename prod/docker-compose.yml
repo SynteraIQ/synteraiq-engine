@@ -15,7 +15,7 @@ services:
     networks:
       - synteraiq
     healthcheck:
-      test: ["CMD", "nginx", "-t"]
+      test: [ "CMD", "nginx", "-t" ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -35,7 +35,7 @@ services:
     networks:
       - synteraiq
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      test: [ "CMD-SHELL", "pg_isready -U temporal" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -60,7 +60,7 @@ services:
     networks:
       - synteraiq
     healthcheck:
-      test: ["CMD", "tctl", "--address", "temporal:7233", "workflow", "list"]
+      test: [ "CMD", "tctl", "--address", "temporal:7233", "workflow", "list" ]
       interval: 30s
       timeout: 10s
 
@@ -89,7 +89,7 @@ services:
       - postgres
       - temporal
     environment:
-            # Match .env.example database environment variables
+      # Match .env.example database environment variables
       DATABASE_URL: "postgresql://doadmin:AVNS_7Y6tPnUdEVVOt2UFSFx@private-db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com:25060/defaultdb?sslmode=require"
       DB_HOST: private-db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com
       DB_PORT: 25060
@@ -109,6 +109,7 @@ services:
     image: ghcr.io/synteraiq/worker:1.0.0
     container_name: synteraiq-temporal-worker
     environment:
+      - API_HOST=engineapi:5001
       - TEMPORAL_HOST=temporal:7233
     depends_on:
       - temporal
@@ -116,7 +117,7 @@ services:
       - synteraiq
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "ps", "aux", "|", "grep", "main"]
+      test: [ "CMD", "ps", "aux", "|", "grep", "main" ]
       interval: 30s
       timeout: 10s
       retries: 3
