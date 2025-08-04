@@ -205,4 +205,4 @@ interface CapExProposalCreate {
 2. **File Storage**: Integrate with cloud storage for file attachments
 3. **Cost Templates**: Predefined cost breakdown templates
 4. **ROI Calculator**: Built-in ROI calculation tools
-5. **Approval Workflow**: Enhanced workflow based on proposal type 
+5. **Approval Workflow**: Enhanced workflow based on proposal type

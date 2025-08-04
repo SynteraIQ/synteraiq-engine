@@ -62,12 +62,12 @@ class BaseAgent(ABC):
     def __init__(self, agent_type: AgentType):
         self.agent_type = agent_type
         self.capabilities = self.define_capabilities()
-    
+
     @abstractmethod
     def define_capabilities(self) -> List[AgentCapability]:
         """Define what this agent can do"""
         pass
-    
+
     @abstractmethod
     async def process(self, request: AgentRequest) -> AgentResponse:
         """Process a request and return a response"""
@@ -79,10 +79,10 @@ class BaseAgent(ABC):
 class AgentOrchestrator:
     async def execute_pipeline(self, pipeline: List[AgentRequest]) -> List[AgentResponse]:
         """Execute agents in sequence"""
-        
+
     async def execute_parallel(self, requests: List[AgentRequest]) -> List[AgentResponse]:
         """Execute agents in parallel"""
-        
+
     async def auto_compose(self, input_data: Dict[str, Any], desired_outputs: List[str]) -> List[AgentResponse]:
         """Automatically compose agents for complex tasks"""
 ```
@@ -96,12 +96,12 @@ class BaseAssistant(ABC):
         self.assistant_type = assistant_type
         self.fields = self.define_fields()
         self.system_prompt = self.get_system_prompt()
-    
+
     @abstractmethod
     def define_fields(self) -> List[AssistantField]:
         """Define the fields this assistant can help with"""
         pass
-    
+
     @abstractmethod
     async def process_request(self, request: AssistantRequest) -> AssistantResponse:
         """Process a request and return suggestions"""
@@ -124,10 +124,10 @@ class AssistantField(BaseModel):
 class AssistantEngine:
     def register_assistant(self, assistant: BaseAssistant):
         """Register a new assistant"""
-        
+
     def get_assistant(self, assistant_type: Union[AssistantType, str]) -> Optional[BaseAssistant]:
         """Get assistant by type"""
-        
+
     async def process_request(self, request: AssistantRequest) -> AssistantResponse:
         """Process request with appropriate assistant"""
 ```
@@ -138,7 +138,7 @@ class AssistantEngine:
 ```python
 async def process_capex_auto_fill(files: List[Dict[str, Any]], user_context: str) -> Dict[str, Any]:
     """Process CapEx autofill request using the agent orchestrator system."""
-    
+
     # Try new agent system first
     try:
         orchestrator = get_orchestrator()
@@ -156,22 +156,22 @@ async def process_capex_auto_fill(files: List[Dict[str, Any]], user_context: str
 ```python
 async def run_workflow(context):
     """Execute workflow with multiple agents"""
-    
+
     # Step 1: Extract proposal number
     proposal_result = await extract_proposal_number(context)
-    
+
     # Step 2: Extract cost details
     cost_result = await extract_cost_details(context)
-    
+
     # Step 3: Estimate ROI
     roi_result = await estimate_roi(cost_result, context)
-    
+
     # Step 4: Generate description
     desc_result = await generate_description(context)
-    
+
     # Step 5: Generate justification
     just_result = await generate_justification(context)
-    
+
     return combine_results([proposal_result, cost_result, roi_result, desc_result, just_result])
 ```
 
@@ -182,20 +182,20 @@ async def run_workflow(context):
 def initialize_agents():
     """Initialize and register all available agents"""
     orchestrator = get_orchestrator()
-    
+
     # Register specialized agents
     cost_extractor = CostEstimatorAgent()
     orchestrator.register_agent(cost_extractor)
-    
+
     proposal_agent = ProposalNumberAgent()
     orchestrator.register_agent(proposal_agent)
-    
+
     roi_agent = ROIEstimatorAgent()
     orchestrator.register_agent(roi_agent)
-    
+
     description_agent = DescriptionAgent()
     orchestrator.register_agent(description_agent)
-    
+
     justification_agent = JustificationAgent()
     orchestrator.register_agent(justification_agent)
 ```
@@ -205,11 +205,11 @@ def initialize_agents():
 def initialize_assistants():
     """Initialize and register all available assistants"""
     engine = get_engine()
-    
+
     # Register domain-specific assistants
     capex_assistant = CapExAssistant()
     engine.register_assistant(capex_assistant)
-    
+
     opex_assistant = OpExAssistant()
     engine.register_assistant(opex_assistant)
 ```
@@ -254,11 +254,11 @@ class CapExAgent:
 class CostEstimatorAgent(BaseAgent):
     async def process(self, request: AgentRequest) -> AgentResponse:
         # Focused on cost estimation only
-        
+
 class ROIEstimatorAgent(BaseAgent):
     async def process(self, request: AgentRequest) -> AgentResponse:
         # Focused on ROI calculation only
-        
+
 class DescriptionAgent(BaseAgent):
     async def process(self, request: AgentRequest) -> AgentResponse:
         # Focused on description generation only
@@ -290,7 +290,7 @@ async def process_capex_auto_fill(files, user_context):
     except:
         # Fallback to workflow
         result = await _process_with_workflow(context)
-    
+
     return result
 ```
 
@@ -350,7 +350,7 @@ async def process_capex_auto_fill(files, user_context):
             logger.error(f"Workflow failed: {workflow_error}")
             # Final fallback
             result = _generate_fallback_response(user_context)
-    
+
     return result
 ```
 
@@ -379,11 +379,11 @@ class CapExAssistant(BaseAssistant):
         # Use specialized agents
         cost_agent = get_orchestrator().get_agent(AgentType.COST_EXTRACTOR)
         roi_agent = get_orchestrator().get_agent(AgentType.ROI_ESTIMATOR)
-        
+
         # Process with agents
         cost_result = await cost_agent.process(cost_request)
         roi_result = await roi_agent.process(roi_request)
-        
+
         return AssistantResponse(suggestions=combine_results([cost_result, roi_result]))
 ```
 
@@ -395,12 +395,12 @@ async def _process_with_agents(context, orchestrator):
     # Use assistant for domain logic
     assistant = get_assistant_by_type("capex")
     assistant_result = await assistant.process_request(assistant_request)
-    
+
     # Use agents for specialized tasks
     for agent_type in ["cost_extractor", "roi_estimator", "description_agent"]:
         agent = orchestrator.get_agent(agent_type)
         agent_result = await agent.process(agent_request)
-        
+
     return combine_results([assistant_result, agent_results])
 ```
 
@@ -422,14 +422,14 @@ async def execute_parallel(self, requests: List[AgentRequest]) -> List[AgentResp
 async def execute_pipeline(self, pipeline: List[AgentRequest]) -> List[AgentResponse]:
     results = []
     current_data = {}
-    
+
     for request in pipeline:
         # Pass previous results as context
         request.context.update(current_data)
         response = await self.execute_single(request)
         results.append(response)
         current_data.update(response.output_data)
-    
+
     return results
 ```
 
@@ -536,4 +536,4 @@ The new agent architecture represents a significant leap forward in terms of:
 - **Extensibility**: Plugin-based architecture for easy extension
 - **Maintainability**: Structured code with clear interfaces
 
-This architecture provides a solid foundation for building sophisticated AI-powered applications while maintaining the flexibility to adapt to changing requirements and scale with business growth. 
+This architecture provides a solid foundation for building sophisticated AI-powered applications while maintaining the flexibility to adapt to changing requirements and scale with business growth.

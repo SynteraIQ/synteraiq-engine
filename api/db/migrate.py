@@ -5,31 +5,26 @@ Database migration script for Vercel deployment
 
 import os
 import sys
-from pathlib import Path
+from pathlib import Path  # Add the apps/api directory to Python path
 
-# Add the apps/api directory to Python path
 current_dir = Path(__file__).parent.parent
 api_dir = current_dir / "apps" / "api"
 sys.path.insert(0, str(api_dir))
 
 from api.db.database import engine
-from api.entities import Base
 from api.db.init_db import init_db
+from api.entities import Base
 
 
 def migrate():
     """Run database migrations"""
     try:
-        print("🔄 Starting database migration...")
-        
-        # Create all tables
+        print("🔄 Starting database migration...")  # Create all tables
         Base.metadata.create_all(bind=engine)
-        print("✅ Database tables created successfully")
-        
-        # Initialize with default data
+        print("✅ Database tables created successfully")  # Initialize with default data
         init_db()
         print("✅ Database initialized successfully")
-        
+
         return {"status": "success", "message": "Database migrated successfully"}
     except Exception as e:
         print(f"❌ Migration failed: {e}")
@@ -38,4 +33,4 @@ def migrate():
 
 if __name__ == "__main__":
     result = migrate()
-    print(f"Migration result: {result}") 
+    print(f"Migration result: {result}")

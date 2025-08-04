@@ -1,2 +1,2 @@
-# Routers package 
-# Placeholder for chat router import in the future 
+# Routers package
+# Placeholder for chat router import in the future

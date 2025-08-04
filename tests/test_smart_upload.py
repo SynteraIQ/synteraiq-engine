@@ -3,13 +3,15 @@
 Test script for Smart Upload System
 """
 
-import requests
 import json
 import time
+
+import requests
 
 # Configuration
 BACKEND_URL = "http://localhost:5001"
 FRONTEND_URL = "http://localhost:3000"
+
 
 def test_backend_health():
     """Test backend health endpoint"""
@@ -27,6 +29,7 @@ def test_backend_health():
         print(f"❌ Backend connection failed: {str(e)}")
         return False
 
+
 def test_smart_upload_endpoints():
     """Test smart upload endpoints exist"""
     print("\n🔍 Testing Smart Upload Endpoints...")
@@ -35,29 +38,28 @@ def test_smart_upload_endpoints():
         if response.status_code == 200:
             openapi = response.json()
             smart_upload_paths = [
-                path for path in openapi['paths'].keys() 
-                if 'smart-upload' in path
+                path for path in openapi["paths"].keys() if "smart-upload" in path
             ]
-            
+
             expected_endpoints = [
                 "/smart-upload/aop",
-                "/smart-upload/validate-preview", 
+                "/smart-upload/validate-preview",
                 "/smart-upload/history",
                 "/smart-upload/details/{upload_id}",
-                "/smart-upload/status/{session_id}"
+                "/smart-upload/status/{session_id}",
             ]
-            
+
             print(f"✅ Found {len(smart_upload_paths)} smart upload endpoints:")
             for endpoint in smart_upload_paths:
                 print(f"   - {endpoint}")
-            
+
             # Check if all expected endpoints exist
             missing = [ep for ep in expected_endpoints if ep not in smart_upload_paths]
             if missing:
                 print(f"⚠️  Missing endpoints: {missing}")
             else:
                 print("✅ All expected smart upload endpoints are available")
-            
+
             return True
         else:
             print(f"❌ Failed to get OpenAPI spec: {response.status_code}")
@@ -65,6 +67,7 @@ def test_smart_upload_endpoints():
     except Exception as e:
         print(f"❌ Failed to test endpoints: {str(e)}")
         return False
+
 
 def test_frontend_connection():
     """Test frontend is accessible"""
@@ -80,6 +83,7 @@ def test_frontend_connection():
     except Exception as e:
         print(f"❌ Frontend connection failed: {str(e)}")
         return False
+
 
 def test_smart_upload_authentication():
     """Test smart upload endpoint requires authentication"""
@@ -97,29 +101,30 @@ def test_smart_upload_authentication():
         print(f"❌ Authentication test failed: {str(e)}")
         return False
 
+
 def main():
     """Run all tests"""
     print("🚀 Testing Smart Upload System")
     print("=" * 50)
-    
+
     tests = [
         test_backend_health,
         test_smart_upload_endpoints,
         test_frontend_connection,
-        test_smart_upload_authentication
+        test_smart_upload_authentication,
     ]
-    
+
     passed = 0
     total = len(tests)
-    
+
     for test in tests:
         if test():
             passed += 1
         print()
-    
+
     print("=" * 50)
     print(f"📊 Test Results: {passed}/{total} tests passed")
-    
+
     if passed == total:
         print("🎉 All tests passed! Smart Upload System is ready!")
         print("\n📋 Next Steps:")
@@ -129,8 +134,9 @@ def main():
         print("4. Check the API docs at: http://localhost:5001/docs")
     else:
         print("⚠️  Some tests failed. Please check the issues above.")
-    
+
     return passed == total
 
+
 if __name__ == "__main__":
-    main() 
+    main()

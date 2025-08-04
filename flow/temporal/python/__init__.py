@@ -1,1 +1,1 @@
-# Worker package for Temporal workflows 
+# Worker package for Temporal workflows

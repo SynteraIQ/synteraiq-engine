@@ -96,23 +96,23 @@ class AgentService(BaseService):
         """Execute agent and return results"""
         # Business logic
         orchestrator = get_orchestrator()
-        
+
         # Create agent request
         agent_request = AgentRequest(
             context=str(parameters),
             task_type=task_type,
             parameters=parameters
         )
-        
+
         # Execute
         response = await orchestrator.process_request(
             agent_name=agent_name,
             request=agent_request
         )
-        
+
         # Log execution
         await self._log_execution(user, agent_name, response)
-        
+
         return {
             "result": response.result,
             "confidence": response.confidence,

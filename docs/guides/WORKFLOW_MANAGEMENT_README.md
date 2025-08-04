@@ -278,4 +278,4 @@ netstat -tulpn | grep :7233
 
 ---
 
-These scripts provide a complete management solution for the CapEx workflow system, making it easy to start, stop, monitor, and troubleshoot the entire system with simple commands! 🚀 
+These scripts provide a complete management solution for the CapEx workflow system, making it easy to start, stop, monitor, and troubleshoot the entire system with simple commands! 🚀

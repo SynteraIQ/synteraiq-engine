@@ -172,15 +172,15 @@ function CapexForm() {
     setLoading(true);
     try {
       const result = await autofillService.enhancedAutofill(userInput);
-      
+
       // Update form with suggestions
       setFormData(result.suggestion);
-      
+
       // Show confidence and metadata to user
       setConfidence(result.metadata.overall_confidence);
       console.log('Processing time:', result.metadata.processing_time);
       console.log('Completed steps:', result.metadata.completed_steps);
-      
+
     } catch (error) {
       console.error('Autofill failed:', error);
     } finally {
@@ -194,7 +194,7 @@ function CapexForm() {
       <button onClick={() => handleAutofill(userInput)} disabled={loading}>
         {loading ? 'Processing...' : 'Auto-fill Form'}
       </button>
-      
+
       {confidence > 0 && (
         <div className="confidence-indicator">
           Confidence: {(confidence * 100).toFixed(1)}%
@@ -217,12 +217,12 @@ function CapexForm() {
         {{ loading ? 'Processing...' : 'Auto-fill' }}
       </button>
     </form>
-    
+
     <div v-if="confidence > 0" class="metadata">
       <p>Confidence: {{ (confidence * 100).toFixed(1) }}%</p>
       <p>Processing time: {{ processingTime }}s</p>
     </div>
-    
+
     <!-- Form fields populated by autofill -->
     <div class="form-fields">
       <input v-model="formData.Description" placeholder="Description" />
@@ -250,13 +250,13 @@ export default {
       this.loading = true;
       try {
         let result;
-        
+
         if (this.files.length > 0) {
           // Use file endpoint
           const formData = new FormData();
           formData.append('user_notes', this.userInput);
           this.files.forEach(file => formData.append('files', file));
-          
+
           const response = await fetch('/api/capex/autofill/v2-with-files', {
             method: 'POST',
             body: formData,
@@ -273,18 +273,18 @@ export default {
           });
           result = await response.json();
         }
-        
+
         this.formData = result.suggestion;
         this.confidence = result.metadata.overall_confidence;
         this.processingTime = result.metadata.processing_time;
-        
+
       } catch (error) {
         console.error('Autofill failed:', error);
       } finally {
         this.loading = false;
       }
     },
-    
+
     handleFiles(event) {
       this.files = Array.from(event.target.files);
     },
@@ -340,13 +340,13 @@ async function robustAutofill(userInput: string) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_text: userInput }),
     });
-    
+
     if (!result.ok) throw new Error('Enhanced autofill failed');
     return await result.json();
-    
+
   } catch (enhancedError) {
     console.warn('Enhanced autofill failed, trying legacy:', enhancedError);
-    
+
     try {
       // Fallback to legacy endpoint
       const result = await fetch('/api/capex/autofill/proposal', {
@@ -355,7 +355,7 @@ async function robustAutofill(userInput: string) {
         body: JSON.stringify({ user_text: userInput }),
       });
       return await result.json();
-      
+
     } catch (legacyError) {
       console.error('All autofill methods failed:', legacyError);
       throw new Error('Autofill service unavailable');
@@ -383,7 +383,7 @@ function trackAutofillPerformance(metadata: any) {
 ### User Experience Metrics
 ```typescript
 function trackUserExperience(
-  userSatisfaction: number, 
+  userSatisfaction: number,
   fieldsModified: string[],
   finalConfidence: number
 ) {

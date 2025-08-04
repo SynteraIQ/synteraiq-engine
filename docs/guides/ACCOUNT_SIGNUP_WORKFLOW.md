@@ -367,4 +367,4 @@ For technical support or questions about the signup workflow:
 
 ---
 
-*Last updated: January 2024* 
+*Last updated: January 2024*

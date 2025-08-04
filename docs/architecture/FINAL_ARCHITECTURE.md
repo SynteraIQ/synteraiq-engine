@@ -34,7 +34,7 @@ synteraiq-engine/
 
 ## Key Components
 
-### 1. Core Infrastructure (`/core/`)
+### 1. Core Infrastructure (`/platform/`)
 Platform-level services that all other components depend on:
 - **auth_engine**: JWT, OAuth, permissions, multi-tenancy
 - **data_engine**: Repositories, CRUD, database patterns
@@ -44,7 +44,7 @@ Platform-level services that all other components depend on:
 ### 2. Orchestration Layers
 
 #### Agent Orchestration
-Built into `/agents/core/orchestrator.py`:
+Built into `/agents/framework/orchestrator.py`:
 - Manages AI agent coordination
 - Handles agent registration and task routing
 - Short-lived, synchronous operations

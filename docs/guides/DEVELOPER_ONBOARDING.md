@@ -324,4 +324,4 @@ temporal server start-dev --db-filename /tmp/temporal.db
 
 ---
 
-**Happy coding! 🚀** 
+**Happy coding! 🚀**

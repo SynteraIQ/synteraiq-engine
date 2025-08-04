@@ -67,7 +67,7 @@ capex_workflow_spec = WorkflowSpec(
     composition_type=CompositionType.PIPELINE,
     agents=[
         "cost_estimator",
-        "roi_calculator", 
+        "roi_calculator",
         "risk_assessor",
         "approval_router"
     ],
@@ -156,13 +156,13 @@ deployment_pipeline = pipeline.build_pipeline(capex_assistant)
 
 # Deploy to staging
 staging_result = await pipeline.deploy_to_environment(
-    deployment_pipeline, 
+    deployment_pipeline,
     environment="staging"
 )
 
 # Deploy to production
 production_result = await pipeline.deploy_to_environment(
-    deployment_pipeline, 
+    deployment_pipeline,
     environment="production"
 )
 
@@ -326,7 +326,7 @@ controls = [
 ]
 
 security_result = security_manager.implement_security_controls(
-    capex_assistant, 
+    capex_assistant,
     controls
 )
 ```
@@ -657,4 +657,4 @@ print(f"Assistant result: {result}")
 5. **Deploy and test**: Deploy to staging and test thoroughly
 6. **Iterate and improve**: Use feedback to improve the system
 
-This implementation plan provides a comprehensive roadmap for building your **Agentic Workflow System** with full AI Ops capabilities. The system will enable you to build, compose, deploy, experiment, evolve, and trust AI-powered applications at enterprise scale. 
+This implementation plan provides a comprehensive roadmap for building your **Agentic Workflow System** with full AI Ops capabilities. The system will enable you to build, compose, deploy, experiment, evolve, and trust AI-powered applications at enterprise scale.

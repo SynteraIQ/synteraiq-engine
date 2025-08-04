@@ -46,7 +46,7 @@ check_version() {
     local command=$1
     local min_version=$2
     local current_version=$3
-    
+
     if command_exists "$command"; then
         print_status "$command: $current_version"
         return 0
@@ -60,7 +60,7 @@ check_version() {
 check_port() {
     local port=$1
     local service=$2
-    
+
     if lsof -ti:$port > /dev/null 2>&1; then
         print_warning "Port $port ($service): In use"
         return 1
@@ -147,7 +147,7 @@ print_info "Checking Docker installation..."
 if command_exists docker; then
     docker_version=$(docker --version | cut -d' ' -f3 | cut -d',' -f1)
     check_version "Docker" "20.0.0" "$docker_version"
-    
+
     # Check if Docker daemon is running
     if docker info &> /dev/null; then
         print_status "Docker daemon: Running"
@@ -188,7 +188,7 @@ fi
 # Check virtual environment
 if [ -d "venv" ]; then
     print_status "Virtual environment: Exists"
-    
+
     # Check if it's activated
     if [[ "$VIRTUAL_ENV" == *"venv"* ]]; then
         print_status "Virtual environment: Activated"
@@ -213,7 +213,7 @@ if [ -f "requirements.txt" ]; then
                 fi
             fi
         done < requirements.txt
-        
+
         if [ ${#missing_deps[@]} -eq 0 ]; then
             print_status "Python dependencies: All installed"
         else
@@ -228,20 +228,20 @@ fi
 print_info "Checking Temporal worker..."
 if [ -d "apps/temporal-worker" ]; then
     print_status "Temporal worker directory: Found"
-    
+
     # Check Go module files
     if [ -f "apps/temporal-worker/go.mod" ]; then
         print_status "Temporal worker go.mod: Found"
     else
         print_warning "Temporal worker go.mod: Not found"
     fi
-    
+
     if [ -f "apps/temporal-worker/Dockerfile" ]; then
         print_status "Temporal worker Dockerfile: Found"
     else
         print_warning "Temporal worker Dockerfile: Not found"
     fi
-    
+
     # Check if Go dependencies are downloaded
     if [ -f "apps/temporal-worker/go.sum" ]; then
         print_status "Temporal worker dependencies: Downloaded"
@@ -269,18 +269,18 @@ print_header "Checking Infrastructure Services..."
 # Check if infrastructure services are running
 if command_exists docker && docker info &> /dev/null; then
     print_info "Checking Docker services..."
-    
+
     if docker-compose ps | grep -q "Up"; then
         print_status "Docker services: Running"
         docker-compose ps
-        
+
         # Check specific services
         if docker-compose ps temporal | grep -q "Up"; then
             print_status "Temporal server: Running"
         else
             print_warning "Temporal server: Not running"
         fi
-        
+
         if docker-compose ps temporal-worker | grep -q "Up"; then
             print_status "Temporal worker: Running"
         else
@@ -358,4 +358,4 @@ echo "  ./scripts/install.sh              # Install missing components"
 echo "  ./scripts/upgrade.sh              # Upgrade existing components"
 echo "  ./scripts/clean_install.sh        # Clean installation"
 echo "  ./scripts/start_infrastructure.sh # Start infrastructure services"
-echo "  ./scripts/test_startup.sh         # Test startup configuration" 
+echo "  ./scripts/test_startup.sh         # Test startup configuration"

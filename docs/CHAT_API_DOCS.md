@@ -198,7 +198,7 @@ ws.onopen = () => {
 
 ws.onmessage = (event) => {
   const data = JSON.parse(event.data);
-  
+
   switch(data.type) {
     case 'channel_message':
       console.log('New message:', data.message);
@@ -221,7 +221,7 @@ async function sendMessage(channelId: number, content: string) {
     },
     body: JSON.stringify({ content, message_type: 'text' })
   });
-  
+
   return response.json();
 }
 ```

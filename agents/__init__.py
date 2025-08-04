@@ -4,28 +4,26 @@ SynteraIQ Agents
 AI agents for task-specific processing and tool usage.
 """
 
-from .core import (
-    BaseAgent,
+# Re-export agents for backward compatibility
+from .common import AutofillAgent, CostEstimatorAgent
+from .common import DescriptionSuggesterAgent as DescriptionAgent
+from .common import JustificationSuggesterAgent as JustificationAgent
+from .common import ProposalNumberSuggesterAgent as ProposalNumberAgent
+from .common import ROIEstimatorAgent
+from .framework import (
     AgentOrchestrator,
-    AgentType,
     AgentRequest,
     AgentResponse,
+    AgentType,
+    BaseAgent,
     get_orchestrator,
-    initialize_agents
+    initialize_agents,
 )
 from .registry import register_all_agents
 
-# Re-export agents for backward compatibility
-from .cost_estimator import CostEstimatorAgent
-from .roi_estimator import ROIEstimatorAgent
-from .autofill_agent import AutoFillAgent as AutofillAgent
-from .description_suggester import DescriptionSuggesterAgent as DescriptionAgent
-from .justification_suggester import JustificationSuggesterAgent as JustificationAgent
-from .proposal_number_suggester import ProposalNumberSuggesterAgent as ProposalNumberAgent
-
 __all__ = [
     "BaseAgent",
-    "AgentOrchestrator", 
+    "AgentOrchestrator",
     "AgentType",
     "AgentRequest",
     "AgentResponse",
@@ -37,5 +35,5 @@ __all__ = [
     "DescriptionAgent",
     "JustificationAgent",
     "ProposalNumberAgent",
-    "AutofillAgent"
+    "AutofillAgent",
 ]

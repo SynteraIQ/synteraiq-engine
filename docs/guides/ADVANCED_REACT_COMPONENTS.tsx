@@ -1,14 +1,14 @@
 /**
  * Advanced CapEx UI Components
- * 
+ *
  * Comprehensive React components showcasing the full power of the native agent endpoints.
  * Features real-time streaming, agent monitoring, custom workflows, and detailed analytics.
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { 
-  AdvancedCapExAgentService, 
-  useStreamingCapExAutofill, 
+import {
+  AdvancedCapExAgentService,
+  useStreamingCapExAutofill,
   useAgentMonitoring,
   CapExForm,
   AgentStatus,
@@ -30,7 +30,7 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
   const [userInput, setUserInput] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [selectedMode, setSelectedMode] = useState<'streaming' | 'batch' | 'custom'>('streaming');
-  
+
   const {
     isProcessing,
     progress,
@@ -52,12 +52,12 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
   // Handle batch processing
   const handleBatchProcess = useCallback(async () => {
     if (!userInput.trim()) return;
-    
+
     try {
-      const result = files.length > 0 
+      const result = files.length > 0
         ? await service.processCapExAutofillWithFiles(userInput, files)
         : await service.processCapExAutofill(userInput);
-      
+
       if (result.success && onFormComplete) {
         onFormComplete(result.capex_form);
       }
@@ -77,19 +77,19 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
       <div className="form-header">
         <h2>Advanced CapEx Form Generator</h2>
         <div className="mode-selector">
-          <button 
+          <button
             className={selectedMode === 'streaming' ? 'active' : ''}
             onClick={() => setSelectedMode('streaming')}
           >
             🔄 Real-time Streaming
           </button>
-          <button 
+          <button
             className={selectedMode === 'batch' ? 'active' : ''}
             onClick={() => setSelectedMode('batch')}
           >
             ⚡ Batch Processing
           </button>
-          <button 
+          <button
             className={selectedMode === 'custom' ? 'active' : ''}
             onClick={() => setSelectedMode('custom')}
           >
@@ -132,7 +132,7 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
 
         <div className="action-buttons">
           {selectedMode === 'streaming' && (
-            <button 
+            <button
               onClick={handleStreamingProcess}
               disabled={isProcessing || !userInput.trim()}
               className="primary-button"
@@ -140,9 +140,9 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
               {isProcessing ? '🔄 Processing...' : '🚀 Start Streaming Process'}
             </button>
           )}
-          
+
           {selectedMode === 'batch' && (
-            <button 
+            <button
               onClick={handleBatchProcess}
               disabled={isProcessing || !userInput.trim()}
               className="primary-button"
@@ -160,14 +160,14 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
             <h3>Processing Progress</h3>
             <span className="progress-percentage">{Math.round(progress * 100)}%</span>
           </div>
-          
+
           <div className="progress-bar">
-            <div 
-              className="progress-fill" 
+            <div
+              className="progress-fill"
               style={{ width: `${progress * 100}%` }}
             />
           </div>
-          
+
           <div className="current-step">
             <span className="step-icon">⚙️</span>
             <span className="step-text">{currentStep}</span>
@@ -184,9 +184,9 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
               <div className="overall-confidence">
                 <span className="confidence-label">Overall Confidence:</span>
                 <div className="confidence-bar">
-                  <div 
-                    className="confidence-fill" 
-                    style={{ 
+                  <div
+                    className="confidence-fill"
+                    style={{
                       width: `${confidence * 100}%`,
                       backgroundColor: confidence > 0.8 ? '#4CAF50' : confidence > 0.6 ? '#FF9800' : '#F44336'
                     }}
@@ -199,10 +199,10 @@ export const AdvancedCapExForm: React.FC<AdvancedCapExFormProps> = ({
 
           <div className="form-fields">
             {Object.entries(formData).map(([field, value]) => (
-              <FieldWithConfidence 
-                key={field} 
-                field={field} 
-                value={value} 
+              <FieldWithConfidence
+                key={field}
+                field={field}
+                value={value}
                 confidence={0.8} // In real implementation, get from agent response
               />
             ))}
@@ -237,7 +237,7 @@ const FieldWithConfidence: React.FC<FieldWithConfidenceProps> = ({ field, value,
       <div className="field-header">
         <label className="field-label">{formatFieldName(field)}:</label>
         <div className="field-confidence">
-          <div 
+          <div
             className="confidence-indicator"
             style={{ backgroundColor: getConfidenceColor(confidence) }}
           >
@@ -245,10 +245,10 @@ const FieldWithConfidence: React.FC<FieldWithConfidenceProps> = ({ field, value,
           </div>
         </div>
       </div>
-      <input 
-        type="text" 
-        value={value || ''} 
-        readOnly 
+      <input
+        type="text"
+        value={value || ''}
+        readOnly
         className="field-input"
       />
     </div>
@@ -272,7 +272,7 @@ export const AgentMonitoringDashboard: React.FC = () => {
           service.getAgentStatus(),
           service.getAgentMetrics()
         ]);
-        
+
         setAgentStatuses(statuses);
         setAgentMetrics(metricsData.metrics);
       } catch (error) {
@@ -282,7 +282,7 @@ export const AgentMonitoringDashboard: React.FC = () => {
 
     loadAgentData();
     const interval = setInterval(loadAgentData, 10000); // Refresh every 10 seconds
-    
+
     return () => clearInterval(interval);
   }, [service]);
 
@@ -331,8 +331,8 @@ export const AgentMonitoringDashboard: React.FC = () => {
         <h3>Agent Status</h3>
         <div className="agents-grid">
           {agentStatuses.map((agent) => (
-            <div 
-              key={agent.agent_name} 
+            <div
+              key={agent.agent_name}
               className={`agent-card ${agent.status}`}
               onClick={() => setSelectedAgent(agent.agent_name)}
             >
@@ -387,7 +387,7 @@ export const AgentMonitoringDashboard: React.FC = () => {
                   <td>{metric.avg_processing_time.toFixed(0)}</td>
                   <td>
                     <div className="confidence-meter">
-                      <div 
+                      <div
                         className="confidence-bar"
                         style={{ width: `${metric.avg_confidence * 100}%` }}
                       />
@@ -431,7 +431,7 @@ export const CustomWorkflowBuilder: React.FC = () => {
   }, [service]);
 
   const handleAgentToggle = (agentName: string) => {
-    setSelectedAgents(prev => 
+    setSelectedAgents(prev =>
       prev.includes(agentName)
         ? prev.filter(a => a !== agentName)
         : [...prev, agentName]
@@ -490,8 +490,8 @@ export const CustomWorkflowBuilder: React.FC = () => {
             />
             <span>Parallel Execution</span>
             <small>
-              {parallelExecution 
-                ? "Agents run simultaneously (faster, independent)" 
+              {parallelExecution
+                ? "Agents run simultaneously (faster, independent)"
                 : "Agents run sequentially (slower, context shared)"
               }
             </small>
@@ -508,7 +508,7 @@ export const CustomWorkflowBuilder: React.FC = () => {
           />
         </div>
 
-        <button 
+        <button
           onClick={executeWorkflow}
           disabled={isExecuting || selectedAgents.length === 0 || !userContext.trim()}
           className="execute-button"
@@ -521,7 +521,7 @@ export const CustomWorkflowBuilder: React.FC = () => {
       {workflowResult && (
         <div className="workflow-results">
           <h3>Workflow Results</h3>
-          
+
           <div className="result-summary">
             <div className="summary-metrics">
               <div className="metric">
@@ -592,19 +592,19 @@ export const AdvancedCapExUI: React.FC = () => {
       <div className="ui-header">
         <h1>🚀 Advanced CapEx Agent System</h1>
         <nav className="tab-navigation">
-          <button 
+          <button
             className={activeTab === 'form' ? 'active' : ''}
             onClick={() => setActiveTab('form')}
           >
             📝 Smart Form
           </button>
-          <button 
+          <button
             className={activeTab === 'monitoring' ? 'active' : ''}
             onClick={() => setActiveTab('monitoring')}
           >
             📊 Agent Monitoring
           </button>
-          <button 
+          <button
             className={activeTab === 'workflow' ? 'active' : ''}
             onClick={() => setActiveTab('workflow')}
           >
@@ -615,14 +615,14 @@ export const AdvancedCapExUI: React.FC = () => {
 
       <div className="ui-content">
         {activeTab === 'form' && (
-          <AdvancedCapExForm 
+          <AdvancedCapExForm
             onFormComplete={(formData) => console.log('Form completed:', formData)}
             onError={(error) => console.error('Form error:', error)}
           />
         )}
-        
+
         {activeTab === 'monitoring' && <AgentMonitoringDashboard />}
-        
+
         {activeTab === 'workflow' && <CustomWorkflowBuilder />}
       </div>
     </div>

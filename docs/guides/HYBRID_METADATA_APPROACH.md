@@ -39,18 +39,18 @@ CREATE TABLE upload_processing_results (
     user_id UUID REFERENCES users(id),
     account_id UUID,
     organization_id UUID,
-    
+
     -- Overall Results
     overall_success BOOLEAN,
     overall_quality_score DECIMAL(3,2),
     total_processing_time DECIMAL(10,3),
     projects_created INTEGER,
-    
+
     -- Summary Data
     summary_insights JSON,
     recommendations TEXT[],
     quality_issues TEXT[],
-    
+
     -- Timestamps
     processing_started_at TIMESTAMP,
     processing_completed_at TIMESTAMP,
@@ -67,31 +67,31 @@ CREATE TABLE agent_results (
     processing_result_id UUID REFERENCES upload_processing_results(id),
     account_id UUID,
     organization_id UUID,
-    
+
     -- Agent Information
     agent_name ENUM('data_processor', 'validator', 'enricher'),
     agent_display_name VARCHAR(100),
-    
+
     -- Processing Results
     success BOOLEAN,
     processing_time DECIMAL(10,3),
     quality_score DECIMAL(3,2),
-    
+
     -- Detailed Data
     insights JSON,
     errors TEXT[],
     warnings TEXT[],
-    
+
     -- Metrics
     data_processed INTEGER,
     data_modified INTEGER,
-    
+
     -- Timestamps
     started_at TIMESTAMP,
     completed_at TIMESTAMP,
     created_at TIMESTAMP,
     updated_at TIMESTAMP,
-    
+
     -- Constraints
     UNIQUE(processing_result_id, agent_name)
 );
@@ -105,13 +105,13 @@ CREATE TABLE processing_insights (
     agent_result_id UUID REFERENCES agent_results(id),
     account_id UUID,
     organization_id UUID,
-    
+
     -- Insight Data
     insight_key VARCHAR(100),
     insight_value TEXT,
     insight_type VARCHAR(50),
     insight_category VARCHAR(100),
-    
+
     -- Timestamps
     created_at TIMESTAMP
 );
@@ -158,24 +158,24 @@ CREATE TABLE processing_insights (
 
 #### 1. **Agent Performance Analytics**
 ```sql
-SELECT 
+SELECT
     agent_name,
     COUNT(*) as total_runs,
     AVG(processing_time) as avg_time,
     AVG(quality_score) as avg_quality,
     SUM(CASE WHEN success THEN 1 ELSE 0 END) as success_count
-FROM agent_results 
+FROM agent_results
 WHERE created_at >= NOW() - INTERVAL '30 days'
 GROUP BY agent_name;
 ```
 
 #### 2. **Quality Score Trends**
 ```sql
-SELECT 
+SELECT
     DATE(created_at) as date,
     AVG(overall_quality_score) as avg_quality,
     COUNT(*) as upload_count
-FROM upload_processing_results 
+FROM upload_processing_results
 WHERE created_at >= NOW() - INTERVAL '90 days'
 GROUP BY DATE(created_at)
 ORDER BY date;
@@ -183,12 +183,12 @@ ORDER BY date;
 
 #### 3. **Error Analysis**
 ```sql
-SELECT 
+SELECT
     agent_name,
     insight_key,
     COUNT(*) as error_count
-FROM processing_insights 
-WHERE insight_category = 'validation' 
+FROM processing_insights
+WHERE insight_category = 'validation'
 AND insight_type = 'array'
 GROUP BY agent_name, insight_key
 ORDER BY error_count DESC;
@@ -196,7 +196,7 @@ ORDER BY error_count DESC;
 
 #### 4. **User Performance**
 ```sql
-SELECT 
+SELECT
     u.first_name,
     u.last_name,
     COUNT(*) as uploads,
@@ -336,6 +336,6 @@ const analytics = await metadataService.getAgentAnalytics();
 
 ---
 
-**Version**: 1.0.0  
-**Last Updated**: December 2024  
-**Status**: ✅ Implemented and Ready for Use 
+**Version**: 1.0.0
+**Last Updated**: December 2024
+**Status**: ✅ Implemented and Ready for Use

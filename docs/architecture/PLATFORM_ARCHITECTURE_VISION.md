@@ -137,12 +137,12 @@ synteraiq-platform/
 ## Example: Auth Engine
 
 ```python
-# engines/auth_engine/core/auth_service.py
+# engines/auth_engine/platform/auth_service.py
 class AuthService:
     def authenticate(self, credentials: Credentials) -> Token:
         # Authentication logic
         pass
-    
+
     def authorize(self, token: Token, resource: str, action: str) -> bool:
         # Authorization logic
         pass

@@ -6,6 +6,4 @@ Schemas for external integrations
 
 from .assistant import *
 
-__all__ = [
-    "AssistantBase", "AssistantCreate", "AssistantResponse"
-]
+__all__ = ["AssistantBase", "AssistantCreate", "AssistantResponse"]

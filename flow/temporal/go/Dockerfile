@@ -47,4 +47,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD ps aux | grep main || exit 1
 
 # Run the application
-CMD ["./main"] 
+CMD ["./main"]

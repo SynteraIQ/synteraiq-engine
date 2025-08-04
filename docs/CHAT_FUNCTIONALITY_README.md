@@ -192,7 +192,7 @@ ws.onmessage = (event) => {
 The chat system supports multiple AI assistants:
 
 - **CapEx Assistant**: Specialized for capital expenditure requests
-- **OpEx Assistant**: Specialized for operational expense requests  
+- **OpEx Assistant**: Specialized for operational expense requests
 - **General Assistant**: General-purpose assistance
 
 ### AI Response Format
@@ -386,4 +386,4 @@ For issues and questions:
 
 ## License
 
-This chat functionality is part of the SynteraIQ Engine and follows the same licensing terms. 
+This chat functionality is part of the SynteraIQ Engine and follows the same licensing terms.

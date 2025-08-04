@@ -63,7 +63,7 @@ flow/
 ├── definitions/
 └── core/
 ```
-**Pros**: 
+**Pros**:
 - Short and memorable
 - Indicates workflow/process flow
 - Not tied to specific technology

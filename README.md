@@ -5,10 +5,16 @@
 Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
 
 - **FastAPI**: Modern, fast web framework for building APIs
-- **PostgreSQL**: Robust relational database  
+- **PostgreSQL**: Robust relational database
 - **Temporal**: Workflow orchestration engine
 - **SQLAlchemy**: Database ORM
 - **Pydantic**: Data validation and serialization
+
+## 📚 Documentation
+
+- **[Onboarding Guide](ONBOARDING.md)** - Start here if you're new to the project!
+- **[Best Practices](BEST_PRACTICES.md)** - Code style, patterns, and guidelines
+- **[Architecture Docs](docs/architecture/)** - System design and architecture
 
 ## 🎯 Quick Start
 
@@ -125,7 +131,7 @@ task services:status       # Check service status
 task services:logs         # View service logs
 
 # Database operations
-task db:reset              # Reset database (drop/recreate) 
+task db:reset              # Reset database (drop/recreate)
 task db:init               # Initialize with test data
 task db:shell              # Open PostgreSQL shell (via Docker)
 
@@ -292,10 +298,10 @@ git push origin feature/your-feature-name
 
 Once you've completed the setup, you should have:
 
-✅ **Backend API** running on http://localhost:5001  
-✅ **Temporal UI** running on http://localhost:8233  
-✅ **Database** initialized and ready  
-✅ **All dependencies** installed and configured  
+✅ **Backend API** running on http://localhost:5001
+✅ **Temporal UI** running on http://localhost:8233
+✅ **Database** initialized and ready
+✅ **All dependencies** installed and configured
 
 ---
 

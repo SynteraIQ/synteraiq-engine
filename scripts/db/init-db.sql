@@ -17,4 +17,4 @@ SET timezone = 'UTC';
 
 -- Create a user for the application (optional)
 -- CREATE USER synteraiq_user WITH PASSWORD 'synteraiq_password';
--- GRANT ALL PRIVILEGES ON DATABASE synteraiq_engine TO synteraiq_user; 
+-- GRANT ALL PRIVILEGES ON DATABASE synteraiq_engine TO synteraiq_user;

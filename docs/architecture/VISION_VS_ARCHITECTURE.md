@@ -15,7 +15,7 @@
 Vision Components → Our Implementation:
 - Visual Assistant Builder → `/assistants/` framework
 - Agent Development → `/agents/` framework
-- RAG → `/core/context_engine/`
+- RAG → `/platform/context_engine/`
 - Templates → Domain-specific assistants
 - Deployment → `/api/` services
 
@@ -29,7 +29,7 @@ Vision Components → Our Implementation:
 
 ### ✅ AI Lifecycle Engine (Product 3)
 Vision Components → Our Implementation:
-- Agent Development → `/agents/core/`
+- Agent Development → `/agents/framework/`
 - Testing & Validation → **Partial** (needs expansion)
 - Deployment & Monitoring → `/flow/` (Temporal)
 - Evolution & Optimization → **Missing**
@@ -37,12 +37,12 @@ Vision Components → Our Implementation:
 
 ### ✅ AI Powered Platform (Product 4)
 Vision Components → Our Implementation:
-- AI Governance → **Missing** (needs `/core/governance_engine/`)
+- AI Governance → **Missing** (needs `/platform/governance_engine/`)
 - Cross-cutting Agents → `/agents/` (shared across domains)
-- Authentication → `/core/auth_engine/`
-- Multi-tenancy → `/api/core/middleware/`
+- Authentication → `/platform/auth_engine/`
+- Multi-tenancy → `/api/framework/middleware/`
 - API Gateway → `/api/`
-- Infrastructure → `/flow/`, `/core/`
+- Infrastructure → `/flow/`, `/platform/`
 
 ## Gap Analysis
 

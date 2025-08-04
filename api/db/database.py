@@ -1,10 +1,11 @@
-from sqlalchemy import create_engine, text, MetaData
+import logging
+import os
+from typing import Generator
+
+from dotenv import load_dotenv
+from sqlalchemy import MetaData, create_engine, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
-import os
-import logging
-from typing import Generator
-from dotenv import load_dotenv
 
 # Load environment variables
 load_dotenv()
@@ -15,8 +16,7 @@ logger = logging.getLogger(__name__)
 
 # Database URL from environment variable
 DATABASE_URL = os.getenv(
-    "DATABASE_URL", 
-    "postgresql://postgres:postgres@localhost:5432/synteraiq_engine"
+    "DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/synteraiq_engine"
 )
 
 # Create SQLAlchemy engine with PostgreSQL-specific configuration
@@ -25,19 +25,23 @@ if DATABASE_URL.startswith("postgresql"):
     engine = create_engine(
         DATABASE_URL,
         pool_size=int(os.getenv("DB_POOL_SIZE", "10")),  # Configurable pool size
-        max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),  # Configurable max overflow
+        max_overflow=int(
+            os.getenv("DB_MAX_OVERFLOW", "20")
+        ),  # Configurable max overflow
         pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "30")),
-        pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "1800")),  # Recycle connections every 30 minutes
+        pool_recycle=int(
+            os.getenv("DB_POOL_RECYCLE", "1800")
+        ),  # Recycle connections every 30 minutes
         pool_pre_ping=True,  # Verify connections before use
-        echo=os.getenv("DB_ECHO", "False").lower() == "true"  # Set to True for SQL debugging
+        echo=os.getenv("DB_ECHO", "False").lower()
+        == "true",  # Set to True for SQL debugging
     )
-    logger.info(f"Using PostgreSQL database: {DATABASE_URL.split('@')[1] if '@' in DATABASE_URL else DATABASE_URL}")
+    logger.info(
+        f"Using PostgreSQL database: {DATABASE_URL.split('@')[1] if '@' in DATABASE_URL else DATABASE_URL}"
+    )
 else:
     # SQLite configuration (fallback for development)
-    engine = create_engine(
-        DATABASE_URL,
-        connect_args={"check_same_thread": False}
-    )
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
     logger.info(f"Using SQLite database: {DATABASE_URL}")
 
 # Create SessionLocal class
@@ -91,4 +95,4 @@ if __name__ == "__main__":
 else:
     # Only test connection when not running tests
     if not os.getenv("TESTING"):
-        test_db_connection() 
+        test_db_connection()

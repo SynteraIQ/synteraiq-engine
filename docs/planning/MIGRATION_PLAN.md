@@ -6,12 +6,12 @@
 
 #### Auth Engine
 - [x] Create auth-engine structure
-- [x] Move authentication logic from `api/core/auth/*`
+- [x] Move authentication logic from `api/framework/auth/*`
 - [x] Create TokenService, AuthService, PermissionService
 - [ ] Update all auth imports
 - [ ] Create auth API endpoints
 
-#### Data Engine  
+#### Data Engine
 - [x] Create data-engine structure
 - [x] Create BaseRepository and CRUDRepository
 - [ ] Move existing services to use repositories
@@ -27,7 +27,7 @@
 - [ ] Update routers to use new structure
 
 #### Agent Engine
-- [x] Move agents to ai-engines/agent-engine  
+- [x] Move agents to ai-engines/agent-engine
 - [ ] Refactor imports from `agents.*` to `ai_engines.agent_engine.*`
 - [ ] Create agent API layer
 - [ ] Update routers to use new structure

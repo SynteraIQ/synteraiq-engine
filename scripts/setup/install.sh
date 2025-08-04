@@ -45,9 +45,9 @@ command_exists() {
 install_package() {
     local package=$1
     local description=$2
-    
+
     print_info "Installing $description..."
-    
+
     if [[ "$OSTYPE" == "darwin"* ]]; then
         # macOS
         if command_exists brew; then
@@ -232,10 +232,10 @@ print_header "Setting up Database..."
 # Create database if it doesn't exist
 if command_exists psql; then
     print_info "Setting up PostgreSQL database..."
-    
+
     # Try to create database (ignore if it already exists)
     createdb synteraiq_engine 2>/dev/null || print_info "Database already exists"
-    
+
     # Run initialization script if it exists
     if [ -f "scripts/db/init-db.sql" ]; then
         print_info "Running database initialization script..."
@@ -252,11 +252,11 @@ if command_exists docker && docker info &> /dev/null; then
     print_info "Starting infrastructure services..."
     docker-compose up -d postgres redis temporal temporal-web
     print_status "Infrastructure services started"
-    
+
     # Wait for Temporal to be ready before starting worker
     print_info "Waiting for Temporal server to be ready..."
     sleep 15
-    
+
     # Start Temporal worker
     print_info "Starting Temporal worker..."
     docker-compose up -d temporal-worker
@@ -301,7 +301,7 @@ if command_exists docker && docker info &> /dev/null; then
     print_info "Testing Temporal connection..."
     if docker-compose ps temporal | grep -q "Up"; then
         print_status "Temporal server running"
-        
+
         # Test Temporal worker
         if docker-compose ps temporal-worker | grep -q "Up"; then
             print_status "Temporal worker running"
@@ -334,4 +334,4 @@ echo "  ./scripts/README.md              # Quick start guide"
 echo "  ./scripts/STARTUP_SCRIPTS_README.md # Detailed documentation"
 echo "  ./scripts/INFRASTRUCTURE_SCRIPTS_README.md # Infrastructure guide"
 echo ""
-print_status "Happy coding! 🚀" 
+print_status "Happy coding! 🚀"

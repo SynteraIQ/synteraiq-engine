@@ -198,4 +198,4 @@ The installation and upgrade scripts are ready for use! You can:
 4. **Clean Install**: `./scripts/clean_install.sh`
 5. **Start Development**: Use existing startup scripts
 
-All scripts follow consistent patterns and provide comprehensive error handling, making the Synteraiq Engine development environment easy to set up, maintain, and troubleshoot. 
+All scripts follow consistent patterns and provide comprehensive error handling, making the Synteraiq Engine development environment easy to set up, maintain, and troubleshoot.

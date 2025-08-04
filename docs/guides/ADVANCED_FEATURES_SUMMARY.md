@@ -38,7 +38,7 @@ You've successfully implemented **Advanced (New Features)** path using native ag
 
 #### `AdvancedCapExForm`
 - ✅ Real-time streaming with progress indicators
-- ✅ Field-by-field confidence scores  
+- ✅ Field-by-field confidence scores
 - ✅ File upload integration
 - ✅ Multiple processing modes (streaming/batch/custom)
 
@@ -162,10 +162,10 @@ const { isProcessing, progress, formData, confidence } = useStreamingCapExAutofi
 const { systemStatus, agents, metrics } = useAgentMonitoring();
 
 // Performance visualization
-<SystemMetrics 
-  memoryUsage={45.2} 
-  cpuUsage={23.8} 
-  activeAgents={5} 
+<SystemMetrics
+  memoryUsage={45.2}
+  cpuUsage={23.8}
+  activeAgents={5}
 />
 <AgentGrid agents={agents} />
 ```
@@ -173,7 +173,7 @@ const { systemStatus, agents, metrics } = useAgentMonitoring();
 ### Custom Workflow Builder
 ```typescript
 // Drag-and-drop workflow creation
-<WorkflowBuilder 
+<WorkflowBuilder
   availableAgents={['cost_extractor', 'roi_estimator']}
   onExecute={(workflow) => executeCustomWorkflow(workflow)}
 />
@@ -301,6 +301,6 @@ Your UI can now leverage the full power of the agent system with sophisticated f
 
 **🔗 Quick Links:**
 - **Live API**: http://localhost:5002/docs
-- **Agent Status**: http://localhost:5002/api/v2/capex/agents/status  
+- **Agent Status**: http://localhost:5002/api/v2/capex/agents/status
 - **System Health**: http://localhost:5002/api/v2/capex/health
 - **Advanced Metrics**: http://localhost:5002/api/v3/capex/agents/metrics

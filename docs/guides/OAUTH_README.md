@@ -108,15 +108,15 @@ User enters email → Backend validates email → Frontend shows auth options
 ### 2. OAuth Flow
 
 ```
-User clicks OAuth provider → Redirect to provider → User authenticates → 
-Provider redirects back → Backend exchanges code for token → 
+User clicks OAuth provider → Redirect to provider → User authenticates →
+Provider redirects back → Backend exchanges code for token →
 Backend gets user info → Backend creates JWT → Redirect to frontend with token
 ```
 
 ### 3. Token Processing
 
 ```
-Frontend receives token → Decodes token → Stores in localStorage → 
+Frontend receives token → Decodes token → Stores in localStorage →
 Redirects to dashboard
 ```
 
@@ -265,4 +265,4 @@ OAUTH_CALLBACK_URL=https://your-domain.com/auth/callback
 # Strong secrets (64+ characters)
 JWT_SECRET_KEY=your-very-long-and-secure-jwt-secret-key
 SESSION_SECRET_KEY=your-very-long-and-secure-session-secret-key
-``` 
+```

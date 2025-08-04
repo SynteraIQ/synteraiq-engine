@@ -24,7 +24,7 @@ class FinanceAssistantConfig:
     DEFAULT_MODEL = "gpt-4"
     MAX_TOKENS = 4000
     TEMPERATURE = 0.3
-    
+
     # Finance-specific limits
     MAX_PROPOSAL_AMOUNT = 10_000_000
     MIN_ROI_THRESHOLD = 0.15
@@ -39,7 +39,7 @@ class FinanceAgentConfig:
     ESTIMATION_CONFIDENCE_THRESHOLD = 0.8
 ```
 
-### 5. **Core Configuration** (`/core/config/`)
+### 5. **Core Configuration** (`/platform/config/`)
 For platform-wide settings:
 - Default models
 - Global rate limits

@@ -209,7 +209,7 @@ curl -X POST /admin/schemas \
 ```python
 validator = SchemaValidatorService()
 is_valid, errors, transformed_data = validator.validate_upload_data(
-    "opex.expense", 
+    "opex.expense",
     upload_data
 )
 ```
@@ -256,4 +256,4 @@ synteraiq-ui/
 - **Type Safe**: Full TypeScript support for schema definitions
 - **Performance**: Efficient validation with minimal overhead
 
-This implementation provides a robust, maintainable foundation for file upload validation across the CapEx platform. 
+This implementation provides a robust, maintainable foundation for file upload validation across the CapEx platform.

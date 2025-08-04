@@ -1,6 +1,6 @@
 /**
  * Advanced CapEx Agent Service
- * 
+ *
  * Comprehensive TypeScript service for integrating with the advanced agent endpoints.
  * Provides real-time streaming, agent monitoring, and custom workflow capabilities.
  */
@@ -139,7 +139,7 @@ export class AdvancedCapExAgentService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_context: userContext })
     });
-    
+
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     return response.json();
   }
@@ -148,7 +148,7 @@ export class AdvancedCapExAgentService {
    * Process CapEx autofill with file uploads
    */
   async processCapExAutofillWithFiles(
-    userContext: string, 
+    userContext: string,
     files: File[]
   ): Promise<{
     success: boolean;
@@ -167,7 +167,7 @@ export class AdvancedCapExAgentService {
       method: 'POST',
       body: formData
     });
-    
+
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     return response.json();
   }
@@ -195,7 +195,7 @@ export class AdvancedCapExAgentService {
     eventSource.onmessage = (event) => {
       try {
         const data: StreamingResponse = JSON.parse(event.data);
-        
+
         switch (data.type) {
           case 'start':
             onProgress(data);
@@ -247,7 +247,7 @@ export class AdvancedCapExAgentService {
       method: 'POST',
       body: formData
     });
-    
+
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     return response.json();
   }
@@ -269,7 +269,7 @@ export class AdvancedCapExAgentService {
       method: 'POST',
       body: formData
     });
-    
+
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     return response.json();
   }
@@ -299,7 +299,7 @@ export class AdvancedCapExAgentService {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...testInput, iterations })
     });
-    
+
     if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     return response.json();
   }

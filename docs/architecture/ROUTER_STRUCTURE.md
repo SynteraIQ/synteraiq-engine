@@ -12,7 +12,7 @@ api/routers/
 │   ├── base_agent_router.py   # General agent management
 │   └── capex_agent_router.py  # CapEx-specific agent operations
 │
-├── assistants/                # Top-level assistant routers  
+├── assistants/                # Top-level assistant routers
 │   ├── __init__.py
 │   └── base_assistant_router.py
 │

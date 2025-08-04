@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, validator
 from uuid import UUID
+
+from pydantic import BaseModel, validator
 
 
 # Base schemas
@@ -13,15 +14,26 @@ class AssistantBase(BaseModel):
     config_path: Optional[str] = None
     is_active: bool = True
 
-    @validator('slug')
+    @validator("slug")
     def validate_slug(cls, v):
-        if not v.replace('-', '').replace('_', '').isalnum():
-            raise ValueError('Slug must contain only alphanumeric characters, hyphens, and underscores')
+        if not v.replace("-", "").replace("_", "").isalnum():
+            raise ValueError(
+                "Slug must contain only alphanumeric characters, hyphens, and underscores"
+            )
         return v.lower()
 
-    @validator('domain')
+    @validator("domain")
     def validate_domain(cls, v):
-        valid_domains = ['capex', 'hr', 'tax', 'finance', 'legal', 'operations', 'sales', 'marketing']
+        valid_domains = [
+            "capex",
+            "hr",
+            "tax",
+            "finance",
+            "legal",
+            "operations",
+            "sales",
+            "marketing",
+        ]
         if v.lower() not in valid_domains:
             raise ValueError(f'Domain must be one of: {", ".join(valid_domains)}')
         return v.lower()
@@ -42,16 +54,27 @@ class AssistantUpdate(BaseModel):
     config_path: Optional[str] = None
     is_active: Optional[bool] = None
 
-    @validator('slug')
+    @validator("slug")
     def validate_slug(cls, v):
-        if v and not v.replace('-', '').replace('_', '').isalnum():
-            raise ValueError('Slug must contain only alphanumeric characters, hyphens, and underscores')
+        if v and not v.replace("-", "").replace("_", "").isalnum():
+            raise ValueError(
+                "Slug must contain only alphanumeric characters, hyphens, and underscores"
+            )
         return v.lower() if v else v
 
-    @validator('domain')
+    @validator("domain")
     def validate_domain(cls, v):
         if v:
-            valid_domains = ['capex', 'hr', 'tax', 'finance', 'legal', 'operations', 'sales', 'marketing']
+            valid_domains = [
+                "capex",
+                "hr",
+                "tax",
+                "finance",
+                "legal",
+                "operations",
+                "sales",
+                "marketing",
+            ]
             if v.lower() not in valid_domains:
                 raise ValueError(f'Domain must be one of: {", ".join(valid_domains)}')
             return v.lower()
@@ -75,4 +98,4 @@ class AssistantResponse(AssistantBase):
 class AssistantWithConfig(AssistantResponse):
     # Add related data here if needed
     # config: Optional[Dict[str, Any]] = None
-    pass 
+    pass

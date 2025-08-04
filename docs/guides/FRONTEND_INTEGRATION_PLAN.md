@@ -219,7 +219,7 @@ export const env = {
 ## Next Steps
 
 1. **Immediate**: Add eventsource dependency to admin package
-2. **Short-term**: Create service adapter and enhance autofill hook  
+2. **Short-term**: Create service adapter and enhance autofill hook
 3. **Medium-term**: Integrate advanced components with existing design system
 4. **Long-term**: Full replacement of legacy autofill with agent-powered system
 

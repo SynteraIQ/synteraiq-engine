@@ -46,8 +46,8 @@ import { useAdvancedAutoFill } from '@/app/capex-proposal/useAdvancedAutoFill.ho
 
 // This will automatically use the v2/v3 endpoints when environment variables are set
 const { handleSmartAutoFill, isLoadingAutoFill } = useAdvancedAutoFill(
-  attachments, 
-  context, 
+  attachments,
+  context,
   updateFormData
 );
 ```

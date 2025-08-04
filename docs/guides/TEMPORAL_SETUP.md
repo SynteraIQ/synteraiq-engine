@@ -207,4 +207,4 @@ The setup has been migrated from SQLite to PostgreSQL for Temporal:
 
 - **Before**: Temporal used SQLite (file-based)
 - **After**: Temporal uses PostgreSQL (production-ready)
-- **Benefits**: Better scalability, concurrent access, backup capabilities 
+- **Benefits**: Better scalability, concurrent access, backup capabilities

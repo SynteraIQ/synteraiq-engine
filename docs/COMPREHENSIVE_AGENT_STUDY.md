@@ -102,7 +102,7 @@ def check_budget_tool(input: str) -> str:
     # Validates against approval thresholds
     # Returns approval level (auto/manager/executive)
 
-# Field Validation Tool  
+# Field Validation Tool
 @tool
 def validate_fields_tool(input: str) -> str:
     """Validate CapEx request fields"""
@@ -133,7 +133,7 @@ class BaseAgent(ABC):
     """Base class for all agents"""
     async def process(self, request: AgentRequest) -> AgentResponse:
         pass
-    
+
     def can_handle(self, input_type: str, context: Dict[str, Any]) -> bool:
         pass
 
@@ -141,7 +141,7 @@ class AgentOrchestrator:
     """Orchestrates multiple agents"""
     async def execute_pipeline(self, pipeline: List[AgentRequest]) -> List[AgentResponse]:
         pass
-    
+
     async def execute_parallel(self, requests: List[AgentRequest]) -> List[AgentResponse]:
         pass
 ```
@@ -158,13 +158,13 @@ class AgentOrchestrator:
 ```python
 class DataProcessingAgent(BaseAgent):
     """Intelligent data processing and cleaning"""
-    
+
 class ValidationAgent(BaseAgent):
     """Business rule validation and compliance checking"""
-    
+
 class DataEnrichmentAgent(BaseAgent):
     """Data enhancement and metadata addition"""
-    
+
 class MultiAgentSystem:
     """Coordinates multiple agents for complex processing"""
 ```
@@ -195,7 +195,7 @@ def run_capex_agent(input_text: str) -> Any:
     validation_result = json.loads(validate_fields_tool(input_text))
     budget_result = json.loads(check_budget_tool(input_text))
     aop_result = json.loads(match_against_aop(input_text))
-    
+
     # Combine results
     combined_result = {
         "validation": validation_result,
@@ -210,11 +210,11 @@ def run_capex_agent(input_text: str) -> Any:
 # Structured agent processing
 async def process(self, request: AgentRequest) -> AgentResponse:
     start_time = time.time()
-    
+
     try:
         # Process with specific agent capabilities
         output_data = await self._process_with_capabilities(request)
-        
+
         return AgentResponse(
             agent_type=self.agent_type,
             output_data=output_data,
@@ -467,4 +467,4 @@ The CapEx Enterprise Agent and SynteraIQ Engine represent two different approach
 - **CapEx Enterprise Agent** is a focused, tool-based solution ideal for specific CapEx workflows
 - **SynteraIQ Engine** is a comprehensive, multi-agent platform designed for enterprise-scale operations
 
-The choice between them depends on organizational needs, budget, timeline, and long-term AI strategy. Both systems demonstrate the value of AI in CapEx management but serve different market segments and use cases. 
+The choice between them depends on organizational needs, budget, timeline, and long-term AI strategy. Both systems demonstrate the value of AI in CapEx management but serve different market segments and use cases.

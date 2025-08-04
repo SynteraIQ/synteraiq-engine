@@ -1,9 +1,9 @@
 from datetime import datetime
-from typing import Optional, List
-from pydantic import BaseModel, EmailStr, validator
-from uuid import UUID
 from enum import Enum
+from typing import List, Optional
+from uuid import UUID
 
+from pydantic import BaseModel, EmailStr, validator
 
 from .enums import UserRole
 
@@ -32,10 +32,10 @@ class UserCreate(UserBase):
     organization_id: UUID
     password: str
 
-    @validator('password')
+    @validator("password")
     def validate_password(cls, v):
         if len(v) < 8:
-            raise ValueError('Password must be at least 8 characters long')
+            raise ValueError("Password must be at least 8 characters long")
         return v
 
 
@@ -92,4 +92,4 @@ class UserRoleResponse(UserRoleBase):
 
 # Detailed response schemas with relationships
 class UserWithRoles(UserResponse):
-    user_roles: List[UserRoleResponse] = [] 
+    user_roles: List[UserRoleResponse] = []

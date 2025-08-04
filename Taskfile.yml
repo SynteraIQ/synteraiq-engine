@@ -17,7 +17,7 @@ tasks:
       - task: setup:docker
       - task: services:up
       - task: db:init
-    
+
   setup:python:
     desc: "Setup Python environment"
     cmds:
@@ -43,7 +43,7 @@ tasks:
   db:init:
     desc: "Initialize database with test data"
     dir: "."
-    deps: [services:up]
+    deps: ["services:up"]
     cmds:
       - |
         echo "Waiting for PostgreSQL to be ready..."
@@ -60,12 +60,8 @@ tasks:
           docker-compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/init-db.sql
         fi
       - |
-        echo "Running Python database initialization..."
-        ./venv/bin/python -c "from apps.api.db.init_db import init_db; init_db()" || echo "Database already initialized"
-      - |
-        echo "Running database migrations..."
-        ./venv/bin/python run_migration.py || echo "Migration completed or not needed"
-      - ./scripts/test/init-test-data.sh
+        echo "Running Python database initialization with demo data..."
+        ./venv/bin/python init_db_demo.py || echo "Database already initialized"
 
   db:reset:
     desc: "Reset database (drop and recreate)"
@@ -88,7 +84,7 @@ tasks:
     cmds:
       - |
         echo "Running database migrations..."
-        DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python run_migration.py
+        DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python api/db/migrate.py
 
   # Service management
   services:up:
@@ -127,7 +123,7 @@ tasks:
         echo "📚 Docs: http://localhost:{{.API_PORT}}/docs"
         echo "🏥 Health: http://localhost:{{.API_PORT}}/health"
         echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        ./venv/bin/python -m uvicorn apps.api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
+        ./venv/bin/python -m uvicorn api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
     preconditions:
       - sh: test -d venv
         msg: "Virtual environment not found. Run 'task setup:python' first."
@@ -141,7 +137,7 @@ tasks:
       - |
         echo "🔧 Starting Temporal Python worker..."
         echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        source venv/bin/activate && PYTHONPATH=. python run_worker.py
+        source venv/bin/activate && PYTHONPATH=. python -m flow.temporal.python.worker
     preconditions:
       - sh: docker-compose ps temporal | grep -q "Up"
         msg: "Temporal server not running. Run 'task services:up' first."
@@ -158,26 +154,26 @@ tasks:
     desc: "Test API endpoints"
     dir: "."
     cmds:
-      - source venv/bin/activate && python test_server.py
+      - source venv/bin/activate && python tests/test_server.py
 
   test:auth:
     desc: "Test authentication"
     dir: "."
     cmds:
-      - source venv/bin/activate && python test_auth.py
+      - source venv/bin/activate && python tests/test_auth.py
 
   test:capex:
     desc: "Test CapEx workflow"
     dir: "."
     cmds:
-      - source venv/bin/activate && python test_capex_workflow.py
+      - source venv/bin/activate && python tests/test_capex_workflow.py
 
   test:integration:
     desc: "Run integration tests"
     dir: "."
     cmds:
-      - source venv/bin/activate && python test_frontend_integration.py
-      - source venv/bin/activate && python test_pagination_integration.py
+      - source venv/bin/activate && python tests/test_frontend_integration.py
+      - source venv/bin/activate && python tests/test_pagination_integration.py
 
   # Utility tasks
   clean:
@@ -204,16 +200,16 @@ tasks:
         echo "1. Checking Docker daemon status..."
         docker info >/dev/null 2>&1 || (echo "❌ Docker daemon not running. Please start Docker Desktop." && exit 1)
         echo "✅ Docker daemon is running"
-        
+
         echo "2. Cleaning Docker contexts..."
         rm -rf ~/.docker/contexts/meta 2>/dev/null || true
-        
+
         echo "3. Testing Docker Compose..."
         docker compose version
-        
+
         echo "4. Cleaning up any stale containers..."
         docker compose down 2>/dev/null || true
-        
+
         echo "✅ Docker troubleshooting complete!"
 
   install:

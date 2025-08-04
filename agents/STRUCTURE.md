@@ -1,37 +1,30 @@
 # Agents Structure
 
 ## Overview
-Task-oriented AI agents organized by business domain and subdomain following the pattern: `{domain}/{subdomain}/{agent}`
+Task-oriented AI agents organized with common reusable agents and domain-specific agents. Common agents in `/common/` can be used across multiple domains (CapEx, OpEx, HR, etc.), while domain-specific agents are organized by business area.
 
 ## Directory Structure
 
 ```
 agents/
-├── core/                    # Core agent framework
-│   ├── base_agent.py       # Base class for all agents
-│   ├── agent_types.py      # Agent type definitions
-│   └── orchestrator.py     # Agent orchestration
+├── framework/              # Agent framework base classes
+│   ├── base_agent.py      # Base class for all agents
+│   ├── agent_types.py     # Agent type definitions
+│   └── orchestrator.py    # Agent orchestration
 │
-├── finance/                # Finance domain
-│   ├── capex/             # Capital Expenditure
-│   │   ├── cost_estimator.py
-│   │   ├── roi_estimator.py
-│   │   ├── proposal_number_generator.py
-│   │   ├── description_generator.py
-│   │   ├── justification_writer.py
-│   │   └── autofill_agent.py
-│   ├── opex/              # Operating Expenditure
-│   └── procurement/       # Procurement & Vendor Management
+├── common/                 # Common agents usable across domains
+│   ├── cost_estimator.py  # Cost estimation for any domain
+│   ├── roi_estimator.py   # ROI calculation for investments
+│   ├── description_suggester.py  # Description generation
+│   ├── justification_suggester.py # Business justification
+│   ├── proposal_number_suggester.py # Proposal numbering
+│   └── autofill_agent.py  # Form autofill capabilities
 │
-├── hr/                    # Human Resources domain
-│   ├── recruitment/       # Hiring & Onboarding
-│   └── benefits/          # Benefits Management
+├── ingest/                 # Document processing and ingestion
+│   ├── __init__.py        # Document ingestion package
+│   └── ingestion.py       # PDF, Excel, text processing and chunking
 │
-├── it/                    # IT domain
-│   └── helpdesk/         # IT Support
-│
-└── legal/                # Legal domain
-    └── contracts/        # Contract Management
+└── registry.py            # Agent registration and discovery
 ```
 
 ## Agent Types
@@ -44,24 +37,45 @@ Each agent extends `BaseAgent` and implements specific capabilities:
 ## Example Usage
 
 ```python
-from agents.finance.capex import CostEstimatorAgent
+from agents.common import CostEstimatorAgent
+from agents.framework import get_orchestrator
 
 # Initialize agent
 agent = CostEstimatorAgent()
 
-# Execute task
-result = await agent.execute({
-    "project_name": "Server Upgrade",
-    "requirements": "10 high-performance servers"
+# Use directly
+result = await agent.process({
+    "context": "Server upgrade project",
+    "task_type": "cost_estimation",
+    "parameters": {
+        "project_name": "Server Upgrade",
+        "requirements": "10 high-performance servers"
+    }
 })
+
+# Or use through orchestrator
+orchestrator = get_orchestrator()
+orchestrator.register_agent(agent)
+result = await orchestrator.execute_agent(
+    "cost_estimator",
+    "cost_estimation",
+    {"project_name": "Server Upgrade"}
+)
 ```
 
 ## Adding New Agents
 
-1. Create domain/subdomain folders if needed
+### Common Agents (Reusable across domains)
+1. Add agent to `agents/common/` folder
+2. Implement agent extending `BaseAgent` from `agents.framework`
+3. Export from `agents/common/__init__.py`
+4. Register in `registry.py`
+
+### Domain-Specific Agents
+1. Create domain folders under `agents/` as needed
 2. Implement agent extending `BaseAgent`
-3. Register with orchestrator in `registry.py`
-4. Add to appropriate `__init__.py` files
+3. Create appropriate `__init__.py` files
+4. Register in `registry.py`
 
 ## Key Differences: Agents vs Assistants
 

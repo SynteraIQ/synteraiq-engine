@@ -374,4 +374,4 @@ alembic revision --autogenerate -m "Add workflow fields"
 
 ---
 
-This implementation provides a robust, scalable, and observable CapEx approval workflow using Temporal's powerful workflow engine. The system handles complex business logic, provides comprehensive monitoring, and ensures reliable execution of approval processes. 
+This implementation provides a robust, scalable, and observable CapEx approval workflow using Temporal's powerful workflow engine. The system handles complex business logic, provides comprehensive monitoring, and ensures reliable execution of approval processes.

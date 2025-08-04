@@ -1,6 +1,6 @@
 Subject: New Server Infrastructure for Data Center Expansion
 
-We need to purchase new server infrastructure to support our growing data center operations. 
+We need to purchase new server infrastructure to support our growing data center operations.
 
 Project Details:
 - Purchase of 10 high-performance servers

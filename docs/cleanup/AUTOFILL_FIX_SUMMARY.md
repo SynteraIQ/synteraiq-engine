@@ -5,7 +5,7 @@
 ### 1. AOP Upload Not Creating Projects
 - **Problem**: Upload successful but 0 projects created
 - **Root Cause**: Mock token account/org IDs didn't match database
-- **Solution**: 
+- **Solution**:
   - Updated mock token to use valid UUIDs
   - Created `recreate-mock-test-data.py` script
   - Account ID: `00000000-0000-0000-0000-000000000001`
@@ -36,7 +36,7 @@
 
 ### Agent System
 - **Cost Estimator**: Returns `estimated_cost` field
-- **ROI Estimator**: Returns `roi_percentage` field  
+- **ROI Estimator**: Returns `roi_percentage` field
 - **Description Agent**: Returns `description` field
 - **Justification Agent**: Returns `justification` field
 - **Proposal Number Agent**: Returns `proposal_number` field
@@ -76,7 +76,7 @@
 - `/orchestrator/capex_orchestrator.py` - Fixed agent output mappings
 - `/scripts/recreate-mock-test-data.py` - Created test data script
 
-### Frontend  
+### Frontend
 - `/apps/admin/app/api/auth/test-token/route.ts` - Updated mock token IDs
 - `/apps/admin/app/capex-proposal/FormCreateProposal.tsx` - Use advanced hook
 - `/apps/admin/.env.local` - Created with feature flags

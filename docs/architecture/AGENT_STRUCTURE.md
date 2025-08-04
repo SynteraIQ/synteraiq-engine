@@ -31,7 +31,7 @@ agents/
 - `/domains/capex/agents/` - Agents should be in agents folder
 - `/domains/opex/agents/` - Agents should be in agents folder
 - `/libs/agents/` - Redundant
-- `/orchestration/` - Built into agents/core
+- `/orchestration/` - Built into agents/framework
 
 ### Benefits:
 1. **Single source of truth** - All agents in `/agents/`

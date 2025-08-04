@@ -4,12 +4,13 @@ Minimal test server for Synteraiq Engine API on port 5002
 """
 
 import os
+import random
 import sys
+from datetime import datetime, timedelta
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from datetime import datetime, timedelta
-import random
 
 # Set environment variables
 os.environ["DATABASE_URL"] = "sqlite:///./test.db"
@@ -26,8 +27,9 @@ app.add_middleware(
     allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"]
+    allow_headers=["*"],
 )
+
 
 # Generate realistic project data
 def generate_projects():
@@ -44,7 +46,7 @@ def generate_projects():
             "createdDate": "2024-01-15",
             "lastUpdated": "2024-03-20",
             "priority": "high",
-            "teamSize": 8
+            "teamSize": 8,
         },
         {
             "id": "2",
@@ -58,7 +60,7 @@ def generate_projects():
             "createdDate": "2024-02-01",
             "lastUpdated": "2024-03-18",
             "priority": "medium",
-            "teamSize": 12
+            "teamSize": 12,
         },
         {
             "id": "3",
@@ -72,7 +74,7 @@ def generate_projects():
             "createdDate": "2024-03-10",
             "lastUpdated": "2024-03-15",
             "priority": "critical",
-            "teamSize": 5
+            "teamSize": 5,
         },
         {
             "id": "4",
@@ -86,7 +88,7 @@ def generate_projects():
             "createdDate": "2024-03-01",
             "lastUpdated": "2024-03-05",
             "priority": "low",
-            "teamSize": 3
+            "teamSize": 3,
         },
         {
             "id": "5",
@@ -100,7 +102,7 @@ def generate_projects():
             "createdDate": "2023-11-01",
             "lastUpdated": "2024-02-28",
             "priority": "high",
-            "teamSize": 15
+            "teamSize": 15,
         },
         {
             "id": "6",
@@ -114,7 +116,7 @@ def generate_projects():
             "createdDate": "2024-01-20",
             "lastUpdated": "2024-03-10",
             "priority": "high",
-            "teamSize": 6
+            "teamSize": 6,
         },
         {
             "id": "7",
@@ -128,7 +130,7 @@ def generate_projects():
             "createdDate": "2024-03-05",
             "lastUpdated": "2024-03-12",
             "priority": "medium",
-            "teamSize": 8
+            "teamSize": 8,
         },
         {
             "id": "8",
@@ -142,7 +144,7 @@ def generate_projects():
             "createdDate": "2024-02-15",
             "lastUpdated": "2024-03-08",
             "priority": "high",
-            "teamSize": 4
+            "teamSize": 4,
         },
         {
             "id": "9",
@@ -156,7 +158,7 @@ def generate_projects():
             "createdDate": "2024-03-08",
             "lastUpdated": "2024-03-14",
             "priority": "medium",
-            "teamSize": 5
+            "teamSize": 5,
         },
         {
             "id": "10",
@@ -170,14 +172,16 @@ def generate_projects():
             "createdDate": "2023-12-01",
             "lastUpdated": "2024-03-01",
             "priority": "critical",
-            "teamSize": 10
-        }
+            "teamSize": 10,
+        },
     ]
     return projects
+
 
 @app.get("/")
 def read_root():
     return {"message": "Synteraiq Engine API is live"}
+
 
 @app.get("/health")
 def health_check():
@@ -185,23 +189,22 @@ def health_check():
     return {
         "status": "healthy",
         "message": "Synteraiq Engine API is running",
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": datetime.utcnow().isoformat(),
     }
+
 
 @app.get("/capex/aop/projects")
 def get_projects():
     """Mock projects endpoint with multiple projects"""
     projects = generate_projects()
-    return {
-        "success": True,
-        "data": projects
-    }
+    return {"success": True, "data": projects}
+
 
 @app.get("/capex/aop/projects/stats")
 def get_project_stats():
     """Mock project stats endpoint"""
     projects = generate_projects()
-    
+
     total_projects = len(projects)
     total_budget = sum(p["budget"] for p in projects)
     total_spent = sum(p["spent"] for p in projects)
@@ -209,7 +212,7 @@ def get_project_stats():
     completed_projects = len([p for p in projects if p["status"] == "completed"])
     pending_approval = len([p for p in projects if p["status"] == "pending"])
     team_members = sum(p["teamSize"] for p in projects)
-    
+
     return {
         "success": True,
         "data": {
@@ -219,29 +222,26 @@ def get_project_stats():
             "activeProjects": active_projects,
             "completedProjects": completed_projects,
             "pendingApproval": pending_approval,
-            "teamMembers": team_members
-        }
+            "teamMembers": team_members,
+        },
     }
+
 
 @app.get("/capex/aop/projects/departments")
 def get_departments():
     """Get unique departments"""
     projects = generate_projects()
     departments = list(set(p["department"] for p in projects))
-    return {
-        "success": True,
-        "data": sorted(departments)
-    }
+    return {"success": True, "data": sorted(departments)}
+
 
 @app.get("/capex/aop/projects/owners")
 def get_owners():
     """Get unique owners"""
     projects = generate_projects()
     owners = list(set(p["owner"] for p in projects))
-    return {
-        "success": True,
-        "data": sorted(owners)
-    }
+    return {"success": True, "data": sorted(owners)}
+
 
 if __name__ == "__main__":
     print("Starting Test Server on port 5002...")
@@ -250,10 +250,5 @@ if __name__ == "__main__":
     print("Projects: http://localhost:5002/capex/aop/projects")
     print("Stats: http://localhost:5002/capex/aop/projects/stats")
     print("Press Ctrl+C to stop the server")
-    
-    uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=5002,
-        reload=False
-    ) 
+
+    uvicorn.run(app, host="0.0.0.0", port=5002, reload=False)

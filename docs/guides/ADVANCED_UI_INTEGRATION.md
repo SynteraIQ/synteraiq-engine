@@ -18,7 +18,7 @@ from sse_starlette.sse import EventSourceResponse
 
 # Import our orchestrator and agents
 from orchestrator.capex_orchestrator import (
-    process_capex_auto_fill, 
+    process_capex_auto_fill,
     process_single_agent,
     get_available_agents,
     get_orchestrator_status
@@ -75,15 +75,15 @@ system_metrics = SystemMetrics(
 async def stream_autofill_processing(request: StreamingRequest):
     """
     Stream CapEx autofill processing in real-time.
-    
+
     Provides step-by-step updates as each agent processes the request,
     allowing the UI to show live progress and intermediate results.
     """
-    
+
     async def generate_stream():
         try:
             yield f"data: {json.dumps({'type': 'start', 'message': 'Starting CapEx processing...'})}\n\n"
-            
+
             # Simulate step-by-step processing
             steps = [
                 ("initializing", "Initializing agent orchestrator"),
@@ -94,16 +94,16 @@ async def stream_autofill_processing(request: StreamingRequest):
                 ("building_justification", "Building business justification"),
                 ("finalizing", "Finalizing form data")
             ]
-            
+
             accumulated_data = {}
-            
+
             for i, (step_name, step_description) in enumerate(steps):
                 await asyncio.sleep(0.5)  # Simulate processing time
-                
+
                 # Simulate agent output for this step
                 step_data = await simulate_agent_step(step_name, request.user_context)
                 accumulated_data.update(step_data)
-                
+
                 progress = {
                     'type': 'progress',
                     'step': step_name,
@@ -112,21 +112,21 @@ async def stream_autofill_processing(request: StreamingRequest):
                     'data': step_data,
                     'accumulated_data': accumulated_data
                 }
-                
+
                 yield f"data: {json.dumps(progress)}\n\n"
-            
+
             # Final result
             result = await process_capex_auto_fill([], request.user_context)
-            
+
             final_response = {
                 'type': 'complete',
                 'success': True,
                 'result': result,
                 'processing_time': sum(0.5 for _ in steps)
             }
-            
+
             yield f"data: {json.dumps(final_response)}\n\n"
-            
+
         except Exception as e:
             error_response = {
                 'type': 'error',
@@ -134,7 +134,7 @@ async def stream_autofill_processing(request: StreamingRequest):
                 'timestamp': datetime.now().isoformat()
             }
             yield f"data: {json.dumps(error_response)}\n\n"
-    
+
     return EventSourceResponse(generate_stream())
 
 
@@ -142,14 +142,14 @@ async def stream_autofill_processing(request: StreamingRequest):
 async def get_agent_metrics():
     """
     Get detailed performance metrics for all agents.
-    
+
     Provides insights into agent performance, success rates,
     and processing times for optimization.
     """
     try:
         orchestrator = get_orchestrator()
         available_agents = get_available_agents()
-        
+
         metrics = []
         for agent_name in available_agents:
             # Get or create metrics for this agent
@@ -162,16 +162,16 @@ async def get_agent_metrics():
                     avg_confidence=0.8,
                     last_execution=None
                 )
-            
+
             metrics.append(agent_metrics[agent_name])
-        
+
         return {
             "success": True,
             "metrics": metrics,
             "system_metrics": system_metrics,
             "timestamp": datetime.now()
         }
-        
+
     except Exception as e:
         logger.error(f"Failed to get agent metrics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -185,28 +185,28 @@ async def benchmark_agents(
 ):
     """
     Benchmark all agents with test data to measure performance.
-    
+
     Useful for performance tuning and comparing agent effectiveness.
     """
     try:
         results = {}
         available_agents = get_available_agents()
-        
+
         for agent_name in available_agents:
             agent_results = []
-            
+
             for i in range(iterations):
                 start_time = datetime.now()
-                
+
                 try:
                     result = await process_single_agent(
-                        agent_name, 
+                        agent_name,
                         test_context,
                         {"iteration": i}
                     )
-                    
+
                     processing_time = (datetime.now() - start_time).total_seconds() * 1000
-                    
+
                     agent_results.append({
                         "iteration": i,
                         "success": result["success"],
@@ -214,7 +214,7 @@ async def benchmark_agents(
                         "processing_time_ms": processing_time,
                         "output_size": len(str(result.get("output", "")))
                     })
-                    
+
                 except Exception as e:
                     agent_results.append({
                         "iteration": i,
@@ -223,10 +223,10 @@ async def benchmark_agents(
                         "processing_time_ms": 0,
                         "confidence": 0
                     })
-            
+
             # Calculate aggregate metrics
             successful_runs = [r for r in agent_results if r["success"]]
-            
+
             results[agent_name] = {
                 "total_runs": iterations,
                 "successful_runs": len(successful_runs),
@@ -235,7 +235,7 @@ async def benchmark_agents(
                 "avg_confidence": sum(r["confidence"] for r in successful_runs) / len(successful_runs) if successful_runs else 0,
                 "detailed_results": agent_results
             }
-        
+
         return {
             "success": True,
             "benchmark_results": results,
@@ -243,7 +243,7 @@ async def benchmark_agents(
             "iterations": iterations,
             "timestamp": datetime.now()
         }
-        
+
     except Exception as e:
         logger.error(f"Benchmarking failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -257,20 +257,20 @@ async def create_custom_workflow(
 ):
     """
     Execute a custom workflow with specific agents in a defined order.
-    
+
     Allows UI to create custom processing pipelines for specialized use cases.
     """
     try:
         results = {}
         errors = []
-        
+
         if parallel_execution:
             # Execute all agents in parallel
             tasks = []
             for agent_name in agents:
                 task = process_single_agent(agent_name, user_context)
                 tasks.append((agent_name, task))
-            
+
             for agent_name, task in tasks:
                 try:
                     result = await task
@@ -280,25 +280,25 @@ async def create_custom_workflow(
         else:
             # Execute agents sequentially
             accumulated_context = user_context
-            
+
             for agent_name in agents:
                 try:
                     result = await process_single_agent(agent_name, accumulated_context)
                     results[agent_name] = result
-                    
+
                     # Add result to context for next agent
                     if result.get("success") and result.get("output"):
                         accumulated_context += f"\n\nPrevious agent ({agent_name}) output: {result['output']}"
-                        
+
                 except Exception as e:
                     errors.append({"agent": agent_name, "error": str(e)})
                     break  # Stop sequential execution on error
-        
+
         # Combine results into final form
         combined_form = {}
         overall_confidence = 0
         successful_agents = 0
-        
+
         for agent_name, result in results.items():
             if result.get("success"):
                 # Map agent output to form fields
@@ -306,10 +306,10 @@ async def create_custom_workflow(
                 combined_form.update(map_agent_output_to_form(agent_name, agent_output))
                 overall_confidence += result.get("confidence", 0)
                 successful_agents += 1
-        
+
         if successful_agents > 0:
             overall_confidence /= successful_agents
-        
+
         return {
             "success": len(errors) == 0,
             "workflow_results": results,
@@ -320,7 +320,7 @@ async def create_custom_workflow(
             "errors": errors,
             "timestamp": datetime.now()
         }
-        
+
     except Exception as e:
         logger.error(f"Custom workflow failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -330,18 +330,18 @@ async def create_custom_workflow(
 async def live_monitoring():
     """
     Server-Sent Events endpoint for real-time system monitoring.
-    
+
     Provides continuous updates on system health, agent status,
     and performance metrics.
     """
-    
+
     async def generate_monitoring_data():
         while True:
             try:
                 # Get current system status
                 orchestrator_status = get_orchestrator_status()
                 available_agents = get_available_agents()
-                
+
                 monitoring_data = {
                     "timestamp": datetime.now().isoformat(),
                     "system_status": orchestrator_status,
@@ -354,10 +354,10 @@ async def live_monitoring():
                         "active_connections": 12
                     }
                 }
-                
+
                 yield f"data: {json.dumps(monitoring_data)}\n\n"
                 await asyncio.sleep(2)  # Update every 2 seconds
-                
+
             except Exception as e:
                 error_data = {
                     "error": str(e),
@@ -365,7 +365,7 @@ async def live_monitoring():
                 }
                 yield f"data: {json.dumps(error_data)}\n\n"
                 await asyncio.sleep(5)  # Longer delay on error
-    
+
     return EventSourceResponse(generate_monitoring_data())
 
 
@@ -377,27 +377,27 @@ async def test_agent_individually(
 ):
     """
     Test an individual agent with specific input data.
-    
+
     Useful for debugging and fine-tuning individual agent performance.
     """
     try:
         if agent_name not in get_available_agents():
             raise HTTPException(status_code=404, detail=f"Agent '{agent_name}' not found")
-        
+
         test_results = []
-        
+
         for i in range(iterations):
             start_time = datetime.now()
-            
+
             try:
                 result = await process_single_agent(
                     agent_name,
                     test_input.get("user_context", ""),
                     test_input
                 )
-                
+
                 processing_time = (datetime.now() - start_time).total_seconds() * 1000
-                
+
                 test_results.append({
                     "iteration": i + 1,
                     "success": result.get("success", False),
@@ -406,7 +406,7 @@ async def test_agent_individually(
                     "processing_time_ms": processing_time,
                     "error": result.get("error")
                 })
-                
+
             except Exception as e:
                 test_results.append({
                     "iteration": i + 1,
@@ -415,10 +415,10 @@ async def test_agent_individually(
                     "processing_time_ms": 0,
                     "confidence": 0
                 })
-        
+
         # Calculate summary statistics
         successful_tests = [t for t in test_results if t["success"]]
-        
+
         summary = {
             "agent_name": agent_name,
             "total_tests": iterations,
@@ -427,7 +427,7 @@ async def test_agent_individually(
             "avg_processing_time": sum(t["processing_time_ms"] for t in successful_tests) / len(successful_tests) if successful_tests else 0,
             "avg_confidence": sum(t["confidence"] for t in successful_tests) / len(successful_tests) if successful_tests else 0
         }
-        
+
         return {
             "success": True,
             "agent_name": agent_name,
@@ -436,7 +436,7 @@ async def test_agent_individually(
             "test_input": test_input,
             "timestamp": datetime.now()
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -454,7 +454,7 @@ async def simulate_agent_step(step_name: str, context: str) -> Dict[str, Any]:
         "creating_description": {"description": context[:200] + "...", "confidence": 0.80},
         "building_justification": {"business_case": "Strategic investment...", "confidence": 0.85}
     }
-    
+
     return step_outputs.get(step_name, {})
 
 
@@ -467,12 +467,12 @@ def map_agent_output_to_form(agent_name: str, output: Dict[str, Any]) -> Dict[st
         "description_agent": {"description": "description", "title": "project_name"},
         "justification_agent": {"justification": "business_case"}
     }
-    
+
     mapping = field_mappings.get(agent_name, {})
     result = {}
-    
+
     for output_key, form_field in mapping.items():
         if output_key in output:
             result[form_field] = output[output_key]
-    
+
     return result

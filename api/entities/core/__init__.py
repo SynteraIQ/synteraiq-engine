@@ -4,19 +4,19 @@ Core Models
 Essential database models for the platform
 """
 
+from .account import Account, AccountAdmin
 from .base import Base
-from .database import *
-from .auth import *
-from .user import User, UserRole
-from .account import Account, AccountSignupRequest, AccountAdmin, AccountInvitation
-from .organization import Organization
-from .user_group import UserGroup
 from .enums import *
+from .organization import Organization
+
+# from .auth import *  # Removed duplicate User model
+from .user import User, UserRoleAssignment
 
 __all__ = [
     "Base",
-    "User", "UserRole",
-    "Account", "AccountSignupRequest", "AccountAdmin", "AccountInvitation",
+    "User",
+    "UserRoleAssignment",
+    "Account",
+    "AccountAdmin",
     "Organization",
-    "UserGroup"
 ]

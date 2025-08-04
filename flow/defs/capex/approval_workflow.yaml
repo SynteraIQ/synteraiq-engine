@@ -55,7 +55,7 @@ steps:
       amount: ${inputs.amount}
       justification: ${inputs.justification}
     timeout: 48h
-    
+
   - id: level2_approval
     name: Level 2 Approval
     type: human_task

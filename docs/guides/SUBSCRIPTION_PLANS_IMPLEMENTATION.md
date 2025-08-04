@@ -20,7 +20,7 @@ Enhanced with plan-related fields:
 ```python
 class Account(Base):
     # ... existing fields ...
-    
+
     # Plan fields
     tier = Column(String, default="free")
     plan_name = Column(String)
@@ -259,4 +259,4 @@ For issues or questions:
 ---
 
 **Last Updated**: December 2024
-**Version**: 1.0.0 
+**Version**: 1.0.0

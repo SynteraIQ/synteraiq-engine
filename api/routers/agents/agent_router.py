@@ -2,17 +2,18 @@
 Agent Router - Unified endpoints for agent operations
 """
 
+import logging
+from typing import Any, Dict, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 
-from api.core.middleware.auth import get_current_user
+from agents import AgentType
 from api.db.database import get_db
 from api.entities.core import User
-from api.services.agents import AgentOrchestrationService, AgentExecutionService
-from agents import AgentType
-
-import logging
+from api.entities.core.user import User
+from api.framework.middleware.auth import get_current_user
+from api.services.agents import AgentExecutionService, AgentOrchestrationService
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,7 @@ async def startup_event():
 async def list_agents(
     agent_type: Optional[str] = Query(None, description="Filter by agent type"),
     include_capabilities: bool = Query(False, description="Include agent capabilities"),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """List all available agents with optional filtering"""
     # Convert string to AgentType if provided
@@ -44,19 +45,16 @@ async def list_agents(
             type_filter = AgentType(agent_type)
         except ValueError:
             raise HTTPException(400, f"Invalid agent type: {agent_type}")
-    
+
     result = await orchestration_service.list_agents(
-        agent_type=type_filter,
-        include_capabilities=include_capabilities
+        agent_type=type_filter, include_capabilities=include_capabilities
     )
-    
+
     return result
 
 
 @router.get("/types", summary="Get agent types")
-async def get_agent_types(
-    current_user: User = Depends(get_current_user)
-):
+async def get_agent_types(current_user: User = Depends(get_current_user)):
     """Get all available agent types"""
     types = await orchestration_service.get_agent_types()
     return {"agent_types": types}
@@ -64,15 +62,14 @@ async def get_agent_types(
 
 @router.get("/{agent_name}/capabilities", summary="Get agent capabilities")
 async def get_agent_capabilities(
-    agent_name: str,
-    current_user: User = Depends(get_current_user)
+    agent_name: str, current_user: User = Depends(get_current_user)
 ):
     """Get capabilities of a specific agent"""
     result = await orchestration_service.get_agent_capabilities(agent_name)
-    
+
     if "error" in result:
         raise HTTPException(404, result["error"])
-    
+
     return result
 
 
@@ -84,7 +81,7 @@ async def execute_agent(
     context: str = "",
     timeout: int = Query(300, description="Timeout in seconds"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Execute a specific agent with given parameters"""
     try:
@@ -95,11 +92,11 @@ async def execute_agent(
             parameters=parameters,
             context=context,
             user=current_user,
-            db=db
+            db=db,
         )
-        
+
         return result
-        
+
     except Exception as e:
         logger.error(f"Agent execution failed: {str(e)}")
         raise HTTPException(500, f"Agent execution failed: {str(e)}")
@@ -112,24 +109,20 @@ async def execute_agent_monitored(
     parameters: Dict[str, Any] = {},
     context: str = "",
     timeout: int = Query(300, description="Timeout in seconds"),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Execute agent with detailed monitoring and metrics"""
     from agents import AgentRequest
-    
-    request = AgentRequest(
-        context=context,
-        task_type=task_type,
-        parameters=parameters
-    )
-    
+
+    request = AgentRequest(context=context, task_type=task_type, parameters=parameters)
+
     result = await execution_service.execute_with_monitoring(
         agent_name=agent_name,
         request=request,
         user=current_user,
-        timeout_seconds=timeout
+        timeout_seconds=timeout,
     )
-    
+
     return result
 
 
@@ -137,19 +130,17 @@ async def execute_agent_monitored(
 async def execute_batch(
     executions: List[Dict[str, Any]],
     max_concurrent: int = Query(5, description="Maximum concurrent executions"),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Execute multiple agents concurrently"""
     results = await execution_service.execute_batch(
-        executions=executions,
-        user=current_user,
-        max_concurrent=max_concurrent
+        executions=executions, user=current_user, max_concurrent=max_concurrent
     )
-    
+
     return {
         "total": len(results),
         "successful": sum(1 for r in results if r.get("success", False)),
-        "results": results
+        "results": results,
     }
 
 
@@ -158,16 +149,16 @@ async def execute_workflow(
     workflow_steps: List[Dict[str, Any]],
     initial_context: Dict[str, Any] = {},
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Execute a multi-agent workflow"""
     result = await orchestration_service.execute_workflow(
         workflow_steps=workflow_steps,
         initial_context=initial_context,
         user=current_user,
-        db=db
+        db=db,
     )
-    
+
     return result
 
 
@@ -175,33 +166,24 @@ async def execute_workflow(
 async def get_execution_history(
     agent_name: Optional[str] = Query(None, description="Filter by agent name"),
     limit: int = Query(100, description="Maximum results"),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Get agent execution history"""
     history = execution_service.get_execution_history(
-        user_id=str(current_user.id),
-        agent_name=agent_name,
-        limit=limit
+        user_id=str(current_user.id), agent_name=agent_name, limit=limit
     )
-    
-    return {
-        "total": len(history),
-        "history": history
-    }
+
+    return {"total": len(history), "history": history}
 
 
 @router.get("/executions/active", summary="Get active executions")
-async def get_active_executions(
-    current_user: User = Depends(get_current_user)
-):
+async def get_active_executions(current_user: User = Depends(get_current_user)):
     """Get currently active agent executions"""
     return execution_service.get_active_executions()
 
 
 @router.get("/stats", summary="Get execution statistics")
-async def get_execution_stats(
-    current_user: User = Depends(get_current_user)
-):
+async def get_execution_stats(current_user: User = Depends(get_current_user)):
     """Get agent execution statistics"""
     return execution_service.get_execution_stats()
 
@@ -212,20 +194,17 @@ async def autofill_capex_form(
     document_content: str,
     user_context: str = "",
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
     """Convenience endpoint for CapEx form autofilling"""
     # Use the autofill agent
     result = await orchestration_service.execute_agent(
         agent_name="autofill_orchestrator",
         task_type="autofill_capex_form",
-        parameters={
-            "document_content": document_content,
-            "user_context": user_context
-        },
+        parameters={"document_content": document_content, "user_context": user_context},
         context=f"{document_content}\n{user_context}",
         user=current_user,
-        db=db
+        db=db,
     )
-    
+
     return result

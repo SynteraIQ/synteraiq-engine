@@ -12,7 +12,7 @@ flow/
 ```
 flow/
 ├── temporal/          # was temporal_engine
-│   ├── go/           # was go_workers  
+│   ├── go/           # was go_workers
 │   └── python/       # was python_workers
 ├── defs/             # was workflow_definitions
 └── core/             # was orchestration_core

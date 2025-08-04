@@ -2,7 +2,7 @@
 
 ## Current State
 - Agents: base_agent.py and other agents in /agents folder
-- Assistants: core framework in /assistants/core, assistants in /assistants
+- Assistants: core framework in /assistants/framework, assistants in /assistants
 
 ## Target Architecture
 
@@ -75,7 +75,7 @@ synteraiq-engine/
 
 ## Migration Steps
 
-1. Create agents/core directory and move base_agent.py
+1. Create agents/framework directory and move base_agent.py
 2. Create agents/domains/capex and move CapEx agents
 3. Reorganize assistants to match structure
 4. Update all imports

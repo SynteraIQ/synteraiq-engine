@@ -1,8 +1,10 @@
 from datetime import datetime
-from typing import Optional, List
-from pydantic import BaseModel, EmailStr, validator
-from uuid import UUID
 from enum import Enum
+from typing import List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, EmailStr, validator
+
 from .enums import UserRole
 
 
@@ -11,9 +13,6 @@ class OrganizationStatus(str, Enum):
     SUSPENDED = "suspended"
     PENDING = "pending"
     CANCELLED = "cancelled"
-
-
-
 
 
 # Base schemas
@@ -35,28 +34,26 @@ class OrganizationBase(BaseModel):
     primary_color: Optional[str] = None
     custom_domain: Optional[str] = None
 
-    @validator('slug')
+    @validator("slug")
     def validate_slug(cls, v):
-        if not v.replace('-', '').replace('_', '').isalnum():
-            raise ValueError('Slug must contain only alphanumeric characters, hyphens, and underscores')
+        if not v.replace("-", "").replace("_", "").isalnum():
+            raise ValueError(
+                "Slug must contain only alphanumeric characters, hyphens, and underscores"
+            )
         return v.lower()
 
-    @validator('primary_color')
+    @validator("primary_color")
     def validate_primary_color(cls, v):
-        if v and not v.startswith('#') or len(v) != 7:
-            raise ValueError('Primary color must be a valid hex color code (e.g., #FF0000)')
+        if v and not v.startswith("#") or len(v) != 7:
+            raise ValueError(
+                "Primary color must be a valid hex color code (e.g.  # FF0000)"
+            )
         return v
-
-
-
 
 
 # Create schemas
 class OrganizationCreate(OrganizationBase):
     account_id: UUID
-
-
-
 
 
 # Update schemas
@@ -78,14 +75,13 @@ class OrganizationUpdate(BaseModel):
     custom_domain: Optional[str] = None
     status: Optional[OrganizationStatus] = None
 
-    @validator('primary_color')
+    @validator("primary_color")
     def validate_primary_color(cls, v):
-        if v and not v.startswith('#') or len(v) != 7:
-            raise ValueError('Primary color must be a valid hex color code (e.g., #FF0000)')
+        if v and not v.startswith("#") or len(v) != 7:
+            raise ValueError(
+                "Primary color must be a valid hex color code (e.g.  # FF0000)"
+            )
         return v
-
-
-
 
 
 # Response schemas
@@ -104,9 +100,6 @@ class OrganizationResponse(OrganizationBase):
 # Detailed response schemas with relationships
 class OrganizationWithUsers(OrganizationResponse):
     users: List["UserResponse"] = []
-
-
-
 
 
 # Admin schemas
@@ -164,4 +157,4 @@ class OrganizationInvitationResponse(BaseModel):
     created_by: Optional[UUID] = None
 
     class Config:
-        from_attributes = True 
+        from_attributes = True

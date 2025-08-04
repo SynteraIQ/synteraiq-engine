@@ -275,4 +275,4 @@ logging.basicConfig(level=logging.DEBUG)
 2. **API middleware** for token validation
 3. **Tenant context** in all API calls
 4. **User management** interface
-5. **Account administration** panel 
+5. **Account administration** panel

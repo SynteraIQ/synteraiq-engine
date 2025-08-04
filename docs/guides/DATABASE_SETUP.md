@@ -34,7 +34,7 @@ This guide covers setting up PostgreSQL for Synteraiq Engine in both local devel
    # macOS
    brew install postgresql
    brew services start postgresql
-   
+
    # Ubuntu/Debian
    sudo apt-get update
    sudo apt-get install postgresql postgresql-contrib
@@ -96,7 +96,7 @@ This guide covers setting up PostgreSQL for Synteraiq Engine in both local devel
    ```bash
    # Create production database
    createdb synteraiq_production
-   
+
    # Create application user
    createuser synteraiq_user
    psql -c "ALTER USER synteraiq_user WITH PASSWORD 'your-secure-password';"
@@ -212,4 +212,4 @@ psql synteraiq_production < backup.sql
 3. **Restrict network access** to database server
 4. **Regular security updates** for PostgreSQL
 5. **Monitor access logs** for suspicious activity
-6. **Use connection pooling** to prevent connection exhaustion 
+6. **Use connection pooling** to prevent connection exhaustion

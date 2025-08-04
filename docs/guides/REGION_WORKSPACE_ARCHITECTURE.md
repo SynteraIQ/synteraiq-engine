@@ -369,4 +369,4 @@ workspace_service.add_workspace_member(workspace.id, member_data, account_id, or
 - **GDPR compliance**: Data protection and privacy controls
 - **SOC 2 compliance**: Security and availability controls
 
-This architecture provides a solid foundation for building scalable, multi-tenant applications with flexible workspace management and tier-based features. 
+This architecture provides a solid foundation for building scalable, multi-tenant applications with flexible workspace management and tier-based features.

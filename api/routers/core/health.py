@@ -4,15 +4,18 @@ Health Check Router
 System health and status monitoring
 """
 
+import os
+from datetime import datetime
+from typing import Any, Dict
+
+import psutil
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from datetime import datetime
-import os
-import psutil
 
 from api.db.database import get_db
 
 router = APIRouter(prefix="/health", tags=["Health"])
+
 
 @router.get("/")
 async def health_check():
@@ -21,13 +24,13 @@ async def health_check():
         "status": "healthy",
         "service": "synteraiq-engine",
         "timestamp": datetime.utcnow().isoformat(),
-        "version": os.getenv("APP_VERSION", "1.0.0")
+        "version": os.getenv("APP_VERSION", "1.0.0"),
     }
+
 
 @router.get("/detailed")
 async def detailed_health(db: Session = Depends(get_db)):
     """Detailed health check with system metrics"""
-    
     # Check database
     db_status = "healthy"
     try:
@@ -36,31 +39,26 @@ async def detailed_health(db: Session = Depends(get_db)):
     except Exception as e:
         db_status = "unhealthy"
         db_connected = False
-    
+
     # System metrics
     cpu_percent = psutil.cpu_percent(interval=1)
     memory = psutil.virtual_memory()
-    
+
     return {
         "status": "healthy" if db_connected else "degraded",
         "timestamp": datetime.utcnow().isoformat(),
         "components": {
-            "database": {
-                "status": db_status,
-                "connected": db_connected
-            },
-            "api": {
-                "status": "healthy",
-                "version": os.getenv("APP_VERSION", "1.0.0")
-            }
+            "database": {"status": db_status, "connected": db_connected},
+            "api": {"status": "healthy", "version": os.getenv("APP_VERSION", "1.0.0")},
         },
         "metrics": {
             "cpu_usage_percent": cpu_percent,
             "memory_usage_percent": memory.percent,
-            "memory_available_mb": memory.available / 1024 / 1024
+            "memory_available_mb": memory.available / 1024 / 1024,
         },
-        "environment": os.getenv("ENVIRONMENT", "development")
+        "environment": os.getenv("ENVIRONMENT", "development"),
     }
+
 
 @router.get("/ready")
 async def readiness_check(db: Session = Depends(get_db)):
@@ -71,6 +69,7 @@ async def readiness_check(db: Session = Depends(get_db)):
         return {"ready": True}
     except Exception:
         return {"ready": False}, 503
+
 
 @router.get("/live")
 async def liveness_check():

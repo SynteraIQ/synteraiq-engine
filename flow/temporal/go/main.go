@@ -14,9 +14,9 @@ func main() {
 	if temporalHost == "" {
 		temporalHost = "temporal:7233"
 	}
-	
+
 	log.Printf("Connecting to Temporal at: %s", temporalHost)
-	
+
 	c, err := client.NewClient(client.Options{
 		HostPort: temporalHost,
 	})

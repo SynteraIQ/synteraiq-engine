@@ -22,7 +22,7 @@ Created a new script to initialize test data with matching IDs:
 
 ### 3. Test Data Details
 The script creates:
-- **Account**: 
+- **Account**:
   - ID: `00000000-0000-0000-0000-000000000001`
   - Name: Test Account
   - Slug: test-account

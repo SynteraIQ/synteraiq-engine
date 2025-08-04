@@ -1,11 +1,11 @@
 # API Folder Naming Options
 
 ## Current: `/api`
-**Pros**: 
+**Pros**:
 - Short, clear
 - Industry standard
 - Everyone knows it's REST API
-**Cons**: 
+**Cons**:
 - Generic
 
 ## Alternative Options:

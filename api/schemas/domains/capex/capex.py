@@ -1,32 +1,36 @@
-from datetime import datetime, date
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, validator, Field
-from uuid import UUID
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
+from typing import Any, Dict, List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field, validator
 
 from api.entities.capex import (
-    ProjectType, RiskLevel, ProjectStatus, AOPStatus, 
-    ProposalStatus, ApprovalStatus, WBSStatus
+    AOPStatus,
+    ApprovalStatus,
+    ProjectStatus,
+    ProjectType,
+    ProposalStatus,
+    RiskLevel,
+    WBSStatus,
 )
 
 
 # ============================================================================
-# BASE SCHEMAS
-# ============================================================================
-
+# BASE SCHEMAS  # ============================================================================
 class CapExBase(BaseModel):
     """Base schema for CapEx entities"""
+
     account_id: UUID
     organization_id: UUID
 
 
 # ============================================================================
-# AOP PLANS SCHEMAS
-# ============================================================================
-
+# AOP PLANS SCHEMAS  # ============================================================================
 class AOPPlanBase(BaseModel):
     """Base schema for AOP Plan"""
+
     plan_name: str = Field(..., min_length=1, max_length=255)
     plan_description: Optional[str] = None
     fiscal_year: int = Field(..., ge=2020, le=2030)
@@ -39,21 +43,23 @@ class AOPPlanBase(BaseModel):
     planning_start_date: Optional[date] = None
     planning_end_date: Optional[date] = None
 
-    @validator('planning_end_date')
+    @validator("planning_end_date")
     def validate_planning_dates(cls, v, values):
-        if v and 'planning_start_date' in values and values['planning_start_date']:
-            if v < values['planning_start_date']:
-                raise ValueError('Planning end date must be after start date')
+        if v and "planning_start_date" in values and values["planning_start_date"]:
+            if v < values["planning_start_date"]:
+                raise ValueError("Planning end date must be after start date")
         return v
 
 
 class AOPPlanCreate(AOPPlanBase, CapExBase):
     """Schema for creating AOP Plan"""
+
     pass
 
 
 class AOPPlanUpdate(BaseModel):
     """Schema for updating AOP Plan"""
+
     plan_name: Optional[str] = Field(None, min_length=1, max_length=255)
     plan_description: Optional[str] = None
     fiscal_year: Optional[int] = Field(None, ge=2020, le=2030)
@@ -71,6 +77,7 @@ class AOPPlanUpdate(BaseModel):
 
 class AOPPlanResponse(AOPPlanBase):
     """Schema for AOP Plan response"""
+
     id: UUID
     status: AOPStatus
     approval_date: Optional[date] = None
@@ -84,6 +91,7 @@ class AOPPlanResponse(AOPPlanBase):
 
 class AOPItemBase(BaseModel):
     """Base schema for AOP Item"""
+
     project_no: Optional[str] = None
     department: Optional[str] = None
     item_name: str
@@ -101,21 +109,23 @@ class AOPItemBase(BaseModel):
     status: str = "planned"
     metadata: Optional[Dict[str, Any]] = None
 
-    @validator('planned_end_date')
+    @validator("planned_end_date")
     def validate_planned_dates(cls, v, values):
-        if v and 'planned_start_date' in values and values['planned_start_date']:
-            if v < values['planned_start_date']:
-                raise ValueError('Planned end date must be after start date')
+        if v and "planned_start_date" in values and values["planned_start_date"]:
+            if v < values["planned_start_date"]:
+                raise ValueError("Planned end date must be after start date")
         return v
 
 
 class AOPItemCreate(AOPItemBase, CapExBase):
     """Schema for creating AOP Item"""
+
     aop_plan_id: UUID
 
 
 class AOPItemUpdate(BaseModel):
     """Schema for updating AOP Item"""
+
     project_no: Optional[str] = None
     department: Optional[str] = None
     item_name: Optional[str] = None
@@ -136,6 +146,7 @@ class AOPItemUpdate(BaseModel):
 
 class AOPItemResponse(AOPItemBase):
     """Schema for AOP Item response"""
+
     id: UUID
     aop_plan_id: UUID
     created_at: datetime
@@ -147,11 +158,10 @@ class AOPItemResponse(AOPItemBase):
 
 
 # ============================================================================
-# PROPOSALS SCHEMAS
-# ============================================================================
-
+# PROPOSALS SCHEMAS  # ============================================================================
 class CapExProposalBase(BaseModel):
     """Base schema for CapEx Proposal"""
+
     proposal_title: str = Field(..., min_length=1, max_length=255)
     proposal_description: Optional[str] = None
     proposal_category: ProjectType
@@ -172,21 +182,23 @@ class CapExProposalBase(BaseModel):
     attachments: Optional[Dict[str, Any]] = None
     metadata: Optional[Dict[str, Any]] = None
 
-    @validator('proposed_end_date')
+    @validator("proposed_end_date")
     def validate_proposed_dates(cls, v, values):
-        if v and 'proposed_start_date' in values and values['proposed_start_date']:
-            if v < values['proposed_start_date']:
-                raise ValueError('Proposed end date must be after start date')
+        if v and "proposed_start_date" in values and values["proposed_start_date"]:
+            if v < values["proposed_start_date"]:
+                raise ValueError("Proposed end date must be after start date")
         return v
 
 
 class CapExProposalCreate(CapExProposalBase, CapExBase):
     """Schema for creating CapEx Proposal"""
+
     pass
 
 
 class CapExProposalUpdate(BaseModel):
     """Schema for updating CapEx Proposal"""
+
     proposal_title: Optional[str] = Field(None, min_length=1, max_length=255)
     proposal_description: Optional[str] = None
     proposal_category: Optional[ProjectType] = None
@@ -211,6 +223,7 @@ class CapExProposalUpdate(BaseModel):
 
 class CapExProposalResponse(CapExProposalBase):
     """Schema for CapEx Proposal response"""
+
     id: UUID
     status: ProposalStatus
     created_at: datetime
@@ -222,11 +235,10 @@ class CapExProposalResponse(CapExProposalBase):
 
 
 # ============================================================================
-# APPROVALS SCHEMAS
-# ============================================================================
-
+# APPROVALS SCHEMAS  # ============================================================================
 class CapExApprovalBase(BaseModel):
     """Base schema for CapEx Approval"""
+
     approval_title: str = Field(..., min_length=1, max_length=255)
     approval_description: Optional[str] = None
     proposal_id: Optional[UUID] = None
@@ -239,21 +251,23 @@ class CapExApprovalBase(BaseModel):
     expires_at: Optional[datetime] = None
     approval_decisions: Optional[List[Dict[str, Any]]] = None
 
-    @validator('proposal_id', 'project_id')
+    @validator("proposal_id", "project_id")
     def validate_related_entity(cls, v, values):
-        if 'proposal_id' in values and 'project_id' in values:
-            if values['proposal_id'] is None and values['project_id'] is None:
-                raise ValueError('Either proposal_id or project_id must be provided')
+        if "proposal_id" in values and "project_id" in values:
+            if values["proposal_id"] is None and values["project_id"] is None:
+                raise ValueError("Either proposal_id or project_id must be provided")
         return v
 
 
 class CapExApprovalCreate(CapExApprovalBase, CapExBase):
     """Schema for creating CapEx Approval"""
+
     pass
 
 
 class CapExApprovalUpdate(BaseModel):
     """Schema for updating CapEx Approval"""
+
     approval_title: Optional[str] = Field(None, min_length=1, max_length=255)
     approval_description: Optional[str] = None
     approval_type: Optional[str] = Field(None, min_length=1, max_length=100)
@@ -271,6 +285,7 @@ class CapExApprovalUpdate(BaseModel):
 
 class CapExApprovalResponse(CapExApprovalBase):
     """Schema for CapEx Approval response"""
+
     id: UUID
     status: ApprovalStatus
     submitted_at: Optional[datetime] = None
@@ -285,11 +300,10 @@ class CapExApprovalResponse(CapExApprovalBase):
 
 
 # ============================================================================
-# APPROVED PROJECTS SCHEMAS
-# ============================================================================
-
+# APPROVED PROJECTS SCHEMAS  # ============================================================================
 class ApprovedProjectBase(BaseModel):
     """Base schema for Approved Project"""
+
     project_name: str = Field(..., min_length=1, max_length=255)
     project_description: Optional[str] = None
     project_category: ProjectType
@@ -307,29 +321,31 @@ class ApprovedProjectBase(BaseModel):
     execution_status: str = Field(default="ready", min_length=1, max_length=50)
     metadata: Optional[Dict[str, Any]] = None
 
-    @validator('end_date')
+    @validator("end_date")
     def validate_project_dates(cls, v, values):
-        if v and 'start_date' in values and values['start_date']:
-            if v < values['start_date']:
-                raise ValueError('End date must be after start date')
+        if v and "start_date" in values and values["start_date"]:
+            if v < values["start_date"]:
+                raise ValueError("End date must be after start date")
         return v
 
-    @validator('budget_remaining')
+    @validator("budget_remaining")
     def validate_budget(cls, v, values):
-        if 'budget_allocated' in values and 'budget_spent' in values:
-            expected_remaining = values['budget_allocated'] - values['budget_spent']
+        if "budget_allocated" in values and "budget_spent" in values:
+            expected_remaining = values["budget_allocated"] - values["budget_spent"]
             if v != expected_remaining:
-                raise ValueError('Budget remaining must equal allocated minus spent')
+                raise ValueError("Budget remaining must equal allocated minus spent")
         return v
 
 
 class ApprovedProjectCreate(ApprovedProjectBase, CapExBase):
     """Schema for creating Approved Project"""
+
     pass
 
 
 class ApprovedProjectUpdate(BaseModel):
     """Schema for updating Approved Project"""
+
     project_name: Optional[str] = Field(None, min_length=1, max_length=255)
     project_description: Optional[str] = None
     project_category: Optional[ProjectType] = None
@@ -345,6 +361,7 @@ class ApprovedProjectUpdate(BaseModel):
 
 class ApprovedProjectResponse(ApprovedProjectBase):
     """Schema for Approved Project response"""
+
     id: UUID
     created_at: datetime
     updated_at: datetime
@@ -355,11 +372,10 @@ class ApprovedProjectResponse(ApprovedProjectBase):
 
 
 # ============================================================================
-# WBS TRACKER SCHEMAS
-# ============================================================================
-
+# WBS TRACKER SCHEMAS  # ============================================================================
 class WBSItemBase(BaseModel):
     """Base schema for WBS Item"""
+
     wbs_code: str = Field(..., min_length=1, max_length=50)
     item_name: str = Field(..., min_length=1, max_length=255)
     item_description: Optional[str] = None
@@ -378,28 +394,30 @@ class WBSItemBase(BaseModel):
     resource_hours: Optional[Decimal] = Field(None, ge=0)
     metadata: Optional[Dict[str, Any]] = None
 
-    @validator('planned_end_date')
+    @validator("planned_end_date")
     def validate_planned_dates(cls, v, values):
-        if v and 'planned_start_date' in values and values['planned_start_date']:
-            if v < values['planned_start_date']:
-                raise ValueError('Planned end date must be after start date')
+        if v and "planned_start_date" in values and values["planned_start_date"]:
+            if v < values["planned_start_date"]:
+                raise ValueError("Planned end date must be after start date")
         return v
 
-    @validator('actual_end_date')
+    @validator("actual_end_date")
     def validate_actual_dates(cls, v, values):
-        if v and 'actual_start_date' in values and values['actual_start_date']:
-            if v < values['actual_start_date']:
-                raise ValueError('Actual end date must be after start date')
+        if v and "actual_start_date" in values and values["actual_start_date"]:
+            if v < values["actual_start_date"]:
+                raise ValueError("Actual end date must be after start date")
         return v
 
 
 class WBSItemCreate(WBSItemBase, CapExBase):
     """Schema for creating WBS Item"""
+
     approved_project_id: UUID
 
 
 class WBSItemUpdate(BaseModel):
     """Schema for updating WBS Item"""
+
     wbs_code: Optional[str] = Field(None, min_length=1, max_length=50)
     item_name: Optional[str] = Field(None, min_length=1, max_length=255)
     item_description: Optional[str] = None
@@ -421,6 +439,7 @@ class WBSItemUpdate(BaseModel):
 
 class WBSItemResponse(WBSItemBase):
     """Schema for WBS Item response"""
+
     id: UUID
     approved_project_id: UUID
     created_at: datetime
@@ -432,11 +451,10 @@ class WBSItemResponse(WBSItemBase):
 
 
 # ============================================================================
-# INVESTMENT ORDERS SCHEMAS
-# ============================================================================
-
+# INVESTMENT ORDERS SCHEMAS  # ============================================================================
 class InvestmentOrderBase(BaseModel):
     """Base schema for Investment Order"""
+
     io_number: str = Field(..., min_length=1, max_length=50)
     io_title: str = Field(..., min_length=1, max_length=255)
     io_description: Optional[str] = None
@@ -455,21 +473,23 @@ class InvestmentOrderBase(BaseModel):
     status: str = Field(default="draft", min_length=1, max_length=50)
     metadata: Optional[Dict[str, Any]] = None
 
-    @validator('expected_delivery_date', 'actual_delivery_date')
+    @validator("expected_delivery_date", "actual_delivery_date")
     def validate_delivery_dates(cls, v, values):
-        if v and 'order_date' in values and values['order_date']:
-            if v < values['order_date']:
-                raise ValueError('Delivery date must be after order date')
+        if v and "order_date" in values and values["order_date"]:
+            if v < values["order_date"]:
+                raise ValueError("Delivery date must be after order date")
         return v
 
 
 class InvestmentOrderCreate(InvestmentOrderBase, CapExBase):
     """Schema for creating Investment Order"""
+
     pass
 
 
 class InvestmentOrderUpdate(BaseModel):
     """Schema for updating Investment Order"""
+
     io_title: Optional[str] = Field(None, min_length=1, max_length=255)
     io_description: Optional[str] = None
     order_amount: Optional[Decimal] = Field(None, ge=0)
@@ -487,6 +507,7 @@ class InvestmentOrderUpdate(BaseModel):
 
 class InvestmentOrderResponse(InvestmentOrderBase):
     """Schema for Investment Order response"""
+
     id: UUID
     created_at: datetime
     updated_at: datetime
@@ -497,11 +518,10 @@ class InvestmentOrderResponse(InvestmentOrderBase):
 
 
 # ============================================================================
-# EXISTING CAPEX SCHEMAS (for reference)
-# ============================================================================
-
+# EXISTING CAPEX SCHEMAS (for reference)  # ============================================================================
 class CapExProjectBase(BaseModel):
     """Base schema for CapEx Project"""
+
     project_name: str = Field(..., min_length=1, max_length=255)
     project_description: Optional[str] = None
     project_category: ProjectType
@@ -523,11 +543,13 @@ class CapExProjectBase(BaseModel):
 
 class CapExProjectCreate(CapExProjectBase, CapExBase):
     """Schema for creating CapEx Project"""
+
     pass
 
 
 class CapExProjectUpdate(BaseModel):
     """Schema for updating CapEx Project"""
+
     project_name: Optional[str] = Field(None, min_length=1, max_length=255)
     project_description: Optional[str] = None
     project_category: Optional[ProjectType] = None
@@ -550,6 +572,7 @@ class CapExProjectUpdate(BaseModel):
 
 class CapExProjectResponse(CapExProjectBase):
     """Schema for CapEx Project response"""
+
     id: UUID
     workflow_request_id: UUID
     status: ProjectStatus
@@ -566,6 +589,7 @@ class CapExProjectResponse(CapExProjectBase):
 
 class CapExBudgetAllocationBase(BaseModel):
     """Base schema for CapEx Budget Allocation"""
+
     budget_category: str = Field(..., min_length=1, max_length=100)
     allocated_amount: Decimal = Field(..., ge=0)
     description: Optional[str] = None
@@ -573,11 +597,13 @@ class CapExBudgetAllocationBase(BaseModel):
 
 class CapExBudgetAllocationCreate(CapExBudgetAllocationBase, CapExBase):
     """Schema for creating CapEx Budget Allocation"""
+
     project_id: UUID
 
 
 class CapExBudgetAllocationUpdate(BaseModel):
     """Schema for updating CapEx Budget Allocation"""
+
     budget_category: Optional[str] = Field(None, min_length=1, max_length=100)
     allocated_amount: Optional[Decimal] = Field(None, ge=0)
     description: Optional[str] = None
@@ -585,6 +611,7 @@ class CapExBudgetAllocationUpdate(BaseModel):
 
 class CapExBudgetAllocationResponse(CapExBudgetAllocationBase):
     """Schema for CapEx Budget Allocation response"""
+
     id: UUID
     project_id: UUID
     created_at: datetime
@@ -597,6 +624,7 @@ class CapExBudgetAllocationResponse(CapExBudgetAllocationBase):
 
 class CapExApprovalThresholdBase(BaseModel):
     """Base schema for CapEx Approval Threshold"""
+
     min_amount: Decimal = Field(..., ge=0)
     max_amount: Optional[Decimal] = Field(None, ge=0)
     currency: str = Field(default="USD", min_length=3, max_length=3)
@@ -609,11 +637,13 @@ class CapExApprovalThresholdBase(BaseModel):
 
 class CapExApprovalThresholdCreate(CapExApprovalThresholdBase, CapExBase):
     """Schema for creating CapEx Approval Threshold"""
+
     pass
 
 
 class CapExApprovalThresholdUpdate(BaseModel):
     """Schema for updating CapEx Approval Threshold"""
+
     min_amount: Optional[Decimal] = Field(None, ge=0)
     max_amount: Optional[Decimal] = Field(None, ge=0)
     currency: Optional[str] = Field(None, min_length=3, max_length=3)
@@ -626,6 +656,7 @@ class CapExApprovalThresholdUpdate(BaseModel):
 
 class CapExApprovalThresholdResponse(CapExApprovalThresholdBase):
     """Schema for CapEx Approval Threshold response"""
+
     id: UUID
     created_at: datetime
     updated_at: datetime
@@ -637,6 +668,7 @@ class CapExApprovalThresholdResponse(CapExApprovalThresholdBase):
 
 class CapExFinancialModelBase(BaseModel):
     """Base schema for CapEx Financial Model"""
+
     model_name: str = Field(..., min_length=1, max_length=255)
     discount_rate: Decimal = Field(..., ge=0, le=100)
     tax_rate: Optional[Decimal] = Field(None, ge=0, le=100)
@@ -648,11 +680,13 @@ class CapExFinancialModelBase(BaseModel):
 
 class CapExFinancialModelCreate(CapExFinancialModelBase, CapExBase):
     """Schema for creating CapEx Financial Model"""
+
     pass
 
 
 class CapExFinancialModelUpdate(BaseModel):
     """Schema for updating CapEx Financial Model"""
+
     model_name: Optional[str] = Field(None, min_length=1, max_length=255)
     discount_rate: Optional[Decimal] = Field(None, ge=0, le=100)
     tax_rate: Optional[Decimal] = Field(None, ge=0, le=100)
@@ -664,10 +698,11 @@ class CapExFinancialModelUpdate(BaseModel):
 
 class CapExFinancialModelResponse(CapExFinancialModelBase):
     """Schema for CapEx Financial Model response"""
+
     id: UUID
     created_at: datetime
     updated_at: datetime
     created_by: Optional[UUID] = None
 
     class Config:
-        from_attributes = True 
+        from_attributes = True

@@ -340,14 +340,14 @@ git push origin feature/your-feature-name
 
 Once you've completed the setup, you should have:
 
-✅ **Backend API** running on http://localhost:5001  
-✅ **Frontend Admin** running on http://localhost:3000  
-✅ **Temporal UI** running on http://localhost:8233  
-✅ **Database** initialized and ready  
-✅ **All dependencies** installed and configured  
+✅ **Backend API** running on http://localhost:5001
+✅ **Frontend Admin** running on http://localhost:3000
+✅ **Temporal UI** running on http://localhost:8233
+✅ **Database** initialized and ready
+✅ **All dependencies** installed and configured
 
 ---
 
 **Happy coding! 🚀**
 
-For detailed development guidelines, see [DEVELOPER_ONBOARDING.md](DEVELOPER_ONBOARDING.md) 
+For detailed development guidelines, see [DEVELOPER_ONBOARDING.md](DEVELOPER_ONBOARDING.md)

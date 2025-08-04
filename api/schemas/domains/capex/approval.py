@@ -1,11 +1,13 @@
-from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 from uuid import UUID
+
+from pydantic import BaseModel, Field
 
 
 class ApprovalRequestResponse(BaseModel):
     """Response model for approval requests"""
+
     id: str
     workflow_id: str
     proposal_name: str
@@ -28,6 +30,7 @@ class ApprovalRequestResponse(BaseModel):
 
 class ApprovalStatsResponse(BaseModel):
     """Response model for approval statistics"""
+
     total: int
     pending: int
     approved: int
@@ -39,11 +42,15 @@ class ApprovalStatsResponse(BaseModel):
 
 class ApprovalDecisionRequest(BaseModel):
     """Request model for approval decisions"""
-    comments: Optional[str] = Field(None, description="Comments for the approval decision")
+
+    comments: Optional[str] = Field(
+        None, description="Comments for the approval decision"
+    )
 
 
 class ApprovalDecisionResponse(BaseModel):
     """Response model for approval decisions"""
+
     id: str
     request_id: str
     step_number: int
@@ -51,4 +58,4 @@ class ApprovalDecisionResponse(BaseModel):
     approver_id: str
     decision: str
     comments: Optional[str] = None
-    decided_at: str 
+    decided_at: str

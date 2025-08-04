@@ -42,8 +42,8 @@ update_data = OrganizationUpdate(
     max_users=75
 )
 updated_org = org_service.update_organization(
-    organization.id, 
-    account_uuid, 
+    organization.id,
+    account_uuid,
     update_data
 )
 
@@ -94,8 +94,8 @@ invitation = org_service.create_organization_invitation(invitation_data)
 
 # Get pending invitations
 pending_invitations = org_service.get_organization_invitations(
-    account_uuid, 
-    org_uuid, 
+    account_uuid,
+    org_uuid,
     is_accepted=False
 )
 
@@ -126,7 +126,7 @@ results = org_service.search_organizations(account_uuid, "engineering")
 
 # Get organizations by status
 active_orgs = org_service.get_organizations_by_status(
-    account_uuid, 
+    account_uuid,
     OrganizationStatus.ACTIVE
 )
 
@@ -184,4 +184,4 @@ The service includes comprehensive error handling for:
 - Unique constraint violations (slugs, emails)
 - User limit enforcement
 - Permission validation
-- Invitation expiration and status checks 
+- Invitation expiration and status checks
