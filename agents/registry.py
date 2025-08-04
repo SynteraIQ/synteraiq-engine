@@ -3,7 +3,7 @@ Agent Registry - Register all available agents
 """
 
 from agents.core import get_orchestrator
-from agents.finance.common import (
+from agents.common import (
     CostEstimatorAgent,
     ROIEstimatorAgent,
     AutoFillAgent,

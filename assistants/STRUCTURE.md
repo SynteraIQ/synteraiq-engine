@@ -12,35 +12,54 @@ assistants/
 │   └── registry.py         # Assistant registration system
 │
 ├── finance/                # Finance domain
+│   ├── common/            # Shared finance components
+│   │   ├── autofill_chain.py      # Generic autofill chain
+│   │   ├── autofill_service.py    # Generic autofill service
+│   │   └── summarization_chain.py # Generic summarization
+│   │
 │   ├── capex/             # Capital Expenditure
 │   │   ├── capex_assistant.py
-│   │   ├── chains/        # LangChain chains
-│   │   ├── prompts/       # Prompt templates
-│   │   └── services/      # CapEx services
+│   │   ├── services/      # CapEx-specific services
+│   │   │   └── full_autofill_service.py
+│   │   ├── prompts/       # CapEx prompt templates
+│   │   └── config.py      # CapEx configuration
+│   │
 │   ├── opex/              # Operating Expenditure
 │   │   └── opex_assistant.py
+│   │
 │   └── procurement/       # Procurement & Vendor Management
 │
 ├── hr/                    # Human Resources domain
-│   ├── recruitment/       # Hiring & Onboarding
-│   ├── benefits/          # Benefits Management
-│   └── performance/       # Performance Reviews
+│   ├── common/           # Shared HR components
+│   ├── recruitment/      # Hiring & Onboarding
+│   ├── benefits/         # Benefits Management
+│   └── performance/      # Performance Reviews
 │
 ├── it/                    # IT domain
+│   ├── common/           # Shared IT components
 │   ├── helpdesk/         # IT Support
 │   ├── infrastructure/   # Infrastructure Management
 │   └── security/         # Security & Compliance
 │
 ├── legal/                # Legal domain
-│   ├── contracts/        # Contract Management
-│   ├── compliance/       # Regulatory Compliance
+│   ├── common/          # Shared Legal components
+│   ├── contracts/       # Contract Management
+│   ├── compliance/      # Regulatory Compliance
 │   └── ip/              # Intellectual Property
 │
 └── tax/                  # Tax domain
+    ├── common/          # Shared Tax components
     ├── filing/          # Tax Filing
     ├── planning/        # Tax Planning
     └── audit/           # Tax Audit
 ```
+
+## Common Components Pattern
+
+Each domain has a `common/` folder for shared components:
+- **Chains**: Reusable LangChain chains
+- **Services**: Shared business logic
+- **Utilities**: Helper functions
 
 ## Key Differences: Assistants vs Agents
 
@@ -61,13 +80,15 @@ assistants/
 Each assistant should:
 1. Extend `BaseAssistant` from `core/base_assistant.py`
 2. Implement domain-specific logic
-3. Use chains for complex operations
-4. Register with the assistant registry
+3. Use common components from domain's `common/` folder
+4. Use chains for complex operations
+5. Register with the assistant registry
 
 ## Example Usage
 
 ```python
 from assistants.finance.capex import CapExAssistant
+from assistants.finance.common import generate_autofill_suggestion
 
 # Initialize assistant
 assistant = CapExAssistant()
@@ -76,17 +97,24 @@ assistant = CapExAssistant()
 response = await assistant.process_query(
     "Help me create a new CapEx proposal for IT equipment"
 )
+
+# Use common service
+suggestion = generate_autofill_suggestion(
+    user_input="Need 10 servers for datacenter expansion"
+)
 ```
 
 ## Adding New Assistants
 
 1. Create domain folder if needed (e.g., `marketing/`)
-2. Create subdomain folder (e.g., `marketing/campaigns/`)
-3. Add assistant implementation in subdomain
-2. Implement assistant class extending `BaseAssistant`
-3. Add any chains, prompts, or services needed
-4. Register in the assistant registry
+2. Create `common/` subfolder for shared components
+3. Create subdomain folders (e.g., `marketing/campaigns/`)
+4. Implement assistant class extending `BaseAssistant`
+5. Add any chains, prompts, or services needed
+6. Register in the assistant registry
 
 ## Note on Services
 
-Services in assistant folders are assistant-specific utilities, not general business logic. General services belong in `/api/services/`.
+- **Common services** in `{domain}/common/` are shared across subdomains
+- **Subdomain services** are specific to that subdomain
+- General platform services belong in `/api/services/`

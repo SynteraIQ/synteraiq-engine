@@ -16,7 +16,7 @@ from .core import (
 from .registry import register_all_agents
 
 # Re-export finance agents for backward compatibility
-from .finance.common import (
+from .common import (
     CostEstimatorAgent,
     ROIEstimatorAgent,
     AutoFillAgent as AutofillAgent,

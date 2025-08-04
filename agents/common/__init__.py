@@ -1,7 +1,7 @@
 """
-Common Finance Agents
+Common Agents
 
-Shared agents across all finance subdomains (CapEx, OpEx, Procurement)
+Shared agents across all domains
 """
 
 from .autofill_agent import AutoFillAgent
