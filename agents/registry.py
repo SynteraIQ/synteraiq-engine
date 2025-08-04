@@ -3,13 +3,13 @@ Agent Registry - Register all available agents
 """
 
 from agents.core import get_orchestrator
-from agents.common import (
+from agents import (
     CostEstimatorAgent,
     ROIEstimatorAgent,
-    AutoFillAgent,
-    DescriptionSuggesterAgent,
-    JustificationSuggesterAgent,
-    ProposalIdSuggesterAgent
+    AutofillAgent,
+    DescriptionAgent,
+    JustificationAgent,
+    ProposalNumberAgent
 )
 
 
@@ -20,9 +20,9 @@ def register_all_agents():
     # Register all agents
     orchestrator.register_agent(CostEstimatorAgent())
     orchestrator.register_agent(ROIEstimatorAgent())
-    orchestrator.register_agent(DescriptionSuggesterAgent())
-    orchestrator.register_agent(JustificationSuggesterAgent())
-    orchestrator.register_agent(ProposalIdSuggesterAgent())
-    orchestrator.register_agent(AutoFillAgent())
+    orchestrator.register_agent(DescriptionAgent())
+    orchestrator.register_agent(JustificationAgent())
+    orchestrator.register_agent(ProposalNumberAgent())
+    orchestrator.register_agent(AutofillAgent())
     
     return orchestrator

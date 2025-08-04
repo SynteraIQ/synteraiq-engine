@@ -9,7 +9,7 @@ import hashlib
 from agents.core import BaseAgent, AgentRequest, AgentResponse, AgentType, AgentCapability
 
 
-class ProposalIdSuggesterAgent(BaseAgent):
+class ProposalNumberSuggesterAgent(BaseAgent):
     """Agent that suggests proposal identifiers"""
     
     def __init__(self):
