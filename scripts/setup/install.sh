@@ -237,9 +237,9 @@ if command_exists psql; then
     createdb synteraiq_engine 2>/dev/null || print_info "Database already exists"
     
     # Run initialization script if it exists
-    if [ -f "init-db.sql" ]; then
+    if [ -f "scripts/db/init-db.sql" ]; then
         print_info "Running database initialization script..."
-        psql -d synteraiq_engine -f init-db.sql
+        psql -d synteraiq_engine -f scripts/db/init-db.sql
     fi
 else
     print_warning "PostgreSQL not available, skipping database setup"

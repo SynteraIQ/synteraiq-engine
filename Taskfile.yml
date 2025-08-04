@@ -55,9 +55,9 @@ tasks:
         echo "Creating database if it doesn't exist..."
         docker-compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} || echo "Database already exists"
       - |
-        if [ -f "init-db.sql" ]; then
+        if [ -f "scripts/db/init-db.sql" ]; then
           echo "Running SQL initialization..."
-          docker-compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < init-db.sql
+          docker-compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/init-db.sql
         fi
       - |
         echo "Running Python database initialization..."
@@ -65,7 +65,7 @@ tasks:
       - |
         echo "Running database migrations..."
         ./venv/bin/python run_migration.py || echo "Migration completed or not needed"
-      - ./scripts/init-test-data.sh
+      - ./scripts/test/init-test-data.sh
 
   db:reset:
     desc: "Reset database (drop and recreate)"

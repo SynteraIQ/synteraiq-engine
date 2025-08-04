@@ -24,12 +24,12 @@ Before running installation scripts, ensure:
 
 ## 🚀 Available Scripts
 
-### 1. `scripts/install.sh` - Complete Installation
+### 1. `scripts/setup/install.sh` - Complete Installation
 Performs a complete installation of the Synteraiq Engine development environment.
 
 **Usage:**
 ```bash
-./scripts/install.sh
+./scripts/setup/install.sh
 ```
 
 **What it installs:**
@@ -56,12 +56,12 @@ Performs a complete installation of the Synteraiq Engine development environment
 6. **Infrastructure Services**: Starts Docker containers for services including Temporal worker
 7. **Testing**: Validates all installations and connections
 
-### 2. `scripts/upgrade.sh` - Upgrade Existing Installation
+### 2. `scripts/setup/upgrade.sh` - Upgrade Existing Installation
 Upgrades an existing Synteraiq Engine installation with latest dependencies.
 
 **Usage:**
 ```bash
-./scripts/upgrade.sh
+./scripts/setup/upgrade.sh
 ```
 
 **What it upgrades:**
@@ -87,12 +87,12 @@ Upgrades an existing Synteraiq Engine installation with latest dependencies.
 6. **Database Migrations**: Runs schema updates (if available)
 7. **Testing**: Validates upgraded system
 
-### 3. `scripts/clean_install.sh` - Clean Installation
+### 3. `scripts/setup/clean_install.sh` - Clean Installation
 Removes all existing installations and performs a clean setup.
 
 **Usage:**
 ```bash
-./scripts/clean_install.sh
+./scripts/setup/clean_install.sh
 ```
 
 **⚠️ WARNING**: This script will DELETE ALL DATA!
@@ -119,12 +119,12 @@ Removes all existing installations and performs a clean setup.
 5. **Docker Cleanup**: Removes Docker resources
 6. **Optional Install**: Option to run fresh installation
 
-### 4. `scripts/check_system.sh` - System Validation
+### 4. `scripts/setup/check_system.sh` - System Validation
 Comprehensive system check and validation script.
 
 **Usage:**
 ```bash
-./scripts/check_system.sh
+./scripts/setup/check_system.sh
 ```
 
 **What it checks:**
@@ -187,55 +187,55 @@ Comprehensive system check and validation script.
 ### Scenario 1: Fresh Development Environment
 ```bash
 # 1. Check system requirements
-./scripts/check_system.sh
+./scripts/setup/check_system.sh
 
 # 2. Install everything
-./scripts/install.sh
+./scripts/setup/install.sh
 
 # 3. Initialize test data
-./scripts/init-test-data.sh
+./scripts/test/init-test-data.sh
 
 # 4. Start development
-./scripts/start_dev.sh
+./scripts/setup/start_dev.sh
 ```
 
 ### Scenario 2: Upgrading Existing Installation
 ```bash
 # 1. Check current state
-./scripts/check_system.sh
+./scripts/setup/check_system.sh
 
 # 2. Upgrade everything
-./scripts/upgrade.sh
+./scripts/setup/upgrade.sh
 
 # 3. Test upgraded system
-./scripts/test_startup.sh
+./scripts/test/test_startup.sh
 
 # 4. Start services
-./scripts/start_infrastructure.sh
+./scripts/setup/start_infrastructure.sh
 ```
 
 ### Scenario 3: Clean Installation
 ```bash
 # 1. Clean everything (WARNING: Deletes all data)
-./scripts/clean_install.sh
+./scripts/setup/clean_install.sh
 
 # 2. Fresh installation
-./scripts/install.sh
+./scripts/setup/install.sh
 
 # 3. Setup development environment
-./scripts/init-test-data.sh
+./scripts/test/init-test-data.sh
 ```
 
 ### Scenario 4: Troubleshooting
 ```bash
 # 1. Comprehensive system check
-./scripts/check_system.sh
+./scripts/setup/check_system.sh
 
 # 2. Fix issues based on recommendations
-./scripts/install.sh  # or specific fixes
+./scripts/setup/install.sh  # or specific fixes
 
 # 3. Test system
-./scripts/test_startup.sh
+./scripts/test/test_startup.sh
 ```
 
 ## 🔍 Troubleshooting
@@ -256,13 +256,13 @@ Comprehensive system check and validation script.
 3. **"Permission denied"**
    - Solution: Use sudo for system package installation
    ```bash
-   sudo ./scripts/install.sh
+   sudo ./scripts/setup/install.sh
    ```
 
 4. **"Port already in use"**
    - Solution: Stop existing services
    ```bash
-   ./scripts/stop_infrastructure.sh
+   ./scripts/setup/stop_infrastructure.sh
    # or manually
    lsof -ti:5432 | xargs kill -9
    ```
@@ -270,7 +270,7 @@ Comprehensive system check and validation script.
 5. **"Virtual environment not found"**
    - Solution: Run installation script
    ```bash
-   ./scripts/install.sh
+   ./scripts/setup/install.sh
    ```
 
 ### Upgrade Issues
@@ -285,14 +285,14 @@ Comprehensive system check and validation script.
 2. **"Dependencies conflict"**
    - Solution: Use clean installation
    ```bash
-   ./scripts/clean_install.sh
-   ./scripts/install.sh
+   ./scripts/setup/clean_install.sh
+   ./scripts/setup/install.sh
    ```
 
 3. **"Database migration failed"**
    - Solution: Check database connection and permissions
    ```bash
-   ./scripts/check_system.sh
+   ./scripts/setup/check_system.sh
    ```
 
 ### System Check Issues
@@ -307,13 +307,13 @@ Comprehensive system check and validation script.
 2. **"Service not running"**
    - Solution: Start infrastructure services
    ```bash
-   ./scripts/start_infrastructure.sh
+   ./scripts/setup/start_infrastructure.sh
    ```
 
 3. **"Connection failed"**
    - Solution: Check service status and configuration
    ```bash
-   ./scripts/status_infrastructure.sh
+   ./scripts/setup/status_infrastructure.sh
    ```
 
 ## 📝 Backup and Recovery
@@ -335,7 +335,7 @@ cp backups/YYYYMMDD_HHMMSS/requirements.txt.backup requirements.txt
 cp backups/YYYYMMDD_HHMMSS/package-lock.json.backup package-lock.json
 
 # 3. Reinstall dependencies
-./scripts/install.sh
+./scripts/setup/install.sh
 ```
 
 ## 🎯 Best Practices

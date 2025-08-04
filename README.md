@@ -54,7 +54,7 @@ task api:dev
 
 **Option 1: Using the restart script**
 ```bash
-./scripts/restart-backend.sh
+./scripts/setup/restart-backend.sh
 ```
 
 **Option 2: Manual restart**
@@ -251,7 +251,7 @@ pkill -f "temporal"
 # Reset database
 dropdb synteraiq_engine
 createdb synteraiq_engine
-python init-db.sql
+psql -d synteraiq_engine -f scripts/db/init-db.sql
 
 # Clean cache
 find . -type d -name "__pycache__" -exec rm -rf {} +

@@ -223,7 +223,7 @@ The chat system supports multiple AI assistants:
 Run the SQL script to create chat tables:
 
 ```bash
-psql -d your_database -f create_chat_tables.sql
+psql -d your_database -f scripts/db/create_chat_tables.sql
 ```
 
 ## Configuration
