@@ -1,0 +1,658 @@
+{
+  "info": {
+    "_postman_id": "synteraiq-engine-complete-api",
+    "name": "Synteraiq Engine Complete API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Complete Postman collection for Synteraiq Engine API covering all routers and endpoints. Uses {{base_url}} as the environment variable for the API root."
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "auth_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Root & Health",
+      "item": [
+        {
+          "name": "GET /",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/",
+              "host": ["{{base_url}}"],
+              "path": [""]
+            },
+            "description": "Root endpoint to check if API is live"
+          }
+        },
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": ["{{base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Health check endpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "POST /auth/test-token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"test@example.com\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/test-token",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "test-token"]
+            },
+            "description": "Generate a test JWT token for development/testing purposes"
+          }
+        },
+        {
+          "name": "GET /auth/me",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/me",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "me"]
+            },
+            "description": "Get current user information from JWT token"
+          }
+        },
+        {
+          "name": "POST /auth/setup-tier",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tier\": \"enterprise\",\n  \"features\": [\"advanced_analytics\", \"custom_workflows\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/setup-tier",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "setup-tier"]
+            },
+            "description": "Setup account tier and features"
+          }
+        },
+        {
+          "name": "POST /auth/logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/auth/logout",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "logout"]
+            },
+            "description": "Logout current user"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Accounts",
+      "item": [
+        {
+          "name": "POST /accounts/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Account\",\n  \"slug\": \"test-account\",\n  \"description\": \"Test account for development\",\n  \"status\": \"active\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", ""]
+            },
+            "description": "Create a new account"
+          }
+        },
+        {
+          "name": "GET /accounts/",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/?page=1&page_size=20&status=active&search=test&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "active"
+                },
+                {
+                  "key": "search",
+                  "value": "test"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List accounts with pagination and filtering"
+          }
+        },
+        {
+          "name": "GET /accounts/{account_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001"]
+            },
+            "description": "Get account by ID"
+          }
+        },
+        {
+          "name": "GET /accounts/slug/{slug}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/slug/test-account",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "slug", "test-account"]
+            },
+            "description": "Get account by slug"
+          }
+        },
+        {
+          "name": "PUT /accounts/{account_id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Test Account\",\n  \"description\": \"Updated description\",\n  \"status\": \"active\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001"]
+            },
+            "description": "Update account"
+          }
+        },
+        {
+          "name": "DELETE /accounts/{account_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001"]
+            },
+            "description": "Delete account"
+          }
+        },
+        {
+          "name": "POST /accounts/{account_id}/activate",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/activate",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "activate"]
+            },
+            "description": "Activate account"
+          }
+        },
+        {
+          "name": "POST /accounts/{account_id}/suspend",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/suspend",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "suspend"]
+            },
+            "description": "Suspend account"
+          }
+        },
+        {
+          "name": "GET /accounts/{account_id}/stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/stats",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "stats"]
+            },
+            "description": "Get account statistics"
+          }
+        },
+        {
+          "name": "POST /accounts/signup-requests",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"company_name\": \"Test Company\",\n  \"contact_name\": \"John Doe\",\n  \"contact_email\": \"john@testcompany.com\",\n  \"phone\": \"+1-555-0123\",\n  \"company_size\": \"50-200\",\n  \"industry\": \"Technology\",\n  \"use_case\": \"CapEx Management\",\n  \"additional_info\": \"Looking for enterprise CapEx solution\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests"]
+            },
+            "description": "Create account signup request"
+          }
+        },
+        {
+          "name": "GET /accounts/signup-requests",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests?page=1&page_size=20&status=pending&search=test&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "search",
+                  "value": "test"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List signup requests with pagination"
+          }
+        },
+        {
+          "name": "GET /accounts/signup-requests/{request_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests/550e8400-e29b-41d4-a716-446655440002",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests", "550e8400-e29b-41d4-a716-446655440002"]
+            },
+            "description": "Get signup request by ID"
+          }
+        },
+        {
+          "name": "PUT /accounts/signup-requests/{request_id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"company_name\": \"Updated Test Company\",\n  \"contact_name\": \"Jane Doe\",\n  \"contact_email\": \"jane@testcompany.com\",\n  \"status\": \"approved\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests/550e8400-e29b-41d4-a716-446655440002",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests", "550e8400-e29b-41d4-a716-446655440002"]
+            },
+            "description": "Update signup request"
+          }
+        },
+        {
+          "name": "POST /accounts/signup-requests/{request_id}/approve",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"review_notes\": \"Approved after review\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests/550e8400-e29b-41d4-a716-446655440002/approve",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests", "550e8400-e29b-41d4-a716-446655440002", "approve"]
+            },
+            "description": "Approve signup request"
+          }
+        },
+        {
+          "name": "POST /accounts/signup-requests/{request_id}/reject",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rejection_reason\": \"Does not meet requirements\",\n  \"review_notes\": \"Company size too small for enterprise plan\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests/550e8400-e29b-41d4-a716-446655440002/reject",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests", "550e8400-e29b-41d4-a716-446655440002", "reject"]
+            },
+            "description": "Reject signup request"
+          }
+        },
+        {
+          "name": "POST /accounts/signup-requests/{request_id}/provision",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/signup-requests/550e8400-e29b-41d4-a716-446655440002/provision",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "signup-requests", "550e8400-e29b-41d4-a716-446655440002", "provision"]
+            },
+            "description": "Provision account from signup request"
+          }
+        },
+        {
+          "name": "POST /accounts/{account_id}/admins",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Admin User\",\n  \"email\": \"admin@testcompany.com\",\n  \"role\": \"account_admin\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/admins",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "admins"]
+            },
+            "description": "Create account admin"
+          }
+        },
+        {
+          "name": "GET /accounts/{account_id}/admins",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/admins?page=1&page_size=20&search=admin&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "admins"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "search",
+                  "value": "admin"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List account admins"
+          }
+        },
+        {
+          "name": "GET /accounts/admins/{admin_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/admins/550e8400-e29b-41d4-a716-446655440003",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "admins", "550e8400-e29b-41d4-a716-446655440003"]
+            },
+            "description": "Get account admin by ID"
+          }
+        },
+        {
+          "name": "POST /accounts/{account_id}/invitations",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invitee_name\": \"New User\",\n  \"invitee_email\": \"newuser@testcompany.com\",\n  \"role\": \"user\",\n  \"message\": \"Welcome to our platform!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/invitations",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "invitations"]
+            },
+            "description": "Create account invitation"
+          }
+        },
+        {
+          "name": "GET /accounts/{account_id}/invitations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/invitations?page=1&page_size=20&search=user&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "invitations"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "search",
+                  "value": "user"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List account invitations"
+          }
+        },
+        {
+          "name": "GET /accounts/invitations/{invitation_id}",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/invitations/550e8400-e29b-41d4-a716-446655440004",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "invitations", "550e8400-e29b-41d4-a716-446655440004"]
+            },
+            "description": "Get account invitation by ID"
+          }
+        },
+        {
+          "name": "GET /accounts/{account_id}/plan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/plan",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "plan"]
+            },
+            "description": "Get account plan details"
+          }
+        },
+        {
+          "name": "GET /accounts/{account_id}/usage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/usage",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "usage"]
+            },
+            "description": "Get account usage statistics"
+          }
+        },
+        {
+          "name": "GET /accounts/plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/accounts/plans",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "plans"]
+            },
+            "description": "Get available account plans"
+          }
+        },
+        {
+          "name": "POST /accounts/{account_id}/upgrade",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plan\": \"enterprise\",\n  \"features\": [\"advanced_analytics\", \"custom_workflows\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/accounts/550e8400-e29b-41d4-a716-446655440001/upgrade",
+              "host": ["{{base_url}}"],
+              "path": ["accounts", "550e8400-e29b-41d4-a716-446655440001", "upgrade"]
+            },
+            "description": "Upgrade account plan"
+          }
+        }
+      ]
+    }
+  ]
+} 

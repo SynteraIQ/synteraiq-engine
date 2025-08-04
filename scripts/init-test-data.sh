@@ -36,7 +36,7 @@ print_error() {
 
 # Drop and recreate all tables for a clean slate
 print_status "Dropping and recreating all tables..."
-python -c "
+./venv/bin/python -c "
 import sys
 sys.path.append('.')
 # Import models to register them
@@ -57,7 +57,7 @@ print('Database tables dropped and recreated successfully')
 "
 
 print_status "Inserting test data..."
-python -c "
+./venv/bin/python -c "
 import sys
 sys.path.append('.')
 from apps.api.db.database import SessionLocal

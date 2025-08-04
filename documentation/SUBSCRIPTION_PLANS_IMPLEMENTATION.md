@@ -15,7 +15,7 @@ The implementation provides:
 
 ### Backend Components
 
-#### 1. Account Model (`apps/api/models/account.py`)
+#### 1. Account Model (`api/entities/account.py`)
 Enhanced with plan-related fields:
 ```python
 class Account(Base):
@@ -40,14 +40,14 @@ class Account(Base):
     plan_notes = Column(Text)
 ```
 
-#### 2. Account Service (`apps/api/services/account_service.py`)
+#### 2. Account Service (`api/services/account_service.py`)
 Contains `PricingTiers` class with static plan definitions and methods for:
 - Getting tier information
 - Checking feature access
 - Enforcing limits
 - Upgrading plans
 
-#### 3. API Endpoints (`apps/api/routers/accounts.py`)
+#### 3. API Endpoints (`api/routers/accounts.py`)
 New endpoints added:
 - `GET /accounts/plans` - Get all available plans
 - `GET /accounts/{account_id}/plan` - Get current plan info

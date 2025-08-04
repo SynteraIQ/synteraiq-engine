@@ -136,7 +136,7 @@ DATABASE_URL=postgresql://username:password@localhost:5432/synteraiq
 ### 3. Start Backend Server
 
 ```bash
-cd apps/api
+cd api
 python -m uvicorn main:app --reload --host 0.0.0.0 --port 5001
 ```
 

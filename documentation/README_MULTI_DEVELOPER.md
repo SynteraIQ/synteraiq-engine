@@ -120,9 +120,9 @@ python -m alembic upgrade head
 
 #### Project Structure
 ```
-synteraiq-engine/apps/api/
+synteraiq-engine/api/
 ├── routers/          # API endpoints
-├── models/           # Database models
+├── entities/           # Database models
 ├── schemas/          # Pydantic schemas
 ├── services/         # Business logic
 ├── middleware/       # Custom middleware

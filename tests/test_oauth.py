@@ -19,7 +19,7 @@ def test_oauth_config():
     print("🔧 Testing OAuth Configuration...")
     
     try:
-        from apps.api.config.oauth import validate_oauth_config, get_oauth_config
+        from api.config.oauth import validate_oauth_config, get_oauth_config
         
         # Test Google OAuth config
         print("\n📧 Testing Google OAuth configuration...")
@@ -56,7 +56,7 @@ def test_oauth_service():
     print("\n🔧 Testing OAuth Service...")
     
     try:
-        from apps.api.services.oauth_service import oauth_service
+        from api.services.oauth_service import oauth_service
         
         # Test state generation
         state = oauth_service.generate_state()
@@ -77,7 +77,7 @@ def test_jwt_utils():
     print("\n🔧 Testing JWT Utilities...")
     
     try:
-        from apps.api.utils.jwt import create_jwt_token, decode_jwt_token, verify_jwt_token
+        from api.utils.jwt import create_jwt_token, decode_jwt_token, verify_jwt_token
         
         # Test token creation
         payload = {"user_id": "test", "email": "test@example.com"}

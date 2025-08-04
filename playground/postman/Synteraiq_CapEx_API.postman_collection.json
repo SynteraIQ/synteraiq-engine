@@ -1,0 +1,683 @@
+{
+  "info": {
+    "_postman_id": "synteraiq-capex-api",
+    "name": "Synteraiq CapEx API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Postman collection for Synteraiq CapEx-related API endpoints. Uses {{base_url}} as the environment variable for the API root."
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "auth_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "CapEx AOP Projects",
+      "item": [
+        {
+          "name": "POST /capex/aop/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"Data Center Expansion\",\n  \"description\": \"Expansion of data center infrastructure\",\n  \"budget_amount\": 500000,\n  \"start_date\": \"2024-01-01\",\n  \"end_date\": \"2024-12-31\",\n  \"status\": \"active\",\n  \"category\": \"infrastructure\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/aop/",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "aop", ""]
+            },
+            "description": "Create a new AOP project"
+          }
+        },
+        {
+          "name": "GET /capex/aop/",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/aop/?page=1&page_size=20&status=active&search=data&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "aop", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "active"
+                },
+                {
+                  "key": "search",
+                  "value": "data"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List AOP projects with pagination and filtering"
+          }
+        },
+        {
+          "name": "GET /capex/aop/{project_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/aop/550e8400-e29b-41d4-a716-446655440005",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "aop", "550e8400-e29b-41d4-a716-446655440005"]
+            },
+            "description": "Get AOP project by ID"
+          }
+        },
+        {
+          "name": "PUT /capex/aop/{project_id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"Updated Data Center Expansion\",\n  \"description\": \"Updated description\",\n  \"budget_amount\": 600000,\n  \"status\": \"active\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/aop/550e8400-e29b-41d4-a716-446655440005",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "aop", "550e8400-e29b-41d4-a716-446655440005"]
+            },
+            "description": "Update AOP project"
+          }
+        },
+        {
+          "name": "DELETE /capex/aop/{project_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/aop/550e8400-e29b-41d4-a716-446655440005",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "aop", "550e8400-e29b-41d4-a716-446655440005"]
+            },
+            "description": "Delete AOP project"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CapEx Intake",
+      "item": [
+        {
+          "name": "POST /capex/intake/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"New Server Infrastructure\",\n  \"department\": \"IT\",\n  \"amount\": 250000,\n  \"description\": \"Purchase new server infrastructure for data processing\",\n  \"project_type\": \"infrastructure\",\n  \"category\": \"budgeted\",\n  \"risk_level\": \"medium\",\n  \"timeline_months\": 6,\n  \"start_date\": \"2024-03-01\",\n  \"end_date\": \"2024-08-31\",\n  \"business_case\": \"Need to support increased data processing requirements\",\n  \"expected_roi\": 15.5\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/intake/",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "intake", ""]
+            },
+            "description": "Create a new CapEx intake request"
+          }
+        },
+        {
+          "name": "GET /capex/intake/",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/intake/?page=1&page_size=20&status=pending&department=IT&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "intake", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "department",
+                  "value": "IT"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List CapEx intake requests with pagination"
+          }
+        },
+        {
+          "name": "GET /capex/intake/{request_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/intake/550e8400-e29b-41d4-a716-446655440006",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "intake", "550e8400-e29b-41d4-a716-446655440006"]
+            },
+            "description": "Get CapEx intake request by ID"
+          }
+        },
+        {
+          "name": "PUT /capex/intake/{request_id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"Updated Server Infrastructure\",\n  \"amount\": 275000,\n  \"description\": \"Updated description with additional requirements\",\n  \"expected_roi\": 18.0\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/intake/550e8400-e29b-41d4-a716-446655440006",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "intake", "550e8400-e29b-41d4-a716-446655440006"]
+            },
+            "description": "Update CapEx intake request"
+          }
+        },
+        {
+          "name": "DELETE /capex/intake/{request_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/intake/550e8400-e29b-41d4-a716-446655440006",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "intake", "550e8400-e29b-41d4-a716-446655440006"]
+            },
+            "description": "Delete CapEx intake request"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CapEx Proposals",
+      "item": [
+        {
+          "name": "POST /capex/proposals/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"AI Infrastructure Upgrade\",\n  \"department\": \"Technology\",\n  \"amount\": 750000,\n  \"description\": \"Upgrade AI infrastructure for machine learning workloads\",\n  \"aop_project_id\": \"550e8400-e29b-41d4-a716-446655440005\",\n  \"project_type\": \"technology\",\n  \"category\": \"budgeted\",\n  \"risk_level\": \"low\",\n  \"timeline_months\": 12,\n  \"start_date\": \"2024-04-01\",\n  \"end_date\": \"2025-03-31\",\n  \"business_case\": \"Support growing AI/ML requirements\",\n  \"expected_roi\": 25.0,\n  \"cost_details\": {\n    \"hardware\": 400000,\n    \"software\": 200000,\n    \"services\": 100000,\n    \"training\": 50000\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", ""]
+            },
+            "description": "Create a new CapEx proposal"
+          }
+        },
+        {
+          "name": "GET /capex/proposals/",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/?page=1&page_size=20&status=pending&department=Technology&project_type=technology&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "department",
+                  "value": "Technology"
+                },
+                {
+                  "key": "project_type",
+                  "value": "technology"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List CapEx proposals with pagination and filtering"
+          }
+        },
+        {
+          "name": "GET /capex/proposals/{proposal_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/550e8400-e29b-41d4-a716-446655440007",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "550e8400-e29b-41d4-a716-446655440007"]
+            },
+            "description": "Get CapEx proposal by ID"
+          }
+        },
+        {
+          "name": "PUT /capex/proposals/{proposal_id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"project_name\": \"Updated AI Infrastructure Upgrade\",\n  \"amount\": 800000,\n  \"description\": \"Updated description with additional requirements\",\n  \"expected_roi\": 28.0,\n  \"approval_status\": \"approved\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/550e8400-e29b-41d4-a716-446655440007",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "550e8400-e29b-41d4-a716-446655440007"]
+            },
+            "description": "Update CapEx proposal"
+          }
+        },
+        {
+          "name": "DELETE /capex/proposals/{proposal_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/550e8400-e29b-41d4-a716-446655440007",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "550e8400-e29b-41d4-a716-446655440007"]
+            },
+            "description": "Delete CapEx proposal"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CapEx Workflow",
+      "item": [
+        {
+          "name": "POST /capex/workflow/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow_type\": \"capex_approval\",\n  \"proposal_id\": \"550e8400-e29b-41d4-a716-446655440007\",\n  \"initiator_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n  \"approvers\": [\n    {\n      \"user_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n      \"level\": 1,\n      \"role\": \"department_head\"\n    },\n    {\n      \"user_id\": \"550e8400-e29b-41d4-a716-446655440009\",\n      \"level\": 2,\n      \"role\": \"finance_manager\"\n    }\n  ],\n  \"metadata\": {\n    \"amount\": 750000,\n    \"department\": \"Technology\",\n    \"project_type\": \"technology\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/workflow/",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "workflow", ""]
+            },
+            "description": "Create a new CapEx workflow"
+          }
+        },
+        {
+          "name": "GET /capex/workflow/",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/workflow/?page=1&page_size=20&status=active&workflow_type=capex_approval&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "workflow", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "active"
+                },
+                {
+                  "key": "workflow_type",
+                  "value": "capex_approval"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List CapEx workflows with pagination"
+          }
+        },
+        {
+          "name": "GET /capex/workflow/{workflow_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/capex/workflow/550e8400-e29b-41d4-a716-446655440010",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "workflow", "550e8400-e29b-41d4-a716-446655440010"]
+            },
+            "description": "Get CapEx workflow by ID"
+          }
+        },
+        {
+          "name": "POST /capex/workflow/{workflow_id}/approve",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approver_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n  \"comments\": \"Approved after review\",\n  \"level\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/workflow/550e8400-e29b-41d4-a716-446655440010/approve",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "workflow", "550e8400-e29b-41d4-a716-446655440010", "approve"]
+            },
+            "description": "Approve workflow step"
+          }
+        },
+        {
+          "name": "POST /capex/workflow/{workflow_id}/reject",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approver_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n  \"comments\": \"Rejected due to insufficient budget justification\",\n  \"level\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/workflow/550e8400-e29b-41d4-a716-446655440010/reject",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "workflow", "550e8400-e29b-41d4-a716-446655440010", "reject"]
+            },
+            "description": "Reject workflow step"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Temporal CapEx",
+      "item": [
+        {
+          "name": "POST /temporal-capex/start",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"proposal_id\": \"550e8400-e29b-41d4-a716-446655440007\",\n  \"workflow_type\": \"capex_approval\",\n  \"initiator_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n  \"approvers\": [\n    {\n      \"user_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n      \"level\": 1\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/temporal-capex/start",
+              "host": ["{{base_url}}"],
+              "path": ["temporal-capex", "start"]
+            },
+            "description": "Start a Temporal CapEx workflow"
+          }
+        },
+        {
+          "name": "GET /temporal-capex/status/{workflow_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/temporal-capex/status/550e8400-e29b-41d4-a716-446655440011",
+              "host": ["{{base_url}}"],
+              "path": ["temporal-capex", "status", "550e8400-e29b-41d4-a716-446655440011"]
+            },
+            "description": "Get Temporal workflow status"
+          }
+        },
+        {
+          "name": "POST /temporal-capex/approve",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow_id\": \"550e8400-e29b-41d4-a716-446655440011\",\n  \"approver_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n  \"comments\": \"Approved\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/temporal-capex/approve",
+              "host": ["{{base_url}}"],
+              "path": ["temporal-capex", "approve"]
+            },
+            "description": "Approve Temporal workflow step"
+          }
+        },
+        {
+          "name": "POST /temporal-capex/reject",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow_id\": \"550e8400-e29b-41d4-a716-446655440011\",\n  \"approver_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n  \"comments\": \"Rejected\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/temporal-capex/reject",
+              "host": ["{{base_url}}"],
+              "path": ["temporal-capex", "reject"]
+            },
+            "description": "Reject Temporal workflow step"
+          }
+        }
+      ]
+    }
+  ]
+} 

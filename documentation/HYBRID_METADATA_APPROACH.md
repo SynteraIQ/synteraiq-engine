@@ -122,7 +122,7 @@ CREATE TABLE processing_insights (
 ### Backend Services
 
 #### 1. **UploadMetadataService**
-- **Location**: `apps/api/services/upload_metadata_service.py`
+- **Location**: `api/services/upload_metadata_service.py`
 - **Purpose**: Handles structured metadata storage and retrieval
 - **Key Methods**:
   - `save_processing_results()` - Save to structured tables
@@ -131,7 +131,7 @@ CREATE TABLE processing_insights (
   - `get_agent_analytics()` - Analytics queries
 
 #### 2. **SmartUploadService** (Updated)
-- **Location**: `apps/api/services/smart_upload_service.py`
+- **Location**: `api/services/smart_upload_service.py`
 - **Changes**: Now uses both JSON and structured approaches
 - **Hybrid Save**: Saves to both `file_uploads.metadata` and structured tables
 

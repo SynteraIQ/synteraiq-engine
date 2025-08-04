@@ -48,6 +48,39 @@ task db:init
 task api:dev
 ```
 
+### Restarting Services
+
+#### Restart Only Backend Server
+
+**Option 1: Using the restart script**
+```bash
+./scripts/restart-backend.sh
+```
+
+**Option 2: Manual restart**
+```bash
+# 1. Find the backend process
+ps aux | grep -E "uvicorn|fastapi|main:app" | grep -v grep
+
+# 2. Stop the backend (replace PID with actual process ID)
+kill <PID>
+
+# 3. Start the backend again
+cd synteraiq-engine
+./venv/bin/python -m uvicorn apps.api.main:app --host 0.0.0.0 --port 5002 --reload
+```
+
+#### Restart Docker Services
+```bash
+# Restart all services
+docker-compose restart
+
+# Restart specific service
+docker-compose restart postgres
+docker-compose restart redis
+docker-compose restart temporal
+```
+
 ## 🌐 Access URLs
 
 - **Backend API**: http://localhost:5001
@@ -61,7 +94,7 @@ synteraiq-engine/
 ├── apps/
 │   ├── api/              # FastAPI application
 │   │   ├── routers/      # API endpoints
-│   │   ├── models/       # Database models
+│   │   ├── entities/       # Database models
 │   │   ├── schemas/      # Pydantic schemas
 │   │   ├── services/     # Business logic
 │   │   ├── middleware/   # Custom middleware

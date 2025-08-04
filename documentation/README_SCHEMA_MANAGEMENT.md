@@ -7,7 +7,7 @@ Today we implemented a comprehensive schema management system for the CapEx plat
 
 ### 1. **Backend Schema System**
 
-#### **A. Schema Configuration (`synteraiq-engine/apps/api/config/upload_schemas.py`)**
+#### **A. Schema Configuration (`synteraiq-engine/api/config/upload_schemas.py`)**
 - **Created**: Externalized schema definitions for file uploads
 - **Features**:
   - `FieldType` enum: STRING, INTEGER, FLOAT, BOOLEAN, DATE, DATETIME, ENUM, EMAIL, URL, CURRENCY, PERCENTAGE
@@ -15,7 +15,7 @@ Today we implemented a comprehensive schema management system for the CapEx plat
   - `FieldDefinition` dataclass: Defines field properties, validation rules, and transform functions
   - `UploadSchema` dataclass: Complete schema definition with metadata
 
-#### **B. Schema Validator Service (`synteraiq-engine/apps/api/services/schema_validator_service.py`)**
+#### **B. Schema Validator Service (`synteraiq-engine/api/services/schema_validator_service.py`)**
 - **Created**: Service for validating upload data against schemas
 - **Features**:
   - Type validation and conversion
@@ -24,7 +24,7 @@ Today we implemented a comprehensive schema management system for the CapEx plat
   - Detailed error reporting
   - Schema information retrieval
 
-#### **C. Schema Management Service (`synteraiq-engine/apps/api/services/schema_management_service.py`)**
+#### **C. Schema Management Service (`synteraiq-engine/api/services/schema_management_service.py`)**
 - **Created**: Admin service for CRUD operations on schemas
 - **Features**:
   - Create, update, delete schemas
@@ -33,7 +33,7 @@ Today we implemented a comprehensive schema management system for the CapEx plat
   - Template-based schema creation
   - Schema listing and filtering
 
-#### **D. Schema Management API (`synteraiq-engine/apps/api/routers/schema_management.py`)**
+#### **D. Schema Management API (`synteraiq-engine/api/routers/schema_management.py`)**
 - **Created**: REST API endpoints for schema management
 - **Endpoints**:
   ```
@@ -53,7 +53,7 @@ Today we implemented a comprehensive schema management system for the CapEx plat
 
 ### 2. **CapEx File Upload Service Enhancement**
 
-#### **Updated**: `synteraiq-engine/apps/api/services/capex_file_upload_service.py`
+#### **Updated**: `synteraiq-engine/api/services/capex_file_upload_service.py`
 - **Enhanced**: Integrated with new schema validation system
 - **Changes**:
   - Uses externalized schemas from `upload_schemas.py`
@@ -217,7 +217,7 @@ is_valid, errors, transformed_data = validator.validate_upload_data(
 ## File Structure
 
 ```
-synteraiq-engine/apps/api/
+synteraiq-engine/api/
 ├── config/
 │   └── upload_schemas.py              # Schema definitions
 ├── services/

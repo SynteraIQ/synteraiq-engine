@@ -41,7 +41,7 @@ synteraiq-engine/
 ├── apps/
 │   ├── api/              # FastAPI application
 │   │   ├── routers/      # API endpoints
-│   │   ├── models/       # Database models
+│   │   ├── entities/       # Database models
 │   │   ├── schemas/      # Pydantic schemas
 │   │   ├── services/     # Business logic
 │   │   ├── middleware/   # Custom middleware
@@ -87,9 +87,9 @@ synteraiq-engine/
 
 #### Project Structure
 ```
-apps/api/
+api/
 ├── routers/          # API endpoints
-├── models/           # Database models
+├── entities/           # Database models
 ├── schemas/          # Pydantic schemas
 ├── services/         # Business logic
 ├── middleware/       # Custom middleware

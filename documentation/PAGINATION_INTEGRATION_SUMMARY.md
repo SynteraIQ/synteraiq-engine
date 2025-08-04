@@ -7,7 +7,7 @@ This document summarizes the complete pagination integration between the fronten
 ## ✅ Implementation Status
 
 ### Backend Implementation ✅
-- **Pagination Utilities**: Complete pagination framework in `apps/api/utils/pagination.py`
+- **Pagination Utilities**: Complete pagination framework in `api/utils/pagination.py`
 - **API Endpoints**: All major routers updated with pagination support
 - **Response Format**: Standardized `PaginationResponse<T>` format
 - **Filtering & Search**: Full-text search and multi-field filtering
@@ -25,7 +25,7 @@ This document summarizes the complete pagination integration between the fronten
 
 ### Backend Components
 
-#### 1. Pagination Utilities (`apps/api/utils/pagination.py`)
+#### 1. Pagination Utilities (`api/utils/pagination.py`)
 ```python
 # Core pagination classes
 - PaginationParams: Request parameters
@@ -226,7 +226,7 @@ Track pagination usage patterns for optimization.
 ## 📚 Documentation
 
 ### Backend Documentation
-- **Pagination Implementation Guide**: `apps/api/PAGINATION_IMPLEMENTATION.md`
+- **Pagination Implementation Guide**: `api/PAGINATION_IMPLEMENTATION.md`
 - **API Reference**: All endpoints documented with pagination parameters
 - **Code Comments**: Comprehensive inline documentation
 

@@ -1,0 +1,95 @@
+# CapEx Approval Workflow Definition
+name: capex_approval_workflow
+version: 1.0
+description: Multi-level approval workflow for capital expenditure requests
+
+inputs:
+  - name: request_id
+    type: string
+    required: true
+  - name: amount
+    type: number
+    required: true
+  - name: department
+    type: string
+    required: true
+  - name: justification
+    type: string
+    required: true
+
+outputs:
+  - name: approval_status
+    type: string
+  - name: approvers
+    type: array
+  - name: comments
+    type: array
+
+steps:
+  - id: validate_request
+    name: Validate CapEx Request
+    type: activity
+    activity: ValidateCapExRequest
+    input:
+      request_id: ${inputs.request_id}
+    retry:
+      max_attempts: 3
+      backoff_seconds: 5
+
+  - id: determine_approval_path
+    name: Determine Approval Path
+    type: activity
+    activity: DetermineApprovalPath
+    input:
+      amount: ${inputs.amount}
+      department: ${inputs.department}
+    output:
+      approval_levels: array
+
+  - id: level1_approval
+    name: Level 1 Approval
+    type: human_task
+    assignee: ${steps.determine_approval_path.output.approval_levels[0]}
+    input:
+      request_id: ${inputs.request_id}
+      amount: ${inputs.amount}
+      justification: ${inputs.justification}
+    timeout: 48h
+    
+  - id: level2_approval
+    name: Level 2 Approval
+    type: human_task
+    condition: ${inputs.amount} > 50000
+    assignee: ${steps.determine_approval_path.output.approval_levels[1]}
+    input:
+      request_id: ${inputs.request_id}
+      amount: ${inputs.amount}
+      justification: ${inputs.justification}
+      level1_approval: ${steps.level1_approval.output}
+    timeout: 72h
+
+  - id: notify_requester
+    name: Notify Requester
+    type: activity
+    activity: SendNotification
+    input:
+      recipient: ${context.initiator_id}
+      status: ${steps.level2_approval.output.status || steps.level1_approval.output.status}
+      comments: ${steps.level2_approval.output.comments || steps.level1_approval.output.comments}
+
+error_handling:
+  - on_error: retry
+    max_retries: 3
+  - on_timeout: escalate
+    escalation_path: manager
+
+notifications:
+  on_start:
+    - type: email
+      recipients: [initiator]
+  on_complete:
+    - type: email
+      recipients: [initiator, approvers]
+  on_error:
+    - type: email
+      recipients: [initiator, admin]

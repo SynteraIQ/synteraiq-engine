@@ -7,8 +7,8 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from apps.api.db.database import SessionLocal
-from apps.api.models.user_group import ApprovalLevel
+from api.db.database import SessionLocal
+from api.entities.user_group import ApprovalLevel
 from sqlalchemy import text
 
 def test_enum_values():
