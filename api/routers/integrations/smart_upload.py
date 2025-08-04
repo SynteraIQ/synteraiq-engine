@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from api.db.database import get_db
 from api.framework.middleware.auth import User, get_current_user
-from api.services.smart_upload_service import SmartUploadService
+from api.services.integrations.smart_upload_service import SmartUploadService
 
 logger = logging.getLogger(__name__)
 

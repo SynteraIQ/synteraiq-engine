@@ -8,12 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..db.database import get_db
-from ..entities.capex import ProjectType, RiskLevel
-from ..entities.workflow import ApprovalRequest  # WorkflowType  # WorkflowStatus
-from ..schemas.capex import CapExProjectCreate
-from ..services.capex_service import CapExService
-from ..services.temporal_client import temporal_client
+from api.db.database import get_db
+from api.entities.core.enums import ProjectType
+from api.entities.assistants.capex import RiskLevel
+from api.entities.assistants.approval_workflow import ApprovalRequest
+from api.schemas.domains.capex.capex import CapExProjectCreate
+from api.services.domains.capex.capex_service import CapExService
+from api.services.integrations.temporal_client import temporal_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/temporal", tags=["temporal-capex"])

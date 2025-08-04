@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from api.entities.core.account import Account
 from api.entities.core.enums import UserRole
 from api.entities.core.organization import Organization
-from api.entities.core.user import User
+from api.entities.core.user import User, UserRoleAssignment
 from api.framework.auth.jwt import create_jwt_token, decode_jwt_token
 
 
@@ -61,11 +61,11 @@ class AuthService:
                 )
             # Get user roles
             user_roles = (
-                self.db.query(UserRole)
+                self.db.query(UserRoleAssignment)
                 .filter(
                     and_(
-                        UserRole.user_id == user.id,
-                        UserRole.account_id == user.account_id,
+                        UserRoleAssignment.user_id == user.id,
+                        UserRoleAssignment.account_id == user.account_id,
                     )
                 )
                 .all()
@@ -132,9 +132,9 @@ class AuthService:
                 )
             # Get user roles to determine context
             user_roles = (
-                self.db.query(UserRole)
+                self.db.query(UserRoleAssignment)
                 .filter(
-                    and_(UserRole.user_id == user_id, UserRole.account_id == account_id)
+                    and_(UserRoleAssignment.user_id == user_id, UserRoleAssignment.account_id == account_id)
                 )
                 .all()
             )

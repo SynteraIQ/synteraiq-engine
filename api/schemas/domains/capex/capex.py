@@ -6,11 +6,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, validator
 
-from api.entities.capex import (
+from api.entities.core.enums import ProjectType
+from api.entities.assistants.capex import (
     AOPStatus,
     ApprovalStatus,
     ProjectStatus,
-    ProjectType,
     ProposalStatus,
     RiskLevel,
     WBSStatus,

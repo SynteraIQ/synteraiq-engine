@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from api.config.oauth import validate_oauth_config
 from api.db.database import get_db
 from api.framework.auth.jwt import create_jwt_token
-from api.services.auth_service import AuthService
+from api.services.core.auth_service import AuthService
 from api.services.core.user_service import UserService
 from api.services.integrations.oauth_service import oauth_service
 

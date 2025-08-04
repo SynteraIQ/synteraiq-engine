@@ -61,7 +61,7 @@ tasks:
         fi
       - |
         echo "Running Python database initialization with demo data..."
-        ./venv/bin/python init_db_demo.py || echo "Database already initialized"
+        ./venv/bin/python scripts/db/init_db_demo.py || echo "Database already initialized"
 
   db:reset:
     desc: "Reset database (drop and recreate)"
@@ -71,6 +71,24 @@ tasks:
         echo "Dropping database..."
         docker-compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
       - task: db:init
+
+  db:demo:
+    desc: "Initialize database with comprehensive demo data"
+    dir: "."
+    deps: ["services:up"]
+    cmds:
+      - |
+        echo "Running comprehensive demo data initialization..."
+        ./venv/bin/python scripts/db/init_demo_data.py
+
+  db:test-user:
+    desc: "Add quick test user to existing database"
+    dir: "."
+    deps: ["services:up"]
+    cmds:
+      - |
+        echo "Adding quick test user..."
+        ./scripts/db/init-quick-test-user.sh
 
   db:shell:
     desc: "Open PostgreSQL shell"
@@ -86,7 +104,7 @@ tasks:
         echo "Running database migrations..."
         DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python api/db/migrate.py
 
-  # Service management
+
   services:up:
     desc: "Start all infrastructure services"
     cmds:

@@ -130,5 +130,8 @@ class OAuthService:
 
     def validate_state(self, received_state: str, stored_state: str) -> bool:
         """Validate OAuth state to prevent CSRF attacks."""
-        return received_state == stored_state  # Global OAuth service instance
-        oauth_service = OAuthService()
+        return received_state == stored_state
+
+
+# Global OAuth service instance
+oauth_service = OAuthService()

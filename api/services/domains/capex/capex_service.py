@@ -8,7 +8,8 @@ from uuid import UUID
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from api.entities.capex import (
+from api.entities.core.enums import ProjectType
+from api.entities.assistants.capex import (
     AOPProject,
     ApprovalStatus,
     CapExApproval,
@@ -18,15 +19,14 @@ from api.entities.capex import (
     CapExProject,
     CapExProposal,
     ProjectStatus,
-    ProjectType,
     RiskLevel,
 )
 
 # WorkflowType
 # WorkflowStatus
 from api.entities.integrations.assistant import Assistant, AssistantType
-from api.entities.workflow import ApprovalRequest
-from api.schemas.capex import (
+from api.entities.assistants.approval_workflow import ApprovalRequest
+from api.schemas.domains.capex.capex import (
     CapExApprovalThresholdCreate,
     CapExApprovalThresholdResponse,
     CapExBudgetAllocationCreate,

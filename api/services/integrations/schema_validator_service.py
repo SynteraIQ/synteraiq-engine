@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
-from config.upload_schemas import (
+from api.config.upload_schemas import (
     FieldDefinition,
     FieldType,
     UploadSchema,

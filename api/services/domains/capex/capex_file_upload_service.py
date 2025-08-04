@@ -7,7 +7,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from api.config.upload_schemas import get_schema
-from api.entities.assistants.capex import AOPItem, AOPPlan, ProjectType
+from api.entities.core.enums import ProjectType
+from api.schemas.domains.capex.capex import AOPItemBase as AOPItem, AOPPlanBase as AOPPlan
 from api.entities.integrations.file_upload import FileUpload, UploadStatus
 from api.services.integrations.file_upload_service import FileUploadService
 from api.services.integrations.schema_validator_service import SchemaValidatorService

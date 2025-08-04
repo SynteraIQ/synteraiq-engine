@@ -41,17 +41,15 @@ from api.routers.assistants import base_assistant_router
 from api.routers.core import accounts_router, auth_router, health_router, public_router
 
 # Integration routers
-# Temporarily commented out due to import errors
-# from api.routers.integrations import (
-#     oauth_router,
-#     temporal_capex_router,
-#     smart_upload_router
-# )
+from api.routers.integrations import (
+    oauth_router,
+    temporal_capex_router,
+    smart_upload_router
+)
 
 # Domain routers moved to assistants
 # Agent routers (top level)
-# Temporarily commented out due to file processing service issues
-# from api.routers.agents import base_agent_router, capex_agent_router
+from api.routers.agents import agent_router, base_agent_router, capex_agent_router
 
 
 # Load environment variables
@@ -93,18 +91,17 @@ app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
 app.include_router(accounts_router, prefix="/accounts", tags=["Accounts"])
 
 # Integration routers
-# Temporarily commented out due to import errors
-# app.include_router(oauth_router, tags=["OAuth"])
-# app.include_router(temporal_capex_router, tags=["Temporal CapEx"])
-# app.include_router(smart_upload_router, tags=["Smart Upload"])
+app.include_router(oauth_router, tags=["OAuth"])
+app.include_router(temporal_capex_router, tags=["Temporal CapEx"])
+app.include_router(smart_upload_router, tags=["Smart Upload"])
 
 # Domain routers
 # CapEx functionality now in capex_agent_router and base_assistant_router
 
 # Agent routers (top level - no nesting)
-# Temporarily commented out due to file processing service issues
-# app.include_router(base_agent_router, tags=["Agents"])
-# app.include_router(capex_agent_router, tags=["CapEx Agents"])
+app.include_router(agent_router, tags=["Agents"])
+app.include_router(base_agent_router, tags=["Base Agents"])
+app.include_router(capex_agent_router, tags=["CapEx Agents"])
 
 # Assistant routers (top level - no nesting)
 app.include_router(base_assistant_router, tags=["Assistants"])

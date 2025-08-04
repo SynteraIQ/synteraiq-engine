@@ -11,10 +11,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
-from apps.worker.workflows.capex_workflow import (
+from flow.temporal.python.workflows.capex_workflow import (
     ApprovalDecision as WorkflowApprovalDecision,
-)
-from apps.worker.workflows.capex_workflow import (
     ApprovalStatus,
     CapExApprovalWorkflow,
     CapExApprovalWorkflowWithSignals,
@@ -23,9 +21,9 @@ from apps.worker.workflows.capex_workflow import (
 from temporalio import workflow
 from temporalio.client import Client
 
-from ..entities.approval_workflow import ApprovalDecision, ApprovalRequest
-from ..entities.capex import CapExProposal
-from ..schemas.capex import (  # Import workflow data structures
+from api.entities.assistants.approval_workflow import ApprovalDecision, ApprovalRequest
+from api.entities.assistants.capex import CapExProposal
+from api.schemas.domains.capex.capex import (  # Import workflow data structures
     CapExProposalCreate,
     CapExProposalUpdate,
 )
