@@ -15,14 +15,14 @@ from .core import (
 )
 from .registry import register_all_agents
 
-# Re-export common agents for backward compatibility
-from .common import (
+# Re-export finance agents for backward compatibility
+from .finance.common import (
     CostEstimatorAgent,
     ROIEstimatorAgent,
-    DescriptionAgent,
-    JustificationAgent,
-    ProposalNumberAgent,
-    AutofillAgent
+    AutoFillAgent as AutofillAgent,
+    DescriptionSuggesterAgent as DescriptionAgent,
+    JustificationSuggesterAgent as JustificationAgent,
+    ProposalIdSuggesterAgent as ProposalNumberAgent
 )
 
 __all__ = [

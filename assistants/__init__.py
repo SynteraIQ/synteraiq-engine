@@ -13,8 +13,7 @@ from .core import (
     register_assistant
 )
 
-from .domains.capex import CapExAssistant
-from .domains.opex import OpExAssistant
+from .finance import CapExAssistant, OpExAssistant
 
 __all__ = [
     'BaseAssistant',

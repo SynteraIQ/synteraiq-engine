@@ -5,8 +5,8 @@ Manages registration and initialization of all assistants
 """
 
 from assistants.core import get_engine, AssistantType
-from assistants.domains.capex import CapExAssistant
-from assistants.domains.opex import OpExAssistant
+from assistants.finance.capex import CapExAssistant
+from assistants.finance.opex import OpExAssistant
 import logging
 
 logger = logging.getLogger(__name__)
