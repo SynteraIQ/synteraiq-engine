@@ -4,7 +4,6 @@ CapEx Domain Schemas
 Pydantic schemas for CapEx domain
 """
 
-from .approval import *
 from .capex import *
 
 __all__ = [
@@ -14,8 +13,5 @@ __all__ = [
     "CapExProposalResponse",
     "AOPProjectBase",
     "AOPProjectCreate",
-    "AOPProjectResponse"  # From approval
-    "ApprovalBase",
-    "ApprovalCreate",
-    "ApprovalResponse",
+    "AOPProjectResponse",
 ]

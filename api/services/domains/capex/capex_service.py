@@ -25,7 +25,7 @@ from api.entities.assistants.capex import (
 # WorkflowType
 # WorkflowStatus
 from api.entities.integrations.assistant import Assistant, AssistantType
-from api.entities.assistants.approval_workflow import ApprovalRequest
+# from api.entities.assistants.approval_workflow import ApprovalRequest  # No longer needed
 from api.schemas.domains.capex.capex import (
     CapExApprovalThresholdCreate,
     CapExApprovalThresholdResponse,
@@ -49,7 +49,7 @@ class CapExService:
     def create_capex_project(
         self,
         project_data: CapExProjectCreate,
-        workflow_request_id: UUID,
+        workflow_id: Optional[UUID] = None,
         created_by: Optional[UUID] = None,
     ) -> CapExProject:
         """Create a new CapEx project"""  # Create project
@@ -57,7 +57,8 @@ class CapExService:
             id=uuid.uuid4(),
             account_id=project_data.account_id,
             organization_id=project_data.organization_id,
-            workflow_request_id=workflow_request_id,
+            # Note: CapExProject doesn't have workflow_id field
+            # This might need to be added if workflow tracking is needed
             project_name=project_data.project_name,
             project_description=project_data.project_description,
             project_category=project_data.project_category,

@@ -44,14 +44,30 @@ class ProjectType(enum.Enum):
 
 
 class ApprovalStatus(enum.Enum):
-    """CapEx approval status"""
+    """Simplified CapEx approval status for Temporal-driven workflow"""
+    
+    # Core workflow states
+    DRAFT = "DRAFT"
+    SUBMITTED = "SUBMITTED"
+    IN_REVIEW = "IN_REVIEW"
+    HOLD = "HOLD"  # Proposal on hold with specific reason
+    AWAITING_INFO = "AWAITING_INFO"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    REVISION_REQUIRED = "REVISION_REQUIRED"
+    WITHDRAWN = "WITHDRAWN"
+    EXPIRED = "EXPIRED"
 
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    UNDER_REVIEW = "under_review"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    CANCELLED = "cancelled"
+
+class HoldReason(enum.Enum):
+    """Reasons for holding a proposal"""
+    
+    SCHEDULE_MEETING = "SCHEDULE_MEETING"
+    MORE_INFO_REQUIRED = "MORE_INFO_REQUIRED"
+    BUDGET_CLARIFICATION = "BUDGET_CLARIFICATION"
+    TECHNICAL_REVIEW = "TECHNICAL_REVIEW"
+    COMPLIANCE_REVIEW = "COMPLIANCE_REVIEW"
+    EXECUTIVE_REVIEW = "EXECUTIVE_REVIEW"
 
 
 class ApprovalLevel(enum.Enum):
@@ -231,7 +247,27 @@ class CapExProposal(TenantScopedWithMetadata):
     approval_level = Column(Enum(ApprovalLevel), nullable=True)
     approval_status = Column(
         Enum(ApprovalStatus), default=ApprovalStatus.DRAFT, nullable=False
-    )  # Analysis and Recommendations
+    )
+    # Temporal workflow tracking
+    workflow_id = Column(String(255), nullable=True)
+    workflow_run_id = Column(String(255), nullable=True)
+    current_step = Column(Integer, default=0, nullable=False)
+    total_steps = Column(Integer, nullable=True)
+    current_approver = Column(String(255), nullable=True)
+    
+    # Status context fields
+    hold_reason = Column(Enum(HoldReason), nullable=True)  # Specific hold reason
+    hold_notes = Column(Text, nullable=True)  # Additional hold details
+    awaiting_info_reason = Column(Text, nullable=True)
+    revision_notes = Column(Text, nullable=True)
+    rejection_reason = Column(Text, nullable=True)
+    
+    # Timestamps
+    submitted_at = Column(DateTime, nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    rejected_at = Column(DateTime, nullable=True)
+    status_changed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    status_changed_by = Column(String(255), nullable=True)  # Analysis and Recommendations
     recommendations = Column(JSON, nullable=True)
     compliance_notes = Column(Text, nullable=True)
     business_case = Column(Text, nullable=True)  # Financial Analysis
@@ -353,7 +389,9 @@ class CapExProject(TenantScopedWithMetadata):
     organization = relationship(
         "Organization", foreign_keys="[CapExProject.organization_id]"
     )
-    # workflow_request = relationship("ApprovalRequest")  # Removed - workflow.py deleted  # Constraints
+    # Relationships to workflows are managed via workflow_id foreign key in proposals
+    
+    # Constraints
     __table_args__ = (
         UniqueConstraint(
             "account_id",

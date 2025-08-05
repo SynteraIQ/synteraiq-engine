@@ -3,6 +3,7 @@ CapEx Agent Router
 Handles CapEx-specific agent operations including autofill
 """
 
+import base64
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -16,6 +17,7 @@ from fastapi import (
     HTTPException,
     UploadFile,
 )
+from typing import Union
 from sqlalchemy.orm import Session
 
 from api.db.database import get_db
@@ -29,7 +31,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agents/capex", tags=["CapEx Agents"])
 
 # Response Models
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class CapExAutofillRequest(BaseModel):
+    """Request model for CapEx autofill"""
+    user_context: str = Field(..., min_length=10, max_length=10000)
 
 
 class CapExFormResponse(BaseModel):
@@ -46,7 +53,7 @@ class CapExFormResponse(BaseModel):
 async def autofill_capex_form(
     background_tasks: BackgroundTasks,
     user_context: str = Form(..., min_length=10, max_length=10000),
-    files: Optional[List[UploadFile]] = File(None),
+    files: List[UploadFile] = File(default=[]),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -63,14 +70,142 @@ async def autofill_capex_form(
         # Process files if provided
         file_contents = []
         if files:
-            file_service = FileProcessingService()
             for file in files:
-                content = await file_service.process_file(file)
-                file_contents.append({"filename": file.filename, "content": content})
+                # Read file content
+                content = await file.read()
+                
+                # Handle different file types
+                file_info = {
+                    "filename": file.filename,
+                    "content_type": file.content_type,
+                    "size": len(content)
+                }
+                
+                # Try to decode as text, otherwise store as base64
+                if file.content_type and file.content_type.startswith('text/'):
+                    try:
+                        file_info["content"] = content.decode('utf-8')
+                        file_info["is_binary"] = False
+                    except UnicodeDecodeError:
+                        file_info["content"] = base64.b64encode(content).decode('utf-8')
+                        file_info["is_binary"] = True
+                else:
+                    # Binary files (PDFs, images, etc.)
+                    file_info["content"] = base64.b64encode(content).decode('utf-8')
+                    file_info["is_binary"] = True
+                
+                file_contents.append(file_info)
 
         # Process through orchestrator
         result = await process_capex_auto_fill(
-            files=file_contents, user_context=user_context
+            context=user_context,
+            project_data={"files": file_contents} if file_contents else {}
+        )
+
+        return CapExFormResponse(
+            success=True,
+            capex_form=result.get("capex_form", {}),
+            processing_time=result.get("processing_time", 0),
+            overall_confidence=result.get("overall_confidence", 0),
+            completed_steps=result.get("completed_steps", []),
+            errors=result.get("errors", []),
+            timestamp=datetime.now(),
+        )
+
+    except Exception as e:
+        logger.error(f"Autofill failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/autofill-json", response_model=CapExFormResponse)
+async def autofill_capex_form_json(
+    request: CapExAutofillRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Generate CapEx form with intelligent autofill using agents (JSON version)
+
+    Features:
+    - Process user context
+    - Extract costs, ROI, timelines automatically
+    - Generate proposal numbers
+    - Identify departments and priorities
+    """
+    try:
+        # Process through orchestrator
+        result = await process_capex_auto_fill(
+            context=request.user_context,
+            project_data={}
+        )
+
+        return CapExFormResponse(
+            success=True,
+            capex_form=result.get("capex_form", {}),
+            processing_time=result.get("processing_time", 0),
+            overall_confidence=result.get("overall_confidence", 0),
+            completed_steps=result.get("completed_steps", []),
+            errors=result.get("errors", []),
+            timestamp=datetime.now(),
+        )
+
+    except Exception as e:
+        logger.error(f"Autofill failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/autofill-form", response_model=CapExFormResponse)
+async def autofill_capex_form_multipart(
+    background_tasks: BackgroundTasks,
+    user_context: str = Form(..., min_length=10, max_length=10000),
+    files: List[UploadFile] = File(default=[]),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Generate CapEx form with intelligent autofill using agents (Form/multipart version)
+
+    Features:
+    - Process user context and optional files
+    - Extract costs, ROI, timelines automatically
+    - Generate proposal numbers
+    - Identify departments and priorities
+    """
+    try:
+        # Process files if provided
+        file_contents = []
+        if files:
+            for file in files:
+                # Read file content
+                content = await file.read()
+                
+                # Handle different file types
+                file_info = {
+                    "filename": file.filename,
+                    "content_type": file.content_type,
+                    "size": len(content)
+                }
+                
+                # Try to decode as text, otherwise store as base64
+                if file.content_type and file.content_type.startswith('text/'):
+                    try:
+                        file_info["content"] = content.decode('utf-8')
+                        file_info["is_binary"] = False
+                    except UnicodeDecodeError:
+                        file_info["content"] = base64.b64encode(content).decode('utf-8')
+                        file_info["is_binary"] = True
+                else:
+                    # Binary files (PDFs, images, etc.)
+                    file_info["content"] = base64.b64encode(content).decode('utf-8')
+                    file_info["is_binary"] = True
+                
+                file_contents.append(file_info)
+
+        # Process through orchestrator
+        result = await process_capex_auto_fill(
+            context=user_context,
+            project_data={"files": file_contents} if file_contents else {}
         )
 
         return CapExFormResponse(

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from api.db.database import get_db
 from api.entities.core.enums import ProjectType
 from api.entities.assistants.capex import RiskLevel
-from api.entities.assistants.approval_workflow import ApprovalRequest
+from api.entities.core.workflow import Workflow, WorkflowStatus
 from api.schemas.domains.capex.capex import CapExProjectCreate
 from api.services.domains.capex.capex_service import CapExService
 from api.services.integrations.temporal_client import temporal_client
@@ -65,27 +65,32 @@ async def trigger_capex_approval_workflow(
         # Generate unique request ID
         request_id = f"REQ-{uuid.uuid4().hex[:8].upper()}"
 
-        # Create workflow request record first
-        workflow_request = ApprovalRequest(
+        # Create workflow record
+        workflow = Workflow(
             id=uuid.uuid4(),
             account_id=uuid.UUID(request.account_id),
             organization_id=uuid.UUID(request.organization_id),
-            created_by=uuid.UUID(
+            name=request.project_name,
+            workflow_type="capex_approval",
+            reference_id=request_id,
+            reference_type="capex_request",
+            initiated_by_id=uuid.UUID(
                 "395995a0-c5dd-4c7a-a062-3fbdab8486f2"
-            ),  # Use actual user ID
-            # workflow_type=WorkflowType.CAPEX_APPROVAL,
-            # status=WorkflowStatus.PENDING,
-            title=request.project_name,
-            description=request.description or "",
-            amount=str(request.amount),
-            currency="USD",
-            workflow_metadata={"department": request.department},
-            workflow_data={"request_id": request_id},
+            ),  # TODO: Use actual user ID
+            initiated_by_name="System",  # TODO: Use actual user name
+            status=WorkflowStatus.PENDING,
+            workflow_config={
+                "description": request.description or "",
+                "amount": float(request.amount),
+                "currency": "USD",
+                "department": request.department,
+                "request_id": request_id,
+            },
         )
 
-        db.add(workflow_request)
+        db.add(workflow)
         db.commit()
-        db.refresh(workflow_request)
+        db.refresh(workflow)
 
         # Create CapEx service
         capex_service = CapExService(db)
@@ -115,7 +120,7 @@ async def trigger_capex_approval_workflow(
 
         # Store request in database
         capex_project = capex_service.create_capex_project(
-            project_data=project_data, workflow_request_id=workflow_request.id
+            project_data=project_data, workflow_id=workflow.id
         )
 
         # Trigger Temporal workflow
@@ -217,16 +222,41 @@ async def update_capex_proposal_status(
                 detail=f"CapEx proposal not found: {request.proposal_id}",
             )
 
-        # Update the proposal status
-        if request.status.upper() == "APPROVED":
-            proposal.approval_status = ApprovalStatus.APPROVED
-        elif request.status.upper() == "REJECTED":
-            proposal.approval_status = ApprovalStatus.REJECTED
-        elif request.status.upper() == "UNDER_REVIEW":
-            proposal.approval_status = ApprovalStatus.UNDER_REVIEW
-        elif request.status.upper() == "SUBMITTED":
-            proposal.approval_status = ApprovalStatus.SUBMITTED
-        else:
+        # Update the proposal status with simplified workflow
+        try:
+            new_status = ApprovalStatus[request.status.upper()]
+            proposal.approval_status = new_status
+            
+            # Update timestamps based on status
+            if new_status == ApprovalStatus.SUBMITTED:
+                proposal.submitted_at = datetime.utcnow()
+            elif new_status == ApprovalStatus.APPROVED:
+                proposal.approved_at = datetime.utcnow()
+            elif new_status == ApprovalStatus.REJECTED:
+                proposal.rejected_at = datetime.utcnow()
+            elif new_status == ApprovalStatus.HOLD:
+                proposal.status_changed_at = datetime.utcnow()
+                
+            # Update workflow tracking if provided
+            if hasattr(request, 'workflow_id'):
+                proposal.workflow_id = request.workflow_id
+            if hasattr(request, 'workflow_run_id'):
+                proposal.workflow_run_id = request.workflow_run_id
+            if hasattr(request, 'current_step'):
+                proposal.current_step = request.current_step
+            if hasattr(request, 'current_approver'):
+                proposal.current_approver = request.current_approver
+            if hasattr(request, 'hold_reason'):
+                from api.entities.assistants.capex import HoldReason
+                try:
+                    proposal.hold_reason = HoldReason[request.hold_reason]
+                except KeyError:
+                    logger.warning(f"Invalid hold reason: {request.hold_reason}")
+            if hasattr(request, 'hold_notes'):
+                proposal.hold_notes = request.hold_notes
+                
+        except KeyError:
+            logger.warning(f"Invalid status: {request.status}, defaulting to DRAFT")
             proposal.approval_status = ApprovalStatus.DRAFT
 
         db.commit()

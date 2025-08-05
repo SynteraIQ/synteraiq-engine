@@ -33,7 +33,16 @@ class CapExOrchestrator:
             "proposal_number": ProposalNumberAgent(),
             "autofill": AutofillAgent(),
         }
+        self._initialized = False
         logger.info("CapEx Orchestrator initialized with agents")
+    
+    async def _ensure_agents_initialized(self):
+        """Ensure all agents are initialized"""
+        if not self._initialized:
+            for agent_name, agent in self.agents.items():
+                await agent.initialize()
+                logger.info(f"Initialized agent: {agent_name}")
+            self._initialized = True
 
     async def process_autofill(
         self, context: str, project_data: Dict[str, Any]
@@ -48,6 +57,9 @@ class CapExOrchestrator:
         Returns:
             Dict containing processed form data and metadata
         """
+        # Ensure agents are initialized
+        await self._ensure_agents_initialized()
+        
         start_time = datetime.utcnow()
         results = {}
         errors = []
@@ -58,7 +70,7 @@ class CapExOrchestrator:
             try:
                 proposal_request = AgentRequest(
                     context=context,
-                    task_type="proposal_number_generation",
+                    task_type="generate_proposal_number",
                     parameters=project_data,
                 )
                 proposal_response = await self.agents["proposal_number"].process(
@@ -66,7 +78,7 @@ class CapExOrchestrator:
                 )
                 results["proposal_number"] = proposal_response.result
                 completed_steps.append("proposal_number_generation")
-                logger.info("Generated proposal number")
+                logger.info(f"Generated proposal number: {proposal_response.result}")
             except Exception as e:
                 errors.append(f"Proposal number generation failed: {str(e)}")
                 logger.error(f"Proposal number generation error: {e}")
@@ -75,7 +87,7 @@ class CapExOrchestrator:
             try:
                 cost_request = AgentRequest(
                     context=context,
-                    task_type="cost_estimation",
+                    task_type="document_cost_extraction",
                     parameters=project_data,
                 )
                 cost_response = await self.agents["cost_estimator"].process(
@@ -92,7 +104,7 @@ class CapExOrchestrator:
             try:
                 roi_request = AgentRequest(
                     context=context,
-                    task_type="roi_calculation",
+                    task_type="calculate_roi",
                     parameters={**project_data, **results},
                 )
                 roi_response = await self.agents["roi_estimator"].process(roi_request)
@@ -107,7 +119,7 @@ class CapExOrchestrator:
             try:
                 desc_request = AgentRequest(
                     context=context,
-                    task_type="description_generation",
+                    task_type="generate_description",
                     parameters={**project_data, **results},
                 )
                 desc_response = await self.agents["description"].process(desc_request)
@@ -122,7 +134,7 @@ class CapExOrchestrator:
             try:
                 just_request = AgentRequest(
                     context=context,
-                    task_type="justification_generation",
+                    task_type="write_justification",
                     parameters={**project_data, **results},
                 )
                 just_response = await self.agents["justification"].process(just_request)
@@ -137,7 +149,7 @@ class CapExOrchestrator:
             try:
                 autofill_request = AgentRequest(
                     context=context,
-                    task_type="form_autofill",
+                    task_type="autofill_capex_form",
                     parameters={**project_data, **results},
                 )
                 autofill_response = await self.agents["autofill"].process(

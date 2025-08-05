@@ -3,7 +3,7 @@
 # Import all entities to ensure they are registered with SQLAlchemy
 
 # Assistant entities (domain-specific)
-from .assistants import approval, approval_workflow, capex
+from .assistants import capex
 
 # Core entities
 from .core import account, enums, organization, user

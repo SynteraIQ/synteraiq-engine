@@ -21,7 +21,7 @@ from flow.temporal.python.workflows.capex_workflow import (
 from temporalio import workflow
 from temporalio.client import Client
 
-from api.entities.assistants.approval_workflow import ApprovalDecision, ApprovalRequest
+from api.entities.core.workflow import Workflow, StepAction, ActionType, WorkflowStatus
 from api.entities.assistants.capex import CapExProposal
 from api.schemas.domains.capex.capex import (  # Import workflow data structures
     CapExProposalCreate,
@@ -307,21 +307,26 @@ class CapExWorkflowService:
 
     async def create_approval_request_from_proposal(
         self, proposal: CapExProposal
-    ) -> ApprovalRequest:
+    ) -> Workflow:
         """Create an approval request from a CapEx proposal"""
         try:  # Create approval request
-            approval_request = ApprovalRequest(
+            approval_request = Workflow(
                 id=uuid4(),
                 account_id=proposal.account_id,
                 organization_id=proposal.organization_id,
-                title=proposal.title,
+                name=proposal.project_name,
                 description=proposal.description,
-                request_type="capex_proposal",
-                workflow_id=proposal.workflow_id,
-                requester_id=proposal.requestor_id,
-                current_step=1,
-                status="pending",
-                requested_at=datetime.utcnow(),
+                workflow_type="capex_approval",
+                reference_id=str(proposal.id),
+                reference_type="capex_proposal",
+                initiated_by_id=proposal.created_by,
+                initiated_by_name="System",  # TODO: Get actual user name
+                temporal_workflow_id=proposal.workflow_id,
+                temporal_run_id=proposal.workflow_run_id,
+                current_step_index=0,
+                total_steps=proposal.total_steps or 1,
+                status=WorkflowStatus.PENDING,
+                created_at=datetime.utcnow(),
             )
 
             self.db.add(approval_request)
@@ -340,20 +345,29 @@ class CapExWorkflowService:
 
     async def update_approval_request_status(
         self, approval_request_id: UUID, status: str, current_step: int
-    ) -> ApprovalRequest:
+    ) -> Workflow:
         """Update approval request status"""
         try:
             approval_request = (
-                self.db.query(ApprovalRequest)
-                .filter(ApprovalRequest.id == approval_request_id)
+                self.db.query(Workflow)
+                .filter(Workflow.id == approval_request_id)
                 .first()
             )
 
             if not approval_request:
                 raise Exception("Approval request not found")
 
-            approval_request.status = status
-            approval_request.current_step = current_step
+            # Map string status to WorkflowStatus enum
+            status_map = {
+                "pending": WorkflowStatus.PENDING,
+                "in_progress": WorkflowStatus.IN_PROGRESS,
+                "approved": WorkflowStatus.COMPLETED,
+                "rejected": WorkflowStatus.FAILED,
+                "cancelled": WorkflowStatus.CANCELLED,
+                "expired": WorkflowStatus.EXPIRED,
+            }
+            approval_request.status = status_map.get(status, WorkflowStatus.PENDING)
+            approval_request.current_step_index = current_step
 
             if status in ["approved", "rejected", "cancelled", "expired"]:
                 approval_request.completed_at = datetime.utcnow()

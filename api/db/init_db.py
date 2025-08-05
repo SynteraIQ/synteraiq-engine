@@ -18,7 +18,9 @@ def init_db():
 
     except Exception as e:
         logger.error(f"Error creating database tables: {str(e)}")
-        raise
+        # Don't raise if it's a duplicate table error - tables already exist
+        if "already exists" not in str(e):
+            raise
 
 
 if __name__ == "__main__":
