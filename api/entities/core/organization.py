@@ -1,46 +1,50 @@
-import enum
-
 from sqlalchemy import (
     Column,
-    Enum,
-    Integer,
+    ForeignKey,
     String,
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
-
-from .base import BaseTenantScoped
-
-
-class OrganizationStatus(enum.Enum):
-    """Organization status enumeration"""
-
-    ACTIVE = "active"
-    SUSPENDED = "suspended"
-    PENDING = "pending"
-    CANCELLED = "cancelled"
+from .base import BaseEntity
+from .mixins import SoftDeleteMixin, TenantScopedMixin
 
 
-class Organization(BaseTenantScoped):
-    """Organization model - represents a sub-organization within an account"""
-
+class Organization(BaseEntity, SoftDeleteMixin, TenantScopedMixin):
+    """Represents an organization/unit within an Account"""
     __tablename__ = "organizations"
     __table_args__ = (
         UniqueConstraint("account_id", "slug", name="uq_organization_account_slug"),
-        {"extend_existing": True},
     )
 
-    # Basic Information
+    # Basic Info
     name = Column(String(255), nullable=False, index=True)
-    slug = Column(String(100), nullable=False)  # Unique per account via constraint
+    slug = Column(String(100), nullable=False, index=True)  # URL-friendly identifier within the account
     description = Column(Text, nullable=True)
-
-    # Organization Settings
-    status = Column(
-        Enum(OrganizationStatus), default=OrganizationStatus.ACTIVE, nullable=False
-    )
-    max_users = Column(Integer, default=10, nullable=False)
 
     # Relationships
     account = relationship("Account", back_populates="organizations")
+    organization_admins = relationship(
+        "OrganizationAdmin",
+        back_populates="organization",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    # Future relationships (departments, projects, etc.)
+    # departments = relationship("Department", back_populates="organization")
+
+
+class OrganizationAdmin(BaseEntity):
+    """Organization-level administrator mapping"""
+    __tablename__ = "organization_admins"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_organization_admin"),
+    )
+
+    organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), nullable=False)  # References users table
+
+    # Relationships
+    organization = relationship("Organization", back_populates="organization_admins")

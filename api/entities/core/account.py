@@ -1,90 +1,84 @@
 import enum
-
 from sqlalchemy import (
     JSON,
-    Boolean,
     Column,
     Enum,
-    ForeignKey,
-    Index,
     Integer,
     String,
-    Text,
-    UniqueConstraint,
+    Index,
+    ForeignKey
 )
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
+from .base import BaseEntity
+from .mixins import SoftDeleteMixin
 
-from .base import BaseModel
-from .enums import UserRole
+
+class AccountType(str, enum.Enum):
+    """Type of account"""
+    INDIVIDUAL = "individual"
+    BUSINESS = "business"
+    ENTERPRISE = "enterprise"
 
 
-class AccountStatus(enum.Enum):
-    """Account status enumeration"""
-
+class AccountStatus(str, enum.Enum):
+    """Account lifecycle status"""
     ACTIVE = "active"
     SUSPENDED = "suspended"
-    PENDING = "pending"
     CANCELLED = "cancelled"
 
 
-class Account(BaseModel):
-    """Multi-tenant account model - represents the top-level organization
-
-    PII-conscious design:
-    - All contact information fields are optional
-    - Uses slug/id as primary identifiers instead of email
-    - Contact preferences allow flexible communication methods
-    """
-
+class Account(BaseEntity, SoftDeleteMixin):
+    """Multi-tenant account - top-level enterprise container"""
     __tablename__ = "accounts"
+    __table_args__ = (
+        Index('ix_accounts_status', 'status'),
+        Index('ix_accounts_type', 'type'),
+    )
 
+    # ---------- Core Identity ----------
+    name = Column(String(255), nullable=False, index=True)           # Legal/system name
+    slug = Column(String(100), unique=True, nullable=False, index=True)
+    display_name = Column(String(255), nullable=False)               # Displayed in UI
+    type = Column(Enum(AccountType), default=AccountType.BUSINESS, nullable=False)
 
-    # Basic Information
-    name = Column(String(255), nullable=False, index=True)  # Display name
-    slug = Column(String(100), unique=True, nullable=False, index=True)  # URL-friendly identifier
-    description = Column(Text, nullable=True)
+    # ---------- Enterprise Metadata ----------
+    tax_id = Column(String(50), nullable=True, unique=True)          # GST/EIN/VAT
+    industry = Column(String(50), nullable=True)                     # NAICS/SIC or freeform
+    company_size = Column(String(20), nullable=True)                 # small, medium, large, enterprise
+    regulatory_region = Column(String(50), nullable=True)            # e.g., EU, APAC, Americas
 
-    # Contact Information (PII-conscious design - all fields optional)
-    email = Column(String(255), nullable=True, index=True)  # Optional contact email
-    phone = Column(String(50), nullable=True)  # Optional phone
-    website = Column(String(255), nullable=True)  # Public website
+    # ---------- Minimal Contact ----------
+    primary_email = Column(String(255), nullable=True, index=True)
+    primary_phone = Column(String(50), nullable=True)
 
-    # Contact preferences
-    contact_preference = Column(String(50), nullable=True)  # "email", "phone", "none"
-    contact_verified = Column(Boolean, default=True, nullable=False)  # Whether contact info is verified
-
-    # Account Settings
+    # ---------- Status ----------
     status = Column(Enum(AccountStatus), default=AccountStatus.ACTIVE, nullable=False)
 
-    # Subscription and Limits
-    subscription_tier = Column(String(50), default="free", nullable=False)
-    max_organizations = Column(Integer, default=1, nullable=False)
-    max_users = Column(Integer, default=10, nullable=False)
+    # ---------- Regional Settings ----------
+    country = Column(String(3), nullable=False, default="IND")       # ISO 3166-1 alpha-3
+    currency = Column(String(10), nullable=False, default="INR")     # ISO 4217
+    timezone = Column(String(50), nullable=False, default="Asia/Kolkata")
+    language = Column(String(10), nullable=False, default="en-IN")
 
-    # Settings and Metadata
-    settings = Column(JSON, default={}, nullable=False)  # Account preferences
-    metadata = Column(JSON, default={}, nullable=False)  # Custom metadata
+    # ---------- Subscription & Limits ----------
+    subscription_tier = Column(String(50), default="trial", nullable=False)
+    max_workspaces = Column(Integer, default=10, nullable=False)
+    max_users = Column(Integer, default=50, nullable=False)
 
-    # Relationships
-    organizations = relationship(
-        "Organization", back_populates="account", cascade="all, delete-orphan"
-    )
-    account_admins = relationship(
-        "AccountAdmin", back_populates="account", cascade="all, delete-orphan"
-    )
+    # ---------- Display & Flexible Settings ----------
+    ui_labels = Column(JSON, default=dict, nullable=False)
+    # Example: {"workspace": "Business Unit", "project": "WBS Request", "user": "Associate"}
+    settings = Column(JSON, default=dict, nullable=False)            # Feature flags
+    metadata = Column(JSON, default=dict, nullable=False)            # Custom data
 
+    # ---------- Relationships ----------
+    workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")
+    roles = relationship("Role", back_populates="account")
+    account_admins = relationship("AccountAdmin", back_populates="account", cascade="all, delete-orphan")
 
-class AccountAdmin(BaseModel):
-    """Account admin model - manages account-level administrators"""
-
-    __tablename__ = "account_admins"
-    __table_args__ = (
-        UniqueConstraint("account_id", "user_id", name="uq_account_admin")
-    )
-
-    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id"), nullable=False)
-    user_id = Column(UUID(as_uuid=True), nullable=False)  # References users table
-
-    # Relationships
-    account = relationship("Account", back_populates="account_admins")
+    # Configurations (1-1 child tables)
+    security_config = relationship("AccountSecurityConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    integration_config = relationship("AccountIntegrationConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    compliance_config = relationship("AccountComplianceConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    ai_config = relationship("AccountAIConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    workflow_config = relationship("AccountWorkflowConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
