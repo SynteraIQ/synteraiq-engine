@@ -1,0 +1,576 @@
+{
+	"info": {
+		"_postman_id": "synteraiq-aop-api",
+		"name": "Synteraiq AOP API",
+		"description": "Complete API collection for Synteraiq AOP (Annual Operating Plan) management including file upload, project management, and statistics.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "Authentication",
+			"item": [
+				{
+					"name": "Get Test Token",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"test@example.com\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/auth/test-token",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"auth",
+								"test-token"
+							]
+						},
+						"description": "Get a test JWT token for development/testing purposes"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Current User",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/auth/me",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"auth",
+								"me"
+							]
+						},
+						"description": "Get current user information from JWT token"
+					},
+					"response": []
+				}
+			],
+			"description": "Authentication endpoints for getting tokens and user info"
+		},
+		{
+			"name": "AOP File Upload (Intake)",
+			"item": [
+				{
+					"name": "Upload AOP Excel File",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "file",
+									"type": "file",
+									"src": []
+								}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/capex/intake/capex/intake/upload-aop",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"intake",
+								"capex",
+								"intake",
+								"upload-aop"
+							]
+						},
+						"description": "Upload and process AOP (Annual Operating Plan) Excel file. The file should contain columns like Department, Project Name, Budget Amount, etc."
+					},
+					"response": []
+				},
+				{
+					"name": "Download AOP Template",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/capex/intake/capex/intake/template",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"intake",
+								"capex",
+								"intake",
+								"template"
+							]
+						},
+						"description": "Download AOP Excel template with sample data structure"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Uploaded AOP Projects",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/intake/capex/intake/projects?department={{department}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"intake",
+								"capex",
+								"intake",
+								"projects"
+							],
+							"query": [
+								{
+									"key": "department",
+									"value": "{{department}}",
+									"description": "Filter by department (optional)",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Get AOP projects from uploaded files with optional department filter"
+					},
+					"response": []
+				},
+				{
+					"name": "Get AOP Upload Statistics",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/intake/capex/intake/stats",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"intake",
+								"capex",
+								"intake",
+								"stats"
+							]
+						},
+						"description": "Get AOP statistics from uploaded files including total projects, budget, and department breakdown"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Valid Departments",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/capex/intake/capex/intake/departments",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"intake",
+								"capex",
+								"intake",
+								"departments"
+							]
+						},
+						"description": "Get list of valid departments for AOP projects"
+					},
+					"response": []
+				}
+			],
+			"description": "Endpoints for uploading and processing AOP Excel files"
+		},
+		{
+			"name": "AOP Project Management",
+			"item": [
+				{
+					"name": "Get AOP Projects",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/aop/capex/aop/projects?department={{department}}&fiscal_year={{fiscal_year}}&is_active={{is_active}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"aop",
+								"capex",
+								"aop",
+								"projects"
+							],
+							"query": [
+								{
+									"key": "department",
+									"value": "{{department}}",
+									"description": "Filter by department (optional)",
+									"disabled": true
+								},
+								{
+									"key": "fiscal_year",
+									"value": "{{fiscal_year}}",
+									"description": "Filter by fiscal year (optional)",
+									"disabled": true
+								},
+								{
+									"key": "is_active",
+									"value": "{{is_active}}",
+									"description": "Filter by active status (default: true)",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Get AOP projects with optional filtering by department, fiscal year, and active status"
+					},
+					"response": []
+				},
+				{
+					"name": "Get AOP Project by ID",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/aop/capex/aop/projects/{{project_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"aop",
+								"capex",
+								"aop",
+								"projects",
+								"{{project_id}}"
+							]
+						},
+						"description": "Get a specific AOP project by ID"
+					},
+					"response": []
+				},
+				{
+					"name": "Get AOP Departments",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/aop/capex/aop/departments",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"aop",
+								"capex",
+								"aop",
+								"departments"
+							]
+						},
+						"description": "Get list of departments from AOP projects"
+					},
+					"response": []
+				},
+				{
+					"name": "Get AOP Statistics",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/aop/capex/aop/stats",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"aop",
+								"capex",
+								"aop",
+								"stats"
+							]
+						},
+						"description": "Get comprehensive AOP statistics including total projects, budget, and department breakdown"
+					},
+					"response": []
+				}
+			],
+			"description": "Endpoints for managing and querying AOP projects"
+		},
+		{
+			"name": "CapEx Proposals",
+			"item": [
+				{
+					"name": "Create CapEx Proposal",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"project_name\": \"Server Upgrade 2024\",\n  \"department\": \"IT\",\n  \"amount\": 50000.00,\n  \"description\": \"Upgrade server infrastructure for better performance\",\n  \"aop_project_id\": \"{{aop_project_id}}\",\n  \"project_type\": \"infrastructure\",\n  \"category\": \"Hardware\",\n  \"risk_level\": \"medium\",\n  \"timeline_months\": 6,\n  \"business_case\": \"Improve system performance and reliability\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/capex/proposals/capex/proposals/",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"proposals",
+								"capex",
+								"proposals",
+								""
+							]
+						},
+						"description": "Create a new CapEx proposal, optionally linked to an AOP project"
+					},
+					"response": []
+				},
+				{
+					"name": "Get CapEx Proposals",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/proposals/capex/proposals/?status={{status}}&department={{department}}&aop_project_id={{aop_project_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"proposals",
+								"capex",
+								"proposals",
+								""
+							],
+							"query": [
+								{
+									"key": "status",
+									"value": "{{status}}",
+									"description": "Filter by approval status (draft, submitted, under_review, approved, rejected, cancelled)",
+									"disabled": true
+								},
+								{
+									"key": "department",
+									"value": "{{department}}",
+									"description": "Filter by department",
+									"disabled": true
+								},
+								{
+									"key": "aop_project_id",
+									"value": "{{aop_project_id}}",
+									"description": "Filter by AOP project ID",
+									"disabled": true
+								}
+							]
+						},
+						"description": "Get CapEx proposals with optional filtering"
+					},
+					"response": []
+				},
+				{
+					"name": "Get CapEx Proposal by ID",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{auth_token}}"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/capex/proposals/capex/proposals/{{proposal_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"capex",
+								"proposals",
+								"capex",
+								"proposals",
+								"{{proposal_id}}"
+							]
+						},
+						"description": "Get a specific CapEx proposal by ID"
+					},
+					"response": []
+				}
+			],
+			"description": "Endpoints for creating and managing CapEx proposals linked to AOP projects"
+		},
+		{
+			"name": "Health & System",
+			"item": [
+				{
+					"name": "Health Check",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/health",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"health"
+							]
+						},
+						"description": "Check if the API is running"
+					},
+					"response": []
+				},
+				{
+					"name": "API Root",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								""
+							]
+						},
+						"description": "Get API root information"
+					},
+					"response": []
+				}
+			],
+			"description": "System health and information endpoints"
+		}
+	],
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost:5001",
+			"type": "string"
+		},
+		{
+			"key": "auth_token",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "project_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "proposal_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "aop_project_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "department",
+			"value": "IT",
+			"type": "string"
+		},
+		{
+			"key": "fiscal_year",
+			"value": "2024",
+			"type": "string"
+		},
+		{
+			"key": "is_active",
+			"value": "true",
+			"type": "string"
+		},
+		{
+			"key": "status",
+			"value": "draft",
+			"type": "string"
+		}
+	]
+}

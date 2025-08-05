@@ -1,0 +1,17 @@
+Subject: New Server Infrastructure for Data Center Expansion
+
+We need to purchase new server infrastructure to support our growing data center operations.
+
+Project Details:
+- Purchase of 10 high-performance servers
+- Each server costs approximately $15,000
+- Total estimated cost: $150,000
+- Expected completion: Q4 2024
+- Department: IT Infrastructure
+
+Business Justification:
+This investment will increase our data processing capacity by 40% and support the anticipated growth in customer demand. The new servers will replace aging infrastructure that is approaching end-of-life.
+
+Expected ROI: 25% over 3 years through improved efficiency and reduced maintenance costs.
+
+Budget Category: Budgeted - This project was included in the 2024 AOP under the IT Infrastructure expansion initiative.

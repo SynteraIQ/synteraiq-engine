@@ -41,7 +41,7 @@ init_test_data() {
         print_status "Initializing test data..."
         print_status "Current directory: $(pwd)"
         print_status "Directory contents:"
-        
+
         if [ -f "scripts/init-test-data.sh" ]; then
             # Make script executable and run it
             chmod +x scripts/init-test-data.sh
@@ -58,14 +58,14 @@ init_test_data() {
 # Main execution
 main() {
     print_status "Starting SynteraIQ Engine container..."
-    
+
     # wait_for_db
     # run_migrations
     # init_test_data
-    
+
     print_success "Container initialization completed"
     print_status "Starting application: $@"
-    
+
     # Execute the main command
     exec "$@"
 }

@@ -19,4 +19,4 @@ echo "📦 Deploying..."
 vercel --prod
 
 echo "✅ Deployment completed!"
-echo "🌐 Your API is now live at: https://your-app.vercel.app" 
+echo "🌐 Your API is now live at: https://your-app.vercel.app"

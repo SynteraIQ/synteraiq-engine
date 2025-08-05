@@ -3,39 +3,41 @@
 Test script for authentication endpoint
 """
 
-import requests
 import json
+
+import requests
 
 # Configuration
 BASE_URL = "http://localhost:5001"
 LOGIN_ENDPOINT = f"{BASE_URL}/auth/login"
 
+
 def test_login():
     """Test the login endpoint"""
-    
+
     # Test data
     test_email = "admin@example.com"  # This should match a user in your database
-    
+
     print(f"Testing login with email: {test_email}")
     print(f"Endpoint: {LOGIN_ENDPOINT}")
     print("-" * 50)
-    
+
     try:
         # Make the request
         response = requests.post(
             LOGIN_ENDPOINT,
             headers={"Content-Type": "application/json"},
-            json={"email": test_email}
+            json={"email": test_email},
         )
-        
+
         print(f"Status Code: {response.status_code}")
         print(f"Response Headers: {dict(response.headers)}")
-        
+
         if response.status_code == 200:
             data = response.json()
             print("✅ Login successful!")
             print(f"Response: {json.dumps(data, indent=2)}")
-            
+
             # Extract key information
             if data.get("success"):
                 print(f"\n📋 Summary:")
@@ -46,11 +48,14 @@ def test_login():
         else:
             print("❌ Login failed!")
             print(f"Error: {response.text}")
-            
+
     except requests.exceptions.ConnectionError:
-        print("❌ Connection failed! Make sure the backend server is running on port 5001")
+        print(
+            "❌ Connection failed! Make sure the backend server is running on port 5001"
+        )
     except Exception as e:
         print(f"❌ Unexpected error: {str(e)}")
+
 
 def test_health():
     """Test if the server is running"""
@@ -66,10 +71,11 @@ def test_health():
         print("❌ Server is not running!")
         return False
 
+
 if __name__ == "__main__":
     print("🧪 Testing Synteraiq Authentication System")
     print("=" * 50)
-    
+
     # First check if server is running
     if test_health():
         print("\n" + "=" * 50)
@@ -77,4 +83,4 @@ if __name__ == "__main__":
     else:
         print("\nPlease start the backend server first:")
         print("cd synteraiq-engine/apps/api")
-        print("python -m uvicorn main:app --reload --host 0.0.0.0 --port 5001") 
+        print("python -m uvicorn main:app --reload --host 0.0.0.0 --port 5001")

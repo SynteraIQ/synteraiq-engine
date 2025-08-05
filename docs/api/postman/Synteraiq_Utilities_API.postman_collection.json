@@ -1,0 +1,747 @@
+{
+  "info": {
+    "_postman_id": "synteraiq-utilities-api",
+    "name": "Synteraiq Utilities API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Postman collection for Synteraiq Utilities, Approvals, Chat, and other supporting API endpoints. Uses {{base_url}} as the environment variable for the API root."
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "auth_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Approvals",
+      "item": [
+        {
+          "name": "POST /approvals/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approval_type\": \"capex_proposal\",\n  \"entity_id\": \"550e8400-e29b-41d4-a716-446655440007\",\n  \"initiator_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n  \"approvers\": [\n    {\n      \"user_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n      \"level\": 1,\n      \"role\": \"department_head\"\n    },\n    {\n      \"user_id\": \"550e8400-e29b-41d4-a716-446655440009\",\n      \"level\": 2,\n      \"role\": \"finance_manager\"\n    }\n  ],\n  \"metadata\": {\n    \"amount\": 750000,\n    \"department\": \"Technology\",\n    \"project_type\": \"technology\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/approvals/",
+              "host": ["{{base_url}}"],
+              "path": ["approvals", ""]
+            },
+            "description": "Create a new approval workflow"
+          }
+        },
+        {
+          "name": "GET /approvals/",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/approvals/?page=1&page_size=20&status=pending&approval_type=capex_proposal&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["approvals", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "approval_type",
+                  "value": "capex_proposal"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List approvals with pagination and filtering"
+          }
+        },
+        {
+          "name": "GET /approvals/{approval_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/approvals/550e8400-e29b-41d4-a716-446655440015",
+              "host": ["{{base_url}}"],
+              "path": ["approvals", "550e8400-e29b-41d4-a716-446655440015"]
+            },
+            "description": "Get approval by ID"
+          }
+        },
+        {
+          "name": "POST /approvals/{approval_id}/approve",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approver_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n  \"comments\": \"Approved after review\",\n  \"level\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/approvals/550e8400-e29b-41d4-a716-446655440015/approve",
+              "host": ["{{base_url}}"],
+              "path": ["approvals", "550e8400-e29b-41d4-a716-446655440015", "approve"]
+            },
+            "description": "Approve an approval request"
+          }
+        },
+        {
+          "name": "POST /approvals/{approval_id}/reject",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approver_id\": \"550e8400-e29b-41d4-a716-446655440008\",\n  \"comments\": \"Rejected due to insufficient justification\",\n  \"level\": 1\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/approvals/550e8400-e29b-41d4-a716-446655440015/reject",
+              "host": ["{{base_url}}"],
+              "path": ["approvals", "550e8400-e29b-41d4-a716-446655440015", "reject"]
+            },
+            "description": "Reject an approval request"
+          }
+        },
+        {
+          "name": "GET /approvals/pending",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/approvals/pending?page=1&page_size=20&approval_type=capex_proposal",
+              "host": ["{{base_url}}"],
+              "path": ["approvals", "pending"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "approval_type",
+                  "value": "capex_proposal"
+                }
+              ]
+            },
+            "description": "Get pending approvals for current user"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chat",
+      "item": [
+        {
+          "name": "POST /chat/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"I need help creating a CapEx proposal for a new server infrastructure project. Budget is $250,000.\",\n  \"conversation_id\": \"550e8400-e29b-41d4-a716-446655440016\",\n  \"assistant_type\": \"capex\",\n  \"context\": {\n    \"user_id\": \"550e8400-e29b-41d4-a716-446655440000\",\n    \"account_id\": \"550e8400-e29b-41d4-a716-446655440001\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/chat/",
+              "host": ["{{base_url}}"],
+              "path": ["chat", ""]
+            },
+            "description": "Send a chat message to an assistant"
+          }
+        },
+        {
+          "name": "GET /chat/conversations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/chat/conversations?page=1&page_size=20&assistant_type=capex&sort_by=updated_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["chat", "conversations"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "assistant_type",
+                  "value": "capex"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "updated_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List chat conversations"
+          }
+        },
+        {
+          "name": "GET /chat/conversations/{conversation_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/chat/conversations/550e8400-e29b-41d4-a716-446655440016",
+              "host": ["{{base_url}}"],
+              "path": ["chat", "conversations", "550e8400-e29b-41d4-a716-446655440016"]
+            },
+            "description": "Get chat conversation by ID"
+          }
+        },
+        {
+          "name": "DELETE /chat/conversations/{conversation_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/chat/conversations/550e8400-e29b-41d4-a716-446655440016",
+              "host": ["{{base_url}}"],
+              "path": ["chat", "conversations", "550e8400-e29b-41d4-a716-446655440016"]
+            },
+            "description": "Delete chat conversation"
+          }
+        },
+        {
+          "name": "POST /chat/conversations/{conversation_id}/export",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"format\": \"pdf\",\n  \"include_metadata\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/chat/conversations/550e8400-e29b-41d4-a716-446655440016/export",
+              "host": ["{{base_url}}"],
+              "path": ["chat", "conversations", "550e8400-e29b-41d4-a716-446655440016", "export"]
+            },
+            "description": "Export chat conversation"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Smart Upload",
+      "item": [
+        {
+          "name": "POST /smart-upload/",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "upload_type",
+                  "value": "capex_proposal",
+                  "type": "text"
+                },
+                {
+                  "key": "metadata",
+                  "value": "{\"department\": \"Technology\", \"project_type\": \"infrastructure\"}",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/smart-upload/",
+              "host": ["{{base_url}}"],
+              "path": ["smart-upload", ""]
+            },
+            "description": "Upload file with smart processing"
+          }
+        },
+        {
+          "name": "GET /smart-upload/",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/smart-upload/?page=1&page_size=20&upload_type=capex_proposal&status=processed&sort_by=created_at&sort_order=desc",
+              "host": ["{{base_url}}"],
+              "path": ["smart-upload", ""],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "upload_type",
+                  "value": "capex_proposal"
+                },
+                {
+                  "key": "status",
+                  "value": "processed"
+                },
+                {
+                  "key": "sort_by",
+                  "value": "created_at"
+                },
+                {
+                  "key": "sort_order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "List smart uploads with pagination"
+          }
+        },
+        {
+          "name": "GET /smart-upload/{upload_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/smart-upload/550e8400-e29b-41d4-a716-446655440017",
+              "host": ["{{base_url}}"],
+              "path": ["smart-upload", "550e8400-e29b-41d4-a716-446655440017"]
+            },
+            "description": "Get smart upload by ID"
+          }
+        },
+        {
+          "name": "DELETE /smart-upload/{upload_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/smart-upload/550e8400-e29b-41d4-a716-446655440017",
+              "host": ["{{base_url}}"],
+              "path": ["smart-upload", "550e8400-e29b-41d4-a716-446655440017"]
+            },
+            "description": "Delete smart upload"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Schema Management",
+      "item": [
+        {
+          "name": "GET /schema-management/schemas",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/schema-management/schemas?schema_type=capex_proposal&version=latest",
+              "host": ["{{base_url}}"],
+              "path": ["schema-management", "schemas"],
+              "query": [
+                {
+                  "key": "schema_type",
+                  "value": "capex_proposal"
+                },
+                {
+                  "key": "version",
+                  "value": "latest"
+                }
+              ]
+            },
+            "description": "Get available schemas"
+          }
+        },
+        {
+          "name": "GET /schema-management/schemas/{schema_id}",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/schema-management/schemas/550e8400-e29b-41d4-a716-446655440018",
+              "host": ["{{base_url}}"],
+              "path": ["schema-management", "schemas", "550e8400-e29b-41d4-a716-446655440018"]
+            },
+            "description": "Get schema by ID"
+          }
+        },
+        {
+          "name": "POST /schema-management/schemas",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"CapEx Proposal Schema v2\",\n  \"schema_type\": \"capex_proposal\",\n  \"version\": \"2.0.0\",\n  \"schema_definition\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"project_name\": {\"type\": \"string\"},\n      \"department\": {\"type\": \"string\"},\n      \"amount\": {\"type\": \"number\"},\n      \"description\": {\"type\": \"string\"}\n    },\n    \"required\": [\"project_name\", \"department\", \"amount\"]\n  },\n  \"is_active\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/schema-management/schemas",
+              "host": ["{{base_url}}"],
+              "path": ["schema-management", "schemas"]
+            },
+            "description": "Create a new schema"
+          }
+        },
+        {
+          "name": "PUT /schema-management/schemas/{schema_id}",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated CapEx Proposal Schema\",\n  \"version\": \"2.1.0\",\n  \"schema_definition\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"project_name\": {\"type\": \"string\"},\n      \"department\": {\"type\": \"string\"},\n      \"amount\": {\"type\": \"number\"},\n      \"description\": {\"type\": \"string\"},\n      \"expected_roi\": {\"type\": \"number\"}\n    },\n    \"required\": [\"project_name\", \"department\", \"amount\"]\n  },\n  \"is_active\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/schema-management/schemas/550e8400-e29b-41d4-a716-446655440018",
+              "host": ["{{base_url}}"],
+              "path": ["schema-management", "schemas", "550e8400-e29b-41d4-a716-446655440018"]
+            },
+            "description": "Update schema"
+          }
+        },
+        {
+          "name": "DELETE /schema-management/schemas/{schema_id}",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/schema-management/schemas/550e8400-e29b-41d4-a716-446655440018",
+              "host": ["{{base_url}}"],
+              "path": ["schema-management", "schemas", "550e8400-e29b-41d4-a716-446655440018"]
+            },
+            "description": "Delete schema"
+          }
+        }
+      ]
+    },
+    {
+      "name": "OAuth",
+      "item": [
+        {
+          "name": "GET /oauth/authorize",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/oauth/authorize?client_id=your_client_id&redirect_uri=http://localhost:3000/callback&response_type=code&scope=read write",
+              "host": ["{{base_url}}"],
+              "path": ["oauth", "authorize"],
+              "query": [
+                {
+                  "key": "client_id",
+                  "value": "your_client_id"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "http://localhost:3000/callback"
+                },
+                {
+                  "key": "response_type",
+                  "value": "code"
+                },
+                {
+                  "key": "scope",
+                  "value": "read write"
+                }
+              ]
+            },
+            "description": "OAuth authorization endpoint"
+          }
+        },
+        {
+          "name": "POST /oauth/token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "authorization_code"
+                },
+                {
+                  "key": "client_id",
+                  "value": "your_client_id"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "your_client_secret"
+                },
+                {
+                  "key": "code",
+                  "value": "authorization_code_here"
+                },
+                {
+                  "key": "redirect_uri",
+                  "value": "http://localhost:3000/callback"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/oauth/token",
+              "host": ["{{base_url}}"],
+              "path": ["oauth", "token"]
+            },
+            "description": "OAuth token endpoint"
+          }
+        },
+        {
+          "name": "POST /oauth/refresh",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "value": "refresh_token"
+                },
+                {
+                  "key": "client_id",
+                  "value": "your_client_id"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "your_client_secret"
+                },
+                {
+                  "key": "refresh_token",
+                  "value": "refresh_token_here"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/oauth/refresh",
+              "host": ["{{base_url}}"],
+              "path": ["oauth", "refresh"]
+            },
+            "description": "OAuth refresh token endpoint"
+          }
+        },
+        {
+          "name": "POST /oauth/revoke",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "client_id",
+                  "value": "your_client_id"
+                },
+                {
+                  "key": "client_secret",
+                  "value": "your_client_secret"
+                },
+                {
+                  "key": "token",
+                  "value": "token_to_revoke"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/oauth/revoke",
+              "host": ["{{base_url}}"],
+              "path": ["oauth", "revoke"]
+            },
+            "description": "OAuth token revocation endpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public",
+      "item": [
+        {
+          "name": "GET /public/",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/public/",
+              "host": ["{{base_url}}"],
+              "path": ["public", ""]
+            },
+            "description": "Public endpoint for general information"
+          }
+        }
+      ]
+    }
+  ]
+}
