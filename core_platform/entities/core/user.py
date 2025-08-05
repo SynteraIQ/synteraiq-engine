@@ -1,10 +1,10 @@
 import enum
-from sqlalchemy import Column, String, Boolean, DateTime, JSON, Index
+from sqlalchemy import Column, String, Boolean, DateTime, JSON, Index, Integer
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
-from platform.entities.core.base import BaseEntity
-from platform.entities.core.mixins import SoftDeleteMixin
+from core_platform.entities.core.base import BaseEntity
+from core_platform.entities.core.mixins import SoftDeleteMixin
 
 
 class UserStatus(str, enum.Enum):
@@ -53,7 +53,7 @@ class User(BaseEntity, SoftDeleteMixin):
     sso_id = Column(String(255), nullable=True)
     
     # Metadata
-    metadata = Column(JSON, default=dict, nullable=False)
+    meta_data = Column("metadata", JSON, default=dict, nullable=False)
     
     # Relationships
     user_roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan")

@@ -11,7 +11,7 @@ from sqlalchemy import select, and_, or_, func
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.exc import IntegrityError
 
-from ..entities.core import (
+from ...entities.core import (
     Account, 
     AccountStatus, 
     AccountType,
@@ -164,7 +164,7 @@ class AccountRepository:
             'tax_id', 'industry', 'company_size', 'regulatory_region',
             'country', 'currency', 'timezone', 'language',
             'subscription_tier', 'max_workspaces', 'max_users',
-            'ui_labels', 'settings', 'metadata'
+            'ui_labels', 'settings', 'meta_data'
         }
         
         for field, value in kwargs.items():
@@ -197,11 +197,11 @@ class AccountRepository:
         account.status = status
         
         # Track status change in metadata
-        if not account.metadata:
-            account.metadata = {}
+        if not account.meta_data:
+            account.meta_data = {}
         
-        account.metadata['status_history'] = account.metadata.get('status_history', [])
-        account.metadata['status_history'].append({
+        account.meta_data['status_history'] = account.meta_data.get('status_history', [])
+        account.meta_data['status_history'].append({
             'status': status.value,
             'reason': reason,
             'changed_at': datetime.now(timezone.utc).isoformat()

@@ -69,7 +69,7 @@ class Account(BaseEntity, SoftDeleteMixin):
     ui_labels = Column(JSON, default=dict, nullable=False)
     # Example: {"workspace": "Business Unit", "project": "WBS Request", "user": "Associate"}
     settings = Column(JSON, default=dict, nullable=False)            # Feature flags
-    metadata = Column(JSON, default=dict, nullable=False)            # Custom data
+    meta_data = Column("metadata", JSON, default=dict, nullable=False)  # Custom data - renamed to avoid SQLAlchemy conflict
 
     # ---------- Relationships ----------
     workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")

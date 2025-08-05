@@ -1,9 +1,9 @@
 import enum
-from sqlalchemy import Column, ForeignKey, DateTime, UniqueConstraint, CheckConstraint
+from sqlalchemy import Column, ForeignKey, DateTime, UniqueConstraint, CheckConstraint, String, Enum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
-from platform.entities.core.base import BaseEntity
+from core_platform.entities.core.base import BaseEntity
 
 
 class RoleScope(str, enum.Enum):
