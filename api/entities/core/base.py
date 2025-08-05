@@ -1,18 +1,33 @@
-# from sqlalchemy.ext.declarative import declarative_base
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import UUID, Column, DateTime, ForeignKey
+from sqlalchemy.ext.declarative import declarative_base
 
-from api.db.database import Base
+# Create the Base here, not import from database
+Base = declarative_base()
 
-# Base = declarative_base()
 
-
-class BaseTenantScoped:
-    """Base class for all tenant-scoped models"""
+class BaseModel(Base):
+    """Base model with common fields for all entities"""
 
     __abstract__ = True
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    created_at = Column(
+        DateTime, default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class BaseTenantScoped(BaseModel):
+    """Mixin class for all tenant-scoped models"""
 
     account_id = Column(
         UUID(as_uuid=True), ForeignKey("accounts.id"), nullable=False, index=True
@@ -21,33 +36,3 @@ class BaseTenantScoped:
         UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=True, index=True
     )
 
-
-class MultiTenantBase(Base):
-    """Base model with common multi-tenant fields"""
-
-    __abstract__ = True
-
-    # Multi-tenant isolation fields
-    account_id = Column(
-        UUID(as_uuid=True), ForeignKey("accounts.id"), nullable=False, index=True
-    )
-
-    # Metadata fields
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
-    )
-    created_by = Column(UUID(as_uuid=True), nullable=True)
-
-
-class TenantScopedWithMetadata(Base, BaseTenantScoped):
-    """Base class for tenant-scoped models with metadata"""
-
-    __abstract__ = True
-
-    # Metadata fields
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
-    )
-    created_by = Column(UUID(as_uuid=True), nullable=True)

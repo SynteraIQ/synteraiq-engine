@@ -3,8 +3,7 @@ import os
 from typing import Generator
 
 from dotenv import load_dotenv
-from sqlalchemy import MetaData, create_engine, text
-from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 # Load environment variables
@@ -47,9 +46,8 @@ else:
 # Create SessionLocal class
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-# Create Base class with metadata that allows table redefinition
-metadata = MetaData()
-Base = declarative_base(metadata=metadata)
+# Import Base from entities
+from api.entities.core.base import Base
 
 
 def get_db() -> Generator:

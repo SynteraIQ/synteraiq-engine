@@ -1,13 +1,9 @@
 import enum
-import uuid
-from datetime import datetime
-from typing import List, Optional
 
 from sqlalchemy import (
     JSON,
     Boolean,
     Column,
-    DateTime,
     Enum,
     ForeignKey,
     Index,
@@ -19,7 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
-from .base import Base, MultiTenantBase
+from .base import BaseModel
 from .enums import UserRole
 
 
@@ -32,31 +28,45 @@ class AccountStatus(enum.Enum):
     CANCELLED = "cancelled"
 
 
-class Account(Base):
-    """Multi-tenant account model - represents the top-level organization"""
+class Account(BaseModel):
+    """Multi-tenant account model - represents the top-level organization
+
+    PII-conscious design:
+    - All contact information fields are optional
+    - Uses slug/id as primary identifiers instead of email
+    - Contact preferences allow flexible communication methods
+    """
 
     __tablename__ = "accounts"
-    __table_args__ = (
-        Index("idx_accounts_status", "status"),
-        Index("idx_accounts_created_at", "created_at"),
-        {"extend_existing": True},
-    )
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name = Column(String(255), nullable=False, index=True)
-    slug = Column(String(100), unique=True, nullable=False, index=True)
-    description = Column(Text, nullable=True)  # Contact information
-    email = Column(String(255), nullable=False, index=True)
-    phone = Column(String(50), nullable=True)
-    website = Column(String(255), nullable=True)  # Account settings
+
+    # Basic Information
+    name = Column(String(255), nullable=False, index=True)  # Display name
+    slug = Column(String(100), unique=True, nullable=False, index=True)  # URL-friendly identifier
+    description = Column(Text, nullable=True)
+
+    # Contact Information (PII-conscious design - all fields optional)
+    email = Column(String(255), nullable=True, index=True)  # Optional contact email
+    phone = Column(String(50), nullable=True)  # Optional phone
+    website = Column(String(255), nullable=True)  # Public website
+
+    # Contact preferences
+    contact_preference = Column(String(50), nullable=True)  # "email", "phone", "none"
+    contact_verified = Column(Boolean, default=True, nullable=False)  # Whether contact info is verified
+
+    # Account Settings
     status = Column(Enum(AccountStatus), default=AccountStatus.ACTIVE, nullable=False)
+
+    # Subscription and Limits
+    subscription_tier = Column(String(50), default="free", nullable=False)
     max_organizations = Column(Integer, default=1, nullable=False)
-    max_users_per_organization = Column(Integer, default=10, nullable=False)  # Metadata
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(
-        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
-    )
-    created_by = Column(UUID(as_uuid=True), nullable=True)  # Relationships
+    max_users = Column(Integer, default=10, nullable=False)
+
+    # Settings and Metadata
+    settings = Column(JSON, default={}, nullable=False)  # Account preferences
+    metadata = Column(JSON, default={}, nullable=False)  # Custom metadata
+
+    # Relationships
     organizations = relationship(
         "Organization", back_populates="account", cascade="all, delete-orphan"
     )
@@ -65,22 +75,16 @@ class Account(Base):
     )
 
 
-class AccountAdmin(MultiTenantBase):
+class AccountAdmin(BaseModel):
     """Account admin model - manages account-level administrators"""
 
     __tablename__ = "account_admins"
     __table_args__ = (
-        UniqueConstraint("account_id", "user_id", name="uq_account_admin"),
-        Index("idx_account_admins_account_id", "account_id"),
-        Index("idx_account_admins_user_id", "user_id"),
-        {"extend_existing": True},
+        UniqueConstraint("account_id", "user_id", name="uq_account_admin")
     )
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(
-        UUID(as_uuid=True), nullable=False
-    )  # References users table  # Admin permissions
-    can_manage_organizations = Column(Boolean, default=True, nullable=False)
-    can_manage_billing = Column(Boolean, default=True, nullable=False)
-    can_view_analytics = Column(Boolean, default=True, nullable=False)  # Relationships
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), nullable=False)  # References users table
+
+    # Relationships
     account = relationship("Account", back_populates="account_admins")
