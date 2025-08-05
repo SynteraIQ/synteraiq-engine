@@ -9,8 +9,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
-from .base import BaseEntity
-from .mixins import SoftDeleteMixin, TenantScopedMixin
+from api.entities.core.base import BaseEntity
+from api.entities.core.mixins import SoftDeleteMixin, TenantScopedMixin
 
 
 class WorkspaceType(str, enum.Enum):
