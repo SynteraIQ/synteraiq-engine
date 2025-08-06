@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
@@ -300,6 +300,7 @@ async def quick_login(
 
 @router.get("/test-token", response_model=TokenResponse)
 async def get_test_token(
+    email: str = Query(default="test@example.com"),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -317,15 +318,20 @@ async def get_test_token(
     
     # For testing, always return a mock token with proper account setup
     # This simplifies testing without complex user/account/role setup
-    if True:  # Skip database lookup for testing
-        # Return mock token if test user doesn't exist
+    # Get real test user from database
+    stmt = select(User).where(User.email == "test@example.com")
+    result = await session.execute(stmt)
+    test_user = result.scalar_one_or_none()
+    
+    if test_user:
+        # Use real user ID
         mock_token_data = {
-            "sub": "00000000-0000-0000-0000-000000000000",
-            "email": "test@example.com",
-            "username": "testuser",
+            "sub": str(test_user.id),
+            "email": test_user.email,
+            "username": test_user.username or "testuser",
             "account_id": "eb7a8edd-c823-4312-952a-284e3f536319",  # Real test account ID
             "account_slug": "test-account",
-            "roles": ["account_owner"]
+            "roles": ["account_owner", "admin"]  # Add admin role for testing
         }
         
         access_token = create_access_token(
@@ -339,13 +345,13 @@ async def get_test_token(
             expires_in=1800,
             user={
                 "id": mock_token_data["sub"],
-                "email": "test@example.com",
-                "username": "testuser",
-                "first_name": "Test",
-                "last_name": "User",
-                "display_name": "Test User",
-                "status": "active",
-                "email_verified": True
+                "email": test_user.email,
+                "username": test_user.username or "testuser",
+                "first_name": test_user.first_name,
+                "last_name": test_user.last_name,
+                "display_name": test_user.display_name or f"{test_user.first_name} {test_user.last_name}",
+                "status": str(test_user.status),
+                "email_verified": test_user.email_verified
             },
             account={
                 "id": "eb7a8edd-c823-4312-952a-284e3f536319",  # Real test account ID
@@ -355,8 +361,14 @@ async def get_test_token(
                 "type": "BUSINESS",
                 "status": "ACTIVE"
             },
-            roles=["account_owner"],
+            roles=["account_owner", "admin"],
             permissions=["*"]
+        )
+    else:
+        # Return error if test user doesn't exist
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Test user not found. Please run: python scripts/seed_data/quick_test_user.py"
         )
     
     # If user exists but no account, create or find test account

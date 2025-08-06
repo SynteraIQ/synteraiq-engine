@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from api_gateway.routers.core import account_router
 from api_gateway.routers.core.auth_router import router as auth_router
 from api_gateway.routers.core.workspace_router import router as workspace_router
+from api_gateway.routers.core.user_router import router as user_router
 from api_gateway.routers.health_router import router as health_router
 from core_platform.config import settings
 
@@ -102,6 +103,10 @@ app.include_router(
 )
 app.include_router(
     workspace_router,
+    prefix=f"{settings.API_V1_STR}/core",
+)
+app.include_router(
+    user_router,
     prefix=f"{settings.API_V1_STR}/core",
 )
 
