@@ -121,8 +121,9 @@ async def get_user_with_account_and_roles(
         roles.append(role.name)
         
         # Get permissions from role metadata (temporary until RolePermission table)
-        if role.meta_data and 'permissions' in role.meta_data:
-            permissions.extend(role.meta_data['permissions'])
+        # Note: Role entity doesn't have meta_data field yet, skip for now
+        # if hasattr(role, 'meta_data') and role.meta_data and 'permissions' in role.meta_data:
+        #     permissions.extend(role.meta_data['permissions'])
         
         # Set account from first account-scoped role
         if acc and not account:

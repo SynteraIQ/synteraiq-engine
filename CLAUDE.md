@@ -179,10 +179,19 @@ class WorkspaceResponse(BaseModel):
 
 ### 8. Testing and Validation
 
-**Quick Test User:**
-- Use `scripts/seed_data/quick_test_user.py` for test data
-- Test account ID: `eb7a8edd-c823-4312-952a-284e3f536319`
-- Test credentials: `test@example.com` / `Test@123`
+**Primary Test Account (ALWAYS USE THIS FOR TESTING):**
+- **Email**: `test@example.com`
+- **Password**: `Test@123`
+- **Account**: Example Corporation (example-corp)
+- **Role**: Account Owner
+- **Workspaces**: Corporate HQ, Finance, IT Department
+
+This user is automatically created by `scripts/db/init_gateway_db.py` and has full access to Example Corporation account. Use this for all API testing, especially finance-related features like AOP Projects.
+
+**Other Demo Accounts:**
+- Admin: `admin@demo.com` / `Admin@123` (Demo Company)
+- Manager: `manager@demo.com` / `Manager@123` (Demo Company)
+- User: `user@demo.com` / `User@123` (Demo Company)
 
 **API Testing:**
 - Use Postman collections in `api_gateway/postman/`
@@ -294,7 +303,10 @@ Always perform dry runs before making changes. This helps review planned changes
 
 ### Common Tasks
 ```bash
-# Create test user
+# Initialize database with test data (includes test@example.com)
+./venv/bin/python scripts/db/init_gateway_db.py
+
+# Create quick test user (alternative method)
 ./venv/bin/python scripts/seed_data/quick_test_user.py
 
 # Run migrations
@@ -305,6 +317,11 @@ curl http://localhost:8000/health
 
 # View API docs
 open http://localhost:8000/docs
+
+# Test login with primary test account
+curl -X POST http://localhost:8000/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"test@example.com","password":"Test@123"}'
 ```
 
 ### Environment Variables

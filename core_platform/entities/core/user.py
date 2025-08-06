@@ -19,7 +19,6 @@ class User(BaseEntity, SoftDeleteMixin):
     """Global user entity - can belong to multiple accounts/workspaces via roles"""
     __tablename__ = "users"
     __table_args__ = (
-        Index('ix_users_email', 'email'),
         Index('ix_users_status', 'status'),
     )
     
