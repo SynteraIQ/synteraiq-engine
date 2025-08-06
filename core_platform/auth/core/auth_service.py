@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 import bcrypt
 from sqlalchemy.orm import Session
 
-from ..models import Permission, Role, User
+from ...entities.core import Permission, Role, User
 from .exceptions import AuthenticationError, AuthorizationError
 from .token_service import TokenService
 

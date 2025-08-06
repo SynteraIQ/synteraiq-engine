@@ -39,10 +39,10 @@ class User(BaseEntity, SoftDeleteMixin):
     email_verified = Column(Boolean, default=False, nullable=False)
     
     # Authentication tracking
-    last_login_at = Column(DateTime, nullable=True)
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
     last_login_ip = Column(String(45), nullable=True)
     failed_login_attempts = Column(Integer, default=0, nullable=False)
-    locked_until = Column(DateTime, nullable=True)
+    locked_until = Column(DateTime(timezone=True), nullable=True)
     
     # Preferences
     preferences = Column(JSON, default=dict, nullable=False)
@@ -56,7 +56,7 @@ class User(BaseEntity, SoftDeleteMixin):
     meta_data = Column("metadata", JSON, default=dict, nullable=False)
     
     # Relationships
-    user_roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan")
+    user_roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan", foreign_keys="UserRole.user_id")
     
     @property
     def full_name(self):

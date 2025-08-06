@@ -12,6 +12,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from api_gateway.routers.core import account_router
+from api_gateway.routers.core.auth_router import router as auth_router
+from api_gateway.routers.health_router import router as health_router
 from core_platform.config import settings
 
 # Configure logging
@@ -86,6 +88,14 @@ async def health_check():
 
 # Include routers
 app.include_router(
+    health_router,
+    prefix=f"{settings.API_V1_STR}",
+)
+app.include_router(
+    auth_router,
+    prefix=f"{settings.API_V1_STR}",
+)
+app.include_router(
     account_router,
     prefix=f"{settings.API_V1_STR}/core",
 )
@@ -93,7 +103,7 @@ app.include_router(
 
 if __name__ == "__main__":
     import uvicorn
-    
+
     uvicorn.run(
         "api_gateway.main:app",
         host="0.0.0.0",

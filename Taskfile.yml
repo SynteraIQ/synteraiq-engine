@@ -104,6 +104,83 @@ tasks:
         echo "Running database migrations..."
         DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python api/db/migrate.py
 
+  # Seed data tasks
+  db:seed:
+    desc: "Seed database with environment-specific data"
+    deps: [services:up]
+    vars:
+      ENV: '{{.ENV | default "development"}}'
+    cmds:
+      - |
+        echo "Seeding database for {{.ENV}} environment..."
+        ./venv/bin/python scripts/seed_data/seed_database.py --env {{.ENV}}
+
+  db:seed:dev:
+    desc: "Seed database with development data"
+    deps: [services:up]
+    cmds:
+      - task: db:seed
+        vars:
+          ENV: development
+
+  db:seed:staging:
+    desc: "Seed database with staging data"
+    deps: [services:up]
+    cmds:
+      - task: db:seed
+        vars:
+          ENV: staging
+
+  db:seed:production:
+    desc: "Seed database with production data (requires PLATFORM_ADMIN_PASSWORD env var)"
+    deps: [services:up]
+    cmds:
+      - |
+        echo "⚠️  Production seeding requires PLATFORM_ADMIN_PASSWORD environment variable"
+        echo "Are you sure you want to seed production? This action requires --force flag."
+        ./venv/bin/python scripts/seed_data/seed_database.py --env production --force
+
+  db:seed:check:
+    desc: "Check if database needs seeding"
+    deps: [services:up]
+    cmds:
+      - ./venv/bin/python scripts/seed_data/seed_database.py --check
+
+  db:seed:stats:
+    desc: "Show database statistics"
+    deps: [services:up]
+    cmds:
+      - ./venv/bin/python scripts/seed_data/seed_database.py --stats
+
+  db:seed:clear:
+    desc: "Clear all data and reseed database (DANGEROUS!)"
+    deps: [services:up]
+    vars:
+      ENV: '{{.ENV | default "development"}}'
+    cmds:
+      - |
+        echo "⚠️  WARNING: This will DELETE ALL DATA from the database!"
+        echo "Environment: {{.ENV}}"
+        read -p "Type '{{.ENV}}' to confirm: " confirm
+        if [ "$confirm" = "{{.ENV}}" ]; then
+          ./venv/bin/python scripts/seed_data/seed_database.py --env {{.ENV}} --clear
+        else
+          echo "Confirmation failed. Aborting."
+          exit 1
+        fi
+
+  db:test-user:
+    desc: "Create quick test user for login testing"
+    deps: [services:up]
+    cmds:
+      - |
+        echo "Creating quick test user..."
+        ./venv/bin/python scripts/seed_data/quick_test_user.py
+        echo ""
+        echo "✅ Test user ready for login:"
+        echo "📧 Email: test@example.com"
+        echo "🔑 Password: Test@123"
+
 
   services:up:
     desc: "Start all infrastructure services"
@@ -126,17 +203,71 @@ tasks:
 
   # Development tasks
   dev:
-    desc: "Start development environment"
+    desc: "Start new API Gateway development environment"
+    deps: [services:up]
+    cmds:
+      - task: gateway:dev
+
+  dev:legacy:
+    desc: "Start legacy API development environment"
     deps: [services:up]
     cmds:
       - task: api:dev
 
-  api:dev:
-    desc: "Start FastAPI development server"
+  gateway:dev:
+    desc: "Start API Gateway development server"
     dir: "."
     cmds:
       - |
-        echo "🚀 Starting FastAPI development server..."
+        echo "🚀 Starting API Gateway development server..."
+        echo "📍 API: http://localhost:8000/api/v1"
+        echo "📚 Docs: http://localhost:8000/docs"
+        echo "🏥 Health: http://localhost:8000/health"
+        echo "🔐 Test Login: test@example.com / Test@123"
+        echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
+        echo "=" * 60
+        ENVIRONMENT=development ./venv/bin/python run_api_gateway.py
+    preconditions:
+      - sh: test -d venv
+        msg: "Virtual environment not found. Run 'task setup:python' first."
+      - sh: docker-compose ps postgres | grep -q "Up"
+        msg: "PostgreSQL not running. Run 'task services:up' first."
+      - sh: test -f core_platform/auth/password.py
+        msg: "Core platform not found. Check project structure."
+
+  gateway:setup:
+    desc: "Setup API Gateway with test user"
+    cmds:
+      - task: services:up
+      - task: db:test-user
+      - |
+        echo "✅ API Gateway setup complete!"
+        echo "Run 'task dev' to start the server"
+
+  gateway:test:
+    desc: "Test API Gateway authentication endpoints"
+    cmds:
+      - |
+        echo "🧪 Testing API Gateway authentication..."
+        ./venv/bin/python test_new_auth.py
+
+  gateway:login:
+    desc: "Quick test login to get JWT token"
+    cmds:
+      - |
+        echo "🔐 Getting test token..."
+        curl -s http://localhost:8000/api/v1/auth/test-token | jq -r '.access_token' | head -c 50
+        echo "..."
+        echo ""
+        echo "Full response:"
+        curl -s http://localhost:8000/api/v1/auth/test-token | jq '.'
+
+  api:dev:
+    desc: "Start legacy FastAPI development server"
+    dir: "."
+    cmds:
+      - |
+        echo "🚀 Starting legacy FastAPI development server..."
         echo "📍 API: http://localhost:{{.API_PORT}}"
         echo "📚 Docs: http://localhost:{{.API_PORT}}/docs"
         echo "🏥 Health: http://localhost:{{.API_PORT}}/health"

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 class SoftDeleteMixin:
     """Adds soft-delete support to entities."""
-    deleted_at = Column(DateTime, nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
 
     def soft_delete(self):
         """Mark entity as deleted."""

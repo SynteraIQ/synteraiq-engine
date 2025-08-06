@@ -3,14 +3,11 @@ Auth Engine Core - Core authentication and authorization components
 """
 
 from .auth_service import AuthService
-from .decorators import require_auth, require_permission, require_role
-from .permission_service import PermissionService
 from .token_service import TokenService
 
 # Create singleton instances
 _auth_service = AuthService()
 _token_service = TokenService()
-_permission_service = PermissionService()
 
 
 # Public API
@@ -42,13 +39,9 @@ def get_current_user(token: str):
 __all__ = [
     "AuthService",
     "TokenService",
-    "PermissionService",
     "authenticate",
     "authorize",
     "create_token",
     "verify_token",
     "get_current_user",
-    "require_auth",
-    "require_permission",
-    "require_role",
 ]

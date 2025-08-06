@@ -44,7 +44,7 @@ class UserRole(BaseEntity):
     
     # Assignment metadata
     assigned_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
-    expires_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
     
     # Relationships
     user = relationship("User", back_populates="user_roles", foreign_keys=[user_id])

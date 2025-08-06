@@ -2,13 +2,19 @@
 Token Service - JWT token management
 """
 
-from datetime import datetime, timedelta
+import os
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 import jwt
-from jwt.exceptions import InvalidTokenError
+from jwt.exceptions import InvalidTokenError as JWTInvalidTokenError, ExpiredSignatureError
 
 from .exceptions import TokenError
+
+# Configuration
+SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-min-32-chars-change-in-production")
+ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
 
 class TokenService:
@@ -51,7 +57,7 @@ class TokenService:
 
         except jwt.ExpiredSignatureError:
             raise TokenError("Token has expired")
-        except InvalidTokenError as e:
+        except JWTInvalidTokenError as e:
             raise TokenError(f"Invalid token: {str(e)}")
 
     def refresh_token(self, token: str) -> str:
@@ -89,3 +95,79 @@ class TokenService:
 
         except Exception:
             return None
+
+
+# ============================================================================
+# Function-based API (for simpler usage)
+# ============================================================================
+
+def create_access_token(
+    data: Dict[str, Any],
+    expires_delta: Optional[timedelta] = None
+) -> str:
+    """
+    Create a JWT access token.
+    
+    Args:
+        data: Payload data to encode in the token
+        expires_delta: Optional custom expiration time
+        
+    Returns:
+        Encoded JWT token string
+    """
+    to_encode = data.copy()
+    
+    # Set expiration
+    if expires_delta:
+        expire = datetime.now(timezone.utc) + expires_delta
+    else:
+        expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    
+    to_encode.update({
+        "exp": expire,
+        "iat": datetime.now(timezone.utc),
+        "type": "access"
+    })
+    
+    # Encode token
+    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return encoded_jwt
+
+
+def decode_token(token: str) -> Dict[str, Any]:
+    """
+    Decode and validate a JWT token.
+    
+    Args:
+        token: JWT token string
+        
+    Returns:
+        Decoded token payload
+        
+    Raises:
+        TokenError: If token is invalid or expired
+    """
+    try:
+        # Decode token
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return payload
+        
+    except ExpiredSignatureError:
+        raise TokenError("Token has expired")
+    except JWTInvalidTokenError as e:
+        raise TokenError(f"Invalid token: {str(e)}")
+
+
+# Import additional token helpers for extended functionality
+try:
+    from .token_helpers import (
+        create_refresh_token,
+        verify_refresh_token,
+        create_password_reset_token,
+        verify_password_reset_token,
+        create_email_verification_token,
+        verify_email_verification_token
+    )
+except ImportError:
+    # Fallback if token_helpers is not available
+    pass

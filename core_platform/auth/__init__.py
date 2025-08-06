@@ -1,25 +1,13 @@
 """
-Auth Engine - Authentication and Authorization Framework
+Auth Module - Authentication and Authorization for SynteraIQ Platform
 
-Handles all authentication and authorization concerns for the platform.
+Provides password hashing, token management, and authentication services.
 """
 
-from .framework import (
-    authenticate,
-    authorize,
-    create_token,
-    get_current_user,
-    require_permission,
-    require_role,
-    verify_token,
-)
+# Make password utilities available at module level
+from .password import hash_password, verify_password
 
 __all__ = [
-    "authenticate",
-    "authorize",
-    "create_token",
-    "verify_token",
-    "get_current_user",
-    "require_permission",
-    "require_role",
+    "hash_password",
+    "verify_password",
 ]

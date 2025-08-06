@@ -74,7 +74,6 @@ class Account(BaseEntity, SoftDeleteMixin):
     # ---------- Relationships ----------
     workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")
     roles = relationship("Role", back_populates="account")
-    account_admins = relationship("AccountAdmin", back_populates="account", cascade="all, delete-orphan")
 
     # Configurations (1-1 child tables)
     security_config = relationship("AccountSecurityConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")

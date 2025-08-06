@@ -55,3 +55,7 @@ async def get_async_db() -> AsyncGenerator[AsyncSession, None]:
             raise
         finally:
             await session.close()
+
+
+# Alias for consistency with auth router
+get_async_session = get_async_db
