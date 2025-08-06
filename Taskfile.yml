@@ -60,8 +60,8 @@ tasks:
           docker-compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/init-db.sql
         fi
       - |
-        echo "Running Python database initialization with demo data..."
-        ./venv/bin/python scripts/db/init_db_demo.py || echo "Database already initialized"
+        echo "Running API Gateway database initialization..."
+        ./venv/bin/python scripts/db/init_gateway_db.py || echo "Database already initialized"
 
   db:reset:
     desc: "Reset database (drop and recreate)"
@@ -79,7 +79,7 @@ tasks:
     cmds:
       - |
         echo "Running comprehensive demo data initialization..."
-        ./venv/bin/python scripts/db/init_demo_data.py
+        ./venv/bin/python scripts/db/init_gateway_db.py
 
   db:test-user:
     desc: "Add quick test user to existing database"

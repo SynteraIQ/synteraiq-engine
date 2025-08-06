@@ -42,11 +42,11 @@ services:
     networks:
       - synteraiq
     restart: unless-stopped
-    # healthcheck:
-    #   test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
-    #   interval: 30s
-    #   timeout: 10s
-    #   retries: 3
+  # healthcheck:
+  #   test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
+  #   interval: 30s
+  #   timeout: 10s
+  #   retries: 3
 
   # Temporal Web UI
   temporal-web:
@@ -75,7 +75,7 @@ services:
       - postgres
       - temporal
     environment:
-            # Match .env.example database environment variables
+      # Match .env.example database environment variables
       DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/synteraiq_engine"
       DB_HOST: postgres
       DB_PORT: 5432
@@ -92,7 +92,7 @@ services:
   # Temporal Worker
   temporal-worker:
     build:
-      context: ./apps/temporal-worker
+      context: ./flow/temporal/go
       dockerfile: Dockerfile
     container_name: synteraiq_temporal_worker
     environment:
