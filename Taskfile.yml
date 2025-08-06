@@ -17,6 +17,30 @@ tasks:
       - task: setup:docker
       - task: services:up
       - task: db:init
+      - task: db:demo
+      - task: db:test-user
+      - |
+        echo ""
+        echo "=========================================="
+        echo "✅ Setup Complete!"
+        echo "=========================================="
+        echo ""
+        echo "🚀 To start the development server:"
+        echo "   task dev"
+        echo ""
+        echo "📚 API Documentation:"
+        echo "   http://localhost:8000/docs"
+        echo ""
+        echo "🔐 Test Credentials:"
+        echo "   - test@example.com / Test@123"
+        echo "   - admin@demo.com / Admin@123"
+        echo ""
+        echo "=========================================="
+
+  quick-start:
+    desc: "Quick start for new developers (alias for setup)"
+    cmds:
+      - task: setup
 
   setup:python:
     desc: "Setup Python environment"
@@ -88,7 +112,7 @@ tasks:
     cmds:
       - |
         echo "Adding quick test user..."
-        ./scripts/db/init-quick-test-user.sh
+        ./venv/bin/python scripts/seed_data/quick_test_user.py || echo "Test user already exists"
 
   db:shell:
     desc: "Open PostgreSQL shell"

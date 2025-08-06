@@ -23,21 +23,27 @@ Synteraiq Engine is a powerful backend API built with FastAPI, featuring:
 - [Docker & Docker Compose](https://docs.docker.com/get-docker/) - Container runtime
 - Python 3.11+
 
-### Installation
+### Installation (One Command!)
 ```bash
 # Clone the repository
 git clone <repository-url>
 cd synteraiq-engine
 
-# Install system dependencies (optional - installs Python, Docker)
-task install
-
-# Setup the project (creates venv, installs dependencies, starts services)
+# Complete setup: Python env, Docker services, database, demo data, test user
 task setup
 
-# Start development environment
+# Start development server
 task dev
 ```
+
+The `task setup` command will:
+1. ✅ Create Python virtual environment
+2. ✅ Install all dependencies
+3. ✅ Start Docker services (PostgreSQL, Temporal)
+4. ✅ Initialize database with tables
+5. ✅ Create demo data (accounts, workspaces, users)
+6. ✅ Add test user for quick login
+7. ✅ Display credentials and next steps
 
 ### Alternative: Manual Setup
 ```bash
@@ -89,9 +95,23 @@ docker-compose restart temporal
 
 ## 🌐 Access URLs
 
-- **Backend API**: http://localhost:5001
-- **API Documentation**: http://localhost:5001/docs
+- **API Gateway**: http://localhost:8000
+- **API Documentation**: http://localhost:8000/docs
+- **API ReDoc**: http://localhost:8000/redoc
 - **Temporal UI**: http://localhost:8233
+
+## 🔐 Test Credentials
+
+After running `task setup`, you can login with:
+
+**Quick Test User:**
+- Email: `test@example.com`
+- Password: `Test@123`
+
+**Demo Users:**
+- Admin: `admin@demo.com` / `Admin@123`
+- Manager: `manager@demo.com` / `Manager@123`
+- User: `user@demo.com` / `User@123`
 
 ## 📁 Project Structure
 
