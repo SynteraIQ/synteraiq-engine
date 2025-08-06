@@ -192,17 +192,21 @@ async def get_project(
 async def list_projects(
     dept_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[ProjectStatus] = Query(None, description="Filter by status"),
+    min_budget: Optional[float] = Query(None, description="Minimum total budget"),
+    max_budget: Optional[float] = Query(None, description="Maximum total budget"),
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
     offset: int = Query(0, ge=0, description="Result offset"),
     account_id: UUID = Depends(get_account_id),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
-    List projects for the account with optional filtering.
+    List projects for the account with optional filtering including budget range.
     
     Args:
         dept_id: Optional department filter
         status: Optional status filter
+        min_budget: Optional minimum total budget filter
+        max_budget: Optional maximum total budget filter
         limit: Maximum results (default 100)
         offset: Result offset (default 0)
         account_id: Account UUID from token
@@ -215,11 +219,15 @@ async def list_projects(
         401: If not authenticated
         403: If no account associated
     """
+    from decimal import Decimal
+    
     service = AOPProjectService(session)
     projects = await service.list_projects(
         account_id=account_id,
         dept_id=dept_id,
         status=status,
+        min_budget=Decimal(str(min_budget)) if min_budget is not None else None,
+        max_budget=Decimal(str(max_budget)) if max_budget is not None else None,
         limit=limit,
         offset=offset
     )
@@ -408,6 +416,78 @@ async def update_project_status(
         )
     
     return AOPProjectResponse.model_validate(project)
+
+
+@router.post(
+    "/bulk",
+    response_model=List[AOPProjectResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Bulk Create AOP Projects",
+    description="Create multiple AOP projects with their year allocations"
+)
+async def bulk_create_projects(
+    projects_data: List[AOPProjectWithYearsCreate],
+    account_id: UUID = Depends(get_account_id),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Bulk create multiple AOP projects.
+    
+    Args:
+        projects_data: List of projects with year data
+        account_id: Account UUID from token
+        session: Database session
+        
+    Returns:
+        List of created projects
+        
+    Raises:
+        401: If not authenticated
+        403: If no account associated
+    """
+    service = AOPProjectService(session)
+    
+    # Convert to format expected by service
+    data_list = [
+        {
+            "project": item.project.model_dump(exclude_unset=True),
+            "years": [year.model_dump(exclude_unset=True) for year in item.years]
+        }
+        for item in projects_data
+    ]
+    
+    projects = await service.bulk_create_projects(account_id, data_list)
+    
+    return [AOPProjectResponse.model_validate(p) for p in projects]
+
+
+@router.get(
+    "/version/latest",
+    summary="Get Latest Version",
+    description="Get the highest version number for projects in the account"
+)
+async def get_latest_version(
+    account_id: UUID = Depends(get_account_id),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Get the latest version number used in the account.
+    
+    Args:
+        account_id: Account UUID from token
+        session: Database session
+        
+    Returns:
+        Latest version number
+        
+    Raises:
+        401: If not authenticated
+        403: If no account associated
+    """
+    service = AOPProjectService(session)
+    latest_version = await service.get_latest_version(account_id)
+    
+    return {"latest_version": latest_version}
 
 
 @router.get(

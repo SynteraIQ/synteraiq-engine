@@ -6,6 +6,7 @@ Business logic for AOP Project management.
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID, uuid4
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -123,16 +124,20 @@ class AOPProjectService:
         account_id: UUID,
         dept_id: Optional[UUID] = None,
         status: Optional[ProjectStatus] = None,
+        min_budget: Optional[Decimal] = None,
+        max_budget: Optional[Decimal] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[AOPProject]:
         """
-        List projects for an account with optional filters.
+        List projects for an account with optional filters including budget range.
         
         Args:
             account_id: Account UUID
             dept_id: Optional department filter
             status: Optional status filter
+            min_budget: Optional minimum total budget
+            max_budget: Optional maximum total budget
             limit: Maximum results
             offset: Result offset
             
@@ -140,7 +145,7 @@ class AOPProjectService:
             List of AOPProject entities
         """
         return await self.project_repo.list_by_account(
-            account_id, dept_id, status, limit, offset
+            account_id, dept_id, status, min_budget, max_budget, limit, offset
         )
     
     async def update_project(
@@ -288,3 +293,76 @@ class AOPProjectService:
                 "other": total - draft - submitted - approved
             }
         }
+    
+    async def bulk_create_projects(
+        self,
+        account_id: UUID,
+        projects_data: List[Dict[str, Any]]
+    ) -> List[AOPProject]:
+        """
+        Bulk create multiple projects with their year allocations.
+        
+        Args:
+            account_id: Account UUID
+            projects_data: List of project data dictionaries with 'project' and 'years' keys
+            
+        Returns:
+            List of created AOPProject entities
+        """
+        created_projects = []
+        projects_with_years = []  # Keep track of project data with years
+        
+        for data in projects_data:
+            project_data = data.get('project', {})
+            years_data = data.get('years', [])
+            
+            # Check if project already exists
+            if 'project_no' in project_data:
+                existing = await self.project_repo.find_by_project_no(
+                    project_data['project_no'], account_id
+                )
+                if existing:
+                    continue  # Skip existing projects
+            
+            # Create project entity
+            project = AOPProject(
+                id=uuid4(),
+                account_id=account_id,
+                **project_data
+            )
+            created_projects.append(project)
+            projects_with_years.append(data)  # Keep the original data for years
+        
+        # Bulk create all projects
+        if created_projects:
+            created_projects = await self.project_repo.bulk_create(created_projects)
+            
+            # Create year allocations for each project
+            all_years = []
+            for i, project in enumerate(created_projects):
+                years_data = projects_with_years[i].get('years', [])  # Use aligned data
+                for year_data in years_data:
+                    year = AOPProjectYear(
+                        id=uuid4(),
+                        project_id=project.id,
+                        **year_data
+                    )
+                    all_years.append(year)
+            
+            # Bulk create all years
+            if all_years:
+                await self.year_repo.bulk_create(all_years)
+        
+        return created_projects
+    
+    async def get_latest_version(self, account_id: UUID) -> int:
+        """
+        Get the highest version number for projects in an account.
+        
+        Args:
+            account_id: Account UUID
+            
+        Returns:
+            Latest version number, or 0 if no projects exist
+        """
+        return await self.project_repo.get_latest_version(account_id)

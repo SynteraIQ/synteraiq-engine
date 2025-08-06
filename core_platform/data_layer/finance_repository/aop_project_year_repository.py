@@ -35,6 +35,32 @@ class AOPProjectYearRepository:
         await self.session.refresh(year)
         return year
     
+    async def bulk_create(self, years: List[AOPProjectYear]) -> List[AOPProjectYear]:
+        """
+        Insert multiple year records at once.
+        
+        Args:
+            years: List of AOPProjectYear entities to insert
+            
+        Returns:
+            List of created AOPProjectYear entities
+        """
+        if not years:
+            return []
+        
+        # Add all years to session
+        for year in years:
+            self.session.add(year)
+        
+        # Commit all at once
+        await self.session.commit()
+        
+        # Refresh all years to get generated fields
+        for year in years:
+            await self.session.refresh(year)
+        
+        return years
+    
     async def find_by_id(self, year_id: UUID) -> Optional[AOPProjectYear]:
         """
         Fetch year record by ID.
