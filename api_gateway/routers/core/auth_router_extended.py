@@ -21,12 +21,11 @@ from sqlalchemy.orm import selectinload
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core import User, UserStatus, Account, UserRole, Role
 from core_platform.auth import hash_password, verify_password
-from core_platform.auth.core.token_service import (
+from core_platform.services.token_service import (
     create_access_token,
-    create_refresh_token,
-    decode_token,
-    verify_refresh_token
+    decode_token
 )
+# TODO: Implement create_refresh_token and verify_refresh_token in token_service
 from core_platform.data_layer import AccountRepository
 
 logger = logging.getLogger(__name__)

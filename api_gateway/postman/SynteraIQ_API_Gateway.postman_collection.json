@@ -949,6 +949,614 @@
 					"response": []
 				}
 			]
+		},
+		{
+			"name": "Workspaces",
+			"item": [
+				{
+					"name": "Create Workspace",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"if (pm.response.code === 200 || pm.response.code === 201) {",
+									"    const response = pm.response.json();",
+									"    pm.environment.set(\"workspace_id\", response.id);",
+									"    pm.environment.set(\"workspace_slug\", response.slug);",
+									"    ",
+									"    console.log(\"Workspace created with ID:\", response.id);",
+									"    console.log(\"Workspace slug:\", response.slug);",
+									"}"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"name\": \"Engineering Team\",\n    \"type\": \"team\",\n    \"description\": \"Engineering department workspace\",\n    \"slug\": \"engineering\",\n    \"meta_data\": {\n        \"department\": \"Engineering\",\n        \"location\": \"San Francisco\"\n    }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces"
+							]
+						},
+						"description": "Create a new workspace"
+					},
+					"response": []
+				},
+				{
+					"name": "List Workspaces",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces?limit=50&offset=0",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces"
+							],
+							"query": [
+								{
+									"key": "workspace_type",
+									"value": "team",
+									"disabled": true
+								},
+								{
+									"key": "parent_id",
+									"value": "{{parent_workspace_id}}",
+									"disabled": true
+								},
+								{
+									"key": "search",
+									"value": "engineering",
+									"disabled": true
+								},
+								{
+									"key": "include_children",
+									"value": "true",
+									"disabled": true
+								},
+								{
+									"key": "limit",
+									"value": "50"
+								},
+								{
+									"key": "offset",
+									"value": "0"
+								}
+							]
+						},
+						"description": "List workspaces for the current account with optional filters"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Workspace by ID",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}"
+							]
+						},
+						"description": "Get a specific workspace by ID"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Workspace by Slug",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/slug/{{workspace_slug}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"slug",
+								"{{workspace_slug}}"
+							]
+						},
+						"description": "Get a workspace by its slug"
+					},
+					"response": []
+				},
+				{
+					"name": "Update Workspace",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"name\": \"Updated Engineering Team\",\n    \"description\": \"Updated engineering department workspace\",\n    \"display_name_override\": \"Engineering Division\",\n    \"meta_data\": {\n        \"department\": \"Engineering\",\n        \"location\": \"San Francisco\",\n        \"updated\": true\n    }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}"
+							]
+						},
+						"description": "Update workspace details"
+					},
+					"response": []
+				},
+				{
+					"name": "Delete Workspace",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}?cascade_children=false&force=false",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}"
+							],
+							"query": [
+								{
+									"key": "cascade_children",
+									"value": "false",
+									"description": "Also delete child workspaces"
+								},
+								{
+									"key": "force",
+									"value": "false",
+									"description": "Hard delete instead of soft delete"
+								}
+							]
+						},
+						"description": "Delete a workspace (soft delete by default)"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Workspace Hierarchy",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}/hierarchy",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}",
+								"hierarchy"
+							]
+						},
+						"description": "Get the full hierarchy of a workspace (parent, children, and path)"
+					},
+					"response": []
+				},
+				{
+					"name": "Move Workspace",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"new_parent_id\": \"{{new_parent_workspace_id}}\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}/move",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}",
+								"move"
+							]
+						},
+						"description": "Move a workspace to a different parent"
+					},
+					"response": []
+				},
+				{
+					"name": "Clone Workspace",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"if (pm.response.code === 200) {",
+									"    const response = pm.response.json();",
+									"    pm.environment.set(\"cloned_workspace_id\", response.id);",
+									"    pm.environment.set(\"cloned_workspace_slug\", response.slug);",
+									"    ",
+									"    console.log(\"Workspace cloned with ID:\", response.id);",
+									"}"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"new_name\": \"Engineering Team Copy\",\n    \"new_slug\": \"engineering-copy\",\n    \"include_children\": false\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}/clone",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}",
+								"clone"
+							]
+						},
+						"description": "Clone a workspace with optional children"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Workspace Statistics",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces/{{workspace_id}}/stats",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces",
+								"{{workspace_id}}",
+								"stats"
+							]
+						},
+						"description": "Get statistics for a workspace"
+					},
+					"response": []
+				},
+				{
+					"name": "Create Child Workspace",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"if (pm.response.code === 200 || pm.response.code === 201) {",
+									"    const response = pm.response.json();",
+									"    pm.environment.set(\"child_workspace_id\", response.id);",
+									"    ",
+									"    console.log(\"Child workspace created with ID:\", response.id);",
+									"}"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"name\": \"Frontend Team\",\n    \"type\": \"team\",\n    \"description\": \"Frontend development team\",\n    \"parent_id\": \"{{workspace_id}}\",\n    \"slug\": \"frontend-team\",\n    \"meta_data\": {\n        \"team_size\": 5,\n        \"tech_stack\": [\"React\", \"TypeScript\", \"Next.js\"]\n    }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces"
+							]
+						},
+						"description": "Create a child workspace under a parent workspace"
+					},
+					"response": []
+				},
+				{
+					"name": "Create Organization Workspace",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"name\": \"ACME Corporation\",\n    \"type\": \"organization\",\n    \"description\": \"Main organization workspace\",\n    \"slug\": \"acme-corp\",\n    \"display_name_override\": \"ACME Corp\",\n    \"meta_data\": {\n        \"industry\": \"Technology\",\n        \"founded\": \"2020\",\n        \"headquarters\": \"San Francisco, CA\"\n    }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces"
+							]
+						},
+						"description": "Create an organization-type workspace"
+					},
+					"response": []
+				},
+				{
+					"name": "Create Department Workspace",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"name\": \"Product Development\",\n    \"type\": \"department\",\n    \"description\": \"Product development department\",\n    \"parent_id\": \"{{organization_workspace_id}}\",\n    \"slug\": \"product-dev\",\n    \"meta_data\": {\n        \"budget\": 1000000,\n        \"head_count\": 50\n    }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces"
+							]
+						},
+						"description": "Create a department-type workspace"
+					},
+					"response": []
+				},
+				{
+					"name": "Search Workspaces",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/{{api_version}}/core/workspaces?search=engineering&workspace_type=team&limit=10",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"{{api_version}}",
+								"core",
+								"workspaces"
+							],
+							"query": [
+								{
+									"key": "search",
+									"value": "engineering"
+								},
+								{
+									"key": "workspace_type",
+									"value": "team"
+								},
+								{
+									"key": "limit",
+									"value": "10"
+								}
+							]
+						},
+						"description": "Search workspaces by name, slug, or description"
+					},
+					"response": []
+				}
+			]
 		}
 	],
 	"event": [
@@ -1023,6 +1631,46 @@
 		},
 		{
 			"key": "session_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "workspace_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "workspace_slug",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "child_workspace_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "parent_workspace_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "new_parent_workspace_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "organization_workspace_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "cloned_workspace_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "cloned_workspace_slug",
 			"value": "",
 			"type": "string"
 		}

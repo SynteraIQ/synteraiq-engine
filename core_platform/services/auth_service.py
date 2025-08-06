@@ -8,9 +8,9 @@ from typing import Any, Dict, Optional
 import bcrypt
 from sqlalchemy.orm import Session
 
-from ...entities.core import Permission, Role, User
-from .exceptions import AuthenticationError, AuthorizationError
-from .token_service import TokenService
+from core_platform.entities.core import Permission, Role, User
+from core_platform.auth.exceptions import AuthenticationError, AuthorizationError
+from core_platform.services.token_service import TokenService
 
 
 class AuthService:

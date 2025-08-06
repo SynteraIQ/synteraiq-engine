@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 import jwt
 from jwt.exceptions import InvalidTokenError as JWTInvalidTokenError, ExpiredSignatureError
 
-from .exceptions import TokenError
+from core_platform.auth.exceptions import TokenError
 
 # Configuration
 SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-min-32-chars-change-in-production")

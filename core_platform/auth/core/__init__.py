@@ -2,8 +2,15 @@
 Auth Engine Core - Core authentication and authorization components
 """
 
-from .auth_service import AuthService
-from .token_service import TokenService
+from ...services.auth_service import AuthService
+from ...services.token_service import TokenService
+from ..exceptions import (
+    AuthEngineError,
+    AuthenticationError,
+    AuthorizationError,
+    TokenError,
+    PermissionError
+)
 
 # Create singleton instances
 _auth_service = AuthService()
@@ -39,6 +46,11 @@ def get_current_user(token: str):
 __all__ = [
     "AuthService",
     "TokenService",
+    "AuthEngineError",
+    "AuthenticationError", 
+    "AuthorizationError",
+    "TokenError",
+    "PermissionError",
     "authenticate",
     "authorize",
     "create_token",
