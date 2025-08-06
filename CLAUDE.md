@@ -236,6 +236,17 @@ class WorkspaceResponse(BaseModel):
 
 ## Commands to Run After Code Changes
 
+### Installing New Dependencies
+When adding new Python modules to requirements.txt:
+```bash
+# Install new dependencies in virtual environment
+./venv/bin/pip install -r requirements.txt
+
+# Or install a specific package and add to requirements.txt
+./venv/bin/pip install package-name
+./venv/bin/pip freeze | grep package-name >> requirements.txt
+```
+
 ### Linting and Type Checking
 ```bash
 # Python linting and formatting
