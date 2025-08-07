@@ -325,13 +325,24 @@ async def get_test_token(
     test_user = result.scalar_one_or_none()
     
     if test_user:
-        # Use real user ID
+        # Get the actual Example Corporation account
+        account_stmt = select(Account).where(Account.slug == "example-corp")
+        account_result = await session.execute(account_stmt)
+        example_account = account_result.scalar_one_or_none()
+        
+        if not example_account:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Example Corporation account not found. Run init_gateway_db.py"
+            )
+        
+        # Use real user ID and real account ID
         mock_token_data = {
             "sub": str(test_user.id),
             "email": test_user.email,
             "username": test_user.username or "testuser",
-            "account_id": "eb7a8edd-c823-4312-952a-284e3f536319",  # Real test account ID
-            "account_slug": "test-account",
+            "account_id": str(example_account.id),  # Use ACTUAL account ID from database
+            "account_slug": example_account.slug,
             "roles": ["account_owner", "admin"]  # Add admin role for testing
         }
         
@@ -355,12 +366,12 @@ async def get_test_token(
                 "email_verified": test_user.email_verified
             },
             account={
-                "id": "eb7a8edd-c823-4312-952a-284e3f536319",  # Real test account ID
-                "name": "Test Account",
-                "slug": "test-account",
-                "display_name": "Test Account",
-                "type": "BUSINESS",
-                "status": "ACTIVE"
+                "id": str(example_account.id),  # Use ACTUAL account ID from database
+                "name": example_account.name,
+                "slug": example_account.slug,
+                "display_name": example_account.display_name,
+                "type": example_account.type.value,
+                "status": example_account.status.value
             },
             roles=["account_owner", "admin"],
             permissions=["*"]
@@ -374,7 +385,7 @@ async def get_test_token(
     
     # If user exists but no account, create or find test account
     if user_data["user"] and not user_data["account"]:
-        from core_platform.entities.core import Account, AccountType, AccountStatus, Role
+        from core_platform.entities.core import AccountType, AccountStatus
         from core_platform.data_layer.core_repository import AccountRepository
         from uuid import uuid4
         
@@ -398,7 +409,6 @@ async def get_test_token(
             await session.refresh(test_account)
         
         # Create a role to associate user with account
-        from sqlalchemy import select
         stmt = select(Role).where(
             Role.user_id == user_data["user"].id,
             Role.account_id == test_account.id
@@ -533,10 +543,19 @@ async def get_current_user(
             )
         
         # Get account if present in token
-        account = None
+        account_dict = None
         if payload.get("account_id"):
             account_repo = AccountRepository(session)
             account = await account_repo.get_by_id(UUID(payload["account_id"]))
+            if account:
+                account_dict = {
+                    "id": str(account.id),
+                    "name": account.name,
+                    "slug": account.slug,
+                    "display_name": account.display_name,
+                    "type": account.type.value if hasattr(account.type, 'value') else account.type,
+                    "status": account.status.value if hasattr(account.status, 'value') else account.status
+                }
         
         # Return clean user information
         return UserInfoResponse(
@@ -548,7 +567,7 @@ async def get_current_user(
             display_name=user.display_name,
             status=user.status,
             email_verified=user.email_verified,
-            account=account,
+            account=account_dict,
             roles=payload.get("roles", []),
             permissions=[]  # TODO: Load from database
         )

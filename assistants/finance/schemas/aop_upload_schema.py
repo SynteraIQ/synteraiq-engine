@@ -68,18 +68,28 @@ class AOPUploadResponse(BaseModel):
 class AOPProjectYearResponse(BaseModel):
     """
     Response schema for year allocation with all fields.
+    Amount values can be in original currency or base currency.
     """
     model_config = ConfigDict(from_attributes=True)
     
     id: UUID
     project_id: UUID
     fiscal_year: int
-    currency: str = "USD"
-    exchange_rate: Decimal = Decimal("1.0")
+    currency: str = Field("USD", description="Original currency code")
+    exchange_rate: Decimal = Field(
+        Decimal("1.0"),
+        description="Exchange rate to base currency"
+    )
     
     # Budget amounts
-    amount_in_currency: Optional[Decimal] = None
-    amount_in_base: Optional[Decimal] = None
+    amount_in_currency: Optional[Decimal] = Field(
+        None,
+        description="Amount in original currency"
+    )
+    amount_in_base: Optional[Decimal] = Field(
+        None,
+        description="Amount converted to account's base currency"
+    )
     planned: Decimal = Decimal("0")
     actuals_till_date: Decimal = Decimal("0")
     estimate: Decimal = Decimal("0")
@@ -102,6 +112,7 @@ class AOPProjectDetailResponse(BaseModel):
     Comprehensive response schema for AOP Project with nested year breakdowns.
     
     Includes all project fields plus computed aggregations and nested years.
+    Computed totals use amount_in_base for multi-currency consistency.
     """
     model_config = ConfigDict(from_attributes=True)
     
@@ -146,8 +157,12 @@ class AOPProjectDetailResponse(BaseModel):
     # Computed aggregations
     @property
     def total_planned(self) -> Decimal:
-        """Sum of all planned amounts across years."""
-        return sum(year.planned for year in self.years)
+        """Sum of all planned amounts across years in base currency."""
+        # Use amount_in_base if available, otherwise planned
+        return sum(
+            year.amount_in_base if year.amount_in_base else year.planned 
+            for year in self.years
+        )
     
     @property
     def total_approved(self) -> Decimal:
@@ -166,7 +181,7 @@ class AOPProjectDetailResponse(BaseModel):
     
     @property
     def balance(self) -> Decimal:
-        """Total planned minus total actuals."""
+        """Total planned minus total actuals in base currency."""
         return self.total_planned - self.total_actuals
     
     @property
@@ -180,8 +195,9 @@ class AOPProjectDetailResponse(BaseModel):
     @property
     def total_current_plan(self) -> Decimal:
         """
-        Current planning total (typically sum of approved or likely amounts).
+        Current planning total in base currency.
         Uses approved if available, otherwise likely.
+        All calculations use base currency for consistency.
         """
         if self.total_approved > 0:
             return self.total_approved
@@ -195,18 +211,19 @@ class AOPProjectDetailResponse(BaseModel):
 class DepartmentMetrics(BaseModel):
     """
     Metrics for a single department/workspace.
+    All monetary values are in account's base currency.
     """
     dept_id: UUID
     dept_name: str
     project_count: int
-    total_budget: Decimal
+    total_budget: Decimal  # In base currency
     
     # Breakdown by status
     draft_count: int = 0
     submitted_count: int = 0
     approved_count: int = 0
     
-    # Budget breakdown
+    # Budget breakdown (all in base currency)
     approved_budget: Decimal = Decimal("0")
     pending_budget: Decimal = Decimal("0")
 
@@ -216,10 +233,24 @@ class AOPDashboardMetrics(BaseModel):
     Dashboard metrics for AOP projects.
     
     Provides high-level statistics and breakdowns for visualization.
+    All monetary values are computed in account's base currency for consistency.
     """
-    # Overall metrics
+    # Currency information
+    base_currency: str = Field(
+        "USD",
+        description="Account's base currency - all values are in this currency"
+    )
+    currency_note: str = Field(
+        "All monetary values are in USD",
+        description="Note explaining the currency used for all amounts"
+    )
+    
+    # Overall metrics (in base currency)
     total_projects: int = Field(..., description="Total number of projects")
-    total_budget: Decimal = Field(..., description="Total planned budget across all projects")
+    total_budget: Decimal = Field(
+        ..., 
+        description="Total planned budget across all projects in base currency"
+    )
     
     # Status breakdown
     projects_by_status: Dict[str, int] = Field(
@@ -245,20 +276,26 @@ class AOPDashboardMetrics(BaseModel):
         description="Metrics broken down by department"
     )
     
-    # Budget metrics
+    # Budget metrics (in base currency)
     total_approved_budget: Decimal = Field(
         Decimal("0"),
-        description="Total approved budget"
+        description="Total approved budget in base currency"
     )
     total_pending_budget: Decimal = Field(
         Decimal("0"),
-        description="Total budget pending approval"
+        description="Total budget pending approval in base currency"
     )
     
-    # Year-wise breakdown
+    # Year-wise breakdown (in base currency)
     budget_by_year: Dict[int, Decimal] = Field(
         default_factory=dict,
-        description="Total budget broken down by fiscal year"
+        description="Total budget broken down by fiscal year in base currency"
+    )
+    
+    # Currency breakdown (optional grouping)
+    budget_by_currency: Dict[str, Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Budget breakdown by original currency with base equivalents"
     )
     
     # Recent activity
@@ -284,10 +321,15 @@ class AOPDashboardMetrics(BaseModel):
     
     @property
     def average_project_budget(self) -> Decimal:
-        """Average budget per project."""
+        """Average budget per project in base currency."""
         if self.total_projects == 0:
             return Decimal("0")
         return self.total_budget / self.total_projects
+    
+    @property
+    def has_multi_currency(self) -> bool:
+        """Check if projects use multiple currencies."""
+        return len(self.budget_by_currency) > 1
 
 
 # ============================================================================

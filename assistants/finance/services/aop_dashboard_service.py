@@ -2,12 +2,19 @@
 AOP Dashboard Metrics Service
 
 Provides aggregated metrics and statistics for AOP project dashboards.
+
+Currency Handling:
+- All monetary values are computed in account's base currency (amount_in_base)
+- Dashboard totals and aggregations use base currency for consistency
+- Optional currency groupings show breakdown by original currencies
+- All API responses clearly indicate values are in base currency
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timedelta
+import logging
 
 from sqlalchemy import select, func, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,13 +26,22 @@ from core_platform.entities.core import Workspace
 from assistants.finance.schemas.aop_upload_schema import (
     AOPDashboardMetrics, DepartmentMetrics
 )
+from assistants.finance.services.finance_config_service import get_finance_config_service
+
+logger = logging.getLogger(__name__)
 
 
 class AOPDashboardService:
-    """Service for generating AOP dashboard metrics."""
+    """
+    Service for generating AOP dashboard metrics.
+    
+    All monetary calculations use amount_in_base field to ensure
+    consistent aggregations across different currencies.
+    """
     
     def __init__(self, session: AsyncSession):
         self.session = session
+        self.finance_config = get_finance_config_service(session)
     
     async def get_dashboard_metrics(
         self,
@@ -35,12 +51,15 @@ class AOPDashboardService:
         """
         Get comprehensive dashboard metrics for AOP projects.
         
+        All monetary values are in account's base currency.
+        Uses amount_in_base field for accurate multi-currency aggregations.
+        
         Args:
             account_id: Account UUID
             dept_id: Optional department filter
             
         Returns:
-            AOPDashboardMetrics with all statistics
+            AOPDashboardMetrics with all statistics in base currency
         """
         # Base query
         base_query = select(AOPProject).where(
@@ -72,12 +91,19 @@ class AOPDashboardService:
         # Get department metrics
         by_department = await self._get_department_metrics(account_id)
         
+        # Get base currency for the account
+        base_currency = await self.finance_config.get_base_currency(account_id)
+        logger.info(f"Dashboard metrics using base currency: {base_currency}")
+        
         # Get budget metrics
         total_approved_budget = await self._calculate_approved_budget(account_id, dept_id)
         total_pending_budget = await self._calculate_pending_budget(account_id, dept_id)
         
         # Get year-wise breakdown
         budget_by_year = await self._get_budget_by_year(account_id, dept_id)
+        
+        # Get currency breakdown (optional grouping)
+        budget_by_currency = await self._get_budget_by_currency(account_id, dept_id)
         
         # Get recently updated count
         recently_updated = await self._get_recently_updated_count(account_id, dept_id)
@@ -105,8 +131,11 @@ class AOPDashboardService:
             total_approved_budget=total_approved_budget,
             total_pending_budget=total_pending_budget,
             budget_by_year=budget_by_year,
+            budget_by_currency=budget_by_currency,
             recently_updated=recently_updated,
-            latest_version=latest_version
+            latest_version=latest_version,
+            base_currency=base_currency,
+            currency_note=f"All monetary values are in {base_currency}"
         )
     
     async def _calculate_total_budget(
@@ -114,9 +143,17 @@ class AOPDashboardService:
         account_id: UUID,
         dept_id: Optional[UUID] = None
     ) -> Decimal:
-        """Calculate total planned budget across all projects."""
+        """
+        Calculate total planned budget across all projects.
+        Uses amount_in_base for multi-currency consistency.
+        """
+        # Use COALESCE to handle NULL amount_in_base (fallback to planned)
         query = (
-            select(func.sum(AOPProjectYear.planned))
+            select(
+                func.sum(
+                    func.coalesce(AOPProjectYear.amount_in_base, AOPProjectYear.planned)
+                )
+            )
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
@@ -138,9 +175,21 @@ class AOPDashboardService:
         account_id: UUID,
         dept_id: Optional[UUID] = None
     ) -> Decimal:
-        """Calculate total approved budget."""
+        """
+        Calculate total approved budget.
+        Uses amount_in_base for multi-currency consistency.
+        """
         query = (
-            select(func.sum(AOPProjectYear.approved))
+            select(
+                func.sum(
+                    # For approved amounts, scale by exchange rate if needed
+                    case(
+                        (AOPProjectYear.amount_in_base.isnot(None), 
+                         AOPProjectYear.approved * (AOPProjectYear.amount_in_base / func.nullif(AOPProjectYear.amount_in_currency, 0))),
+                        else_=AOPProjectYear.approved
+                    )
+                )
+            )
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
@@ -163,9 +212,16 @@ class AOPDashboardService:
         account_id: UUID,
         dept_id: Optional[UUID] = None
     ) -> Decimal:
-        """Calculate total pending budget (submitted but not approved)."""
+        """
+        Calculate total pending budget (submitted but not approved).
+        Uses amount_in_base for multi-currency consistency.
+        """
         query = (
-            select(func.sum(AOPProjectYear.planned))
+            select(
+                func.sum(
+                    func.coalesce(AOPProjectYear.amount_in_base, AOPProjectYear.planned)
+                )
+            )
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
@@ -326,7 +382,9 @@ class AOPDashboardService:
             # Get budget totals for this department
             budget_query = (
                 select(
-                    func.sum(AOPProjectYear.planned).label('total_budget'),
+                    func.sum(
+                    func.coalesce(AOPProjectYear.amount_in_base, AOPProjectYear.planned)
+                ).label('total_budget'),
                     func.sum(
                         case(
                             (AOPProject.status == ProjectStatus.APPROVED, AOPProjectYear.approved),
@@ -374,11 +432,16 @@ class AOPDashboardService:
         account_id: UUID,
         dept_id: Optional[UUID] = None
     ) -> Dict[int, Decimal]:
-        """Get budget breakdown by fiscal year."""
+        """
+        Get budget breakdown by fiscal year.
+        All amounts in base currency.
+        """
         query = (
             select(
                 AOPProjectYear.fiscal_year,
-                func.sum(AOPProjectYear.planned)
+                func.sum(
+                    func.coalesce(AOPProjectYear.amount_in_base, AOPProjectYear.planned)
+                )
             )
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
@@ -402,6 +465,53 @@ class AOPDashboardService:
             budget_by_year[year] = budget or Decimal("0")
         
         return budget_by_year
+    
+    async def _get_budget_by_currency(
+        self,
+        account_id: UUID,
+        dept_id: Optional[UUID] = None
+    ) -> Dict[str, Dict[str, Any]]:
+        """
+        Get budget breakdown by currency.
+        Shows original currency amounts and base currency equivalents.
+        """
+        query = (
+            select(
+                AOPProjectYear.currency,
+                func.count(func.distinct(AOPProjectYear.project_id)).label('project_count'),
+                func.sum(AOPProjectYear.amount_in_currency).label('total_in_currency'),
+                func.sum(
+                    func.coalesce(AOPProjectYear.amount_in_base, AOPProjectYear.planned)
+                ).label('total_in_base'),
+                func.avg(AOPProjectYear.exchange_rate).label('avg_exchange_rate')
+            )
+            .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
+            .where(
+                and_(
+                    AOPProject.account_id == account_id,
+                    AOPProject.deleted_at.is_(None),
+                    AOPProjectYear.deleted_at.is_(None)
+                )
+            )
+            .group_by(AOPProjectYear.currency)
+        )
+        
+        if dept_id:
+            query = query.where(AOPProject.dept_id == dept_id)
+        
+        result = await self.session.execute(query)
+        
+        budget_by_currency = {}
+        for row in result:
+            currency = row[0] or "UNKNOWN"
+            budget_by_currency[currency] = {
+                "project_count": row[1],
+                "total_in_currency": float(row[2]) if row[2] else 0.0,
+                "total_in_base": float(row[3]) if row[3] else 0.0,
+                "avg_exchange_rate": float(row[4]) if row[4] else 1.0
+            }
+        
+        return budget_by_currency
     
     async def _get_recently_updated_count(
         self,
@@ -481,7 +591,9 @@ class AOPDashboardService:
         # Get budget totals
         budget_query = (
             select(
-                func.sum(AOPProjectYear.planned).label('total'),
+                func.sum(
+                    func.coalesce(AOPProjectYear.amount_in_base, AOPProjectYear.planned)
+                ).label('total'),
                 func.sum(
                     case(
                         (AOPProject.status == ProjectStatus.APPROVED, AOPProjectYear.approved),

@@ -101,6 +101,12 @@ class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
         cascade="all, delete-orphan",
         order_by="AOPProjectYear.fiscal_year"
     )
+    
+    capex_proposals = relationship(
+        "CapExProposal",
+        back_populates="aop_project",
+        cascade="all, delete-orphan"
+    )
 
 
 class AOPProjectYear(BaseEntity, SoftDeleteMixin):
@@ -122,14 +128,14 @@ class AOPProjectYear(BaseEntity, SoftDeleteMixin):
     fiscal_year = Column(Integer, nullable=False)  # e.g., 2025, 2026
     
     # Currency Information
-    currency = Column(String(3), nullable=False, default="USD")
-    exchange_rate = Column(DECIMAL(10, 4), nullable=False, default=1.0)
+    currency = Column(String(3), nullable=False, default="USD")  # Original currency code
+    exchange_rate = Column(DECIMAL(10, 6), nullable=False, default=1.0)  # Rate to base currency
     
     # Amounts in Original Currency
-    amount_in_currency = Column(DECIMAL(15, 2), nullable=True)
+    amount_in_currency = Column(DECIMAL(15, 2), nullable=True)  # Raw amount in original currency
     
-    # Amounts in Base Currency (USD)
-    amount_in_base = Column(DECIMAL(15, 2), nullable=True)
+    # Amounts in Base Currency (converted)
+    amount_in_base = Column(DECIMAL(15, 2), nullable=True)  # Converted to account base currency
     
     # Financial Planning Fields
     planned = Column(DECIMAL(15, 2), nullable=False, default=0)  # Planned budget
@@ -145,3 +151,20 @@ class AOPProjectYear(BaseEntity, SoftDeleteMixin):
     def balance(self) -> Decimal:
         """Calculate remaining balance: planned - actuals - estimate"""
         return Decimal(str(self.planned or 0)) - Decimal(str(self.actuals_till_date or 0)) - Decimal(str(self.estimate or 0))
+    
+    @property
+    def computed_base_amount(self) -> Decimal:
+        """Compute base amount from currency amount and exchange rate."""
+        if self.amount_in_currency and self.exchange_rate:
+            return Decimal(str(self.amount_in_currency)) * Decimal(str(self.exchange_rate))
+        return Decimal('0')
+    
+    def validate_currency_conversion(self) -> bool:
+        """Validate that currency conversion is properly set."""
+        if self.amount_in_currency and not self.exchange_rate:
+            raise ValueError("Exchange rate required when amount_in_currency is provided")
+        if self.amount_in_currency and self.exchange_rate:
+            computed = self.computed_base_amount
+            if self.amount_in_base and abs(computed - Decimal(str(self.amount_in_base))) > Decimal('0.01'):
+                raise ValueError(f"Amount mismatch: computed {computed} != stored {self.amount_in_base}")
+        return True

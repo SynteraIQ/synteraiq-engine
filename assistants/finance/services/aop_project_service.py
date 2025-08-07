@@ -7,6 +7,7 @@ Business logic for AOP Project management.
 from typing import List, Optional, Dict, Any
 from uuid import UUID, uuid4
 from decimal import Decimal
+import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,15 +22,32 @@ from assistants.finance.schemas import (
     AOPProjectYearCreate, AOPProjectYearUpdate,
     AOPProjectResponse
 )
+from assistants.finance.services.finance_config_service import get_finance_config_service
+
+logger = logging.getLogger(__name__)
 
 
 class AOPProjectService:
-    """Service for managing AOP Projects and their year allocations"""
+    """
+    Service for managing AOP Projects and their year allocations.
+    
+    Currency Behavior:
+    - Automatically defaults to account's base currency if currency not provided
+    - Requires exchange_rate when using foreign currency (not base currency)
+    - Validates currency conversion accuracy to prevent calculation errors
+    - Uses FinanceConfigService to determine account's base currency
+    
+    Example:
+        If account base currency is INR:
+        - Year allocation without currency defaults to INR with exchange_rate=1.0
+        - Year allocation with USD requires exchange_rate (e.g., 0.012 for INR→USD)
+    """
     
     def __init__(self, session: AsyncSession):
         self.session = session
         self.project_repo = AOPProjectRepository(session)
         self.year_repo = AOPProjectYearRepository(session)
+        self.finance_config = get_finance_config_service(session)
     
     async def create_project(
         self,
@@ -40,6 +58,11 @@ class AOPProjectService:
         """
         Create a new AOP Project with year allocations.
         
+        Currency handling:
+        - Defaults year allocations to account's base currency if not specified
+        - Validates exchange_rate is provided for foreign currencies
+        - Auto-computes amount_in_base if not provided
+        
         Args:
             account_id: Account UUID for multi-tenancy
             data: Project creation data
@@ -49,8 +72,12 @@ class AOPProjectService:
             Created AOPProject with years
             
         Raises:
-            ValueError: If project number already exists
+            ValueError: If project number already exists or currency validation fails
         """
+        # Get account base currency
+        base_currency = await self.finance_config.get_base_currency(account_id)
+        logger.info(f"Using base currency {base_currency} for account {account_id}")
+        
         # Check if project number already exists
         existing = await self.project_repo.find_by_project_no(
             data.project_no, account_id
@@ -68,13 +95,54 @@ class AOPProjectService:
         # Save project
         project = await self.project_repo.create(project)
         
-        # Create year allocations
-        for year_data in years:
+        # Create year allocations with currency conversion validation
+        for idx, year_data in enumerate(years):
+            # Validate and compute currency conversion
+            year_dict = year_data.model_dump(exclude_unset=True)
+            
+            # Default to base currency if not specified
+            if 'currency' not in year_dict or year_dict.get('currency') is None:
+                year_dict['currency'] = base_currency
+                year_dict['exchange_rate'] = Decimal('1.0')
+                logger.debug(f"Year {idx+1}: Defaulting to base currency {base_currency}")
+            
+            # Check if using foreign currency
+            year_currency = year_dict.get('currency', '').upper()
+            is_foreign_currency = year_currency != base_currency
+            
+            # Validate exchange rate for foreign currency
+            if is_foreign_currency:
+                if not year_dict.get('exchange_rate') or year_dict.get('exchange_rate') <= 0:
+                    raise ValueError(
+                        f"Exchange rate is required when using foreign currency {year_currency}. "
+                        f"Account base currency is {base_currency}."
+                    )
+            elif not year_dict.get('exchange_rate'):
+                # Base currency should have exchange rate of 1.0
+                year_dict['exchange_rate'] = Decimal('1.0')
+            
+            # Ensure amount_in_base is computed if currency amount is provided
+            if year_dict.get('amount_in_currency') and year_dict.get('exchange_rate'):
+                computed_base = Decimal(str(year_dict['amount_in_currency'])) * Decimal(str(year_dict['exchange_rate']))
+                if 'amount_in_base' not in year_dict or year_dict['amount_in_base'] is None:
+                    year_dict['amount_in_base'] = computed_base
+                    logger.debug(f"Year {idx+1}: Auto-computed amount_in_base = {computed_base}")
+                elif abs(computed_base - Decimal(str(year_dict['amount_in_base']))) > Decimal('0.01'):
+                    raise ValueError(
+                        f"Currency conversion error for year {year_dict.get('fiscal_year')}: "
+                        f"{year_dict['amount_in_currency']} {year_currency} * {year_dict['exchange_rate']} = {computed_base} {base_currency}, "
+                        f"but amount_in_base is {year_dict['amount_in_base']} {base_currency}"
+                    )
+            
             year = AOPProjectYear(
                 id=uuid4(),
                 project_id=project.id,
-                **year_data.model_dump(exclude_unset=True)
+                **year_dict
             )
+            
+            # Validate currency conversion at entity level
+            year.validate_currency_conversion()
+            
             await self.year_repo.create(year)
         
         # Refresh to get all relationships
@@ -159,6 +227,11 @@ class AOPProjectService:
         """
         Update project and/or its year allocations.
         
+        Currency handling:
+        - Defaults to account's base currency for new year allocations
+        - Validates exchange_rate for foreign currencies
+        - Preserves existing currency settings when not explicitly updated
+        
         Args:
             project_id: Project UUID
             account_id: Account UUID for validation
@@ -170,7 +243,7 @@ class AOPProjectService:
             Updated AOPProject if found, None otherwise
             
         Raises:
-            ValueError: If project doesn't belong to account
+            ValueError: If project doesn't belong to account or currency validation fails
         """
         # Verify project exists and belongs to account
         project = await self.project_repo.find_by_id(project_id, account_id)
@@ -193,10 +266,26 @@ class AOPProjectService:
         
         # Update year allocations if provided
         if years is not None:
+            # Get base currency for validation
+            base_currency = await self.finance_config.get_base_currency(account_id)
+            
             year_data = []
             for year_update in years:
                 year_dict = year_update.model_dump(exclude_unset=True, exclude_none=True)
                 if year_dict:
+                    # Only validate if currency fields are being updated
+                    if 'currency' in year_dict:
+                        year_currency = year_dict.get('currency', '').upper()
+                        is_foreign_currency = year_currency != base_currency
+                        
+                        # Validate exchange rate for foreign currency
+                        if is_foreign_currency and 'exchange_rate' in year_dict:
+                            if not year_dict.get('exchange_rate') or year_dict.get('exchange_rate') <= 0:
+                                raise ValueError(
+                                    f"Exchange rate is required when updating to foreign currency {year_currency}. "
+                                    f"Account base currency is {base_currency}."
+                                )
+                    
                     year_data.append(year_dict)
             
             if year_data:
@@ -302,13 +391,24 @@ class AOPProjectService:
         """
         Bulk create multiple projects with their year allocations.
         
+        Currency handling:
+        - All year allocations default to account's base currency if not specified
+        - Validates exchange rates for any foreign currencies
+        
         Args:
             account_id: Account UUID
             projects_data: List of project data dictionaries with 'project' and 'years' keys
             
         Returns:
             List of created AOPProject entities
+            
+        Raises:
+            ValueError: If currency validation fails
         """
+        # Get base currency once for all projects
+        base_currency = await self.finance_config.get_base_currency(account_id)
+        logger.info(f"Bulk create: Using base currency {base_currency} for account {account_id}")
+        
         created_projects = []
         projects_with_years = []  # Keep track of project data with years
         
@@ -342,6 +442,20 @@ class AOPProjectService:
             for i, project in enumerate(created_projects):
                 years_data = projects_with_years[i].get('years', [])  # Use aligned data
                 for year_data in years_data:
+                    # Default to base currency if not specified
+                    if 'currency' not in year_data or year_data.get('currency') is None:
+                        year_data['currency'] = base_currency
+                        year_data['exchange_rate'] = Decimal('1.0')
+                    else:
+                        # Validate foreign currency has exchange rate
+                        year_currency = year_data.get('currency', '').upper()
+                        if year_currency != base_currency:
+                            if not year_data.get('exchange_rate') or year_data.get('exchange_rate') <= 0:
+                                raise ValueError(
+                                    f"Project {project.project_no}: Exchange rate required for {year_currency}. "
+                                    f"Base currency is {base_currency}."
+                                )
+                    
                     year = AOPProjectYear(
                         id=uuid4(),
                         project_id=project.id,

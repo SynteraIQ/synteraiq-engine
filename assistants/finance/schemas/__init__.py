@@ -15,7 +15,19 @@ from .aop_project_schema import (
     AOPProjectWithYearsUpdate
 )
 
+from .capex_proposal_schema import (
+    CapExProposalCreate,
+    CapExProposalUpdate,
+    CapExProposalResponse,
+    CapExProposalSubmit,
+    CapExProposalApprove,
+    CapExProposalReject,
+    CapExProposalFilter,
+    CapExProposalListResponse
+)
+
 __all__ = [
+    # AOP Project
     "AOPProjectCreate",
     "AOPProjectUpdate",
     "AOPProjectResponse",
@@ -23,5 +35,14 @@ __all__ = [
     "AOPProjectYearUpdate",
     "AOPProjectYearResponse",
     "AOPProjectWithYearsCreate",
-    "AOPProjectWithYearsUpdate"
+    "AOPProjectWithYearsUpdate",
+    # CapEx Proposal
+    "CapExProposalCreate",
+    "CapExProposalUpdate",
+    "CapExProposalResponse",
+    "CapExProposalSubmit",
+    "CapExProposalApprove",
+    "CapExProposalReject",
+    "CapExProposalFilter",
+    "CapExProposalListResponse"
 ]

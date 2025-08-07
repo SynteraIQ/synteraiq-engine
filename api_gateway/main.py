@@ -17,6 +17,7 @@ from api_gateway.routers.core.workspace_router import router as workspace_router
 from api_gateway.routers.core.user_router import router as user_router
 from api_gateway.routers.finance.aop_project_router import router as aop_project_router
 from api_gateway.routers.finance.aop_upload_router import router as aop_upload_router
+from api_gateway.routers.finance.capex_proposal_router import router as capex_proposal_router
 from api_gateway.routers.health_router import router as health_router
 from core_platform.config import settings
 
@@ -117,6 +118,10 @@ app.include_router(
 )
 app.include_router(
     aop_upload_router,
+    prefix=f"{settings.API_V1_STR}/finance",
+)
+app.include_router(
+    capex_proposal_router,
     prefix=f"{settings.API_V1_STR}/finance",
 )
 

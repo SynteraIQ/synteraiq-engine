@@ -9,7 +9,7 @@ from decimal import Decimal
 from uuid import UUID
 from datetime import datetime
 
-from pydantic import BaseModel, Field, ConfigDict, computed_field
+from pydantic import BaseModel, Field, ConfigDict, computed_field, model_validator
 
 from core_platform.entities.finance import (
     ProjectType, ProjectNature, ProjectPriority, ProjectStatus
@@ -21,62 +21,122 @@ from core_platform.entities.finance import (
 # ============================================================================
 
 class AOPProjectYearCreate(BaseModel):
-    """Create schema for project year allocation"""
+    """Create schema for project year allocation with multi-currency support"""
     
     fiscal_year: int = Field(..., ge=2020, le=2050, description="Fiscal year")
-    currency: str = Field(default="USD", max_length=3, description="Currency code")
-    exchange_rate: Decimal = Field(default=Decimal("1.0"), gt=0, description="Exchange rate to base currency")
-    amount_in_currency: Optional[Decimal] = Field(None, description="Amount in original currency")
-    amount_in_base: Optional[Decimal] = Field(None, description="Amount in base currency (USD)")
-    planned: Decimal = Field(default=Decimal("0"), ge=0, description="Planned budget")
-    actuals_till_date: Decimal = Field(default=Decimal("0"), ge=0, description="Actual spend to date")
-    estimate: Decimal = Field(default=Decimal("0"), ge=0, description="Estimated remaining spend")
-    likely: Decimal = Field(default=Decimal("0"), ge=0, description="Likely total spend")
-    approved: Decimal = Field(default=Decimal("0"), ge=0, description="Approved amount")
     
-    model_config = ConfigDict(from_attributes=True)
+    # Multi-currency fields
+    currency: Optional[str] = Field(default="USD", max_length=3, 
+                                   description="Currency code (USD, INR, EUR, GBP, etc.)")
+    exchange_rate: Optional[Decimal] = Field(default=Decimal("1.0"), gt=0, 
+                                            description="Exchange rate to convert to base currency")
+    amount_in_currency: Optional[Decimal] = Field(None, ge=0,
+                                                 description="Raw amount in original currency (vendor/input amount)")
+    amount_in_base: Optional[Decimal] = Field(None, ge=0,
+                                             description="Converted amount in account base currency")
+    
+    # Financial planning fields (in base currency)
+    planned: Decimal = Field(default=Decimal("0"), ge=0, description="Planned budget in base currency")
+    actuals_till_date: Decimal = Field(default=Decimal("0"), ge=0, description="Actual spend to date in base currency")
+    estimate: Decimal = Field(default=Decimal("0"), ge=0, description="Estimated remaining spend in base currency")
+    likely: Decimal = Field(default=Decimal("0"), ge=0, description="Likely total spend in base currency")
+    approved: Decimal = Field(default=Decimal("0"), ge=0, description="Approved amount in base currency")
+    
+    @model_validator(mode='after')
+    def validate_currency_conversion(self):
+        """Validate that currency conversion is properly set"""
+        if self.amount_in_currency is not None:
+            # Check if exchange rate is provided
+            if not self.exchange_rate or self.exchange_rate <= 0:
+                raise ValueError("Exchange rate is required and must be positive when amount_in_currency is provided")
+            
+            computed = self.amount_in_currency * self.exchange_rate
+            # Auto-compute amount_in_base if not provided
+            if self.amount_in_base is None:
+                self.amount_in_base = computed
+            # Validate if both are provided
+            elif abs(computed - self.amount_in_base) > Decimal('0.01'):
+                raise ValueError(
+                    f"Currency conversion mismatch: "
+                    f"{self.amount_in_currency} * {self.exchange_rate} = {computed}, "
+                    f"but amount_in_base is {self.amount_in_base}"
+                )
+        return self
+    
+    model_config = ConfigDict(from_attributes=True, validate_assignment=True)
 
 
 class AOPProjectYearUpdate(BaseModel):
-    """Update schema for project year allocation"""
+    """Update schema for project year allocation with multi-currency support"""
     
-    fiscal_year: Optional[int] = Field(None, ge=2020, le=2050)
-    currency: Optional[str] = Field(None, max_length=3)
-    exchange_rate: Optional[Decimal] = Field(None, gt=0)
-    amount_in_currency: Optional[Decimal] = None
-    amount_in_base: Optional[Decimal] = None
-    planned: Optional[Decimal] = Field(None, ge=0)
-    actuals_till_date: Optional[Decimal] = Field(None, ge=0)
-    estimate: Optional[Decimal] = Field(None, ge=0)
-    likely: Optional[Decimal] = Field(None, ge=0)
-    approved: Optional[Decimal] = Field(None, ge=0)
+    fiscal_year: Optional[int] = Field(None, ge=2020, le=2050, description="Fiscal year")
     
-    model_config = ConfigDict(from_attributes=True)
+    # Multi-currency fields (all optional for updates)
+    currency: Optional[str] = Field(None, max_length=3, 
+                                   description="Currency code (USD, INR, EUR, GBP, etc.)")
+    exchange_rate: Optional[Decimal] = Field(None, gt=0, 
+                                            description="Exchange rate to convert to base currency")
+    amount_in_currency: Optional[Decimal] = Field(None, ge=0,
+                                                 description="Raw amount in original currency (vendor/input amount)")
+    amount_in_base: Optional[Decimal] = Field(None, ge=0,
+                                             description="Converted amount in account base currency")
+    
+    # Financial planning fields (in base currency)
+    planned: Optional[Decimal] = Field(None, ge=0, description="Planned budget in base currency")
+    actuals_till_date: Optional[Decimal] = Field(None, ge=0, description="Actual spend to date in base currency")
+    estimate: Optional[Decimal] = Field(None, ge=0, description="Estimated remaining spend in base currency")
+    likely: Optional[Decimal] = Field(None, ge=0, description="Likely total spend in base currency")
+    approved: Optional[Decimal] = Field(None, ge=0, description="Approved amount in base currency")
+    
+    model_config = ConfigDict(from_attributes=True, validate_assignment=True)
 
 
 class AOPProjectYearResponse(BaseModel):
-    """Response schema for project year allocation"""
+    """Response schema for project year allocation with multi-currency support"""
     
     id: UUID
     project_id: UUID
     fiscal_year: int
-    currency: str
-    exchange_rate: Decimal
-    amount_in_currency: Optional[Decimal]
-    amount_in_base: Optional[Decimal]
-    planned: Decimal
-    actuals_till_date: Decimal
-    estimate: Decimal
-    likely: Decimal
-    approved: Decimal
+    
+    # Multi-currency fields - clearly documented for API consumers
+    currency: str = Field(..., description="Original currency code (e.g., USD, INR, EUR)")
+    exchange_rate: Decimal = Field(..., description="Exchange rate used for conversion to base currency")
+    amount_in_currency: Optional[Decimal] = Field(None, description="Original amount in vendor/input currency")
+    amount_in_base: Optional[Decimal] = Field(None, description="Converted amount in account base currency")
+    
+    # Financial planning fields (all in base currency for consistency)
+    planned: Decimal = Field(..., description="Planned budget (in base currency)")
+    actuals_till_date: Decimal = Field(..., description="Actual spend to date (in base currency)")
+    estimate: Decimal = Field(..., description="Estimated remaining (in base currency)")
+    likely: Decimal = Field(..., description="Likely total (in base currency)")
+    approved: Decimal = Field(..., description="Approved amount (in base currency)")
+    
     created_at: datetime
     updated_at: datetime
     
     @computed_field
     @property
     def balance(self) -> Decimal:
-        """Calculate remaining balance: planned - actuals - estimate"""
+        """Calculate remaining balance: planned - actuals - estimate (in base currency)"""
         return self.planned - self.actuals_till_date - self.estimate
+    
+    @computed_field
+    @property
+    def computed_base_amount(self) -> Optional[Decimal]:
+        """Compute base amount from currency amount and exchange rate for validation"""
+        if self.amount_in_currency and self.exchange_rate:
+            return self.amount_in_currency * self.exchange_rate
+        return None
+    
+    @computed_field
+    @property
+    def currency_display(self) -> str:
+        """Display string for currency amount"""
+        if self.amount_in_currency:
+            symbols = {"USD": "$", "INR": "₹", "EUR": "€", "GBP": "£"}
+            symbol = symbols.get(self.currency, self.currency)
+            return f"{symbol}{self.amount_in_currency:,.2f}"
+        return ""
     
     model_config = ConfigDict(from_attributes=True)
 

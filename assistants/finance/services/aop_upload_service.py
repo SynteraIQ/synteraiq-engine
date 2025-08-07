@@ -30,6 +30,7 @@ from core_platform.data_layer.core_repository import WorkspaceRepository
 from assistants.finance.schemas.aop_upload_schema import (
     AOPUploadResponse, AOPDashboardMetrics, DepartmentMetrics
 )
+from assistants.finance.services.finance_config_service import get_finance_config_service
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +54,10 @@ class AOPUploadService:
         self.project_repo = AOPProjectRepository(session)
         self.year_repo = AOPProjectYearRepository(session)
         self.workspace_repo = WorkspaceRepository(session)
+        self.finance_config = get_finance_config_service(session)
         self._dept_cache: Dict[str, UUID] = {}
         self._existing_projects: Set[str] = set()
+        self._base_currency: Optional[str] = None
     
     async def upload_aop(
         self,
@@ -88,6 +91,10 @@ class AOPUploadService:
         try:
             # Begin transaction
             async with self.session.begin():
+                
+                # 0. Get account base currency
+                self._base_currency = await self.finance_config.get_base_currency(account_id)
+                logger.info(f"Using base currency: {self._base_currency} for account {account_id}")
                 
                 # 1. Parse Excel/CSV
                 logger.info(f"Parsing file: {filename}")
@@ -382,7 +389,7 @@ class AOPUploadService:
                         if year not in years:
                             years[year] = {
                                 'fiscal_year': year,
-                                'currency': 'USD',
+                                'currency': self._base_currency or 'USD',
                                 'exchange_rate': Decimal('1.0')
                             }
                         
@@ -401,7 +408,7 @@ class AOPUploadService:
         if not years:
             years[current_year] = {
                 'fiscal_year': current_year,
-                'currency': 'USD',
+                'currency': self._base_currency or 'USD',
                 'exchange_rate': Decimal('1.0'),
                 'planned': total_budget,
                 'approved': Decimal('0')
