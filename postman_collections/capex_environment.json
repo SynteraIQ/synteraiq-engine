@@ -1,0 +1,55 @@
+{
+  "name": "CapEx Local Development",
+  "values": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000/api/v1",
+      "enabled": true
+    },
+    {
+      "key": "token",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "account_id",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "proposal_id_custom",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "proposal_id_auto",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "proposal_with_files_id",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "attachment_id_to_delete",
+      "value": "",
+      "enabled": true
+    },
+    {
+      "key": "custom_proposal_no",
+      "value": "CPX-2024-01-TEST1",
+      "enabled": true
+    },
+    {
+      "key": "auto_proposal_no",
+      "value": "",
+      "enabled": true
+    }
+  ]
+}

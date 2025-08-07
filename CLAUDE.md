@@ -96,6 +96,12 @@ core_platform/services/
 - routers/ (that's for HTTP handling)
 - data_layer/ (that's for repositories)
 
+**IMPORTANT: Workspace vs Department Concepts**
+- **Workspace**: Organizational structure for users/accounts (Corporate HQ, Finance, IT, etc.)
+- **CapExProposal**: Does NOT have department field - it's tenant-aware via account_id
+- **Default Workspace**: Each account gets default workspaces created (e.g., Corporate HQ)
+- **Separation**: Workspace is generic platform concept, department in finance context is different
+
 ### 4. Import Rules
 
 **CORRECT imports:**
@@ -388,6 +394,7 @@ This user is automatically created by `scripts/db/init_gateway_db.py` and has fu
    - No `organization` - use `workspace`
    - No approval entities - use workflow system
    - No auth/core/services - use core_platform/services
+   - No `department` field in CapExProposal - it's tenant-aware via account_id
 
 4. **DON'T hardcode values:**
    - Port numbers (use environment variables)
@@ -454,12 +461,11 @@ When adding new Python modules to requirements.txt:
 
 ### Development Server
 ```bash
-# Start development environment
-task dev
-
-# Or manually
-docker-compose up -d  # Start dependencies
-./venv/bin/python run_api_gateway.py  # Start API Gateway
+# ALWAYS use task commands - DO NOT run individual scripts
+task dev           # Start development server
+task setup         # First time setup
+task setup:fresh   # Fresh setup (removes all data)
+task reset         # Reset database
 ```
 
 ## 🔴 CRITICAL SERVER MANAGEMENT RULES
@@ -598,27 +604,29 @@ Always perform dry runs before making changes. This helps review planned changes
 
 ## Quick Reference
 
-### Common Tasks
+### Common Tasks - USE TASK COMMANDS ONLY
 ```bash
-# Initialize database with test data (includes test@example.com)
-./venv/bin/python scripts/db/init_gateway_db.py
+# Setup and initialization
+task setup          # First time setup
+task setup:fresh    # Fresh setup (removes all data)
+task reset          # Reset database
 
-# Create quick test user (alternative method)
-./venv/bin/python scripts/seed_data/quick_test_user.py
+# Development
+task dev            # Start development server
+task down           # Stop all services
+task logs           # View service logs
 
-# Run migrations
-./venv/bin/alembic upgrade head
+# Database
+task db:init        # Initialize database
+task db:reset       # Reset database
+task db:shell       # Open PostgreSQL shell
 
-# Check API health
-curl http://localhost:8000/health
+# Testing
+task test:verify    # Verify setup
+task test:fresh     # Test with fresh backend
+task test:integration # Run integration tests
 
-# View API docs
-open http://localhost:8000/docs
-
-# Test login with primary test account
-curl -X POST http://localhost:8000/api/v1/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"test@example.com","password":"Test@123"}'
+# NEVER run scripts directly - always use task commands
 ```
 
 ### Environment Variables
@@ -763,3 +771,5 @@ async def create_financial_record(self, account_id: UUID, amount: Decimal, curre
 10. **NEVER** hardcode currency values - always fetch from account settings
 11. **ALWAYS** compute dashboard totals using amount_in_base for multi-currency accuracy
 12. **ALWAYS** include currency information in API responses (base_currency and currency_note)
+13. **NEVER** suggest running individual commands - only use task commands for consistency
+14. **ALWAYS** use task commands (e.g., `task setup:fresh`, `task dev`) for all operations

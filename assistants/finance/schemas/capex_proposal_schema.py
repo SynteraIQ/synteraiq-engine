@@ -32,6 +32,12 @@ class CapExProposalCreate(BaseModel):
     """
     
     # Basic Information
+    proposal_no: Optional[str] = Field(
+        None, 
+        max_length=50,
+        description="Unique proposal number (auto-generated if not provided). Format: CPX-YYYY-MM-XXXXX",
+        example="CPX-2024-01-AB123"
+    )
     name: str = Field(..., min_length=1, max_length=255, description="Proposal name")
     description: Optional[str] = Field(None, description="Detailed description")
     justification: Optional[str] = Field(None, description="Business justification")
@@ -47,26 +53,23 @@ class CapExProposalCreate(BaseModel):
         description="Reference to AOP project if budgeted"
     )
     
-    # Department
-    department_id: Optional[UUID] = Field(None, description="Department/workspace ID")
-    
     # Multi-Currency Budget Fields
-    budget_requested_currency: Optional[str] = Field(
+    currency: Optional[str] = Field(
         None,
         max_length=3,
         description="Currency code (defaults to account base currency)"
+    )
+    budget_requested: Decimal = Field(
+        ...,
+        gt=0,
+        description="Budget amount in specified currency"
     )
     exchange_rate: Optional[Decimal] = Field(
         None,
         gt=0,
         description="Exchange rate to base currency (REQUIRED for foreign currency)"
     )
-    budget_requested_in_currency: Decimal = Field(
-        ...,
-        gt=0,
-        description="Budget amount in specified currency"
-    )
-    budget_requested_in_base: Optional[Decimal] = Field(
+    budget_base: Optional[Decimal] = Field(
         None,
         description="Amount in base currency (auto-computed if not provided)"
     )
@@ -81,6 +84,20 @@ class CapExProposalCreate(BaseModel):
     priority: str = Field("medium", description="Priority: low, medium, high, critical")
     expected_completion_date: Optional[datetime] = Field(None)
     vendor_details: Dict[str, Any] = Field(default_factory=dict)
+    
+    @field_validator('proposal_no')
+    @classmethod
+    def validate_proposal_no(cls, v: Optional[str]) -> Optional[str]:
+        """Validate proposal number format if provided."""
+        if v is not None:
+            import re
+            # Format: CPX-YYYY-MM-XXXXX or similar prefix-based format
+            pattern = r'^[A-Z]{2,4}-\d{4}-\d{2}-[A-Z0-9]{3,10}$'
+            if not re.match(pattern, v):
+                raise ValueError(
+                    f"Invalid proposal number format. Expected format: CPX-YYYY-MM-XXXXX (e.g., CPX-2024-01-AB123)"
+                )
+        return v
     
     @model_validator(mode='after')
     def validate_currency_and_aop(self):
@@ -104,19 +121,19 @@ class CapExProposalCreate(BaseModel):
         # 3. Auto-compute amount_in_base
         
         # Basic validation here
-        if self.budget_requested_in_currency and self.exchange_rate:
-            computed_base = self.budget_requested_in_currency * self.exchange_rate
+        if self.budget_requested and self.exchange_rate:
+            computed_base = self.budget_requested * self.exchange_rate
             
-            if self.budget_requested_in_base is None:
-                self.budget_requested_in_base = computed_base
+            if self.budget_base is None:
+                self.budget_base = computed_base
             else:
                 # Validate accuracy
                 tolerance = Decimal("0.01")
-                if abs(computed_base - self.budget_requested_in_base) > tolerance:
+                if abs(computed_base - self.budget_base) > tolerance:
                     raise ValueError(
                         f"Currency conversion error: "
-                        f"{self.budget_requested_in_currency} * {self.exchange_rate} = {computed_base}, "
-                        f"but budget_requested_in_base is {self.budget_requested_in_base}"
+                        f"{self.budget_requested} * {self.exchange_rate} = {computed_base}, "
+                        f"but budget_base is {self.budget_base}"
                     )
         
         return self
@@ -147,13 +164,12 @@ class CapExProposalUpdate(BaseModel):
     aop_project_id: Optional[UUID] = None
     
     # Department
-    department_id: Optional[UUID] = None
     
     # Multi-Currency Budget Fields
-    budget_requested_currency: Optional[str] = Field(None, max_length=3)
+    currency: Optional[str] = Field(None, max_length=3)
+    budget_requested: Optional[Decimal] = Field(None, gt=0)
     exchange_rate: Optional[Decimal] = Field(None, gt=0)
-    budget_requested_in_currency: Optional[Decimal] = Field(None, gt=0)
-    budget_requested_in_base: Optional[Decimal] = None
+    budget_base: Optional[Decimal] = None
     
     # Cost Breakdown (in base currency)
     cost_breakdown: Optional[Dict[str, Dict[str, float]]] = None
@@ -166,16 +182,16 @@ class CapExProposalUpdate(BaseModel):
     @model_validator(mode='after')
     def validate_updates(self):
         """Validate currency updates are consistent"""
-        if self.budget_requested_in_currency is not None and self.exchange_rate is not None:
-            computed_base = self.budget_requested_in_currency * self.exchange_rate
+        if self.budget_requested is not None and self.exchange_rate is not None:
+            computed_base = self.budget_requested * self.exchange_rate
             
-            if self.budget_requested_in_base is not None:
+            if self.budget_base is not None:
                 tolerance = Decimal("0.01")
-                if abs(computed_base - self.budget_requested_in_base) > tolerance:
+                if abs(computed_base - self.budget_base) > tolerance:
                     raise ValueError(
                         f"Currency conversion error in update: "
-                        f"{self.budget_requested_in_currency} * {self.exchange_rate} = {computed_base}, "
-                        f"but budget_requested_in_base is {self.budget_requested_in_base}"
+                        f"{self.budget_requested} * {self.exchange_rate} = {computed_base}, "
+                        f"but budget_base is {self.budget_base}"
                     )
         
         return self
@@ -211,7 +227,6 @@ class CapExProposalResponse(BaseModel):
     aop_project_name: Optional[str] = Field(None, description="Name of linked AOP project")
     
     # Department
-    department_id: Optional[UUID]
     department_name: Optional[str] = Field(None, description="Department/workspace name")
     
     # Status
@@ -221,10 +236,10 @@ class CapExProposalResponse(BaseModel):
     submitted_at: Optional[datetime]
     
     # Multi-Currency Budget Fields
-    budget_requested_currency: str = Field(..., description="Original request currency")
+    currency: str = Field(..., description="Original request currency")
+    budget_requested: Decimal = Field(..., description="Amount in original currency")
     exchange_rate: Decimal = Field(..., description="Exchange rate to base currency")
-    budget_requested_in_currency: Decimal = Field(..., description="Amount in original currency")
-    budget_requested_in_base: Decimal = Field(..., description="Amount in BASE CURRENCY")
+    budget_base: Decimal = Field(..., description="Amount in BASE CURRENCY")
     base_currency: str = Field(..., description="Account's base currency")
     currency_note: str = Field(
         "All computed totals are in base currency",
@@ -295,14 +310,13 @@ class CapExProposalResponse(BaseModel):
             'payback_roi': entity.payback_roi,
             'category': entity.category,
             'aop_project_id': entity.aop_project_id,
-            'department_id': entity.department_id,
-            'status': entity.status,
+                        'status': entity.status,
             'submitted_by': entity.submitted_by,
             'submitted_at': entity.submitted_at,
-            'budget_requested_currency': entity.budget_requested_currency,
+            'currency': entity.currency,
+            'budget_requested': entity.budget_requested,
             'exchange_rate': entity.exchange_rate,
-            'budget_requested_in_currency': entity.budget_requested_in_currency,
-            'budget_requested_in_base': entity.budget_requested_in_base,
+            'budget_base': entity.budget_base,
             'base_currency': base_currency,
             'currency_note': f"All computed totals are in {base_currency}",
             'cost_breakdown': entity.cost_breakdown,
@@ -386,7 +400,6 @@ class CapExProposalListItem(BaseModel):
     priority: str
     
     # Department
-    department_id: Optional[UUID]
     department_name: Optional[str] = None
     
     # AOP Link
@@ -395,7 +408,7 @@ class CapExProposalListItem(BaseModel):
     is_budgeted: bool
     
     # Budget (ALL IN BASE CURRENCY)
-    budget_requested_in_base: Decimal = Field(..., description="Budget in BASE CURRENCY")
+    budget_base: Decimal = Field(..., description="Budget in BASE CURRENCY")
     base_currency: str = Field(..., description="Account's base currency")
     original_currency: str = Field(..., description="Original request currency")
     
@@ -432,12 +445,11 @@ class CapExProposalListItem(BaseModel):
             'category': entity.category,
             'status': entity.status,
             'priority': entity.priority,
-            'department_id': entity.department_id,
-            'aop_project_id': entity.aop_project_id,
+                        'aop_project_id': entity.aop_project_id,
             'is_budgeted': entity.is_budgeted,
-            'budget_requested_in_base': entity.budget_requested_in_base,
+            'budget_base': entity.budget_base,
             'base_currency': base_currency,
-            'original_currency': entity.budget_requested_currency,
+            'original_currency': entity.currency,
             'total_capex': entity.total_capex,
             'total_opex': entity.total_opex,
             'total_cost': entity.total_cost,
@@ -624,7 +636,6 @@ class CapExProposalFilter(BaseModel):
     
     status: Optional[ProposalStatus] = None
     category: Optional[ProposalCategory] = None
-    department_id: Optional[UUID] = None
     aop_project_id: Optional[UUID] = None
     priority: Optional[str] = None
     submitted_by: Optional[UUID] = None
