@@ -1,0 +1,580 @@
+"""
+CapEx Proposal Service
+
+Business logic for CapEx proposal management with multi-currency support.
+"""
+
+from typing import List, Optional, Dict, Any
+from uuid import UUID, uuid4
+from decimal import Decimal
+from datetime import datetime
+import logging
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.entities.finance import (
+    CapExProposal, ProposalCategory, ProposalStatus
+)
+from core_platform.data_layer.finance_repository import (
+    CapExProposalRepository, AOPProjectRepository
+)
+from assistants.finance.schemas.capex_proposal_schema import (
+    CapExProposalCreate, CapExProposalUpdate,
+    CapExProposalSubmit, CapExProposalApprove, CapExProposalReject
+)
+from assistants.finance.services.finance_config_service import get_finance_config_service
+
+logger = logging.getLogger(__name__)
+
+
+class CapExProposalService:
+    """
+    Service for managing CapEx proposals with multi-currency support.
+    
+    Currency Behavior:
+    - Automatically defaults to account's base currency if not specified
+    - Requires exchange_rate for foreign currencies
+    - Validates currency conversion accuracy
+    - Computes amount_in_base automatically when not provided
+    
+    Workflow Integration:
+    - Supports status transitions with validation
+    - Ready for external workflow engine integration
+    - Tracks approval chain and audit trail
+    """
+    
+    def __init__(self, session: AsyncSession):
+        self.session = session
+        self.proposal_repo = CapExProposalRepository(session)
+        self.aop_repo = AOPProjectRepository(session)
+        self.finance_config = get_finance_config_service(session)
+    
+    async def create_proposal(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        data: CapExProposalCreate
+    ) -> CapExProposal:
+        """
+        Create a new CapEx proposal.
+        
+        Currency handling:
+        - Defaults to account's base currency if not specified
+        - Validates exchange_rate for foreign currencies
+        - Auto-computes budget_requested_in_base if not provided
+        
+        Args:
+            account_id: Account UUID
+            user_id: User creating the proposal
+            data: Proposal creation data
+            
+        Returns:
+            Created CapExProposal entity
+            
+        Raises:
+            ValueError: If validation fails
+        """
+        # Get account base currency
+        base_currency = await self.finance_config.get_base_currency(account_id)
+        logger.info(f"Creating proposal with base currency {base_currency}")
+        
+        # Default currency to base if not specified
+        if not data.budget_requested_currency:
+            data.budget_requested_currency = base_currency
+            data.exchange_rate = Decimal("1.0")
+            logger.debug(f"Defaulting to base currency {base_currency}")
+        
+        # Check if using foreign currency
+        is_foreign = data.budget_requested_currency != base_currency
+        
+        # Validate exchange rate for foreign currency
+        if is_foreign:
+            if not data.exchange_rate or data.exchange_rate <= 0:
+                raise ValueError(
+                    f"Exchange rate is required when using foreign currency {data.budget_requested_currency}. "
+                    f"Account base currency is {base_currency}."
+                )
+        elif not data.exchange_rate:
+            data.exchange_rate = Decimal("1.0")
+        
+        # Compute budget_requested_in_base if not provided
+        if not data.budget_requested_in_base:
+            data.budget_requested_in_base = data.budget_requested_in_currency * data.exchange_rate
+        
+        # Validate AOP project link if budgeted
+        if data.category == ProposalCategory.BUDGETED:
+            if not data.aop_project_id:
+                raise ValueError("AOP project ID is required for budgeted proposals")
+            
+            # Verify AOP project exists and belongs to account
+            aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
+            if not aop_project:
+                raise ValueError(f"AOP project {data.aop_project_id} not found")
+        
+        # Generate unique proposal number
+        proposal_no = await self.proposal_repo.generate_proposal_no(account_id)
+        
+        # Create entity
+        proposal = CapExProposal(
+            id=uuid4(),
+            account_id=account_id,
+            proposal_no=proposal_no,
+            **data.model_dump(exclude={'id', 'account_id'})
+        )
+        
+        # Save to database
+        proposal = await self.proposal_repo.create(proposal)
+        
+        logger.info(f"Created proposal {proposal_no} for account {account_id}")
+        
+        # Reload with relationships
+        proposal = await self.proposal_repo.find_by_id(proposal.id, account_id)
+        
+        return proposal
+    
+    async def get_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID
+    ) -> Optional[CapExProposal]:
+        """
+        Get a proposal by ID.
+        
+        Args:
+            proposal_id: Proposal UUID
+            account_id: Account UUID for security
+            
+        Returns:
+            CapExProposal if found, None otherwise
+        """
+        return await self.proposal_repo.find_by_id(proposal_id, account_id)
+    
+    async def get_proposal_by_number(
+        self,
+        proposal_no: str,
+        account_id: UUID
+    ) -> Optional[CapExProposal]:
+        """
+        Get a proposal by proposal number.
+        
+        Args:
+            proposal_no: Proposal number
+            account_id: Account UUID
+            
+        Returns:
+            CapExProposal if found, None otherwise
+        """
+        return await self.proposal_repo.find_by_proposal_no(proposal_no, account_id)
+    
+    async def list_proposals(
+        self,
+        account_id: UUID,
+        status: Optional[ProposalStatus] = None,
+        category: Optional[ProposalCategory] = None,
+        department_id: Optional[UUID] = None,
+        aop_project_id: Optional[UUID] = None,
+        submitted_by: Optional[UUID] = None,
+        min_budget: Optional[Decimal] = None,
+        max_budget: Optional[Decimal] = None,
+        from_date: Optional[datetime] = None,
+        to_date: Optional[datetime] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[CapExProposal]:
+        """
+        List proposals with optional filters.
+        
+        All budget filters use base currency for consistency.
+        
+        Args:
+            account_id: Account UUID
+            status: Optional status filter
+            category: Optional category filter
+            department_id: Optional department filter
+            aop_project_id: Optional AOP project filter
+            submitted_by: Optional submitter filter
+            min_budget: Minimum budget in base currency
+            max_budget: Maximum budget in base currency
+            from_date: From submission date
+            to_date: To submission date
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of CapExProposal entities
+        """
+        return await self.proposal_repo.list_by_account(
+            account_id=account_id,
+            status=status,
+            category=category,
+            department_id=department_id,
+            aop_project_id=aop_project_id,
+            submitted_by=submitted_by,
+            min_budget=min_budget,
+            max_budget=max_budget,
+            from_date=from_date,
+            to_date=to_date,
+            limit=limit,
+            offset=offset
+        )
+    
+    async def update_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        user_id: UUID,
+        data: CapExProposalUpdate
+    ) -> Optional[CapExProposal]:
+        """
+        Update a proposal.
+        
+        Only allows updates when status is DRAFT.
+        Validates currency conversion if currency fields are updated.
+        
+        Args:
+            proposal_id: Proposal UUID
+            account_id: Account UUID for security
+            user_id: User performing the update
+            data: Update data
+            
+        Returns:
+            Updated CapExProposal if found, None otherwise
+            
+        Raises:
+            ValueError: If proposal is not editable or validation fails
+        """
+        # Get existing proposal
+        proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
+        if not proposal:
+            return None
+        
+        # Check if editable (only DRAFT status)
+        if proposal.status != ProposalStatus.DRAFT:
+            raise ValueError(
+                f"Proposal cannot be edited in status {proposal.status.value}. "
+                f"Only DRAFT proposals can be edited."
+            )
+        
+        # Get base currency for validation
+        base_currency = await self.finance_config.get_base_currency(account_id)
+        
+        # Handle currency updates
+        update_dict = data.model_dump(exclude_unset=True, exclude_none=True)
+        
+        if 'budget_requested_currency' in update_dict:
+            currency = update_dict['budget_requested_currency']
+            is_foreign = currency != base_currency
+            
+            if is_foreign and 'exchange_rate' in update_dict:
+                if not update_dict['exchange_rate'] or update_dict['exchange_rate'] <= 0:
+                    raise ValueError(
+                        f"Valid exchange rate required for foreign currency {currency}. "
+                        f"Base currency is {base_currency}."
+                    )
+        
+        # Update the proposal
+        if update_dict:
+            await self.proposal_repo.update(proposal_id, update_dict)
+        
+        # Return updated proposal
+        return await self.proposal_repo.find_by_id(proposal_id, account_id)
+    
+    async def submit_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        user_id: UUID,
+        data: CapExProposalSubmit
+    ) -> CapExProposal:
+        """
+        Submit a proposal for approval.
+        
+        Args:
+            proposal_id: Proposal UUID
+            account_id: Account UUID
+            user_id: User submitting the proposal
+            data: Submission data
+            
+        Returns:
+            Updated CapExProposal
+            
+        Raises:
+            ValueError: If proposal not found or invalid status
+        """
+        proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
+        if not proposal:
+            raise ValueError(f"Proposal {proposal_id} not found")
+        
+        # Validate status transition
+        if proposal.status not in [ProposalStatus.DRAFT, ProposalStatus.REJECTED]:
+            raise ValueError(
+                f"Cannot submit proposal in status {proposal.status.value}. "
+                f"Only DRAFT or REJECTED proposals can be submitted."
+            )
+        
+        # Update proposal
+        update_data = {
+            'status': ProposalStatus.SUBMITTED,
+            'submitted_by': user_id,
+            'submitted_at': datetime.utcnow()
+        }
+        
+        if data.notes:
+            update_data['workflow_state'] = proposal.workflow_state or {}
+            update_data['workflow_state']['submission_notes'] = data.notes
+        
+        await self.proposal_repo.update(proposal_id, update_data)
+        
+        # TODO: Trigger workflow for approval process
+        
+        logger.info(f"Proposal {proposal.proposal_no} submitted by user {user_id}")
+        
+        return await self.proposal_repo.find_by_id(proposal_id, account_id)
+    
+    async def approve_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        user_id: UUID,
+        data: CapExProposalApprove
+    ) -> CapExProposal:
+        """
+        Approve a proposal.
+        
+        Args:
+            proposal_id: Proposal UUID
+            account_id: Account UUID
+            user_id: User approving the proposal
+            data: Approval data
+            
+        Returns:
+            Updated CapExProposal
+            
+        Raises:
+            ValueError: If proposal not found or invalid status
+        """
+        proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
+        if not proposal:
+            raise ValueError(f"Proposal {proposal_id} not found")
+        
+        # Validate status
+        if proposal.status != ProposalStatus.PENDING_APPROVAL:
+            raise ValueError(
+                f"Cannot approve proposal in status {proposal.status.value}. "
+                f"Only PENDING_APPROVAL proposals can be approved."
+            )
+        
+        # TODO: Validate user has approval authority
+        
+        # Update proposal
+        update_data = {
+            'status': ProposalStatus.APPROVED,
+            'approved_by': user_id,
+            'approved_at': datetime.utcnow(),
+            'approval_notes': data.approval_notes
+        }
+        
+        await self.proposal_repo.update(proposal_id, update_data)
+        
+        logger.info(f"Proposal {proposal.proposal_no} approved by user {user_id}")
+        
+        return await self.proposal_repo.find_by_id(proposal_id, account_id)
+    
+    async def reject_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        user_id: UUID,
+        data: CapExProposalReject
+    ) -> CapExProposal:
+        """
+        Reject a proposal.
+        
+        Args:
+            proposal_id: Proposal UUID
+            account_id: Account UUID
+            user_id: User rejecting the proposal
+            data: Rejection data
+            
+        Returns:
+            Updated CapExProposal
+            
+        Raises:
+            ValueError: If proposal not found or invalid status
+        """
+        proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
+        if not proposal:
+            raise ValueError(f"Proposal {proposal_id} not found")
+        
+        # Validate status
+        if proposal.status not in [ProposalStatus.PENDING_APPROVAL, ProposalStatus.ON_HOLD]:
+            raise ValueError(
+                f"Cannot reject proposal in status {proposal.status.value}. "
+                f"Only PENDING_APPROVAL or ON_HOLD proposals can be rejected."
+            )
+        
+        # TODO: Validate user has rejection authority
+        
+        # Update proposal
+        update_data = {
+            'status': ProposalStatus.REJECTED,
+            'rejection_reason': data.rejection_reason,
+            'workflow_state': proposal.workflow_state or {}
+        }
+        update_data['workflow_state']['rejected_by'] = str(user_id)
+        update_data['workflow_state']['rejected_at'] = datetime.utcnow().isoformat()
+        
+        await self.proposal_repo.update(proposal_id, update_data)
+        
+        logger.info(f"Proposal {proposal.proposal_no} rejected by user {user_id}")
+        
+        return await self.proposal_repo.find_by_id(proposal_id, account_id)
+    
+    async def delete_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        user_id: UUID
+    ) -> bool:
+        """
+        Soft delete a proposal.
+        
+        Only allows deletion of DRAFT proposals.
+        
+        Args:
+            proposal_id: Proposal UUID
+            account_id: Account UUID
+            user_id: User deleting the proposal
+            
+        Returns:
+            True if deleted, False if not found
+            
+        Raises:
+            ValueError: If proposal cannot be deleted
+        """
+        proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
+        if not proposal:
+            return False
+        
+        # Only allow deletion of draft proposals
+        if proposal.status != ProposalStatus.DRAFT:
+            raise ValueError(
+                f"Cannot delete proposal in status {proposal.status.value}. "
+                f"Only DRAFT proposals can be deleted."
+            )
+        
+        logger.info(f"Deleting proposal {proposal.proposal_no} by user {user_id}")
+        
+        return await self.proposal_repo.delete(proposal_id)
+    
+    async def get_proposal_statistics(
+        self,
+        account_id: UUID,
+        department_id: Optional[UUID] = None
+    ) -> Dict[str, Any]:
+        """
+        Get statistics for proposals.
+        
+        All monetary values are in account's base currency.
+        
+        Args:
+            account_id: Account UUID
+            department_id: Optional department filter
+            
+        Returns:
+            Dictionary with statistics
+        """
+        stats = await self.proposal_repo.get_statistics(account_id, department_id)
+        
+        # Add base currency information
+        base_currency = await self.finance_config.get_base_currency(account_id)
+        stats['base_currency'] = base_currency
+        stats['currency_note'] = f"All monetary values are in {base_currency}"
+        
+        return stats
+    
+    async def get_pending_approvals(
+        self,
+        account_id: UUID,
+        user_id: UUID
+    ) -> List[CapExProposal]:
+        """
+        Get proposals pending approval for a user.
+        
+        Args:
+            account_id: Account UUID
+            user_id: User UUID
+            
+        Returns:
+            List of proposals pending approval
+        """
+        # TODO: Implement approval authority logic
+        return await self.proposal_repo.get_pending_approvals(account_id, user_id)
+    
+    async def get_proposals_by_aop(
+        self,
+        aop_project_id: UUID,
+        account_id: UUID
+    ) -> List[CapExProposal]:
+        """
+        Get all proposals linked to an AOP project.
+        
+        Args:
+            aop_project_id: AOP project UUID
+            account_id: Account UUID
+            
+        Returns:
+            List of linked proposals
+        """
+        return await self.proposal_repo.get_proposals_by_aop_project(
+            aop_project_id, account_id
+        )
+    
+    async def validate_budget_against_aop(
+        self,
+        proposal: CapExProposal
+    ) -> bool:
+        """
+        Validate proposal budget against AOP allocation.
+        
+        Args:
+            proposal: CapExProposal entity
+            
+        Returns:
+            True if within budget, False otherwise
+        """
+        if not proposal.is_budgeted:
+            # Unbudgeted proposals don't need AOP validation
+            return True
+        
+        # Get AOP project
+        aop_project = await self.aop_repo.find_by_id(
+            proposal.aop_project_id, proposal.account_id
+        )
+        
+        if not aop_project:
+            return False
+        
+        # Calculate total AOP budget
+        total_aop_budget = Decimal("0")
+        if hasattr(aop_project, 'years'):
+            for year in aop_project.years:
+                # Use amount_in_base for consistency
+                if year.amount_in_base:
+                    total_aop_budget += year.amount_in_base
+                elif year.planned:
+                    total_aop_budget += year.planned
+        
+        # Get all proposals for this AOP project
+        all_proposals = await self.get_proposals_by_aop(
+            proposal.aop_project_id, proposal.account_id
+        )
+        
+        # Calculate total requested from all proposals
+        total_requested = sum(
+            p.budget_requested_in_base for p in all_proposals
+            if p.status != ProposalStatus.REJECTED
+        )
+        
+        # Check if within budget
+        return total_requested <= total_aop_budget

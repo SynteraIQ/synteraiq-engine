@@ -40,3 +40,10 @@ class Workspace(BaseEntity, SoftDeleteMixin, TenantScopedMixin):
 
     # Relationships
     account = relationship("Account", back_populates="workspaces")
+    
+    # CapEx Proposal relationships
+    capex_proposals = relationship(
+        "CapExProposal",
+        back_populates="department",
+        foreign_keys="CapExProposal.department_id"
+    )

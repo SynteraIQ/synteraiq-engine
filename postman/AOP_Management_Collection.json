@@ -1,0 +1,663 @@
+{
+  "info": {
+    "name": "AOP Management API",
+    "description": "API collection for AOP (Annual Operating Plan) project management including file uploads, project listing, and dashboard metrics",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "account_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "dept_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "project_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "// Parse response",
+                  "const response = pm.response.json();",
+                  "",
+                  "// Save token to collection variable",
+                  "if (response.access_token) {",
+                  "    pm.collectionVariables.set('access_token', response.access_token);",
+                  "    console.log('Token saved successfully');",
+                  "}",
+                  "",
+                  "// Save account_id if present",
+                  "if (response.account_id) {",
+                  "    pm.collectionVariables.set('account_id', response.account_id);",
+                  "}",
+                  "",
+                  "// Test response",
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has access token', function () {",
+                  "    pm.expect(response).to.have.property('access_token');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Set test credentials",
+                  "// You can modify these for your environment",
+                  "pm.variables.set('test_email', 'test@example.com');",
+                  "pm.variables.set('test_password', 'Test@123');"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"{{test_email}}\",\n    \"password\": \"{{test_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "login"]
+            },
+            "description": "Login to get JWT access token. The token is automatically saved to collection variables."
+          },
+          "response": [
+            {
+              "name": "Successful Login",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n    \"email\": \"test@example.com\",\n    \"password\": \"Test@123\"\n}"
+                },
+                "url": {
+                  "raw": "{{base_url}}/auth/login",
+                  "host": ["{{base_url}}"],
+                  "path": ["auth", "login"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "{\n    \"access_token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...\",\n    \"token_type\": \"bearer\",\n    \"account_id\": \"b16f2a41-74d2-49bd-abda-c408ae976a05\",\n    \"user_id\": \"123e4567-e89b-12d3-a456-426614174000\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "AOP Upload",
+      "item": [
+        {
+          "name": "Upload AOP File",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "",
+                  "pm.test('Upload successful', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has required fields', function () {",
+                  "    pm.expect(response).to.have.property('success');",
+                  "    pm.expect(response).to.have.property('version');",
+                  "    pm.expect(response).to.have.property('projects_created');",
+                  "    pm.expect(response).to.have.property('projects_skipped');",
+                  "});",
+                  "",
+                  "if (response.success) {",
+                  "    console.log(`Upload successful: ${response.projects_created} created, ${response.projects_skipped} skipped`);",
+                  "    if (response.errors && response.errors.length > 0) {",
+                  "        console.log('Errors:', response.errors);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "/path/to/your/aop_projects.xlsx",
+                  "description": "Excel or CSV file containing AOP project data"
+                },
+                {
+                  "key": "version_note",
+                  "value": "Q1 2025 Budget Upload",
+                  "type": "text",
+                  "description": "Optional note for this upload version"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/finance/aop/upload",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "upload"]
+            },
+            "description": "Upload Excel/CSV file containing AOP project data.\n\n**Required columns:**\n- Project Name\n- Department\n- Cost/Budget (must be > 0)\n\n**Optional columns:**\n- Type (growth, maintenance, replacement, regulatory, strategic)\n- Nature (new, expansion, upgrade, refurbishment)\n- Priority (critical, high, medium, low)\n- FY20XX_Planned\n- FY20XX_Approved\n\n**File limits:**\n- Max size: 10MB\n- Formats: CSV, XLSX, XLS"
+          },
+          "response": [
+            {
+              "name": "Upload Success",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "aop_projects.xlsx"
+                    },
+                    {
+                      "key": "version_note",
+                      "value": "Q1 2025 Budget Upload",
+                      "type": "text"
+                    }
+                  ]
+                },
+                "url": {
+                  "raw": "{{base_url}}/finance/aop/upload",
+                  "host": ["{{base_url}}"],
+                  "path": ["finance", "aop", "upload"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "{\n    \"success\": true,\n    \"version\": 2,\n    \"version_note\": \"Q1 2025 Budget Upload\",\n    \"projects_created\": 15,\n    \"projects_updated\": 0,\n    \"projects_skipped\": 3,\n    \"total_rows\": 18,\n    \"errors\": [\n        \"Row 5: Missing required fields: Department\",\n        \"Row 12: Invalid budget amount (must be > 0)\",\n        \"Row 16: Duplicate project 'Infrastructure Upgrade' in department 'IT'\"\n    ],\n    \"processing_time\": 1.234,\n    \"uploaded_by\": \"123e4567-e89b-12d3-a456-426614174000\",\n    \"uploaded_at\": \"2025-01-15T10:30:00Z\"\n}"
+            },
+            {
+              "name": "File Too Large",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "large_file.xlsx"
+                    }
+                  ]
+                },
+                "url": {
+                  "raw": "{{base_url}}/finance/aop/upload",
+                  "host": ["{{base_url}}"],
+                  "path": ["finance", "aop", "upload"]
+                }
+              },
+              "status": "Request Entity Too Large",
+              "code": 413,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "{\n    \"detail\": \"File size (15.2MB) exceeds maximum allowed size (10MB)\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Download Upload Template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/export/template",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "export", "template"]
+            },
+            "description": "Download Excel template with sample data and instructions for AOP upload"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "AOP Projects",
+      "item": [
+        {
+          "name": "List Projects - All",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "",
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response is array', function () {",
+                  "    pm.expect(response).to.be.an('array');",
+                  "});",
+                  "",
+                  "if (response.length > 0) {",
+                  "    // Save first project ID for other requests",
+                  "    pm.collectionVariables.set('project_id', response[0].id);",
+                  "    ",
+                  "    pm.test('Project has required fields', function () {",
+                  "        const project = response[0];",
+                  "        pm.expect(project).to.have.property('id');",
+                  "        pm.expect(project).to.have.property('project_no');",
+                  "        pm.expect(project).to.have.property('name');",
+                  "        pm.expect(project).to.have.property('dept_id');",
+                  "        pm.expect(project).to.have.property('total_budget');",
+                  "        pm.expect(project).to.have.property('years');",
+                  "    });",
+                  "}",
+                  "",
+                  "console.log(`Found ${response.length} projects`);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/projects",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "projects"],
+              "query": []
+            },
+            "description": "List all AOP projects without filters"
+          },
+          "response": [
+            {
+              "name": "Projects List",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/finance/aop/projects",
+                  "host": ["{{base_url}}"],
+                  "path": ["finance", "aop", "projects"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "[\n    {\n        \"id\": \"550e8400-e29b-41d4-a716-446655440001\",\n        \"project_no\": \"PROJ-001\",\n        \"name\": \"Infrastructure Upgrade\",\n        \"description\": \"Data center infrastructure upgrade\",\n        \"dept_id\": \"9cff5964-ba67-412c-8da1-fd9e7d8149b1\",\n        \"type\": \"growth\",\n        \"nature\": \"new\",\n        \"priority\": \"high\",\n        \"status\": \"draft\",\n        \"version\": 1,\n        \"total_budget\": 1500000.0,\n        \"years\": [\n            {\n                \"fiscal_year\": 2025,\n                \"planned\": 500000.0,\n                \"approved\": 450000.0,\n                \"actuals\": 0.0,\n                \"likely\": 500000.0\n            },\n            {\n                \"fiscal_year\": 2026,\n                \"planned\": 500000.0,\n                \"approved\": 0.0,\n                \"actuals\": 0.0,\n                \"likely\": 500000.0\n            },\n            {\n                \"fiscal_year\": 2027,\n                \"planned\": 500000.0,\n                \"approved\": 0.0,\n                \"actuals\": 0.0,\n                \"likely\": 500000.0\n            }\n        ],\n        \"created_at\": \"2025-01-15T10:00:00Z\",\n        \"updated_at\": \"2025-01-15T10:00:00Z\"\n    }\n]"
+            }
+          ]
+        },
+        {
+          "name": "List Projects - With Department Filter",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/projects?dept_id={{dept_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "projects"],
+              "query": [
+                {
+                  "key": "dept_id",
+                  "value": "{{dept_id}}",
+                  "description": "Filter by department UUID"
+                }
+              ]
+            },
+            "description": "List projects filtered by department"
+          },
+          "response": []
+        },
+        {
+          "name": "List Projects - With Budget Range",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/projects?min_budget=500000&max_budget=2000000",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "projects"],
+              "query": [
+                {
+                  "key": "min_budget",
+                  "value": "500000",
+                  "description": "Minimum total budget"
+                },
+                {
+                  "key": "max_budget",
+                  "value": "2000000",
+                  "description": "Maximum total budget"
+                }
+              ]
+            },
+            "description": "List projects within budget range ($500K - $2M)"
+          },
+          "response": []
+        },
+        {
+          "name": "List Projects - Combined Filters",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/projects?dept_id={{dept_id}}&status=draft&type=growth&priority=high&min_budget=100000&max_budget=5000000&limit=50&offset=0",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "projects"],
+              "query": [
+                {
+                  "key": "dept_id",
+                  "value": "{{dept_id}}",
+                  "description": "Department UUID"
+                },
+                {
+                  "key": "status",
+                  "value": "draft",
+                  "description": "Status: draft, submitted, under_review, approved, rejected"
+                },
+                {
+                  "key": "type",
+                  "value": "growth",
+                  "description": "Type: growth, maintenance, replacement, regulatory, strategic"
+                },
+                {
+                  "key": "priority",
+                  "value": "high",
+                  "description": "Priority: critical, high, medium, low"
+                },
+                {
+                  "key": "min_budget",
+                  "value": "100000",
+                  "description": "Minimum budget"
+                },
+                {
+                  "key": "max_budget",
+                  "value": "5000000",
+                  "description": "Maximum budget"
+                },
+                {
+                  "key": "limit",
+                  "value": "50",
+                  "description": "Max results (1-500)"
+                },
+                {
+                  "key": "offset",
+                  "value": "0",
+                  "description": "Skip results"
+                }
+              ]
+            },
+            "description": "List projects with multiple filters applied"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Projects Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/projects/summary",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "projects", "summary"]
+            },
+            "description": "Get summary statistics of all projects"
+          },
+          "response": [
+            {
+              "name": "Summary Response",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/finance/aop/projects/summary",
+                  "host": ["{{base_url}}"],
+                  "path": ["finance", "aop", "projects", "summary"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "{\n    \"total_projects\": 42,\n    \"total_budget\": 25000000.0,\n    \"by_status\": {\n        \"draft\": 20,\n        \"submitted\": 15,\n        \"approved\": 7\n    },\n    \"average_budget\": 595238.10\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "AOP Dashboard",
+      "item": [
+        {
+          "name": "Get Dashboard Metrics",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "",
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has dashboard metrics', function () {",
+                  "    pm.expect(response).to.have.property('total_projects');",
+                  "    pm.expect(response).to.have.property('total_budget');",
+                  "    pm.expect(response).to.have.property('by_department');",
+                  "    pm.expect(response).to.have.property('by_status');",
+                  "    pm.expect(response).to.have.property('by_type');",
+                  "    pm.expect(response).to.have.property('by_priority');",
+                  "    pm.expect(response).to.have.property('latest_version');",
+                  "});",
+                  "",
+                  "console.log(`Dashboard Summary:`);",
+                  "console.log(`- Total Projects: ${response.total_projects}`);",
+                  "console.log(`- Total Budget: $${response.total_budget.toLocaleString()}`);",
+                  "console.log(`- Departments: ${response.by_department.length}`);",
+                  "console.log(`- Latest Version: ${response.latest_version}`);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/dashboard",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "dashboard"]
+            },
+            "description": "Get comprehensive dashboard metrics for all AOP projects"
+          },
+          "response": [
+            {
+              "name": "Dashboard Metrics",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/finance/aop/dashboard",
+                  "host": ["{{base_url}}"],
+                  "path": ["finance", "aop", "dashboard"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "{\n    \"total_projects\": 42,\n    \"total_budget\": 25000000.0,\n    \"by_department\": [\n        {\n            \"dept_id\": \"9cff5964-ba67-412c-8da1-fd9e7d8149b1\",\n            \"dept_name\": \"IT\",\n            \"project_count\": 15,\n            \"total_budget\": 8000000.0\n        },\n        {\n            \"dept_id\": \"a123b456-c789-012d-e345-678901234567\",\n            \"dept_name\": \"Finance\",\n            \"project_count\": 10,\n            \"total_budget\": 5000000.0\n        },\n        {\n            \"dept_id\": \"b234c567-d890-123e-f456-789012345678\",\n            \"dept_name\": \"Operations\",\n            \"project_count\": 17,\n            \"total_budget\": 12000000.0\n        }\n    ],\n    \"by_status\": {\n        \"draft\": 20,\n        \"submitted\": 15,\n        \"approved\": 7\n    },\n    \"by_type\": {\n        \"growth\": 25,\n        \"maintenance\": 10,\n        \"regulatory\": 5,\n        \"strategic\": 2\n    },\n    \"by_priority\": {\n        \"critical\": 5,\n        \"high\": 15,\n        \"medium\": 20,\n        \"low\": 2\n    },\n    \"latest_version\": 3\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Dashboard Metrics - By Department",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/dashboard?dept_id={{dept_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "dashboard"],
+              "query": [
+                {
+                  "key": "dept_id",
+                  "value": "{{dept_id}}",
+                  "description": "Filter metrics by specific department"
+                }
+              ]
+            },
+            "description": "Get dashboard metrics filtered by specific department"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Utilities",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/health",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "health"]
+            },
+            "description": "Check if AOP service is healthy"
+          },
+          "response": [
+            {
+              "name": "Healthy",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{base_url}}/finance/aop/health",
+                  "host": ["{{base_url}}"],
+                  "path": ["finance", "aop", "health"]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [],
+              "body": "{\n    \"status\": \"healthy\",\n    \"service\": \"aop-management\",\n    \"version\": \"1.0.0\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Global pre-request script",
+          "// Ensure we have a token before making authenticated requests",
+          "",
+          "const loginEndpoint = '/auth/login';",
+          "const currentPath = pm.request.url.getPath();",
+          "",
+          "// Skip auth check for login endpoint and health check",
+          "if (!currentPath.includes(loginEndpoint) && !currentPath.includes('/health')) {",
+          "    const token = pm.collectionVariables.get('access_token');",
+          "    ",
+          "    if (!token) {",
+          "        console.warn('No access token found. Please run the Login request first.');",
+          "    }",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Global test script",
+          "// Check for common error responses",
+          "",
+          "if (pm.response.code === 401) {",
+          "    console.error('Unauthorized. Token may be expired. Please login again.');",
+          "}",
+          "",
+          "if (pm.response.code === 403) {",
+          "    console.error('Forbidden. User does not have access to this resource.');",
+          "}",
+          "",
+          "if (pm.response.code >= 500) {",
+          "    console.error('Server error occurred. Check server logs for details.');",
+          "}"
+        ]
+      }
+    }
+  ]
+}

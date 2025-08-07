@@ -28,6 +28,11 @@ from core_platform.entities.core import (
     UserRole, RoleScope,
     Workspace, WorkspaceType
 )
+# Import finance entities to create their tables
+from core_platform.entities.finance import (
+    AOPProject, AOPProjectYear,
+    ProjectType, ProjectNature, ProjectPriority, ProjectStatus
+)
 from core_platform.auth import hash_password
 
 # Database URL
@@ -66,7 +71,7 @@ async def init_database():
             
             print("\nCreating demo data...")
             
-            # 1. Create demo account
+            # 1. Create accounts - Demo Company and Example Corp for test@example.com
             demo_account = Account(
                 id=uuid4(),
                 name="Demo Company",
@@ -84,7 +89,33 @@ async def init_database():
             session.add(demo_account)
             print(f"✓ Created account: {demo_account.name}")
             
+            # Create Example Corp for test@example.com
+            example_account = Account(
+                id=uuid4(),
+                name="Example Corporation",
+                slug="example-corp",
+                display_name="Example Corp",
+                type=AccountType.ENTERPRISE,
+                status=AccountStatus.ACTIVE,
+                settings={
+                    "features": {
+                        "ai_enabled": True,
+                        "multi_workspace": True,
+                        "aop_projects": True
+                    }
+                }
+            )
+            session.add(example_account)
+            print(f"✓ Created account: {example_account.name}")
+            
             # 2. Create roles (system roles with null account_id)
+            account_owner_role = Role(
+                id=uuid4(),
+                name="Account Owner",
+                description="Full control over an account",
+                account_id=None  # System role
+            )
+            
             admin_role = Role(
                 id=uuid4(),
                 name="Admin",
@@ -106,10 +137,23 @@ async def init_database():
                 account_id=None  # System role
             )
             
-            session.add_all([admin_role, manager_role, user_role])
+            session.add_all([account_owner_role, admin_role, manager_role, user_role])
             print("✓ Created system roles")
             
             # 3. Create demo users
+            # Test user for Example Corp - main testing account
+            test_user = User(
+                id=uuid4(),
+                email="test@example.com",
+                username="testuser",
+                first_name="Test",
+                last_name="User",
+                display_name="Test User",
+                password_hash=hash_password("Test@123"),
+                status=UserStatus.ACTIVE,
+                email_verified=True
+            )
+            
             admin_user = User(
                 id=uuid4(),
                 email="admin@demo.com",
@@ -143,10 +187,11 @@ async def init_database():
                 email_verified=True
             )
             
-            session.add_all([admin_user, manager_user, regular_user])
-            print("✓ Created demo users")
+            session.add_all([test_user, admin_user, manager_user, regular_user])
+            print("✓ Created demo users including test@example.com")
             
             # 4. Create workspaces
+            # Workspaces for Demo Company
             hq_workspace = Workspace(
                 id=uuid4(),
                 account_id=demo_account.id,
@@ -176,10 +221,52 @@ async def init_database():
                 parent_id=hq_workspace.id
             )
             
-            session.add_all([hq_workspace, engineering_workspace, sales_workspace])
-            print("✓ Created workspaces")
+            # Workspaces for Example Corp
+            example_hq = Workspace(
+                id=uuid4(),
+                account_id=example_account.id,
+                name="Corporate HQ",
+                slug="corporate-hq",
+                type=WorkspaceType.ORGANIZATION,
+                description="Example Corp headquarters"
+            )
+            
+            example_finance = Workspace(
+                id=uuid4(),
+                account_id=example_account.id,
+                name="Finance",
+                slug="finance",
+                type=WorkspaceType.DEPARTMENT,
+                description="Finance department for AOP projects",
+                parent_id=example_hq.id
+            )
+            
+            example_it = Workspace(
+                id=uuid4(),
+                account_id=example_account.id,
+                name="IT Department",
+                slug="it-dept",
+                type=WorkspaceType.DEPARTMENT,
+                description="Information Technology department",
+                parent_id=example_hq.id
+            )
+            
+            session.add_all([
+                hq_workspace, engineering_workspace, sales_workspace,
+                example_hq, example_finance, example_it
+            ])
+            print("✓ Created workspaces for both accounts")
             
             # 5. Assign roles to users
+            # Test user as Account Owner for Example Corp
+            test_user_assignment = UserRole(
+                id=uuid4(),
+                user_id=test_user.id,
+                role_id=account_owner_role.id,
+                scope=RoleScope.ACCOUNT,
+                account_id=example_account.id
+            )
+            
             admin_assignment = UserRole(
                 id=uuid4(),
                 user_id=admin_user.id,
@@ -206,7 +293,7 @@ async def init_database():
                 workspace_id=sales_workspace.id
             )
             
-            session.add_all([admin_assignment, manager_assignment, user_assignment])
+            session.add_all([test_user_assignment, admin_assignment, manager_assignment, user_assignment])
             print("✓ Assigned roles to users")
             
             # Commit all changes
@@ -217,23 +304,34 @@ async def init_database():
             print("=" * 60)
             print("\nDemo Users Created:")
             print("-" * 40)
-            print("1. Admin User:")
+            print("1. Test User (Primary Testing Account):")
+            print(f"   Email: test@example.com")
+            print(f"   Password: Test@123")
+            print(f"   Role: Account Owner (Example Corp)")
+            print(f"   Account: Example Corporation")
+            print()
+            print("2. Admin User:")
             print(f"   Email: admin@demo.com")
             print(f"   Password: Admin@123")
-            print(f"   Role: Admin (Account-wide)")
+            print(f"   Role: Admin (Demo Company)")
             print()
-            print("2. Manager User:")
+            print("3. Manager User:")
             print(f"   Email: manager@demo.com")
             print(f"   Password: Manager@123")
             print(f"   Role: Manager (Engineering workspace)")
             print()
-            print("3. Regular User:")
+            print("4. Regular User:")
             print(f"   Email: user@demo.com")
             print(f"   Password: User@123")
             print(f"   Role: User (Sales workspace)")
             print()
-            print("Account: Demo Company (demo-account)")
-            print("Workspaces: Headquarters, Engineering, Sales")
+            print("Accounts:")
+            print("  - Example Corporation (example-corp) - For test@example.com")
+            print("  - Demo Company (demo-account) - For other demo users")
+            print()
+            print("Workspaces:")
+            print("  Example Corp: Corporate HQ, Finance, IT Department")
+            print("  Demo Company: Headquarters, Engineering, Sales")
             print("=" * 60)
             
         except Exception as e:
