@@ -11,15 +11,16 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, File, UploadFile, Form
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.finance import ProposalCategory, ProposalStatus
+from core_platform.entities.finance import ProposalCategory, ProposalStatus, AttachmentType
 from core_platform.services.token_service import decode_token
 from assistants.finance.services import CapExProposalService
 from assistants.finance.services.finance_config_service import get_finance_config_service
+from assistants.finance.services.capex_attachment_service import CapExAttachmentService
 from assistants.finance.schemas.capex_proposal_schema import (
     CapExProposalCreate,
     CapExProposalUpdate,
@@ -132,7 +133,6 @@ async def get_user_id(
     description="Get dashboard summary with counts by status. All monetary values in base currency."
 )
 async def get_dashboard_metrics(
-    department_id: Optional[UUID] = Query(None, description="Filter by department"),
     session: AsyncSession = Depends(get_async_session),
     account_id: UUID = Depends(get_account_id)
 ):
@@ -142,7 +142,6 @@ async def get_dashboard_metrics(
     All monetary values are computed in account's base currency.
     
     Args:
-        department_id: Optional department filter
         session: Database session
         account_id: Account UUID from token
         
@@ -152,7 +151,7 @@ async def get_dashboard_metrics(
     service = CapExProposalService(session)
     
     # Get statistics
-    stats = await service.get_proposal_statistics(account_id, department_id)
+    stats = await service.get_proposal_statistics(account_id)
     
     # Get base currency
     finance_config = get_finance_config_service(session)
@@ -248,6 +247,199 @@ async def get_pending_approvals(
 # ============================================================================
 
 @router.post(
+    "/with-attachments",
+    response_model=CapExProposalResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create Proposal with Attachments",
+    description="Create a new CapEx proposal with attachments in a single request"
+)
+async def create_proposal_with_attachments(
+    # Proposal fields as form data
+    proposal_no: Optional[str] = Form(None, description="Unique proposal number (auto-generated if not provided)"),
+    name: str = Form(..., min_length=1, max_length=255, description="Proposal name"),
+    description: Optional[str] = Form(None, description="Detailed description"),
+    justification: Optional[str] = Form(None, description="Business justification"),
+    payback_roi: Optional[str] = Form(None, description="Payback period and ROI details"),
+    
+    # Category and linking
+    category: ProposalCategory = Form(ProposalCategory.BUDGETED, description="Budgeted or Unbudgeted"),
+    aop_project_id: Optional[str] = Form(None, description="AOP project UUID if budgeted"),
+    
+    # Multi-Currency Budget Fields
+    currency: Optional[str] = Form(None, max_length=3, description="Currency code (defaults to account base currency)"),
+    budget_requested: Decimal = Form(..., gt=0, description="Budget amount in specified currency"),
+    exchange_rate: Optional[Decimal] = Form(None, gt=0, description="Exchange rate to base currency"),
+    budget_base: Optional[Decimal] = Form(None, description="Amount in base currency (auto-computed if not provided)"),
+    
+    # Cost Breakdown (as JSON string)
+    cost_breakdown: Optional[str] = Form('{}', description='Cost breakdown JSON string'),
+    
+    # Additional fields
+    priority: str = Form("medium", description="Priority: low, medium, high, critical"),
+    expected_completion_date: Optional[datetime] = Form(None),
+    vendor_details: Optional[str] = Form('{}', description='Vendor details JSON string'),
+    
+    # Files (optional)
+    files: Optional[List[UploadFile]] = File(None, description="Attachment files"),
+    
+    # Dependencies
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Create a new CapEx proposal with attachments in a single atomic operation.
+    
+    This endpoint combines proposal creation with file uploads for better UX.
+    All operations are transactional - either everything succeeds or nothing is created.
+    
+    Multi-Currency Behavior:
+    - Currency defaults to account base currency if not specified
+    - Exchange rate REQUIRED for foreign currencies
+    - Amount in base currency auto-computed if not provided
+    
+    File Handling:
+    - Supports multiple file uploads
+    - Auto-detects file types from filenames
+    - First file of each type becomes primary
+    - File size limits vary by type (10-50MB)
+    
+    Args:
+        Various form fields for proposal data
+        files: Optional list of attachment files
+        
+    Returns:
+        Created CapEx proposal with attachments
+        
+    Raises:
+        HTTPException: If validation fails or transaction error
+    """
+    import json
+    
+    try:
+        # Parse JSON fields
+        cost_breakdown_dict = json.loads(cost_breakdown) if cost_breakdown else {}
+        vendor_details_dict = json.loads(vendor_details) if vendor_details else {}
+        
+        # Parse UUIDs
+        aop_project_uuid = UUID(aop_project_id) if aop_project_id else None
+        
+        # Create proposal data object
+        proposal_data = CapExProposalCreate(
+            proposal_no=proposal_no,
+            name=name,
+            description=description,
+            justification=justification,
+            payback_roi=payback_roi,
+            category=category,
+            aop_project_id=aop_project_uuid,
+            currency=currency,
+            budget_requested=budget_requested,
+            exchange_rate=exchange_rate,
+            budget_base=budget_base,
+            cost_breakdown=cost_breakdown_dict,
+            priority=priority,
+            expected_completion_date=expected_completion_date,
+            vendor_details=vendor_details_dict
+        )
+        
+        # Start transaction
+        async with session.begin():
+            # 1. Create proposal
+            service = CapExProposalService(session)
+            created_proposal = await service.create_proposal(
+                account_id=account_id,
+                user_id=user_id,
+                data=proposal_data
+            )
+            
+            # 2. If files provided, upload them
+            if files and len(files) > 0:
+                # Check if files have content (not empty)
+                valid_files = [f for f in files if f.filename]
+                
+                if valid_files:
+                    # Prepare file data
+                    file_data_list = []
+                    for i, file in enumerate(valid_files):
+                        # Read file content
+                        content = await file.read()
+                        
+                        # Auto-detect file type based on filename and content
+                        filename_lower = file.filename.lower()
+                        if 'sow' in filename_lower or 'statement' in filename_lower or 'scope' in filename_lower:
+                            file_type = AttachmentType.SOW
+                        elif 'estimate' in filename_lower or 'quote' in filename_lower or 'cost' in filename_lower or 'budget' in filename_lower:
+                            file_type = AttachmentType.ESTIMATE
+                        elif 'technical' in filename_lower or 'spec' in filename_lower or 'requirement' in filename_lower:
+                            file_type = AttachmentType.TECHNICAL
+                        elif 'contract' in filename_lower or 'agreement' in filename_lower:
+                            file_type = AttachmentType.CONTRACT
+                        elif 'vendor' in filename_lower:
+                            file_type = AttachmentType.VENDOR_QUOTE
+                        else:
+                            file_type = AttachmentType.SUPPORTING
+                        
+                        # Auto-generate description based on file type and name
+                        description = f"{file_type.value.title()} document: {file.filename}"
+                        
+                        # Determine if primary (first of each type)
+                        is_primary = not any(
+                            fd['file_type'] == file_type for fd in file_data_list
+                        )
+                        
+                        file_data_list.append({
+                            'filename': file.filename,
+                            'content': content,
+                            'file_type': file_type,
+                            'description': description,
+                            'is_primary': is_primary
+                        })
+                    
+                    # Upload attachments
+                    attachment_service = CapExAttachmentService(session)
+                    attachments = await attachment_service.upload_attachments(
+                        proposal_id=created_proposal.id,
+                        account_id=account_id,
+                        user_id=user_id,
+                        files=file_data_list
+                    )
+                    
+                    # Add attachments to proposal for response
+                    created_proposal.attachment_records = attachments
+            
+            # Transaction commits here automatically
+        
+        # Get base currency for response
+        finance_config = get_finance_config_service(session)
+        base_currency = await finance_config.get_base_currency(account_id)
+        
+        # Reload proposal with all relationships
+        created_proposal = await service.get_proposal(created_proposal.id, account_id)
+        
+        return CapExProposalResponse.from_entity(created_proposal, base_currency)
+        
+    except json.JSONDecodeError as e:
+        logger.error(f"JSON parsing error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid JSON format in cost_breakdown or vendor_details: {str(e)}"
+        )
+    except ValueError as e:
+        logger.error(f"Validation error creating proposal: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"Error creating proposal with attachments: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create proposal with attachments"
+        )
+
+
+@router.post(
     "/",
     response_model=CapExProposalResponse,
     status_code=status.HTTP_201_CREATED,
@@ -262,7 +454,9 @@ async def create_proposal(
     user_id: UUID = Depends(get_user_id)
 ):
     """
-    Create a new CapEx proposal.
+    Create a new CapEx proposal (without attachments).
+    
+    Use /with-attachments endpoint if you want to upload files with the proposal.
     
     Multi-Currency Behavior:
     - Currency defaults to account base currency if not specified
@@ -395,6 +589,227 @@ async def get_proposal_by_number(
 
 
 @router.patch(
+    "/{proposal_id}/with-attachments",
+    response_model=CapExProposalResponse,
+    summary="Update Proposal with Attachments",
+    description="Update a CapEx proposal and manage attachments in a single request"
+)
+async def update_proposal_with_attachments(
+    proposal_id: UUID,
+    # Proposal update fields as form data (all optional)
+    name: Optional[str] = Form(None, min_length=1, max_length=255),
+    description: Optional[str] = Form(None),
+    justification: Optional[str] = Form(None),
+    payback_roi: Optional[str] = Form(None),
+    
+    # Category and linking
+    category: Optional[ProposalCategory] = Form(None),
+    aop_project_id: Optional[str] = Form(None),
+    # Multi-Currency Budget Fields
+    currency: Optional[str] = Form(None, max_length=3),
+    budget_requested: Optional[Decimal] = Form(None, gt=0),
+    exchange_rate: Optional[Decimal] = Form(None, gt=0),
+    budget_base: Optional[Decimal] = Form(None),
+    
+    # Cost Breakdown
+    cost_breakdown: Optional[str] = Form(None),
+    
+    # Additional fields
+    priority: Optional[str] = Form(None),
+    expected_completion_date: Optional[datetime] = Form(None),
+    vendor_details: Optional[str] = Form(None),
+    
+    # Files to add (optional)
+    files: Optional[List[UploadFile]] = File(None),
+    
+    # Attachment IDs to delete (comma-separated)
+    delete_attachment_ids: Optional[str] = Form(None, description="Comma-separated attachment IDs to delete"),
+    
+    # Dependencies
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Update a CapEx proposal and manage attachments in a single operation.
+    
+    Only allows updates when status is DRAFT.
+    Can add new attachments and/or delete existing ones.
+    
+    Args:
+        proposal_id: Proposal UUID
+        Various optional form fields for updates
+        files: Optional new files to add
+        delete_attachment_ids: Optional comma-separated IDs to delete
+        
+    Returns:
+        Updated CapEx proposal with attachments
+        
+    Raises:
+        HTTPException: If proposal not found or not editable
+    """
+    import json
+    
+    try:
+        # Build update data from provided fields
+        update_data = {}
+        
+        if name is not None:
+            update_data['name'] = name
+        if description is not None:
+            update_data['description'] = description
+        if justification is not None:
+            update_data['justification'] = justification
+        if payback_roi is not None:
+            update_data['payback_roi'] = payback_roi
+        if category is not None:
+            update_data['category'] = category
+        if aop_project_id is not None:
+            update_data['aop_project_id'] = UUID(aop_project_id) if aop_project_id else None
+        if currency is not None:
+            update_data['currency'] = currency
+        if budget_requested is not None:
+            update_data['budget_requested'] = budget_requested
+        if exchange_rate is not None:
+            update_data['exchange_rate'] = exchange_rate
+        if budget_base is not None:
+            update_data['budget_base'] = budget_base
+        if cost_breakdown is not None:
+            update_data['cost_breakdown'] = json.loads(cost_breakdown) if cost_breakdown else {}
+        if priority is not None:
+            update_data['priority'] = priority
+        if expected_completion_date is not None:
+            update_data['expected_completion_date'] = expected_completion_date
+        if vendor_details is not None:
+            update_data['vendor_details'] = json.loads(vendor_details) if vendor_details else {}
+        
+        # Start transaction
+        async with session.begin():
+            service = CapExProposalService(session)
+            
+            # 1. Update proposal if data provided
+            if update_data:
+                proposal_update = CapExProposalUpdate(**update_data)
+                updated_proposal = await service.update_proposal(
+                    proposal_id=proposal_id,
+                    account_id=account_id,
+                    user_id=user_id,
+                    data=proposal_update
+                )
+                
+                if not updated_proposal:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Proposal {proposal_id} not found"
+                    )
+            else:
+                # Just get the proposal if no updates
+                updated_proposal = await service.get_proposal(proposal_id, account_id)
+                if not updated_proposal:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Proposal {proposal_id} not found"
+                    )
+            
+            # 2. Delete attachments if requested
+            if delete_attachment_ids:
+                attachment_service = CapExAttachmentService(session)
+                attachment_ids = [UUID(aid.strip()) for aid in delete_attachment_ids.split(',')]
+                
+                for attachment_id in attachment_ids:
+                    await attachment_service.delete_attachment(
+                        attachment_id=attachment_id,
+                        account_id=account_id,
+                        user_id=user_id
+                    )
+            
+            # 3. Add new attachments if provided
+            if files and len(files) > 0:
+                valid_files = [f for f in files if f.filename]
+                
+                if valid_files:
+                    # Prepare file data
+                    file_data_list = []
+                    for i, file in enumerate(valid_files):
+                        content = await file.read()
+                        
+                        # Auto-detect file type from filename
+                        filename_lower = file.filename.lower()
+                        if 'sow' in filename_lower or 'statement' in filename_lower or 'scope' in filename_lower:
+                            file_type = AttachmentType.SOW
+                        elif 'estimate' in filename_lower or 'quote' in filename_lower or 'cost' in filename_lower or 'budget' in filename_lower:
+                            file_type = AttachmentType.ESTIMATE
+                        elif 'technical' in filename_lower or 'spec' in filename_lower or 'requirement' in filename_lower:
+                            file_type = AttachmentType.TECHNICAL
+                        elif 'contract' in filename_lower or 'agreement' in filename_lower:
+                            file_type = AttachmentType.CONTRACT
+                        elif 'vendor' in filename_lower:
+                            file_type = AttachmentType.VENDOR_QUOTE
+                        else:
+                            file_type = AttachmentType.SUPPORTING
+                        
+                        # Auto-generate description based on file type and name
+                        description = f"{file_type.value.title()} document: {file.filename}"
+                        
+                        # Check if this type already has a primary
+                        attachment_service = CapExAttachmentService(session)
+                        existing = await attachment_service.list_proposal_attachments(
+                            proposal_id=proposal_id,
+                            account_id=account_id,
+                            file_type=file_type
+                        )
+                        is_primary = len(existing) == 0
+                        
+                        file_data_list.append({
+                            'filename': file.filename,
+                            'content': content,
+                            'file_type': file_type,
+                            'description': description,
+                            'is_primary': is_primary
+                        })
+                    
+                    # Upload attachments
+                    attachment_service = CapExAttachmentService(session)
+                    await attachment_service.upload_attachments(
+                        proposal_id=proposal_id,
+                        account_id=account_id,
+                        user_id=user_id,
+                        files=file_data_list
+                    )
+            
+            # Transaction commits here
+        
+        # Get base currency and reload proposal
+        finance_config = get_finance_config_service(session)
+        base_currency = await finance_config.get_base_currency(account_id)
+        
+        updated_proposal = await service.get_proposal(proposal_id, account_id)
+        
+        return CapExProposalResponse.from_entity(updated_proposal, base_currency)
+        
+    except json.JSONDecodeError as e:
+        logger.error(f"JSON parsing error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid JSON format: {str(e)}"
+        )
+    except ValueError as e:
+        logger.error(f"Validation error updating proposal: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating proposal with attachments: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update proposal with attachments"
+        )
+
+
+@router.patch(
     "/{proposal_id}",
     response_model=CapExProposalResponse,
     summary="Update CapEx Proposal",
@@ -408,7 +823,9 @@ async def update_proposal(
     user_id: UUID = Depends(get_user_id)
 ):
     """
-    Update a CapEx proposal.
+    Update a CapEx proposal (without attachment management).
+    
+    Use /with-attachments endpoint if you want to manage files with the update.
     
     Only allows updates when status is DRAFT.
     Validates currency conversion if currency fields are updated.
@@ -532,7 +949,6 @@ async def delete_proposal(
 async def list_proposals(
     status: Optional[ProposalStatus] = Query(None, description="Filter by status"),
     category: Optional[ProposalCategory] = Query(None, description="Filter by category"),
-    department_id: Optional[UUID] = Query(None, description="Filter by department"),
     aop_project_id: Optional[UUID] = Query(None, description="Filter by AOP project"),
     submitted_by: Optional[UUID] = Query(None, description="Filter by submitter"),
     min_budget: Optional[Decimal] = Query(None, description="Min budget in BASE CURRENCY"),
@@ -569,7 +985,6 @@ async def list_proposals(
         account_id=account_id,
         status=status,
         category=category,
-        department_id=department_id,
         aop_project_id=aop_project_id,
         submitted_by=submitted_by,
         min_budget=min_budget,
@@ -591,7 +1006,7 @@ async def list_proposals(
     ]
     
     # Calculate totals
-    total_budget = sum(p.budget_requested_in_base for p in proposal_items)
+    total_budget = sum(p.budget_base for p in proposal_items)
     
     # Count by status
     by_status = {}
@@ -895,8 +1310,352 @@ async def validate_budget(
         "proposal_id": str(proposal_id),
         "proposal_no": proposal.proposal_no,
         "is_budgeted": proposal.is_budgeted,
-        "budget_requested_in_base": float(proposal.budget_requested_in_base),
+        "budget_base": float(proposal.budget_base),
         "base_currency": base_currency,
         "is_within_aop_budget": is_valid,
         "validation_note": "Budget validation against AOP allocation" if proposal.is_budgeted else "Unbudgeted proposal - no AOP validation required"
     }
+
+
+# ============================================================================
+# Attachment Management Endpoints
+# ============================================================================
+
+@router.post(
+    "/{proposal_id}/attachments",
+    response_model=List[Dict[str, Any]],
+    summary="Upload Attachments",
+    description="Upload multiple attachments to a proposal"
+)
+async def upload_attachments(
+    proposal_id: UUID,
+    files: List[UploadFile] = File(...),
+    file_types: Optional[str] = Query(
+        None,
+        description="Comma-separated attachment types matching file order (sow,estimate,technical,etc)"
+    ),
+    descriptions: Optional[str] = Query(
+        None,
+        description="Comma-separated descriptions matching file order"
+    ),
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Upload multiple attachments to a proposal.
+    
+    Supports multiple file types:
+    - SOW (Statement of Work)
+    - Estimate (Cost estimates)
+    - Technical (Technical specifications)
+    - Vendor Quote
+    - Contract
+    - Supporting documents
+    - Other
+    
+    File size limits vary by type (10-50MB).
+    
+    Args:
+        proposal_id: Proposal UUID
+        files: List of files to upload
+        file_types: Comma-separated types for each file
+        descriptions: Comma-separated descriptions for each file
+        session: Database session
+        account_id: Account UUID from token
+        user_id: User UUID from token
+        
+    Returns:
+        List of created attachment metadata
+        
+    Raises:
+        HTTPException: If proposal not found or validation fails
+    """
+    if not files:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one file must be provided"
+        )
+    
+    # Parse file types and descriptions
+    type_list = file_types.split(',') if file_types else []
+    desc_list = descriptions.split(',') if descriptions else []
+    
+    # Prepare file data for service
+    file_data_list = []
+    for i, file in enumerate(files):
+        # Read file content
+        content = await file.read()
+        
+        # Determine file type
+        if i < len(type_list) and type_list[i].strip():
+            try:
+                file_type = AttachmentType(type_list[i].strip().lower())
+            except ValueError:
+                file_type = AttachmentType.SUPPORTING
+        else:
+            # Auto-detect based on filename
+            filename_lower = file.filename.lower()
+            if 'sow' in filename_lower or 'statement' in filename_lower:
+                file_type = AttachmentType.SOW
+            elif 'estimate' in filename_lower or 'quote' in filename_lower or 'cost' in filename_lower:
+                file_type = AttachmentType.ESTIMATE
+            elif 'technical' in filename_lower or 'spec' in filename_lower:
+                file_type = AttachmentType.TECHNICAL
+            elif 'contract' in filename_lower:
+                file_type = AttachmentType.CONTRACT
+            elif 'vendor' in filename_lower:
+                file_type = AttachmentType.VENDOR_QUOTE
+            else:
+                file_type = AttachmentType.SUPPORTING
+        
+        # Get description
+        description = desc_list[i].strip() if i < len(desc_list) else None
+        
+        # Determine if primary (first of each type)
+        is_primary = not any(
+            fd['file_type'] == file_type for fd in file_data_list
+        )
+        
+        file_data_list.append({
+            'filename': file.filename,
+            'content': content,
+            'file_type': file_type,
+            'description': description,
+            'is_primary': is_primary
+        })
+    
+    try:
+        service = CapExAttachmentService(session)
+        attachments = await service.upload_attachments(
+            proposal_id=proposal_id,
+            account_id=account_id,
+            user_id=user_id,
+            files=file_data_list
+        )
+        
+        # Return attachment metadata
+        return [
+            {
+                'id': str(att.id),
+                'file_name': att.file_name,
+                'file_type': att.file_type.value,
+                'file_size': att.file_size,
+                'size_mb': att.size_mb,
+                'mime_type': att.mime_type,
+                'description': att.description,
+                'version': att.version,
+                'is_primary': att.is_primary,
+                'uploaded_at': att.uploaded_at.isoformat()
+            }
+            for att in attachments
+        ]
+        
+    except ValueError as e:
+        logger.error(f"Attachment upload validation error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"Error uploading attachments: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to upload attachments"
+        )
+
+
+@router.get(
+    "/{proposal_id}/attachments",
+    response_model=List[Dict[str, Any]],
+    summary="List Attachments",
+    description="List all attachments for a proposal"
+)
+async def list_attachments(
+    proposal_id: UUID,
+    file_type: Optional[AttachmentType] = Query(None, description="Filter by attachment type"),
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id)
+):
+    """
+    List all attachments for a proposal.
+    
+    Args:
+        proposal_id: Proposal UUID
+        file_type: Optional filter by attachment type
+        session: Database session
+        account_id: Account UUID from token
+        
+    Returns:
+        List of attachment metadata
+        
+    Raises:
+        HTTPException: If proposal not found
+    """
+    try:
+        service = CapExAttachmentService(session)
+        attachments = await service.list_proposal_attachments(
+            proposal_id=proposal_id,
+            account_id=account_id,
+            file_type=file_type
+        )
+        
+        return [
+            {
+                'id': str(att.id),
+                'file_name': att.file_name,
+                'file_type': att.file_type.value,
+                'file_size': att.file_size,
+                'size_mb': att.size_mb,
+                'mime_type': att.mime_type,
+                'file_extension': att.file_extension,
+                'description': att.description,
+                'version': att.version,
+                'is_primary': att.is_primary,
+                'is_valid': att.is_valid,
+                'is_image': att.is_image,
+                'is_document': att.is_document,
+                'scan_status': att.scan_status,
+                'uploaded_by': str(att.uploaded_by),
+                'uploaded_at': att.uploaded_at.isoformat(),
+                'file_url': att.file_url
+            }
+            for att in attachments
+        ]
+        
+    except ValueError as e:
+        logger.error(f"Error listing attachments: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"Error listing attachments: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list attachments"
+        )
+
+
+@router.delete(
+    "/{proposal_id}/attachments/{attachment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete Attachment",
+    description="Delete an attachment from a proposal"
+)
+async def delete_attachment(
+    proposal_id: UUID,
+    attachment_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Delete an attachment from a proposal.
+    
+    Only allowed for DRAFT proposals.
+    
+    Args:
+        proposal_id: Proposal UUID
+        attachment_id: Attachment UUID
+        session: Database session
+        account_id: Account UUID from token
+        user_id: User UUID from token
+        
+    Raises:
+        HTTPException: If attachment not found or proposal not editable
+    """
+    try:
+        service = CapExAttachmentService(session)
+        deleted = await service.delete_attachment(
+            attachment_id=attachment_id,
+            account_id=account_id,
+            user_id=user_id
+        )
+        
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Attachment {attachment_id} not found"
+            )
+            
+    except ValueError as e:
+        logger.error(f"Cannot delete attachment: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting attachment: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete attachment"
+        )
+
+
+@router.patch(
+    "/{proposal_id}/attachments/{attachment_id}",
+    response_model=Dict[str, Any],
+    summary="Update Attachment Metadata",
+    description="Update attachment description or primary status"
+)
+async def update_attachment(
+    proposal_id: UUID,
+    attachment_id: UUID,
+    description: Optional[str] = Query(None, description="New description"),
+    is_primary: Optional[bool] = Query(None, description="Set as primary"),
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id)
+):
+    """
+    Update attachment metadata.
+    
+    Args:
+        proposal_id: Proposal UUID
+        attachment_id: Attachment UUID
+        description: New description
+        is_primary: Set as primary document of its type
+        session: Database session
+        account_id: Account UUID from token
+        
+    Returns:
+        Updated attachment metadata
+        
+    Raises:
+        HTTPException: If attachment not found
+    """
+    try:
+        service = CapExAttachmentService(session)
+        attachment = await service.update_attachment_metadata(
+            attachment_id=attachment_id,
+            account_id=account_id,
+            description=description,
+            is_primary=is_primary
+        )
+        
+        if not attachment:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Attachment {attachment_id} not found"
+            )
+        
+        return {
+            'id': str(attachment.id),
+            'file_name': attachment.file_name,
+            'file_type': attachment.file_type.value,
+            'description': attachment.description,
+            'is_primary': attachment.is_primary,
+            'version': attachment.version,
+            'updated_at': attachment.updated_at.isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating attachment: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update attachment"
+        )

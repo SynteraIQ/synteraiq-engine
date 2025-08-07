@@ -8,11 +8,12 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
-from sqlalchemy import select, and_, func
+from sqlalchemy import select, and_, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from core_platform.entities.finance import (
-    CapExProposalAttachment, AttachmentType
+    CapExProposalAttachment, AttachmentType, CapExProposal
 )
 
 
@@ -44,14 +45,14 @@ class CapExAttachmentRepository:
     async def find_by_id(
         self,
         attachment_id: UUID,
-        proposal_id: Optional[UUID] = None
+        account_id: Optional[UUID] = None
     ) -> Optional[CapExProposalAttachment]:
         """
-        Find attachment by ID with optional proposal filter.
+        Find attachment by ID with optional account filter.
         
         Args:
             attachment_id: Attachment UUID
-            proposal_id: Optional proposal UUID for security filtering
+            account_id: Optional account UUID for security filtering
             
         Returns:
             CapExProposalAttachment if found, None otherwise
@@ -61,10 +62,16 @@ class CapExAttachmentRepository:
                 CapExProposalAttachment.id == attachment_id,
                 CapExProposalAttachment.deleted_at.is_(None)
             )
+        ).options(
+            selectinload(CapExProposalAttachment.proposal),
+            selectinload(CapExProposalAttachment.uploader)
         )
         
-        if proposal_id:
-            stmt = stmt.where(CapExProposalAttachment.proposal_id == proposal_id)
+        # If account_id provided, join with proposal to check ownership
+        if account_id:
+            stmt = stmt.join(CapExProposal).where(
+                CapExProposal.account_id == account_id
+            )
         
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -364,3 +371,53 @@ class CapExAttachmentRepository:
                 deleted_count += 1
         
         return deleted_count
+    
+    async def find_by_filename(
+        self,
+        proposal_id: UUID,
+        filename: str
+    ) -> List[CapExProposalAttachment]:
+        """
+        Find attachments by filename for versioning.
+        
+        Args:
+            proposal_id: Proposal UUID
+            filename: Original filename
+            
+        Returns:
+            List of attachments with the same filename (different versions)
+        """
+        stmt = select(CapExProposalAttachment).where(
+            and_(
+                CapExProposalAttachment.proposal_id == proposal_id,
+                CapExProposalAttachment.file_name == filename,
+                CapExProposalAttachment.deleted_at.is_(None)
+            )
+        ).order_by(CapExProposalAttachment.version.desc())
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def unset_primary_for_type(
+        self,
+        proposal_id: UUID,
+        file_type: AttachmentType
+    ) -> None:
+        """
+        Unset primary flag for all attachments of a specific type.
+        
+        Args:
+            proposal_id: Proposal UUID
+            file_type: Attachment type
+        """
+        stmt = update(CapExProposalAttachment).where(
+            and_(
+                CapExProposalAttachment.proposal_id == proposal_id,
+                CapExProposalAttachment.file_type == file_type,
+                CapExProposalAttachment.is_primary == True,
+                CapExProposalAttachment.deleted_at.is_(None)
+            )
+        ).values(is_primary=False)
+        
+        await self.session.execute(stmt)
+        await self.session.commit()

@@ -61,7 +61,7 @@ class CapExProposalService:
         Currency handling:
         - Defaults to account's base currency if not specified
         - Validates exchange_rate for foreign currencies
-        - Auto-computes budget_requested_in_base if not provided
+        - Auto-computes budget_base if not provided
         
         Args:
             account_id: Account UUID
@@ -79,27 +79,27 @@ class CapExProposalService:
         logger.info(f"Creating proposal with base currency {base_currency}")
         
         # Default currency to base if not specified
-        if not data.budget_requested_currency:
-            data.budget_requested_currency = base_currency
+        if not data.currency:
+            data.currency = base_currency
             data.exchange_rate = Decimal("1.0")
             logger.debug(f"Defaulting to base currency {base_currency}")
         
         # Check if using foreign currency
-        is_foreign = data.budget_requested_currency != base_currency
+        is_foreign = data.currency != base_currency
         
         # Validate exchange rate for foreign currency
         if is_foreign:
             if not data.exchange_rate or data.exchange_rate <= 0:
                 raise ValueError(
-                    f"Exchange rate is required when using foreign currency {data.budget_requested_currency}. "
+                    f"Exchange rate is required when using foreign currency {data.currency}. "
                     f"Account base currency is {base_currency}."
                 )
         elif not data.exchange_rate:
             data.exchange_rate = Decimal("1.0")
         
-        # Compute budget_requested_in_base if not provided
-        if not data.budget_requested_in_base:
-            data.budget_requested_in_base = data.budget_requested_in_currency * data.exchange_rate
+        # Compute budget_base if not provided
+        if not data.budget_base:
+            data.budget_base = data.budget_requested * data.exchange_rate
         
         # Validate AOP project link if budgeted
         if data.category == ProposalCategory.BUDGETED:
@@ -111,15 +111,25 @@ class CapExProposalService:
             if not aop_project:
                 raise ValueError(f"AOP project {data.aop_project_id} not found")
         
-        # Generate unique proposal number
-        proposal_no = await self.proposal_repo.generate_proposal_no(account_id)
+        # Handle proposal number - use provided or generate
+        if data.proposal_no:
+            # Check if proposal number already exists
+            existing = await self.proposal_repo.find_by_proposal_no(data.proposal_no, account_id)
+            if existing:
+                raise ValueError(f"Proposal number {data.proposal_no} already exists for this account")
+            proposal_no = data.proposal_no
+            logger.info(f"Using provided proposal number: {proposal_no}")
+        else:
+            # Generate unique proposal number
+            proposal_no = await self.proposal_repo.generate_proposal_no(account_id)
+            logger.info(f"Generated proposal number: {proposal_no}")
         
         # Create entity
         proposal = CapExProposal(
             id=uuid4(),
             account_id=account_id,
             proposal_no=proposal_no,
-            **data.model_dump(exclude={'id', 'account_id'})
+            **data.model_dump(exclude={'id', 'account_id', 'proposal_no'})
         )
         
         # Save to database
@@ -171,7 +181,6 @@ class CapExProposalService:
         account_id: UUID,
         status: Optional[ProposalStatus] = None,
         category: Optional[ProposalCategory] = None,
-        department_id: Optional[UUID] = None,
         aop_project_id: Optional[UUID] = None,
         submitted_by: Optional[UUID] = None,
         min_budget: Optional[Decimal] = None,
@@ -190,7 +199,6 @@ class CapExProposalService:
             account_id: Account UUID
             status: Optional status filter
             category: Optional category filter
-            department_id: Optional department filter
             aop_project_id: Optional AOP project filter
             submitted_by: Optional submitter filter
             min_budget: Minimum budget in base currency
@@ -207,7 +215,6 @@ class CapExProposalService:
             account_id=account_id,
             status=status,
             category=category,
-            department_id=department_id,
             aop_project_id=aop_project_id,
             submitted_by=submitted_by,
             min_budget=min_budget,
@@ -261,8 +268,8 @@ class CapExProposalService:
         # Handle currency updates
         update_dict = data.model_dump(exclude_unset=True, exclude_none=True)
         
-        if 'budget_requested_currency' in update_dict:
-            currency = update_dict['budget_requested_currency']
+        if 'currency' in update_dict:
+            currency = update_dict['currency']
             is_foreign = currency != base_currency
             
             if is_foreign and 'exchange_rate' in update_dict:
@@ -469,8 +476,7 @@ class CapExProposalService:
     
     async def get_proposal_statistics(
         self,
-        account_id: UUID,
-        department_id: Optional[UUID] = None
+        account_id: UUID
     ) -> Dict[str, Any]:
         """
         Get statistics for proposals.
@@ -479,12 +485,11 @@ class CapExProposalService:
         
         Args:
             account_id: Account UUID
-            department_id: Optional department filter
             
         Returns:
             Dictionary with statistics
         """
-        stats = await self.proposal_repo.get_statistics(account_id, department_id)
+        stats = await self.proposal_repo.get_statistics(account_id)
         
         # Add base currency information
         base_currency = await self.finance_config.get_base_currency(account_id)
@@ -572,7 +577,7 @@ class CapExProposalService:
         
         # Calculate total requested from all proposals
         total_requested = sum(
-            p.budget_requested_in_base for p in all_proposals
+            p.budget_base for p in all_proposals
             if p.status != ProposalStatus.REJECTED
         )
         

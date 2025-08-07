@@ -182,8 +182,7 @@ class CapExProposalAttachment(BaseEntity, SoftDeleteMixin):
     
     uploader = relationship(
         "User",
-        foreign_keys=[uploaded_by],
-        back_populates="uploaded_attachments"
+        foreign_keys=[uploaded_by]
     )
     
     # ========== Properties ==========
