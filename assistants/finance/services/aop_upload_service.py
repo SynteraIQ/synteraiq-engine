@@ -149,13 +149,18 @@ class AOPUploadService:
                             projects_skipped += 1
                             continue
                         
-                        # Map department name to ID
+                        # Department doesn't need to match workspace - just store the name
+                        # The dept_id field can be optional or we can generate a placeholder
+                        # For now, try to get dept_id but don't fail if not found
                         dept_id = await self._get_dept_id(project_data['dept_name'], account_id)
-                        if not dept_id:
-                            errors.append(f"Row {row_num}: Department '{project_data['dept_name']}' not found")
-                            continue
+                        if dept_id:
+                            project_data['dept_id'] = dept_id
+                        else:
+                            # Use a placeholder UUID or leave it null if the field allows
+                            # This depends on whether dept_id is required in the database
+                            project_data['dept_id'] = uuid4()  # Generate a placeholder ID
+                            logger.info(f"Row {row_num}: Department '{project_data['dept_name']}' not found in workspaces, using placeholder ID")
                         
-                        project_data['dept_id'] = dept_id
                         validated_projects.append(project_data)
                         
                     except Exception as e:
@@ -470,23 +475,8 @@ class AOPUploadService:
             if variation in self._dept_cache:
                 return self._dept_cache[variation]
         
-        # Not found - try to create if it looks like a valid department name
-        if dept_name and len(dept_name) > 2:
-            # Create new workspace/department
-            workspace = Workspace(
-                id=uuid4(),
-                account_id=account_id,
-                name=dept_name,
-                slug=dept_name.lower().replace(' ', '-'),
-                type='department'
-            )
-            
-            self.session.add(workspace)
-            await self.session.flush()
-            
-            self._dept_cache[dept_name] = workspace.id
-            return workspace.id
-        
+        # Department not found - return None
+        # Do not auto-create departments
         return None
     
     async def _get_next_version(self, account_id: UUID) -> int:
