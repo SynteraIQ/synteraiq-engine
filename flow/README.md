@@ -1,78 +1,174 @@
-# Flow - Workflow Engine
+# Workflow Engine
 
-## Overview
-Flow is the core workflow orchestration engine for the SynteraIQ platform. It manages long-running business processes, approvals, and complex workflows across all domains (CapEx, OpEx, etc.).
+## Directory Structure
 
-## Architecture
-
-### Temporal Engine
-We use Temporal as our primary workflow orchestration engine, providing:
-- **Durability**: Workflows survive failures and restarts
-- **Scalability**: Handle thousands of concurrent workflows
-- **Visibility**: Track workflow state and history
-- **Reliability**: Built-in retry and error handling
-
-### Components
-
-#### 1. Go Workers (`temporal/go/`)
-High-performance workers for CPU-intensive tasks:
-- CapEx approval workflows
-- OpEx processing workflows
-- Data validation and transformation
-
-#### 2. Python Workers (`temporal/python/`)
-Flexible workers for AI/ML and integration tasks:
-- AI agent coordination
-- External API integrations
-- Complex business logic
-
-#### 3. Workflow Definitions (`workflow_definitions/`)
-Shared workflow specifications:
-- `/capex/` - Capital expenditure workflows
-- `/opex/` - Operating expenditure workflows
-- `/common/` - Shared workflow components
-
-#### 4. Orchestration Core (`orchestration_core/`)
-Core interfaces and models shared across all workflows:
-- Workflow interfaces
-- Data models
-- Common utilities
-
-## Usage
-
-### Starting the Workers
-
-#### Go Worker
-```bash
-cd flow/temporal/go
-go run main.go
+```
+flow/
+├── framework/           # Core workflow execution components
+│   ├── agent.py        # Base agent classes and interfaces
+│   ├── executor.py     # Workflow execution engine
+│   ├── step_agents.py  # Step agent implementations
+│   └── registry.py     # Agent registry system
+│
+├── orchestrator/       # Temporal workflow orchestration
+│   └── workflow_orchestrator.py  # Temporal-based orchestrator
+│
+├── utilities/          # Shared utilities
+│   ├── metrics.py      # Performance and cost tracking
+│   ├── visualization.py # Workflow diagram generation
+│   ├── templates.py    # Reusable workflow templates
+│   ├── retry.py        # Retry and compensation logic
+│   └── hooks.py        # Event hooks and security context
+│
+├── test_utils/         # Testing utilities
+│   ├── workflow_testing.py  # Test framework for workflows
+│   └── mocks.py            # Mock agents and test data
+│
+└── examples/           # Example workflows
+    ├── basic/          # Simple examples
+    │   └── step_execution_demo.py
+    ├── advanced/       # Complex examples
+    │   └── workflow_complete_example.py
+    └── templates/      # Template-based examples
 ```
 
-#### Python Worker
-```bash
-cd flow/temporal/python
-python worker.py
+## Parallel Test Structure
+
+Tests are organized in a parallel structure under the `tests/` directory:
+
+```
+tests/
+├── unit/               # Unit tests for individual components
+│   ├── framework/      # Tests for flow/framework/*
+│   ├── orchestrator/   # Tests for flow/orchestrator/*
+│   ├── utilities/      # Tests for flow/utilities/*
+│   └── test_utils/     # Tests for flow/test_utils/*
+│
+├── integration/        # Integration tests
+│   └── test_workflow_integration.py
+│
+└── e2e/               # End-to-end tests
 ```
 
-### Creating a New Workflow
+## Key Components
 
-1. Define workflow in `workflow_definitions/[domain]/`
-2. Implement worker logic in appropriate language
-3. Register workflow with Temporal
-4. Update API to trigger workflow
+### Framework
+The core workflow execution engine:
+- **agent.py**: Base classes for all agent types (StepAgent, FlowAgent, DecisionAgent, etc.)
+- **executor.py**: Main workflow execution logic with parallel/sequential support
+- **step_agents.py**: Concrete implementations of step agents (Approval, Validation, LLM, etc.)
+- **registry.py**: Dynamic agent registration and discovery
 
-## Integration with Platform
+### Orchestrator
+Temporal-based workflow orchestration for distributed execution:
+- **workflow_orchestrator.py**: Temporal workflow definitions and step group execution
 
-Flow integrates with:
-- **API Layer**: Triggers workflows via API calls
-- **Agent Framework**: Coordinates AI agents within workflows
-- **Domain Services**: Executes domain-specific business logic
-- **Notification Engine**: Sends workflow status updates
+### Utilities
+Shared utilities for workflow management:
+- **metrics.py**: Track performance, cost, and execution metrics
+- **visualization.py**: Generate workflow diagrams (ASCII, Mermaid, PlantUML)
+- **templates.py**: Pre-built workflow templates (e.g., CapEx approval)
+- **retry.py**: Retry logic with exponential backoff and compensation
+- **hooks.py**: Lifecycle hooks and security context management
 
-## Benefits
+### Test Utils
+Testing utilities (note: renamed from 'harness' to avoid conflict with company name):
+- **workflow_testing.py**: WorkflowTestFramework for testing workflows
+- **mocks.py**: Mock agents and test data generators
 
-1. **Reliability**: Workflows continue even after system failures
-2. **Scalability**: Handle enterprise-scale workflow volumes
-3. **Flexibility**: Mix Go and Python for optimal performance
-4. **Visibility**: Complete audit trail of all workflows
-5. **Maintainability**: Clear separation of workflow logic
+## Usage Examples
+
+### Basic Workflow Execution
+
+```python
+from flow.framework.executor import execute_workflow, create_workflow
+from flow.framework.step_agents import agent_registry
+
+# Create workflow definition
+workflow_dict = {
+    "name": "Simple Approval",
+    "steps": [
+        {"id": "validate", "uses": "validation", "inputs": {...}},
+        {"id": "approve", "uses": "approval", "inputs": {...}}
+    ],
+    "groups": [
+        {"id": "main", "steps": ["validate", "approve"], "type": "sequential"}
+    ],
+    "flow": ["main"]
+}
+
+# Execute workflow
+workflow = create_workflow(workflow_dict)
+result = await execute_workflow(workflow, context)
+```
+
+### Parallel Execution
+
+```python
+# Define parallel steps
+"groups": [
+    {
+        "id": "parallel_approvals",
+        "steps": ["manager_approval", "finance_approval", "legal_approval"],
+        "type": "parallel"  # All three approvals run concurrently
+    }
+]
+```
+
+### Custom Agent Registration
+
+```python
+from flow.framework.step_agents import BaseStepAgent, agent_registry
+
+class CustomAgent(BaseStepAgent):
+    async def execute(self, step, context):
+        # Custom logic here
+        return {"result": "success"}
+
+# Register the agent
+agent_registry.register("custom", CustomAgent())
+```
+
+## Testing
+
+### Running Tests
+
+```bash
+# Run all tests
+pytest tests/
+
+# Run unit tests only
+pytest tests/unit/
+
+# Run integration tests
+pytest tests/integration/
+
+# Run tests for specific component
+pytest tests/unit/framework/
+```
+
+### Writing Tests
+
+Tests follow a parallel structure to the source code:
+- Source: `flow/framework/executor.py`
+- Test: `tests/unit/framework/test_executor.py`
+
+## Development Guidelines
+
+1. **No "Harness" naming**: Avoid using "harness" in class/function names (company name conflict)
+2. **Parallel test structure**: Tests mirror the source structure under `tests/`
+3. **Agent-based architecture**: All workflow steps are implemented as agents
+4. **Async/await**: All execution is asynchronous for performance
+5. **Type hints**: Use type hints for all public APIs
+6. **Mock testing**: Use `test_utils/mocks.py` for test data
+
+## Future Enhancements
+
+- [ ] Persistent workflow state (database integration)
+- [ ] Real Temporal integration
+- [ ] Production-ready LLM agents
+- [ ] Workflow versioning and migration
+- [ ] Advanced routing and conditions
+- [ ] Workflow monitoring dashboard
+- [ ] Performance optimization
+- [ ] Distributed execution support
