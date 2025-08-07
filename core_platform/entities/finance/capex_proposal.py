@@ -125,11 +125,17 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     )
     
     # ========== Multi-Currency Fields ==========
-    budget_requested_currency = Column(
+    currency = Column(
         String(3),
         nullable=False,
         default="USD",
         comment="Currency code for requested budget (ISO 4217)"
+    )
+    
+    budget_requested = Column(
+        DECIMAL(15, 2),
+        nullable=False,
+        comment="Budget amount in original currency"
     )
     
     exchange_rate = Column(
@@ -139,13 +145,7 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
         comment="Exchange rate to account base currency"
     )
     
-    budget_requested_in_currency = Column(
-        DECIMAL(15, 2),
-        nullable=False,
-        comment="Budget amount in original currency"
-    )
-    
-    budget_requested_in_base = Column(
+    budget_base = Column(
         DECIMAL(15, 2),
         nullable=False,
         comment="Budget amount converted to account base currency"
@@ -186,13 +186,6 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     )
     
     # ========== Additional Metadata ==========
-    department_id = Column(
-        UUID(as_uuid=True),
-        ForeignKey('workspaces.id', ondelete='SET NULL'),
-        nullable=True,
-        comment="Department/workspace requesting the CapEx"
-    )
-    
     priority = Column(
         String(20),
         nullable=False,
@@ -236,20 +229,12 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     
     submitter = relationship(
         "User",
-        foreign_keys=[submitted_by],
-        back_populates="submitted_proposals"
+        foreign_keys=[submitted_by]
     )
     
     approver = relationship(
         "User",
-        foreign_keys=[approved_by],
-        back_populates="approved_proposals"
-    )
-    
-    department = relationship(
-        "Workspace",
-        foreign_keys=[department_id],
-        back_populates="capex_proposals"
+        foreign_keys=[approved_by]
     )
     
     attachment_records = relationship(
@@ -260,7 +245,7 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     )
     
     # ========== Validations ==========
-    @validates('budget_requested_in_currency')
+    @validates('budget_requested')
     def validate_budget_amount(self, key, value):
         """Ensure budget amount is positive"""
         if value is not None and value <= 0:
@@ -302,8 +287,8 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     @property
     def computed_base_amount(self) -> Decimal:
         """Compute base amount from currency amount and exchange rate"""
-        if self.budget_requested_in_currency and self.exchange_rate:
-            return self.budget_requested_in_currency * self.exchange_rate
+        if self.budget_requested and self.exchange_rate:
+            return self.budget_requested * self.exchange_rate
         return Decimal("0")
     
     @property
@@ -379,14 +364,14 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
         Returns True if valid, raises ValueError if not.
         """
         computed = self.computed_base_amount
-        if self.budget_requested_in_base:
+        if self.budget_base:
             # Allow small tolerance for rounding
             tolerance = Decimal("0.01")
-            if abs(computed - self.budget_requested_in_base) > tolerance:
+            if abs(computed - self.budget_base) > tolerance:
                 raise ValueError(
                     f"Currency conversion mismatch: "
-                    f"{self.budget_requested_in_currency} * {self.exchange_rate} = {computed}, "
-                    f"but budget_requested_in_base is {self.budget_requested_in_base}"
+                    f"{self.budget_requested} * {self.exchange_rate} = {computed}, "
+                    f"but budget_base is {self.budget_base}"
                 )
         return True
     
@@ -419,10 +404,10 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
             'status': self.status.value if self.status else None,
             'submitted_by': str(self.submitted_by) if self.submitted_by else None,
             'submitted_at': self.submitted_at.isoformat() if self.submitted_at else None,
-            'budget_requested_currency': self.budget_requested_currency,
+            'currency': self.currency,
+            'budget_requested': float(self.budget_requested) if self.budget_requested else None,
             'exchange_rate': float(self.exchange_rate) if self.exchange_rate else None,
-            'budget_requested_in_currency': float(self.budget_requested_in_currency) if self.budget_requested_in_currency else None,
-            'budget_requested_in_base': float(self.budget_requested_in_base) if self.budget_requested_in_base else None,
+            'budget_base': float(self.budget_base) if self.budget_base else None,
             'cost_breakdown': self.cost_breakdown,
             'department_id': str(self.department_id) if self.department_id else None,
             'priority': self.priority,

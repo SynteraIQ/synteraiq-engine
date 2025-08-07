@@ -1,0 +1,575 @@
+{
+  "info": {
+    "name": "CapEx Proposal Complete API Tests",
+    "description": "Comprehensive test collection for CapEx Proposal with attachments",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Check if we have a token",
+          "if (!pm.environment.get('token')) {",
+          "    console.log('No token found. Please run the Login request first.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentication",
+      "item": [
+        {
+          "name": "Get Test Token",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Response has token', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData).to.have.property('access_token');",
+                "    ",
+                "    // Save token for subsequent requests",
+                "    pm.environment.set('token', jsonData.access_token);",
+                "    ",
+                "    // Save account and user IDs",
+                "    if (jsonData.account_id) {",
+                "        pm.environment.set('account_id', jsonData.account_id);",
+                "    }",
+                "    if (jsonData.user_id) {",
+                "        pm.environment.set('user_id', jsonData.user_id);",
+                "    }",
+                "});",
+                "",
+                "console.log('Token saved to environment');"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/auth/test-token",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "test-token"]
+            },
+            "description": "Get test token for test@example.com user"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Test Proposal Number",
+      "item": [
+        {
+          "name": "Create Proposal with Custom Number",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 201', function () {",
+                "    pm.response.to.have.status(201);",
+                "});",
+                "",
+                "pm.test('Proposal has custom number', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData.proposal_no).to.equal(pm.variables.get('custom_proposal_no'));",
+                "    ",
+                "    // Save proposal ID",
+                "    pm.environment.set('proposal_id_custom', jsonData.id);",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"proposal_no\": \"{{custom_proposal_no}}\",\n    \"name\": \"Test Proposal with Custom Number\",\n    \"description\": \"Testing custom proposal number\",\n    \"category\": \"BUDGETED\",\n    \"currency\": \"USD\",\n    \"budget_requested\": 50000,\n    \"exchange_rate\": 1.0,\n    \"priority\": \"high\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals"]
+            }
+          }
+        },
+        {
+          "name": "Create Proposal Auto-Generated Number",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 201', function () {",
+                "    pm.response.to.have.status(201);",
+                "});",
+                "",
+                "pm.test('Proposal has auto-generated number', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData.proposal_no).to.match(/^CPX-\\d{4}-\\d{2}-[A-Z0-9]{5}$/);",
+                "    ",
+                "    // Save for later use",
+                "    pm.environment.set('proposal_id_auto', jsonData.id);",
+                "    pm.environment.set('auto_proposal_no', jsonData.proposal_no);",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"Test Proposal with Auto Number\",\n    \"description\": \"Testing auto-generated proposal number\",\n    \"category\": \"UNBUDGETED\",\n    \"budget_requested\": 25000,\n    \"priority\": \"medium\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals"]
+            }
+          }
+        },
+        {
+          "name": "Try Duplicate Proposal Number (Should Fail)",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 400', function () {",
+                "    pm.response.to.have.status(400);",
+                "});",
+                "",
+                "pm.test('Error mentions duplicate', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData.detail.toLowerCase()).to.include('already exists');",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"proposal_no\": \"{{custom_proposal_no}}\",\n    \"name\": \"Duplicate Number Test\",\n    \"description\": \"This should fail\",\n    \"category\": \"BUDGETED\",\n    \"budget_requested\": 10000\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Unified Endpoint Tests",
+      "item": [
+        {
+          "name": "Create Proposal with Attachments",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 201', function () {",
+                "    pm.response.to.have.status(201);",
+                "});",
+                "",
+                "pm.test('Proposal created with attachments', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData).to.have.property('id');",
+                "    pm.expect(jsonData).to.have.property('proposal_no');",
+                "    pm.expect(jsonData.attachment_count).to.be.greaterThan(0);",
+                "    ",
+                "    // Save for later tests",
+                "    pm.environment.set('proposal_with_files_id', jsonData.id);",
+                "    pm.environment.set('proposal_with_files_no', jsonData.proposal_no);",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "name",
+                  "value": "Equipment Purchase with Documents",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "New server equipment for data center",
+                  "type": "text"
+                },
+                {
+                  "key": "justification",
+                  "value": "Current servers are at capacity",
+                  "type": "text"
+                },
+                {
+                  "key": "category",
+                  "value": "BUDGETED",
+                  "type": "text"
+                },
+                {
+                  "key": "currency",
+                  "value": "USD",
+                  "type": "text"
+                },
+                {
+                  "key": "budget_requested",
+                  "value": "75000",
+                  "type": "text"
+                },
+                {
+                  "key": "exchange_rate",
+                  "value": "1.0",
+                  "type": "text"
+                },
+                {
+                  "key": "priority",
+                  "value": "high",
+                  "type": "text"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "test_files/sow.pdf",
+                  "description": "Statement of Work"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "test_files/estimate.xlsx",
+                  "description": "Cost Estimate"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "test_files/technical_specs.pdf",
+                  "description": "Technical Specifications"
+                },
+                {
+                  "key": "file_types",
+                  "value": "sow,estimate,technical",
+                  "type": "text"
+                },
+                {
+                  "key": "file_descriptions",
+                  "value": "Statement of Work,Cost Breakdown,Technical Requirements",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/with-attachments",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "with-attachments"]
+            }
+          }
+        },
+        {
+          "name": "Update Proposal with New Attachments",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Proposal updated with new attachments', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData.name).to.equal('Updated Equipment Purchase');",
+                "    pm.expect(jsonData.attachment_count).to.be.greaterThan(3);",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "name",
+                  "value": "Updated Equipment Purchase",
+                  "type": "text"
+                },
+                {
+                  "key": "priority",
+                  "value": "critical",
+                  "type": "text"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "test_files/vendor_quote.pdf",
+                  "description": "Vendor Quote"
+                },
+                {
+                  "key": "file_types",
+                  "value": "vendor_quote",
+                  "type": "text"
+                },
+                {
+                  "key": "file_descriptions",
+                  "value": "Official vendor quotation",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/{{proposal_with_files_id}}/with-attachments",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "{{proposal_with_files_id}}", "with-attachments"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Separate Attachment Endpoints",
+      "item": [
+        {
+          "name": "List Attachments",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Returns attachment list', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData).to.be.an('array');",
+                "    pm.expect(jsonData.length).to.be.greaterThan(0);",
+                "    ",
+                "    // Save first attachment ID for deletion test",
+                "    if (jsonData.length > 0) {",
+                "        pm.environment.set('attachment_id_to_delete', jsonData[0].id);",
+                "    }",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/{{proposal_with_files_id}}/attachments",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "{{proposal_with_files_id}}", "attachments"]
+            }
+          }
+        },
+        {
+          "name": "Upload Additional Attachments",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Files uploaded successfully', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData).to.be.an('array');",
+                "    pm.expect(jsonData.length).to.equal(2);",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "test_files/supporting_doc1.pdf"
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": "test_files/supporting_doc2.pdf"
+                },
+                {
+                  "key": "file_types",
+                  "value": "supporting,supporting",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/{{proposal_with_files_id}}/attachments",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "{{proposal_with_files_id}}", "attachments"]
+            }
+          }
+        },
+        {
+          "name": "Update Attachment Metadata",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Metadata updated', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData.description).to.equal('Updated description for this attachment');",
+                "    pm.expect(jsonData.is_primary).to.be.true;",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "PATCH",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/{{proposal_with_files_id}}/attachments/{{attachment_id_to_delete}}?description=Updated description for this attachment&is_primary=true",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "{{proposal_with_files_id}}", "attachments", "{{attachment_id_to_delete}}"],
+              "query": [
+                {
+                  "key": "description",
+                  "value": "Updated description for this attachment"
+                },
+                {
+                  "key": "is_primary",
+                  "value": "true"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete Attachment",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 204', function () {",
+                "    pm.response.to.have.status(204);",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/capex/proposals/{{proposal_with_files_id}}/attachments/{{attachment_id_to_delete}}",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals", "{{proposal_with_files_id}}", "attachments", "{{attachment_id_to_delete}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Multi-Currency Tests",
+      "item": [
+        {
+          "name": "Create with Foreign Currency",
+          "event": {
+            "listen": "test",
+            "script": {
+              "exec": [
+                "pm.test('Status code is 201', function () {",
+                "    pm.response.to.have.status(201);",
+                "});",
+                "",
+                "pm.test('Currency conversion calculated', function () {",
+                "    var jsonData = pm.response.json();",
+                "    pm.expect(jsonData.currency).to.equal('EUR');",
+                "    pm.expect(jsonData.exchange_rate).to.equal(0.92);",
+                "    pm.expect(jsonData.budget_base).to.equal(46000); // 50000 * 0.92",
+                "});"
+              ],
+              "type": "text/javascript"
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"European Equipment Purchase\",\n    \"description\": \"Equipment from EU vendor\",\n    \"category\": \"UNBUDGETED\",\n    \"currency\": \"EUR\",\n    \"budget_requested\": 50000,\n    \"exchange_rate\": 0.92,\n    \"priority\": \"medium\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/capex/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["capex", "proposals"]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "custom_proposal_no",
+      "value": "CPX-2024-01-TEST1"
+    }
+  ]
+}

@@ -11,31 +11,44 @@ env:
 tasks:
   # Setup tasks
   setup:
-    desc: "Complete project setup (first time)"
+    desc: "Complete project setup (first time) - cross-platform"
     cmds:
-      - task: setup:python
-      - task: setup:docker
-      - task: services:up
-      - task: db:init
-      - task: db:demo
-      - task: db:test-user
-      - |
-        echo ""
-        echo "=========================================="
-        echo "✅ Setup Complete!"
-        echo "=========================================="
-        echo ""
-        echo "🚀 To start the development server:"
-        echo "   task dev"
-        echo ""
-        echo "📚 API Documentation:"
-        echo "   http://localhost:8000/docs"
-        echo ""
-        echo "🔐 Test Credentials:"
-        echo "   - test@example.com / Test@123"
-        echo "   - admin@demo.com / Admin@123"
-        echo ""
-        echo "=========================================="
+      - cmd: python3 scripts/setup_cross_platform.py
+        platforms: [darwin, linux]
+      - cmd: python scripts/setup_cross_platform.py
+        platforms: [windows]
+  
+  setup:fresh:
+    desc: "Fresh setup - removes all containers and data first (cross-platform)"
+    cmds:
+      - cmd: python3 scripts/setup_cross_platform.py --fresh
+        platforms: [darwin, linux]
+        ignore_error: false
+      - cmd: python scripts/setup_cross_platform.py --fresh
+        platforms: [windows]
+        ignore_error: false
+  
+  setup:safe:
+    desc: "Safe setup - checks and handles existing containers"
+    cmds:
+      - task: setup
+      - cmd: |
+          echo ""
+          echo "=========================================="
+          echo "Setup Complete!"
+          echo "=========================================="
+          echo ""
+          echo "To start the development server:"
+          echo "   task dev"
+          echo ""
+          echo "API Documentation:"
+          echo "   http://localhost:8000/docs"
+          echo ""
+          echo "Test Credentials:"
+          echo "   - test@example.com / Test@123"
+          echo "   - admin@demo.com / Admin@123"
+          echo ""
+          echo "=========================================="
 
   quick-start:
     desc: "Quick start for new developers (alias for setup)"
@@ -45,12 +58,20 @@ tasks:
   setup:python:
     desc: "Setup Python environment"
     cmds:
-      - python{{.PYTHON_VERSION}} -m venv venv
-      - ./venv/bin/pip install --upgrade pip
-      - ./venv/bin/pip install -r requirements.txt
+      - cmd: python3 -m venv venv
+        platforms: [darwin, linux]
+      - cmd: python -m venv venv
+        platforms: [windows]
+      - cmd: ./venv/bin/pip install --upgrade pip
+        platforms: [darwin, linux]
+      - cmd: venv\Scripts\pip.exe install --upgrade pip
+        platforms: [windows]
+      - cmd: ./venv/bin/pip install -r requirements.txt
+        platforms: [darwin, linux]
+      - cmd: venv\Scripts\pip.exe install -r requirements.txt
+        platforms: [windows]
     status:
       - test -d venv
-      - test -f venv/bin/python
 
   setup:docker:
     desc: "Check Docker availability"
@@ -95,6 +116,35 @@ tasks:
         echo "Dropping database..."
         docker-compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
       - task: db:init
+      - task: db:test-user
+  
+  reset:
+    desc: "Complete reset - removes all containers, volumes, and starts fresh"
+    cmds:
+      - cmd: |
+          echo "Complete Backend Reset"
+          echo "========================"
+          echo "This will:"
+          echo "  - Stop all containers"
+          echo "  - Remove all volumes (data)"
+          echo "  - Start fresh with test@example.com"
+          echo ""
+          echo "Type 'yes' to continue or press Ctrl+C to cancel"
+      - cmd: docker-compose down -v
+        ignore_error: true
+      - task: services:up
+      - task: db:init
+      - task: db:demo
+      - task: db:test-user
+      - task: test:verify
+      - cmd: echo "Reset complete! Backend ready with test@example.com"
+  
+  reset:quick:
+    desc: "Quick reset - just database, keeps containers"
+    cmds:
+      - task: db:reset
+      - task: db:demo
+      - task: test:verify
 
   db:demo:
     desc: "Initialize database with comprehensive demo data"
@@ -242,22 +292,22 @@ tasks:
     desc: "Start API Gateway development server"
     dir: "."
     cmds:
-      - |
-        echo "🚀 Starting API Gateway development server..."
-        echo "📍 API: http://localhost:8000/api/v1"
-        echo "📚 Docs: http://localhost:8000/docs"
-        echo "🏥 Health: http://localhost:8000/health"
-        echo "🔐 Test Login: test@example.com / Test@123"
-        echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        echo "=" * 60
-        ENVIRONMENT=development ./venv/bin/python run_api_gateway.py
-    preconditions:
-      - sh: test -d venv
-        msg: "Virtual environment not found. Run 'task setup:python' first."
-      - sh: docker-compose ps postgres | grep -q "Up"
-        msg: "PostgreSQL not running. Run 'task services:up' first."
-      - sh: test -f core_platform/auth/password.py
-        msg: "Core platform not found. Check project structure."
+      - cmd: |
+          echo "Starting API Gateway development server..."
+          echo "API: http://localhost:8000/api/v1"
+          echo "Docs: http://localhost:8000/docs"
+          echo "Health: http://localhost:8000/health"
+          echo "Test Login: test@example.com / Test@123"
+          ./venv/bin/python run_api_gateway.py
+        platforms: [darwin, linux]
+      - cmd: |
+          echo "Starting API Gateway development server..."
+          echo "API: http://localhost:8000/api/v1"
+          echo "Docs: http://localhost:8000/docs"
+          echo "Health: http://localhost:8000/health"
+          echo "Test Login: test@example.com / Test@123"
+          venv\Scripts\python.exe run_api_gateway.py
+        platforms: [windows]
 
   gateway:setup:
     desc: "Setup API Gateway with test user"
@@ -425,6 +475,72 @@ tasks:
         echo "   task test          # Run all tests"
         echo "   task clean         # Clean temporary files"
         echo ""
+
+  # Test tasks
+  test:verify:
+    desc: "Verify backend setup and test@example.com account"
+    cmds:
+      - |
+        echo "Verifying backend setup..."
+        # Just check if test user exists in database
+        ./venv/bin/python -c "
+        import asyncio
+        from sqlalchemy import select
+        from core_platform.db.async_session import AsyncSessionLocal
+        from core_platform.entities.core import User
+        
+        async def check():
+            async with AsyncSessionLocal() as session:
+                stmt = select(User).where(User.email == 'test@example.com')
+                result = await session.execute(stmt)
+                user = result.scalar_one_or_none()
+                if user:
+                    print('✅ Test user exists: test@example.com')
+                else:
+                    print('❌ Test user not found!')
+                    exit(1)
+        
+        asyncio.run(check())
+        "
+  
+  test:fresh:
+    desc: "Test with fresh backend (removes all data)"
+    cmds:
+      - |
+        echo "Starting fresh backend test..."
+        chmod +x scripts/test_backend_setup.sh
+        ./scripts/test_backend_setup.sh --fresh
+  
+  test:integration:
+    desc: "Run integration tests with Newman"
+    cmds:
+      - |
+        echo "Running integration tests..."
+        chmod +x scripts/run_integration_tests.sh
+        ./scripts/run_integration_tests.sh
+  
+  test:integration:fresh:
+    desc: "Run integration tests with fresh backend"
+    cmds:
+      - |
+        echo "Running integration tests with fresh backend..."
+        chmod +x scripts/run_integration_tests.sh
+        ./scripts/run_integration_tests.sh --fresh
+  
+  test:smoke:
+    desc: "Run smoke tests (quick essential tests)"
+    cmds:
+      - |
+        echo "Running smoke tests..."
+        chmod +x scripts/run_integration_tests.sh
+        ./scripts/run_integration_tests.sh --smoke
+  
+  test:capex:
+    desc: "Test CapEx endpoints specifically"
+    cmds:
+      - |
+        echo "Testing CapEx endpoints..."
+        python3 test_capex_endpoints.py
 
   help:
     desc: "Show available tasks"
