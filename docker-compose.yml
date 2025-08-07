@@ -83,8 +83,8 @@ services:
       OPENAI_API_KEY: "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"
       DB_PASSWORD: postgres
       DB_NAME: synteraiq_engine
-      RUN_MIGRATIONS: true
-      INIT_TEST_DATA: true
+      RUN_MIGRATIONS: "true"
+      INIT_TEST_DATA: "true"
       TEMPORAL_HOST: "temporal:7233"
     networks:
       - synteraiq

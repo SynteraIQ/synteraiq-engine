@@ -57,23 +57,6 @@ class User(BaseEntity, SoftDeleteMixin):
     # Relationships
     user_roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan", foreign_keys="UserRole.user_id")
     
-    # CapEx Proposal relationships
-    submitted_proposals = relationship(
-        "CapExProposal",
-        back_populates="submitter",
-        foreign_keys="CapExProposal.submitted_by"
-    )
-    approved_proposals = relationship(
-        "CapExProposal",
-        back_populates="approver",
-        foreign_keys="CapExProposal.approved_by"
-    )
-    uploaded_attachments = relationship(
-        "CapExProposalAttachment",
-        back_populates="uploader",
-        foreign_keys="CapExProposalAttachment.uploaded_by"
-    )
-    
     @property
     def full_name(self):
         """Get user's full name"""

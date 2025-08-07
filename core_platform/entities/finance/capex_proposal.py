@@ -237,19 +237,19 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     submitter = relationship(
         "User",
         foreign_keys=[submitted_by],
-        back_populates="submitted_proposals"
+        backref="submitted_proposals"
     )
     
     approver = relationship(
         "User",
         foreign_keys=[approved_by],
-        back_populates="approved_proposals"
+        backref="approved_proposals"
     )
     
     department = relationship(
         "Workspace",
         foreign_keys=[department_id],
-        back_populates="capex_proposals"
+        backref="capex_proposals"
     )
     
     attachment_records = relationship(

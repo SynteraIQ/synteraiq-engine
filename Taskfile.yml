@@ -378,10 +378,10 @@ tasks:
         rm -rf ~/.docker/contexts/meta 2>/dev/null || true
 
         echo "3. Testing Docker Compose..."
-        docker compose version
+        docker-compose version
 
         echo "4. Cleaning up any stale containers..."
-        docker compose down 2>/dev/null || true
+        docker-compose down 2>/dev/null || true
 
         echo "✅ Docker troubleshooting complete!"
 
