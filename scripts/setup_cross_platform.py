@@ -248,7 +248,7 @@ def init_database():
     if init_script.exists():
         # Set environment variables for database connection
         env = os.environ.copy()
-        env['DATABASE_URL'] = 'postgresql://postgres:postgres@localhost:5432/synteraiq_engine'
+        env['DATABASE_URL'] = 'postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_engine'
         
         result = subprocess.run(
             [str(python_path), str(init_script)],
@@ -262,10 +262,16 @@ def init_database():
                 print_info("Database already initialized")
             else:
                 print_warning("Database initialization had some issues")
+                # Show the actual output to help debug
+                if result.stdout:
+                    print(result.stdout)
                 if result.stderr:
                     print(result.stderr)
         else:
             print_success("Database initialized successfully")
+            # Show success output if verbose
+            if result.stdout and "successfully" in result.stdout.lower():
+                print(result.stdout)
     else:
         print_warning("Database init script not found")
     
