@@ -60,7 +60,7 @@ class AOPUploadService:
                        'Section', 'Team', 'Group', 'Area', 'Zone'],
             'required': True,
             'type': 'string',
-            'db_field': 'dept_id'  # Will be resolved to workspace ID
+            'db_field': 'department'  # Store department name as text
         },
         'project_no': {
             'aliases': ['Project No', 'Project Number', 'PROJECT_NO', 'project_no',
@@ -208,7 +208,6 @@ class AOPUploadService:
         self.year_repo = AOPProjectYearRepository(session)
         self.workspace_repo = WorkspaceRepository(session)
         self.finance_config = get_finance_config_service(session)
-        self._dept_cache: Dict[str, UUID] = {}
         self._existing_projects: Set[str] = set()
         self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
         self._base_currency: Optional[str] = None
@@ -268,7 +267,7 @@ class AOPUploadService:
                 await self._load_existing_projects(account_id)
 
                 # 3. Load department mappings
-                await self._load_departments(account_id)
+                # No longer need to load departments since we store them as text
 
                 # 4. Get next version number
                 version = await self._get_next_version(account_id)
@@ -310,17 +309,9 @@ class AOPUploadService:
                         if project_no:
                             duplicate_check.add(project_no)
 
-                        # Department doesn't need to match workspace - just store the name
-                        # The dept_id field can be optional or we can generate a placeholder
-                        # For now, try to get dept_id but don't fail if not found
-                        dept_id = await self._get_dept_id(project_data['dept_name'], account_id)
-                        if dept_id:
-                            project_data['dept_id'] = dept_id
-                        else:
-                            # Use a placeholder UUID or leave it null if the field allows
-                            # This depends on whether dept_id is required in the database
-                            project_data['dept_id'] = uuid4()  # Generate a placeholder ID
-                            logger.info(f"Row {row_num}: Department '{project_data['dept_name']}' not found in workspaces, using placeholder ID")
+                        # Store department name directly as text
+                        # No need to resolve to workspace ID anymore
+                        project_data['department'] = project_data.get('dept_name', 'Unknown')
 
                         validated_projects.append(project_data)
 
@@ -786,47 +777,14 @@ class AOPUploadService:
                 self._existing_project_numbers[project.project_no] = project.id
             
             # Get department name for name+dept checking
-            if project.dept_id in self._dept_cache:
-                dept_name = self._dept_cache[project.dept_id]
-            else:
-                workspace = await self.workspace_repo.get_by_id(project.dept_id)
-                if workspace:
-                    dept_name = workspace.name
-                    self._dept_cache[project.dept_id] = dept_name
-                else:
-                    dept_name = str(project.dept_id)
+            # Department is now stored as text, no need to look up workspace
+            dept_name = project.department
 
             key = f"{project.name}_{dept_name}"
             self._existing_projects.add(key)
 
-    async def _load_departments(self, account_id: UUID):
-        """Load all departments for the account."""
-        workspaces = await self.workspace_repo.get_by_account(account_id)
-
-        for workspace in workspaces:
-            # Cache by name variations
-            self._dept_cache[workspace.name] = workspace.id
-            self._dept_cache[workspace.name.upper()] = workspace.id
-            self._dept_cache[workspace.name.lower()] = workspace.id
-
-            # Also cache by slug
-            if hasattr(workspace, 'slug'):
-                self._dept_cache[workspace.slug] = workspace.id
-
-    async def _get_dept_id(self, dept_name: str, account_id: UUID) -> Optional[UUID]:
-        """Get department ID from name."""
-        # Check cache first
-        if dept_name in self._dept_cache:
-            return self._dept_cache[dept_name]
-
-        # Try variations
-        for variation in [dept_name, dept_name.upper(), dept_name.lower()]:
-            if variation in self._dept_cache:
-                return self._dept_cache[variation]
-
-        # Department not found - return None
-        # Do not auto-create departments
-        return None
+    # Removed _load_departments method - no longer needed since department is stored as text
+    # Removed _get_dept_id method - no longer needed since department is stored as text
 
     async def _get_next_version(self, account_id: UUID) -> int:
         """Get next version number for the account."""
@@ -853,7 +811,7 @@ class AOPUploadService:
             project = AOPProject(
                 id=uuid4(),
                 account_id=account_id,
-                dept_id=data['dept_id'],
+                department=data.get('department', 'Unknown'),
                 project_no=data['project_no'],
                 name=data['name'],
                 description=data.get('description'),
@@ -934,7 +892,7 @@ class AOPUploadService:
                 'project_no': project.project_no,
                 'name': project.name,
                 'description': project.description,
-                'dept_id': str(project.dept_id),
+                'department': project.department,
                 'type': project.type.value if project.type else None,
                 'nature': project.nature.value if project.nature else None,
                 'priority': project.priority.value if project.priority else None,
@@ -989,7 +947,7 @@ class AOPUploadService:
             'total_budget': float(metrics.total_budget),
             'by_department': [
                 {
-                    'dept_id': str(dept.dept_id),
+                    'department': dept.department,
                     'dept_name': dept.dept_name,
                     'project_count': dept.project_count,
                     'total_budget': float(dept.total_budget)

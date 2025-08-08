@@ -23,7 +23,7 @@
       ],
       "required": true,
       "type": "string",
-      "db_field": "dept_id",
+      "db_field": "department",
       "description": "Department or business unit"
     },
     "project_no": {
