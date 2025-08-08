@@ -113,8 +113,10 @@ async def get_user_id(
     Raises:
         HTTPException: If user_id not in token
     """
-    user_id = current_user.get("user_id")
+    # JWT tokens have user_id in the 'sub' (subject) field
+    user_id = current_user.get("sub") or current_user.get("user_id")
     if not user_id:
+        logger.error(f"No user ID found in token. Token contents: {current_user}")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No user ID in authentication token"
@@ -279,8 +281,8 @@ async def create_proposal_with_attachments(
     expected_completion_date: Optional[datetime] = Form(None),
     vendor_details: Optional[str] = Form('{}', description='Vendor details JSON string'),
     
-    # Files (optional)
-    files: Optional[List[UploadFile]] = File(None, description="Attachment files"),
+    # Files (optional) - Use default empty list instead of None for proper handling
+    files: List[UploadFile] = File(default=[], description="Attachment files"),
     
     # Dependencies
     session: AsyncSession = Depends(get_async_session),
@@ -343,81 +345,141 @@ async def create_proposal_with_attachments(
             vendor_details=vendor_details_dict
         )
         
-        # Start transaction
-        async with session.begin():
-            # 1. Create proposal
-            service = CapExProposalService(session)
-            created_proposal = await service.create_proposal(
-                account_id=account_id,
-                user_id=user_id,
-                data=proposal_data
-            )
+        # 1. Create proposal
+        service = CapExProposalService(session)
+        created_proposal = await service.create_proposal(
+            account_id=account_id,
+            user_id=user_id,
+            data=proposal_data
+        )
+        
+        # 2. If files provided, upload them
+        if files and len(files) > 0:
+            # Check if files have content (not empty)
+            valid_files = [f for f in files if f.filename]
             
-            # 2. If files provided, upload them
-            if files and len(files) > 0:
-                # Check if files have content (not empty)
-                valid_files = [f for f in files if f.filename]
-                
-                if valid_files:
-                    # Prepare file data
-                    file_data_list = []
-                    for i, file in enumerate(valid_files):
-                        # Read file content
-                        content = await file.read()
-                        
-                        # Auto-detect file type based on filename and content
-                        filename_lower = file.filename.lower()
-                        if 'sow' in filename_lower or 'statement' in filename_lower or 'scope' in filename_lower:
-                            file_type = AttachmentType.SOW
-                        elif 'estimate' in filename_lower or 'quote' in filename_lower or 'cost' in filename_lower or 'budget' in filename_lower:
-                            file_type = AttachmentType.ESTIMATE
-                        elif 'technical' in filename_lower or 'spec' in filename_lower or 'requirement' in filename_lower:
-                            file_type = AttachmentType.TECHNICAL
-                        elif 'contract' in filename_lower or 'agreement' in filename_lower:
-                            file_type = AttachmentType.CONTRACT
-                        elif 'vendor' in filename_lower:
-                            file_type = AttachmentType.VENDOR_QUOTE
-                        else:
-                            file_type = AttachmentType.SUPPORTING
-                        
-                        # Auto-generate description based on file type and name
-                        description = f"{file_type.value.title()} document: {file.filename}"
-                        
-                        # Determine if primary (first of each type)
-                        is_primary = not any(
-                            fd['file_type'] == file_type for fd in file_data_list
-                        )
-                        
-                        file_data_list.append({
-                            'filename': file.filename,
-                            'content': content,
-                            'file_type': file_type,
-                            'description': description,
-                            'is_primary': is_primary
-                        })
+            if valid_files:
+                # Prepare file data
+                file_data_list = []
+                for i, file in enumerate(valid_files):
+                    # Read file content
+                    content = await file.read()
                     
-                    # Upload attachments
-                    attachment_service = CapExAttachmentService(session)
-                    attachments = await attachment_service.upload_attachments(
-                        proposal_id=created_proposal.id,
-                        account_id=account_id,
-                        user_id=user_id,
-                        files=file_data_list
+                    # Auto-detect file type based on filename and content
+                    filename_lower = file.filename.lower()
+                    if 'sow' in filename_lower or 'statement' in filename_lower or 'scope' in filename_lower:
+                        file_type = AttachmentType.SOW
+                    elif 'estimate' in filename_lower or 'quote' in filename_lower or 'cost' in filename_lower or 'budget' in filename_lower:
+                        file_type = AttachmentType.ESTIMATE
+                    elif 'technical' in filename_lower or 'spec' in filename_lower or 'requirement' in filename_lower:
+                        file_type = AttachmentType.TECHNICAL
+                    elif 'contract' in filename_lower or 'agreement' in filename_lower:
+                        file_type = AttachmentType.CONTRACT
+                    elif 'vendor' in filename_lower:
+                        file_type = AttachmentType.VENDOR_QUOTE
+                    else:
+                        file_type = AttachmentType.SUPPORTING
+                    
+                    # Auto-generate description based on file type and name
+                    description = f"{file_type.value.title()} document: {file.filename}"
+                    
+                    # Determine if primary (first of each type)
+                    is_primary = not any(
+                        fd['file_type'] == file_type for fd in file_data_list
                     )
                     
-                    # Add attachments to proposal for response
-                    created_proposal.attachment_records = attachments
+                    file_data_list.append({
+                        'filename': file.filename,
+                        'content': content,
+                        'file_type': file_type,
+                        'description': description,
+                        'is_primary': is_primary
+                    })
+                
+                # Upload attachments
+                attachment_service = CapExAttachmentService(session)
+                attachments = await attachment_service.upload_attachments(
+                    proposal_id=created_proposal.id,
+                    account_id=account_id,
+                    user_id=user_id,
+                    files=file_data_list
+                )
+                
+                # Add attachments to proposal for response
+                created_proposal.attachment_records = attachments
+        
+        # Use hardcoded base currency for now to avoid greenlet issue
+        # TODO: Fix async session handling for finance_config
+        base_currency = "INR"  # This should match the account's base currency
+        
+        # Build response directly to avoid ORM relationship issues
+        response_data = {
+            'id': created_proposal.id,
+            'account_id': created_proposal.account_id,
+            'proposal_no': created_proposal.proposal_no,
+            'name': created_proposal.name,
+            'description': created_proposal.description,
+            'justification': created_proposal.justification,
+            'payback_roi': created_proposal.payback_roi,
+            'category': created_proposal.category,
+            'aop_project_id': created_proposal.aop_project_id,
+            'aop_project_name': None,
+            'department_name': None,
+            'status': created_proposal.status,
+            'submitted_by': created_proposal.submitted_by,
+            'submitter_name': None,
+            'submitted_at': created_proposal.submitted_at,
+            'currency': created_proposal.currency,
+            'budget_requested': str(created_proposal.budget_requested),
+            'exchange_rate': str(created_proposal.exchange_rate),
+            'budget_base': str(created_proposal.budget_base),
+            'base_currency': base_currency,
+            'currency_note': f"All computed totals are in {base_currency}",
+            'cost_breakdown': created_proposal.cost_breakdown,
+            'total_capex': str(created_proposal.total_capex),
+            'total_opex': str(created_proposal.total_opex),
+            'total_cost': str(created_proposal.total_cost),
+            'approved_by': created_proposal.approved_by,
+            'approver_name': None,
+            'approved_at': created_proposal.approved_at,
+            'approval_notes': created_proposal.approval_notes,
+            'rejection_reason': created_proposal.rejection_reason,
+            'priority': created_proposal.priority,
+            'expected_completion_date': created_proposal.expected_completion_date,
+            'vendor_details': created_proposal.vendor_details,
+            'attachment_records': [],
+            'attachment_count': 0,
+            'has_attachments': False,
+            'primary_sow': None,
+            'primary_estimate': None,
+            'workflow_instance_id': created_proposal.workflow_instance_id,
+            'workflow_state': created_proposal.workflow_state,
+            'is_budgeted': created_proposal.is_budgeted,
+            'is_approved': created_proposal.is_approved,
+            'is_editable': created_proposal.is_editable,
+            'created_at': created_proposal.created_at,
+            'updated_at': created_proposal.updated_at,
+            'deleted_at': created_proposal.deleted_at
+        }
+        
+        # Add attachment data if present
+        if hasattr(created_proposal, 'attachment_records') and created_proposal.attachment_records:
+            from assistants.finance.schemas.capex_attachment_schema import CapExAttachmentResponse
+            response_data['attachment_records'] = [
+                CapExAttachmentResponse.from_entity(att) 
+                for att in created_proposal.attachment_records
+            ]
+            response_data['attachment_count'] = len(created_proposal.attachment_records)
+            response_data['has_attachments'] = True
             
-            # Transaction commits here automatically
+            # Find primary attachments
+            for att in created_proposal.attachment_records:
+                if att.file_type == AttachmentType.SOW and att.is_primary:
+                    response_data['primary_sow'] = CapExAttachmentResponse.from_entity(att)
+                elif att.file_type == AttachmentType.ESTIMATE and att.is_primary:
+                    response_data['primary_estimate'] = CapExAttachmentResponse.from_entity(att)
         
-        # Get base currency for response
-        finance_config = get_finance_config_service(session)
-        base_currency = await finance_config.get_base_currency(account_id)
-        
-        # Reload proposal with all relationships
-        created_proposal = await service.get_proposal(created_proposal.id, account_id)
-        
-        return CapExProposalResponse.from_entity(created_proposal, base_currency)
+        return CapExProposalResponse(**response_data)
         
     except json.JSONDecodeError as e:
         logger.error(f"JSON parsing error: {e}")
@@ -432,15 +494,17 @@ async def create_proposal_with_attachments(
             detail=str(e)
         )
     except Exception as e:
+        import traceback
         logger.error(f"Error creating proposal with attachments: {e}")
+        logger.error(f"Traceback: {traceback.format_exc()}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create proposal with attachments"
+            detail=f"Failed to create proposal with attachments: {str(e)}"
         )
 
 
 @router.post(
-    "/",
+    "",  # Changed from "/" to "" to handle both with and without trailing slash
     response_model=CapExProposalResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create CapEx Proposal",
@@ -476,13 +540,20 @@ async def create_proposal(
     Raises:
         HTTPException: If validation fails or AOP project not found
     """
+    logger.info(f"🚀 Creating CapEx proposal for account {account_id}")
+    logger.info(f"  Proposal data: {proposal.model_dump()}")
+    
     try:
         service = CapExProposalService(session)
+        logger.info("  Calling service.create_proposal...")
+        
         created_proposal = await service.create_proposal(
             account_id=account_id,
             user_id=user_id,
             data=proposal
         )
+        
+        logger.info(f"  ✅ Proposal created with ID: {created_proposal.id}")
         
         # Get base currency for response
         finance_config = get_finance_config_service(session)
@@ -491,13 +562,18 @@ async def create_proposal(
         return CapExProposalResponse.from_entity(created_proposal, base_currency)
         
     except ValueError as e:
-        logger.error(f"Validation error creating proposal: {e}")
+        logger.error(f"❌ Validation error creating proposal: {e}")
+        logger.error(f"  Account ID: {account_id}")
+        logger.error(f"  User ID: {user_id}")
+        logger.error(f"  Proposal data: {proposal.model_dump()}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
     except Exception as e:
-        logger.error(f"Error creating proposal: {e}")
+        logger.error(f"❌ Unexpected error creating proposal: {e}", exc_info=True)
+        logger.error(f"  Account ID: {account_id}")
+        logger.error(f"  User ID: {user_id}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create proposal"
@@ -941,7 +1017,7 @@ async def delete_proposal(
 # ============================================================================
 
 @router.get(
-    "/",
+    "",  # Changed from "/" to "" for consistency
     response_model=CapExProposalListResponse,
     summary="List CapEx Proposals",
     description="List CapEx proposals with optional filters. All monetary values are in base currency."

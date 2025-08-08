@@ -83,7 +83,8 @@ async def create_capex_workflow(
     try:
         # Validate user authorization
         account_id = current_user.get("account_id")
-        user_id = current_user.get("user_id")
+        # JWT tokens have user_id in the 'sub' (subject) field
+        user_id = current_user.get("sub") or current_user.get("user_id")
         
         if not account_id:
             raise HTTPException(

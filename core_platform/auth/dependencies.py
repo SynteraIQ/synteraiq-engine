@@ -49,9 +49,12 @@ async def get_current_user_account(
         
         # For MVP, return mock data structure that matches existing API expectations
         # In production, this would query the database for actual user/account data
+        # JWT tokens have user_id in the 'sub' (subject) field
+        user_id = token_data.get("sub") or token_data.get("user_id", "test-user-id")
+        
         user_data = {
             "user": {
-                "id": token_data.get("user_id", "test-user-id"),
+                "id": user_id,
                 "email": token_data.get("email", "test@example.com"),
                 "username": token_data.get("username", "test"),
                 "roles": token_data.get("roles", [])

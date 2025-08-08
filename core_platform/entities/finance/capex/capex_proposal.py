@@ -409,7 +409,6 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
             'exchange_rate': float(self.exchange_rate) if self.exchange_rate else None,
             'budget_base': float(self.budget_base) if self.budget_base else None,
             'cost_breakdown': self.cost_breakdown,
-            'department_id': str(self.department_id) if self.department_id else None,
             'priority': self.priority,
             'total_capex': float(self.total_capex),
             'total_opex': float(self.total_opex),

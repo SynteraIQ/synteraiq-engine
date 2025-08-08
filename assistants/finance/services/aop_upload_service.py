@@ -870,7 +870,7 @@ class AOPUploadService:
             List of projects with year data
         """
         # Build query
-        dept_id = filters.get('dept_id') if filters else None
+        department = filters.get('department') if filters else None
         status = filters.get('status') if filters else None
         type_filter = filters.get('type') if filters else None
         limit = filters.get('limit', 100) if filters else 100
@@ -878,7 +878,7 @@ class AOPUploadService:
 
         projects = await self.project_repo.list_by_account(
             account_id=account_id,
-            dept_id=dept_id,
+            department=department,
             status=status,
             limit=limit,
             offset=offset
@@ -903,16 +903,25 @@ class AOPUploadService:
                 'years': []
             }
 
-            # Add year breakdowns
+            # Add year breakdowns with all fields
             if hasattr(project, 'years'):
                 total_planned = Decimal('0')
                 for year in project.years:
                     year_dict = {
+                        'id': str(year.id),
                         'fiscal_year': year.fiscal_year,
+                        'currency': year.currency,
+                        'exchange_rate': float(year.exchange_rate) if year.exchange_rate else 1.0,
+                        'amount_in_currency': float(year.amount_in_currency) if year.amount_in_currency else None,
+                        'amount_in_base': float(year.amount_in_base) if year.amount_in_base else None,
                         'planned': float(year.planned),
                         'approved': float(year.approved),
-                        'actuals': float(year.actuals_till_date),
-                        'likely': float(year.likely)
+                        'actuals_till_date': float(year.actuals_till_date),
+                        'estimate': float(year.estimate),
+                        'likely': float(year.likely),
+                        'balance': float(year.balance),  # Computed property
+                        'created_at': year.created_at.isoformat() if year.created_at else None,
+                        'updated_at': year.updated_at.isoformat() if year.updated_at else None
                     }
                     project_dict['years'].append(year_dict)
                     total_planned += year.planned

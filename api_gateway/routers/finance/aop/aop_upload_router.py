@@ -60,7 +60,7 @@ class ProjectResponse(BaseModel):
     project_no: str
     name: str
     description: Optional[str]
-    dept_id: str
+    department: str  # Changed from dept_id to department
     type: Optional[str]
     nature: Optional[str]
     priority: Optional[str]
@@ -277,8 +277,9 @@ async def upload_aop_file(
     
     # Process upload
     try:
-        # Get user ID with fallback
-        user_id = UUID(current_user.get("user_id", str(uuid4())))
+        # Get user ID with fallback - JWT tokens have user_id in 'sub' field
+        user_id_str = current_user.get("sub") or current_user.get("user_id")
+        user_id = UUID(user_id_str) if user_id_str else uuid4()
         
         # Initialize service and process
         service = AOPUploadService(session)
@@ -333,9 +334,9 @@ async def upload_aop_file(
     tags=["Projects"]
 )
 async def list_projects(
-    dept_id: Optional[UUID] = Query(
+    department: Optional[str] = Query(
         None, 
-        description="Filter by department UUID"
+        description="Filter by department name"
     ),
     status: Optional[str] = Query(
         None, 
@@ -402,7 +403,7 @@ async def list_projects(
     try:
         # Build filters dictionary
         filters = {
-            'dept_id': dept_id,
+            'department': department,
             'status': ProjectStatus[status.upper()] if status else None,
             'type': type,
             'priority': priority,
@@ -460,9 +461,9 @@ async def list_projects(
     tags=["Dashboard"]
 )
 async def get_dashboard_metrics(
-    dept_id: Optional[UUID] = Query(
+    department: Optional[str] = Query(
         None,
-        description="Filter metrics by department"
+        description="Filter metrics by department name"
     ),
     account_id: UUID = Depends(get_account_id),
     session: AsyncSession = Depends(get_async_session)
@@ -487,9 +488,9 @@ async def get_dashboard_metrics(
         service = AOPUploadService(session)
         
         # Get metrics with optional department filter
-        if dept_id:
+        if department:
             # Modify the service call to handle department filtering
-            filters = {'dept_id': dept_id}
+            filters = {'department': department}
             projects = await service.list_projects(account_id, filters)
             
             # Calculate metrics from filtered projects
