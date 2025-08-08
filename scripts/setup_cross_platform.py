@@ -88,6 +88,20 @@ def run_command(cmd: List[str], ignore_error: bool = False) -> bool:
         return False
 
 
+def compose_cmd(*args: str) -> List[str]:
+    """Return the appropriate docker compose command list for this system.
+    Prefer Docker Compose V2 (docker compose) when available.
+    """
+    # Prefer docker compose (V2)
+    if shutil.which("docker") and run_command(["docker", "compose", "version"], ignore_error=True):
+        return ["docker", "compose", *args]
+    # Fallback to docker-compose (V1)
+    if shutil.which("docker-compose"):
+        return ["docker-compose", *args]
+    # Default to docker compose
+    return ["docker", "compose", *args]
+
+
 def check_docker():
     """Check if Docker is installed and running"""
     print_info("Checking Docker installation...")
@@ -98,9 +112,8 @@ def check_docker():
         print("Please install Docker from: https://www.docker.com/get-started")
         return False
     
-    # Check if docker-compose exists
+    # Check if docker-compose exists; otherwise require docker compose (V2)
     if not shutil.which("docker-compose"):
-        # Try docker compose (newer version)
         if run_command(["docker", "compose", "version"], ignore_error=True):
             print_info("Using 'docker compose' (Docker Compose V2)")
         else:
@@ -180,12 +193,12 @@ def docker_cleanup(full_cleanup: bool = False):
     """Clean up Docker containers and volumes"""
     if full_cleanup:
         print_warning("Removing all Docker containers and volumes...")
-        run_command(["docker-compose", "down", "-v"], ignore_error=True)
+        run_command(compose_cmd("down", "-v"), ignore_error=True)
         run_command(["docker", "system", "prune", "-f"], ignore_error=True)
         print_success("Docker cleanup complete")
     else:
         print_info("Stopping existing containers...")
-        run_command(["docker-compose", "down"], ignore_error=True)
+        run_command(compose_cmd("down"), ignore_error=True)
     
     return True  # Always return True since cleanup errors are ignored
 
@@ -194,7 +207,7 @@ def start_services():
     """Start Docker services"""
     print_info("Starting Docker services...")
     
-    if not run_command(["docker-compose", "up", "-d"]):
+    if not run_command(compose_cmd("up", "-d")):
         print_error("Failed to start Docker services")
         return False
     
@@ -202,7 +215,7 @@ def start_services():
     print_info("Waiting for PostgreSQL to be ready...")
     for i in range(30):  # Wait up to 30 seconds
         if run_command(
-            ["docker-compose", "exec", "-T", "postgres", "pg_isready", "-U", "postgres"],
+            compose_cmd("exec", "-T", "postgres", "pg_isready", "-U", "postgres"),
             ignore_error=True
         ):
             print_success("PostgreSQL is ready")
@@ -349,14 +362,16 @@ def main():
     
     # Parse arguments
     fresh_setup = "--fresh" in sys.argv
+    auto_yes = ("--yes" in sys.argv) or (os.environ.get("NON_INTERACTIVE") == "1")
     skip_docker_check = "--skip-docker" in sys.argv
     
     if fresh_setup:
         print_warning("Fresh setup requested - will remove all existing data")
-        response = input("Continue? (y/yes/n/no): ").lower().strip()
-        if response not in ['y', 'yes']:
-            print("Setup cancelled")
-            return 1
+        if not auto_yes:
+            response = input("Continue? (y/yes/n/no): ").lower().strip()
+            if response not in ['y', 'yes']:
+                print("Setup cancelled")
+                return 1
     
     # Run setup steps
     steps = [
