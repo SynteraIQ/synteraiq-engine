@@ -77,6 +77,15 @@ task reset         # Reset database
 task down          # Stop services
 ```
 
+### 7. Database Management (MVP Phase)
+
+**IMPORTANT for MVP:**
+- `task setup:fresh` ALWAYS drops and recreates all tables
+- Uses `scripts/db/create_mvp_tables.sql` directly (bypasses alembic timeout issues)
+- Creates 25+ tables including: accounts, users, workspaces, workflows, finance (AOP/CapEx)
+- No incremental migrations during MVP - all tables in one SQL file
+- Alembic is stamped but not used for execution (to avoid timeout issues)
+
 ## 🔒 FROZEN FILES - DO NOT MODIFY
 
 ### /api_gateway/routers/core/auth_router.py

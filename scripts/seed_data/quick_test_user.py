@@ -24,7 +24,6 @@ from core_platform.entities.core import (
     User, UserStatus,
     Role, UserRole, RoleScope
 )
-from core_platform.data_layer import AccountRepository
 from core_platform.auth.password import hash_password
 
 logging.basicConfig(level=logging.INFO)
@@ -56,7 +55,7 @@ async def create_quick_test_user():
                 password_hash=hash_password("Test@123"),
                 status=UserStatus.ACTIVE,
                 email_verified=True,
-                meta_data={"purpose": "quick_testing"}
+                metadata={"purpose": "quick_testing"}
             )
             session.add(test_user)
             await session.flush()
@@ -68,18 +67,21 @@ async def create_quick_test_user():
             
             if not test_account:
                 logger.info("Creating test account...")
-                account_repo = AccountRepository(session)
-                test_account = await account_repo.create(
+                test_account = Account(
                     name="Test Account",
                     slug="test-account",
                     display_name="Test Account",
-                    account_type=AccountType.BUSINESS,
+                    type=AccountType.BUSINESS,
+                    status=AccountStatus.ACTIVE,
                     country="USA",
                     currency="USD",
                     timezone="America/New_York",
                     subscription_tier="professional",
-                    primary_email="test@example.com"
+                    primary_email="test@example.com",
+                    settings={"features": {"ai_enabled": True}}
                 )
+                session.add(test_account)
+                await session.flush()
             
             # Find or create account owner role
             stmt = select(Role).where(Role.name == "Account Owner")

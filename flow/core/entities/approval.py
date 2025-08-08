@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 import enum
 
-from core_platform.db.base import Base
+from core_platform.entities.core.base import Base
 
 
 class ApprovalStatus(enum.Enum):
@@ -57,7 +57,7 @@ class ApprovalRequest(Base):
     
     # Context and metadata
     context = Column(JSON, nullable=False, default=dict)  # Workflow context
-    metadata = Column(JSON, default=dict)  # Additional metadata
+    meta_data = Column("metadata", JSON, default=dict)  # Additional metadata - renamed to avoid SQLAlchemy conflict
     
     # Timestamps
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
