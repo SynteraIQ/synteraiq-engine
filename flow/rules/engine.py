@@ -3,16 +3,31 @@ Step executor with rule evaluation for conditional execution.
 
 This module provides the StepExecutor class that evaluates StepRules
 to determine whether a step should be executed based on workflow context.
+
+Enhanced features:
+- Support for complex rule conditions with multiple operators
+- Rule action support (execute/skip)
+- Detailed logging for rule evaluation
+- Support for nested field access with dot notation
 """
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Union, Tuple
 from datetime import datetime, timezone
 from uuid import UUID
 from enum import Enum
 import logging
 from decimal import Decimal
+import re
+from dataclasses import dataclass
 
 from flow.core.models import StepRun
 from flow.agents.base import StepResult
+from flow.rules.evaluators import (
+    evaluate_condition,
+    evaluate_conditions,
+    get_nested_value,
+    UnsupportedOperatorError,
+    EvaluationError
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,41 +43,97 @@ class StepRunStatus(Enum):
     COMPLETED = "completed"
 
 
+@dataclass
+class RuleCondition:
+    """
+    Represents a single rule condition.
+    
+    Attributes:
+        field: The field path to evaluate (supports dot notation)
+        operator: The comparison operator
+        value: The expected value
+    """
+    field: str
+    operator: str
+    value: Any
+    
+    def __repr__(self):
+        return f"RuleCondition({self.field} {self.operator} {self.value})"
+
+
+class RuleAction(Enum):
+    """Actions to take when rule conditions are met."""
+    EXECUTE = "execute"
+    SKIP = "skip"
+    REQUIRE_APPROVAL = "require_approval"
+    ESCALATE = "escalate"
+
+
 class StepRule:
-    """Represents a rule for step execution."""
+    """
+    Represents a rule for step execution.
+    
+    Supports both legacy format (min/max amounts) and new condition-based format.
+    """
     
     def __init__(
         self,
         id: str,
+        conditions: Optional[Union[List[RuleCondition], Dict[str, Any]]] = None,
+        action: Union[str, RuleAction] = RuleAction.EXECUTE,
+        reason: Optional[str] = None,
+        priority: int = 0,
+        # Legacy fields for backward compatibility
         currency: str = "INR",
         min_amount: Optional[float] = None,
         max_amount: Optional[float] = None,
         department: Optional[str] = None,
         category: Optional[str] = None,
-        required_fields: Optional[List[str]] = None,
-        conditions: Optional[Dict[str, Any]] = None
+        required_fields: Optional[List[str]] = None
     ):
         """
         Initialize a step rule.
         
         Args:
             id: Rule identifier
-            currency: Currency for amount rules (default: INR)
-            min_amount: Minimum amount threshold
-            max_amount: Maximum amount threshold
-            department: Required department (future)
-            category: Required category (future)
-            required_fields: List of required fields in context
-            conditions: Additional custom conditions
+            conditions: List of RuleCondition objects or dict (legacy)
+            action: Action to take when conditions match
+            reason: Human-readable reason for the rule
+            priority: Rule priority (higher = evaluated first)
+            currency: Currency for amount rules (legacy)
+            min_amount: Minimum amount threshold (legacy)
+            max_amount: Maximum amount threshold (legacy)
+            department: Required department (legacy)
+            category: Required category (legacy)
+            required_fields: List of required fields in context (legacy)
         """
         self.id = id
+        self.conditions = conditions or []
+        self.action = action if isinstance(action, RuleAction) else RuleAction(action)
+        self.reason = reason or f"Rule {id}"
+        self.priority = priority
+        
+        # Legacy fields
         self.currency = currency
         self.min_amount = min_amount
         self.max_amount = max_amount
         self.department = department
         self.category = category
         self.required_fields = required_fields or []
-        self.conditions = conditions or {}
+        
+        # Convert legacy conditions to new format if needed
+        if isinstance(conditions, dict) and conditions:
+            self._convert_legacy_conditions(conditions)
+    
+    def _convert_legacy_conditions(self, conditions_dict: Dict[str, Any]):
+        """Convert legacy dict conditions to RuleCondition list."""
+        new_conditions = []
+        for field, value in conditions_dict.items():
+            new_conditions.append(RuleCondition(field, "equals", value))
+        self.conditions = new_conditions
+    
+    def __repr__(self):
+        return f"StepRule(id={self.id}, action={self.action}, conditions={len(self.conditions)})"
 
 
 class StepExecutor:
@@ -285,7 +356,7 @@ class StepExecutor:
     
     def _evaluate_condition(self, value: Any, operator: str, expected: Any) -> bool:
         """
-        Evaluate a single condition.
+        Evaluate a single condition using the evaluators module.
         
         Args:
             value: The actual value
@@ -295,35 +366,11 @@ class StepExecutor:
         Returns:
             True if condition is met
         """
-        # Handle None values for comparison operators
-        if value is None and operator in ["greater_than", "less_than", "less_than_or_equal", "greater_than_or_equal"]:
-            # Treat None as not meeting numeric comparisons
-            return False
-        
-        if operator == "equals":
-            return value == expected
-        elif operator == "not_equals":
-            return value != expected
-        elif operator == "greater_than":
-            return value > expected
-        elif operator == "less_than":
-            return value < expected
-        elif operator == "less_than_or_equal":
-            return value <= expected
-        elif operator == "greater_than_or_equal":
-            return value >= expected
-        elif operator == "in":
-            return value in expected if expected is not None else False
-        elif operator == "not_in":
-            return value not in expected if expected is not None else True
-        elif operator == "contains":
-            return expected in str(value) if value is not None else False
-        elif operator == "exists":
-            return value is not None
-        elif operator == "not_exists":
-            return value is None
-        else:
-            # Unknown operator, default to false
+        try:
+            # Use the evaluators module for consistent evaluation
+            return evaluate_condition(value, operator, expected)
+        except (UnsupportedOperatorError, EvaluationError) as e:
+            logger.warning(f"Condition evaluation failed: {str(e)}")
             return False
     
     def _get_nested_value(self, data: Dict[str, Any], path: str) -> Any:
@@ -337,19 +384,8 @@ class StepExecutor:
         Returns:
             The value at the path, or None if not found
         """
-        keys = path.split('.')
-        value = data
-        
-        for key in keys:
-            if isinstance(value, dict):
-                value = value.get(key)
-            else:
-                return None
-            
-            if value is None:
-                return None
-        
-        return value
+        # Use the evaluators module for consistent nested value access
+        return get_nested_value(data, path)
     
     async def execute(
         self,
@@ -478,5 +514,314 @@ class StepExecutor:
             # In production, update via repository
             # await self.step_repository.update(step_run)
             await self.session.commit()
+
+
+class RuleEngine:
+    """
+    High-level rule engine for evaluating business rules.
+    
+    This engine provides a simplified interface for rule evaluation,
+    integrating with the evaluators module for condition processing.
+    """
+    
+    def __init__(self, logger: Optional[logging.Logger] = None):
+        """
+        Initialize the rule engine.
+        
+        Args:
+            logger: Optional logger instance
+        """
+        self.logger = logger or logging.getLogger(__name__)
+        self._rule_cache = {}  # Cache compiled rules for performance
+    
+    def evaluate_rule(
+        self,
+        rule: Union[StepRule, Dict[str, Any]],
+        context: Dict[str, Any]
+    ) -> Tuple[bool, str, Dict[str, Any]]:
+        """
+        Evaluate a single rule against context.
+        
+        Args:
+            rule: Rule to evaluate (StepRule or dict)
+            context: Evaluation context
+            
+        Returns:
+            Tuple of (matches, reason, metadata)
+            - matches: True if rule conditions are met
+            - reason: Human-readable explanation
+            - metadata: Additional evaluation details
+        """
+        metadata = {
+            "rule_id": None,
+            "evaluated_at": datetime.now(timezone.utc).isoformat(),
+            "conditions_evaluated": 0,
+            "conditions_matched": 0
+        }
+        
+        try:
+            # Handle dict-based rules
+            if isinstance(rule, dict):
+                rule_id = rule.get("id", "unknown")
+                conditions = rule.get("conditions", [])
+                action = rule.get("action", "execute")
+                logic = rule.get("logic", "AND")
+            else:
+                # StepRule object
+                rule_id = rule.id
+                conditions = rule.conditions
+                action = rule.action.value if hasattr(rule.action, 'value') else rule.action
+                logic = getattr(rule, 'logic', 'AND')
+            
+            metadata["rule_id"] = rule_id
+            
+            # No conditions means always match
+            if not conditions:
+                return True, f"Rule {rule_id}: No conditions (always matches)", metadata
+            
+            # Convert conditions to evaluator format
+            eval_conditions = []
+            for condition in conditions:
+                if isinstance(condition, dict):
+                    field = condition.get("field")
+                    operator = condition.get("operator", "equals")
+                    value = condition.get("value")
+                elif hasattr(condition, 'field'):
+                    # RuleCondition object
+                    field = condition.field
+                    operator = condition.operator
+                    value = condition.value
+                else:
+                    continue
+                
+                eval_conditions.append((field, operator, value))
+            
+            metadata["conditions_evaluated"] = len(eval_conditions)
+            
+            # Evaluate conditions using evaluators module
+            result, explanation = evaluate_conditions(
+                eval_conditions,
+                context,
+                logic
+            )
+            
+            # Count matched conditions
+            if result:
+                metadata["conditions_matched"] = len(eval_conditions) if logic == "AND" else 1
+            
+            # Apply action logic
+            if action == "skip":
+                # For skip action, invert the result
+                final_result = not result if result else True
+                if final_result:
+                    explanation = f"Rule {rule_id}: Skip conditions not met, execute step"
+                else:
+                    explanation = f"Rule {rule_id}: Skip conditions met, skip step"
+            else:
+                final_result = result
+                explanation = f"Rule {rule_id}: {explanation}"
+            
+            return final_result, explanation, metadata
+            
+        except (UnsupportedOperatorError, EvaluationError) as e:
+            self.logger.error(f"Rule evaluation error: {str(e)}")
+            return False, f"Rule {rule_id}: Evaluation error - {str(e)}", metadata
+        except Exception as e:
+            self.logger.error(f"Unexpected error evaluating rule: {str(e)}")
+            return False, f"Rule {rule_id}: Unexpected error - {str(e)}", metadata
+    
+    def evaluate_rules(
+        self,
+        rules: List[Union[StepRule, Dict[str, Any]]],
+        context: Dict[str, Any],
+        strategy: str = "first_match"
+    ) -> Tuple[bool, str, List[Dict[str, Any]]]:
+        """
+        Evaluate multiple rules with a specified strategy.
+        
+        Args:
+            rules: List of rules to evaluate
+            context: Evaluation context
+            strategy: Evaluation strategy
+                - "first_match": Stop at first matching rule
+                - "all_match": All rules must match
+                - "any_match": At least one rule must match
+                - "priority": Evaluate by priority, stop at first match
+                
+        Returns:
+            Tuple of (result, explanation, rule_results)
+            - result: Overall evaluation result
+            - explanation: Summary explanation
+            - rule_results: List of individual rule results
+        """
+        if not rules:
+            return True, "No rules to evaluate", []
+        
+        # Sort by priority if using priority strategy
+        if strategy == "priority":
+            rules = sorted(
+                rules,
+                key=lambda r: getattr(r, 'priority', 0) if not isinstance(r, dict) else r.get('priority', 0),
+                reverse=True
+            )
+        
+        rule_results = []
+        matched_rules = []
+        
+        for rule in rules:
+            matches, reason, metadata = self.evaluate_rule(rule, context)
+            
+            rule_results.append({
+                "rule_id": metadata.get("rule_id"),
+                "matches": matches,
+                "reason": reason,
+                "metadata": metadata
+            })
+            
+            if matches:
+                matched_rules.append(metadata.get("rule_id"))
+                
+                if strategy in ["first_match", "priority"]:
+                    return True, f"Matched rule: {metadata.get('rule_id')}", rule_results
+            
+            if strategy == "all_match" and not matches:
+                return False, f"Rule {metadata.get('rule_id')} did not match", rule_results
+        
+        # Process results based on strategy
+        if strategy == "all_match":
+            return True, f"All {len(rules)} rules matched", rule_results
+        elif strategy == "any_match":
+            if matched_rules:
+                return True, f"Matched {len(matched_rules)} rule(s): {', '.join(matched_rules)}", rule_results
+            else:
+                return False, "No rules matched", rule_results
+        else:  # first_match or priority with no matches
+            return False, "No rules matched", rule_results
+    
+    def create_rule(
+        self,
+        rule_id: str,
+        conditions: List[Tuple[str, str, Any]],
+        action: str = "execute",
+        priority: int = 0,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> StepRule:
+        """
+        Helper to create a rule programmatically.
+        
+        Args:
+            rule_id: Rule identifier
+            conditions: List of (field, operator, value) tuples
+            action: Rule action (execute/skip)
+            priority: Rule priority
+            metadata: Optional metadata
+            
+        Returns:
+            StepRule instance
+        """
+        rule_conditions = []
+        for field, operator, value in conditions:
+            rule_conditions.append(RuleCondition(field, operator, value))
+        
+        return StepRule(
+            id=rule_id,
+            conditions=rule_conditions,
+            action=action,
+            priority=priority,
+            reason=metadata.get("reason") if metadata else None
+        )
+    
+    def validate_rule(self, rule: Union[StepRule, Dict[str, Any]]) -> Tuple[bool, List[str]]:
+        """
+        Validate a rule structure.
+        
+        Args:
+            rule: Rule to validate
+            
+        Returns:
+            Tuple of (is_valid, errors)
+        """
+        errors = []
+        
+        # Check for required fields
+        if isinstance(rule, dict):
+            if "id" not in rule:
+                errors.append("Missing required field: id")
+            if "conditions" not in rule and not rule.get("min_amount") and not rule.get("max_amount"):
+                errors.append("Rule must have conditions or amount thresholds")
+        else:
+            if not hasattr(rule, 'id'):
+                errors.append("Rule must have an id")
+        
+        # Validate conditions
+        conditions = rule.get("conditions", []) if isinstance(rule, dict) else getattr(rule, 'conditions', [])
+        
+        for i, condition in enumerate(conditions):
+            if isinstance(condition, dict):
+                if "field" not in condition:
+                    errors.append(f"Condition {i}: Missing field")
+                if "operator" not in condition:
+                    errors.append(f"Condition {i}: Missing operator")
+                if "value" not in condition:
+                    errors.append(f"Condition {i}: Missing value")
+            elif hasattr(condition, 'field'):
+                # Validate operator
+                valid_operators = [
+                    "equals", "not_equals", "greater_than", "less_than",
+                    "greater_than_or_equal", "less_than_or_equal",
+                    "in", "not_in", "contains", "not_contains",
+                    "starts_with", "ends_with", "matches",
+                    "exists", "not_exists", "is_empty", "is_not_empty",
+                    "between", "not_between"
+                ]
+                if condition.operator not in valid_operators:
+                    errors.append(f"Condition {i}: Invalid operator '{condition.operator}'")
+        
+        return len(errors) == 0, errors
+    
+    def explain_rule(self, rule: Union[StepRule, Dict[str, Any]]) -> str:
+        """
+        Generate human-readable explanation of a rule.
+        
+        Args:
+            rule: Rule to explain
+            
+        Returns:
+            Human-readable rule explanation
+        """
+        if isinstance(rule, dict):
+            rule_id = rule.get("id", "unknown")
+            conditions = rule.get("conditions", [])
+            action = rule.get("action", "execute")
+            logic = rule.get("logic", "AND")
+        else:
+            rule_id = rule.id
+            conditions = rule.conditions
+            action = rule.action.value if hasattr(rule.action, 'value') else rule.action
+            logic = getattr(rule, 'logic', 'AND')
+        
+        explanation = [f"Rule '{rule_id}':"]
+        
+        if not conditions:
+            explanation.append("  - Always matches (no conditions)")
+        else:
+            explanation.append(f"  - Logic: {logic}")
+            explanation.append("  - Conditions:")
+            
+            for condition in conditions:
+                if isinstance(condition, dict):
+                    field = condition.get("field")
+                    operator = condition.get("operator", "equals")
+                    value = condition.get("value")
+                else:
+                    field = condition.field
+                    operator = condition.operator
+                    value = condition.value
+                
+                explanation.append(f"    • {field} {operator} {value}")
+        
+        explanation.append(f"  - Action: {action}")
+        
+        return "\n".join(explanation)
 
 

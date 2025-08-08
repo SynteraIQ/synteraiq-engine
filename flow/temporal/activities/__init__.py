@@ -1,44 +1,71 @@
 """
-Temporal activities for workflow orchestration.
+Temporal activity definitions.
 
-Activities handle the side effects and external interactions
-that workflows need to perform.
+Activities are the building blocks of workflows, organized by concern:
+- execution.py: Step execution and validation
+- persistence.py: Database operations for workflow state
+- notifications.py: Sending notifications via various channels
+- rules.py: Rule evaluation for conditional logic
 """
-from flow.temporal.activities.workflow_activities import (
-    create_workflow_run,
-    update_workflow_run,
-    create_step_run,
-    update_step_run,
-    get_workflow_run,
-    list_workflow_runs
+
+# Execution activities
+from flow.temporal.activities.execution import (
+    run_step_activity,
+    validate_step_activity,
+    get_agent_info_activity
 )
 
-from flow.temporal.activities.notification_activities import (
-    send_email_notification,
-    send_slack_notification,
-    send_webhook_notification
+# Persistence activities
+from flow.temporal.activities.persistence import (
+    create_workflow_run_activity,
+    update_step_status_activity,
+    complete_workflow_run_activity,
+    get_workflow_run_activity,
+    list_workflow_runs_activity
 )
 
-from flow.temporal.activities.approval_activities import (
-    create_approval_request,
-    get_approval_status,
-    submit_approval_decision
+# Notification activities
+from flow.temporal.activities.notifications import (
+    send_notification_activity,
+    send_bulk_notifications_activity,
+    send_approval_request_activity,
+    send_workflow_status_activity
+)
+
+# Rule evaluation activities
+from flow.temporal.activities.rules import (
+    evaluate_step_rules_activity,
+    evaluate_condition_activity,
+    evaluate_workflow_rules_activity,
+    evaluate_branch_rules_activity,
+    evaluate_retry_rules_activity,
+    evaluate_permission_rules_activity
 )
 
 __all__ = [
-    # Workflow activities
-    "create_workflow_run",
-    "update_workflow_run",
-    "create_step_run",
-    "update_step_run",
-    "get_workflow_run",
-    "list_workflow_runs",
-    # Notification activities
-    "send_email_notification",
-    "send_slack_notification",
-    "send_webhook_notification",
-    # Approval activities
-    "create_approval_request",
-    "get_approval_status",
-    "submit_approval_decision"
+    # Execution
+    "run_step_activity",
+    "validate_step_activity",
+    "get_agent_info_activity",
+    
+    # Persistence
+    "create_workflow_run_activity",
+    "update_step_status_activity",
+    "complete_workflow_run_activity",
+    "get_workflow_run_activity",
+    "list_workflow_runs_activity",
+    
+    # Notifications
+    "send_notification_activity",
+    "send_bulk_notifications_activity",
+    "send_approval_request_activity",
+    "send_workflow_status_activity",
+    
+    # Rules
+    "evaluate_step_rules_activity",
+    "evaluate_condition_activity",
+    "evaluate_workflow_rules_activity",
+    "evaluate_branch_rules_activity",
+    "evaluate_retry_rules_activity",
+    "evaluate_permission_rules_activity"
 ]

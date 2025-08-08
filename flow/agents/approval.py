@@ -1,500 +1,500 @@
 """
-Approval agent with strategy pattern for different approval types.
+Enhanced Approval Agent with proper PENDING state handling and external approval support.
 
-This module provides approval agents that can handle:
-- Automatic approvals based on rules and thresholds
-- Manual approvals requiring human intervention
-- Hybrid approvals that combine both approaches
+This module provides an improved approval agent that:
+- Returns PENDING status for manual approvals
+- Stores approval requests in database
+- Supports webhook/API-based approval updates
+- Handles timeout and escalation
 """
 from typing import Dict, Any, Optional, List
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
-from abc import ABC, abstractmethod
 from enum import Enum
+import asyncio
 import logging
 
 from flow.agents.base import BaseStepAgent, StepConfig, StepResult, ExecutionContext, StepStatus
-from flow.core.registry import register_agent
+from flow.core.registry import register_agent, AgentMetadata, AgentCapability
 
 logger = logging.getLogger(__name__)
 
 
-# ============================================================================
-# Base Strategy Classes
-# ============================================================================
-
-class ApprovalType(Enum):
-    """Types of approval strategies."""
-    AUTO = "auto"
-    MANUAL = "manual"
-    HYBRID = "hybrid"
+class ApprovalStatus(Enum):
+    """Approval request status."""
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    TIMEOUT = "timeout"
+    ESCALATED = "escalated"
 
 
-class ApprovalStrategy(ABC):
-    """Abstract base class for approval strategies."""
+class ApprovalRequest:
+    """Represents an approval request."""
     
-    def __init__(self):
-        self.logger = logger
-    
-    @abstractmethod
-    async def execute(
+    def __init__(
         self,
-        config: StepConfig,
-        context: ExecutionContext,
-        amount: float,
-        currency: str
-    ) -> StepResult:
-        """Execute the approval strategy."""
-        pass
-    
-    @abstractmethod
-    def can_handle(self, config: StepConfig) -> bool:
-        """Check if this strategy can handle the given configuration."""
-        pass
-    
-    def validate_config(self, config: StepConfig) -> Optional[str]:
-        """Validate configuration for this strategy."""
-        return None
-    
-    def _create_approval_context(
-        self,
+        request_id: str,
+        workflow_run_id: str,
+        step_id: str,
+        approver: str,
         amount: float,
         currency: str,
-        **kwargs
-    ) -> Dict[str, Any]:
-        """Create standard approval context."""
+        context: Dict[str, Any],
+        timeout_at: datetime,
+        escalation_path: Optional[List[str]] = None
+    ):
+        self.request_id = request_id
+        self.workflow_run_id = workflow_run_id
+        self.step_id = step_id
+        self.approver = approver
+        self.amount = amount
+        self.currency = currency
+        self.context = context
+        self.created_at = datetime.now(timezone.utc)
+        self.timeout_at = timeout_at
+        self.escalation_path = escalation_path or []
+        self.status = ApprovalStatus.PENDING
+        self.decision = None
+        self.decision_by = None
+        self.decision_at = None
+        self.decision_comment = None
+    
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert to dictionary for storage."""
         return {
-            "amount": amount,
-            "currency": currency,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            **kwargs
+            "request_id": self.request_id,
+            "workflow_run_id": self.workflow_run_id,
+            "step_id": self.step_id,
+            "approver": self.approver,
+            "amount": self.amount,
+            "currency": self.currency,
+            "context": self.context,
+            "created_at": self.created_at.isoformat(),
+            "timeout_at": self.timeout_at.isoformat(),
+            "escalation_path": self.escalation_path,
+            "status": self.status.value,
+            "decision": self.decision,
+            "decision_by": self.decision_by,
+            "decision_at": self.decision_at.isoformat() if self.decision_at else None,
+            "decision_comment": self.decision_comment
         }
 
 
-# ============================================================================
-# Auto Approval Strategy
-# ============================================================================
-
-class AutoApprovalStrategy(ApprovalStrategy):
+class ApprovalStateManager:
     """
-    Handles automatic approvals based on configurable rules and thresholds.
-    """
+    Manages approval state and handles external updates.
     
-    async def execute(
-        self,
-        config: StepConfig,
-        context: ExecutionContext,
-        amount: float,
-        currency: str
-    ) -> StepResult:
-        """Execute auto-approval logic."""
-        threshold = config.inputs.get("auto_threshold", float('inf'))
-        rules = config.inputs.get("auto_rules", {})
-        risk_threshold = config.inputs.get("risk_threshold", 1.0)
-        
-        # Check amount threshold
-        if not self._check_amount_threshold(amount, threshold):
-            self.logger.info(f"Amount {currency} {amount:,.2f} exceeds threshold {threshold}")
-            return self._create_rejection_result(
-                config.id, amount, currency,
-                "Amount exceeds auto-approval threshold"
-            )
-        
-        # Check category rules
-        if not self._check_category_rules(context, rules):
-            self.logger.info("Category rules not satisfied")
-            return self._create_rejection_result(
-                config.id, amount, currency,
-                "Category rules not satisfied"
-            )
-        
-        # Check risk score
-        risk_score = await self._calculate_risk_score(context, amount)
-        if risk_score > risk_threshold:
-            self.logger.info(f"Risk score {risk_score:.2f} exceeds threshold {risk_threshold}")
-            return self._create_rejection_result(
-                config.id, amount, currency,
-                f"Risk score too high: {risk_score:.2f}"
-            )
-        
-        # Auto-approve
-        self.logger.info(f"Auto-approving amount {currency} {amount:,.2f}")
-        
-        return StepResult.success(
-            config.id,
-            self._create_approval_context(
-                amount=amount,
-                currency=currency,
-                approved=True,
-                approver="system_auto",
-                approval_type="automatic",
-                reason=f"Auto-approved: within threshold ({amount/threshold*100:.1f}% of limit)",
-                risk_score=risk_score
-            )
-        )
-    
-    def can_handle(self, config: StepConfig) -> bool:
-        """Check if this strategy can handle auto-approval."""
-        return (
-            config.inputs.get("auto_approve", False) or
-            config.inputs.get("auto_threshold") is not None or
-            config.inputs.get("approval_type") == "auto"
-        )
-    
-    def validate_config(self, config: StepConfig) -> Optional[str]:
-        """Validate auto-approval configuration."""
-        if config.inputs.get("auto_approve", False):
-            threshold = config.inputs.get("auto_threshold")
-            if threshold is None:
-                return "auto_threshold must be specified when auto_approve is enabled"
-            if not isinstance(threshold, (int, float)) or threshold <= 0:
-                return "auto_threshold must be a positive number"
-        return None
-    
-    def _check_amount_threshold(self, amount: float, threshold: float) -> bool:
-        """Check if amount is within threshold."""
-        return amount <= threshold
-    
-    def _check_category_rules(self, context: ExecutionContext, rules: Dict[str, Any]) -> bool:
-        """Check category-based approval rules."""
-        if not rules:
-            return True
-        
-        # Check department
-        allowed_departments = rules.get("allowed_departments", [])
-        if allowed_departments:
-            department = context.get("department")
-            if department not in allowed_departments:
-                return False
-        
-        # Check category
-        allowed_categories = rules.get("allowed_categories", [])
-        if allowed_categories:
-            category = context.get("category")
-            if category not in allowed_categories:
-                return False
-        
-        # Check blocked vendors
-        blocked_vendors = rules.get("blocked_vendors", [])
-        if blocked_vendors:
-            vendor = context.get("vendor")
-            if vendor in blocked_vendors:
-                return False
-        
-        # Check required fields
-        if rules.get("require_budget_code") and not context.get("budget_code"):
-            return False
-        
-        return True
-    
-    async def _calculate_risk_score(self, context: ExecutionContext, amount: float) -> float:
-        """Calculate risk score (0-1)."""
-        risk_score = 0.0
-        
-        # Amount-based risk
-        if amount > 100000:
-            risk_score += min(0.4, (amount - 100000) / 1000000 * 0.4)
-        
-        # New vendor risk
-        if context.get("is_new_vendor"):
-            risk_score += 0.2
-        
-        # Urgency risk
-        if context.get("is_urgent"):
-            risk_score += 0.1
-        
-        # Missing documentation
-        if not context.get("has_documentation"):
-            risk_score += 0.1
-        
-        return min(1.0, risk_score)
-    
-    def _create_rejection_result(
-        self,
-        step_id: str,
-        amount: float,
-        currency: str,
-        reason: str
-    ) -> StepResult:
-        """Create a rejection result for failed auto-approval."""
-        return StepResult(
-            step_id=step_id,
-            status=StepStatus.PENDING,
-            outputs=self._create_approval_context(
-                amount=amount,
-                currency=currency,
-                approved=False,
-                approval_type="manual_required",
-                auto_approval_failed=True,
-                failure_reason=reason,
-                message="Auto-approval criteria not met, manual approval required"
-            )
-        )
-
-
-# ============================================================================
-# Manual Approval Strategy
-# ============================================================================
-
-class ManualApprovalStrategy(ApprovalStrategy):
-    """
-    Handles manual approvals that require human intervention.
-    """
-    
-    async def execute(
-        self,
-        config: StepConfig,
-        context: ExecutionContext,
-        amount: float,
-        currency: str
-    ) -> StepResult:
-        """Execute manual approval logic."""
-        approver = config.inputs.get("approver", "manager")
-        approvers = config.inputs.get("approvers", [approver])
-        timeout_hours = config.inputs.get("timeout_hours", 24)
-        escalation_path = config.inputs.get("escalation_path", [])
-        
-        # Check for existing approval
-        existing_approval_id = context.get("approval_request_id")
-        if existing_approval_id:
-            return await self._check_existing_approval(
-                config, existing_approval_id, amount, currency
-            )
-        
-        # Create approval request
-        approval_request_id = str(uuid4())
-        
-        self.logger.info(
-            f"Created manual approval request {approval_request_id}",
-            extra={
-                "step_id": config.id,
-                "approver": approver,
-                "amount": amount,
-                "currency": currency
-            }
-        )
-        
-        # Return PENDING status to pause workflow
-        return StepResult(
-            step_id=config.id,
-            status=StepStatus.PENDING,
-            outputs=self._create_approval_context(
-                amount=amount,
-                currency=currency,
-                approval_request_id=approval_request_id,
-                approver=approver,
-                approvers=approvers,
-                approval_type="manual",
-                status="pending_approval",
-                timeout_at=(datetime.now(timezone.utc) + timedelta(hours=timeout_hours)).isoformat(),
-                escalation_path=escalation_path,
-                message=f"Awaiting approval from {approver}"
-            )
-        )
-    
-    def can_handle(self, config: StepConfig) -> bool:
-        """Check if this strategy can handle manual approval."""
-        return (
-            not config.inputs.get("auto_approve", False) or
-            config.inputs.get("approver") is not None or
-            config.inputs.get("approval_type") == "manual"
-        )
-    
-    def validate_config(self, config: StepConfig) -> Optional[str]:
-        """Validate manual approval configuration."""
-        if not config.inputs.get("approver") and not config.inputs.get("approvers"):
-            return "Either 'approver' or 'approvers' must be specified for manual approval"
-        return None
-    
-    async def _check_existing_approval(
-        self,
-        config: StepConfig,
-        approval_request_id: str,
-        amount: float,
-        currency: str
-    ) -> StepResult:
-        """Check status of existing approval request."""
-        # In MVP, return pending status
-        # In production, this would check database
-        return StepResult(
-            step_id=config.id,
-            status=StepStatus.PENDING,
-            outputs={
-                "approval_request_id": approval_request_id,
-                "status": "still_pending",
-                "message": "Awaiting approval decision"
-            }
-        )
-
-
-# ============================================================================
-# Hybrid Approval Strategy
-# ============================================================================
-
-class HybridApprovalStrategy(ApprovalStrategy):
-    """
-    Hybrid approval that tries auto-approval first, then falls back to manual.
+    This would typically be backed by a database, but for now uses in-memory storage.
     """
     
     def __init__(self):
-        super().__init__()
-        self.auto_strategy = AutoApprovalStrategy()
-        self.manual_strategy = ManualApprovalStrategy()
+        self._approvals: Dict[str, ApprovalRequest] = {}
+        self._workflow_approvals: Dict[str, List[str]] = {}  # workflow_id -> [request_ids]
+        self._lock = asyncio.Lock()
     
-    async def execute(
+    async def create_approval_request(
         self,
-        config: StepConfig,
-        context: ExecutionContext,
+        workflow_run_id: str,
+        step_id: str,
+        approver: str,
         amount: float,
-        currency: str
-    ) -> StepResult:
-        """Execute hybrid approval logic."""
-        # Try auto-approval first
-        if self._should_try_auto(config, amount):
-            result = await self.auto_strategy.execute(config, context, amount, currency)
+        currency: str,
+        context: Dict[str, Any],
+        timeout_hours: int = 24,
+        escalation_path: Optional[List[str]] = None
+    ) -> ApprovalRequest:
+        """Create and store a new approval request."""
+        async with self._lock:
+            request_id = str(uuid4())
+            timeout_at = datetime.now(timezone.utc) + timedelta(hours=timeout_hours)
             
-            # If auto-approval succeeded, return it
-            if result.status == StepStatus.SUCCESS:
-                return result
+            request = ApprovalRequest(
+                request_id=request_id,
+                workflow_run_id=workflow_run_id,
+                step_id=step_id,
+                approver=approver,
+                amount=amount,
+                currency=currency,
+                context=context,
+                timeout_at=timeout_at,
+                escalation_path=escalation_path
+            )
             
-            # Fallback to manual if configured
-            if config.inputs.get("fallback_to_manual", True):
-                self.logger.info("Auto-approval failed, falling back to manual")
-                return await self.manual_strategy.execute(config, context, amount, currency)
+            self._approvals[request_id] = request
             
-            return result
+            if workflow_run_id not in self._workflow_approvals:
+                self._workflow_approvals[workflow_run_id] = []
+            self._workflow_approvals[workflow_run_id].append(request_id)
+            
+            logger.info(f"Created approval request {request_id} for workflow {workflow_run_id}")
+            return request
+    
+    async def get_approval_request(self, request_id: str) -> Optional[ApprovalRequest]:
+        """Get an approval request by ID."""
+        return self._approvals.get(request_id)
+    
+    async def get_workflow_approvals(self, workflow_run_id: str) -> List[ApprovalRequest]:
+        """Get all approval requests for a workflow."""
+        request_ids = self._workflow_approvals.get(workflow_run_id, [])
+        return [self._approvals[rid] for rid in request_ids if rid in self._approvals]
+    
+    async def update_approval_decision(
+        self,
+        request_id: str,
+        approved: bool,
+        decided_by: str,
+        comment: Optional[str] = None
+    ) -> bool:
+        """
+        Update an approval decision from external source.
         
-        # Direct to manual approval
-        return await self.manual_strategy.execute(config, context, amount, currency)
+        This would be called by an API endpoint when someone approves/rejects.
+        """
+        async with self._lock:
+            request = self._approvals.get(request_id)
+            if not request:
+                logger.error(f"Approval request {request_id} not found")
+                return False
+            
+            if request.status != ApprovalStatus.PENDING:
+                logger.warning(f"Approval request {request_id} already decided: {request.status}")
+                return False
+            
+            request.status = ApprovalStatus.APPROVED if approved else ApprovalStatus.REJECTED
+            request.decision = approved
+            request.decision_by = decided_by
+            request.decision_at = datetime.now(timezone.utc)
+            request.decision_comment = comment
+            
+            logger.info(
+                f"Approval request {request_id} {'approved' if approved else 'rejected'} by {decided_by}"
+            )
+            return True
     
-    def can_handle(self, config: StepConfig) -> bool:
-        """Hybrid can handle any approval configuration."""
-        return (
-            config.inputs.get("approval_type") == "hybrid" or
-            (config.inputs.get("auto_approve") and config.inputs.get("approver"))
-        )
-    
-    def _should_try_auto(self, config: StepConfig, amount: float) -> bool:
-        """Determine if auto-approval should be attempted."""
-        if not config.inputs.get("auto_approve", False):
+    async def check_for_timeout(self, request_id: str) -> bool:
+        """Check if an approval request has timed out."""
+        request = self._approvals.get(request_id)
+        if not request:
             return False
         
-        max_auto = config.inputs.get("max_auto_amount", float('inf'))
-        return amount <= max_auto
+        if request.status != ApprovalStatus.PENDING:
+            return False
+        
+        if datetime.now(timezone.utc) > request.timeout_at:
+            async with self._lock:
+                request.status = ApprovalStatus.TIMEOUT
+                logger.warning(f"Approval request {request_id} timed out")
+            return True
+        
+        return False
+    
+    async def escalate_approval(self, request_id: str) -> Optional[str]:
+        """
+        Escalate approval to next level.
+        
+        Returns the new approver or None if no escalation path.
+        """
+        async with self._lock:
+            request = self._approvals.get(request_id)
+            if not request or not request.escalation_path:
+                return None
+            
+            # Find current position in escalation path
+            try:
+                current_index = request.escalation_path.index(request.approver)
+                if current_index < len(request.escalation_path) - 1:
+                    new_approver = request.escalation_path[current_index + 1]
+                    request.approver = new_approver
+                    request.status = ApprovalStatus.ESCALATED
+                    logger.info(f"Escalated approval {request_id} to {new_approver}")
+                    return new_approver
+            except ValueError:
+                # Approver not in escalation path, start from beginning
+                if request.escalation_path:
+                    new_approver = request.escalation_path[0]
+                    request.approver = new_approver
+                    request.status = ApprovalStatus.ESCALATED
+                    return new_approver
+            
+            return None
 
 
-# ============================================================================
-# Main Approval Agent
-# ============================================================================
+# Global approval state manager (would be database-backed in production)
+approval_state_manager = ApprovalStateManager()
 
-@register_agent("approval")
+
+@register_agent(
+    "approval",
+    metadata=AgentMetadata(
+        name="ApprovalAgent",
+        description="Approval agent with proper PENDING state and external approval support",
+        capabilities={AgentCapability.ASYNC, AgentCapability.STATEFUL},
+        singleton=True
+    )
+)
 class ApprovalAgent(BaseStepAgent):
     """
-    Main approval agent that delegates to appropriate approval strategies.
+    Approval agent that properly handles pending states.
     
-    Supports three modes:
-    - Auto: Automatic approval based on rules
-    - Manual: Requires human approval
-    - Hybrid: Tries auto first, falls back to manual
+    Features:
+    - Returns PENDING status for manual approvals
+    - Stores approval requests for external processing
+    - Supports auto-approval based on thresholds
+    - Handles timeout and escalation
     """
     
     def __init__(self, name: str = None):
         super().__init__(name)
-        self._strategies = {
-            ApprovalType.AUTO: AutoApprovalStrategy(),
-            ApprovalType.MANUAL: ManualApprovalStrategy(),
-            ApprovalType.HYBRID: HybridApprovalStrategy()
-        }
+        self.state_manager = approval_state_manager
     
     async def execute(
         self,
         config: StepConfig,
         context: ExecutionContext
     ) -> StepResult:
-        """Execute approval logic by delegating to appropriate strategy."""
-        # Extract amount and currency
-        amount = self._get_amount(context)
+        """
+        Execute approval logic with proper PENDING support.
+        """
+        # Get configuration
+        threshold = config.inputs.get("threshold")
+        auto_approve = config.inputs.get("auto_approve", False)
+        approver = config.inputs.get("approver", "system")
+        timeout_hours = config.inputs.get("timeout_hours", 24)
+        escalation_path = config.inputs.get("escalation_path", [])
+        check_existing = config.inputs.get("check_existing", True)
+        
+        # Get amount from context
+        amount = context.get("amount") or context.get("budget_requested", 0)
         currency = context.get("currency", "INR")
         
-        # Validate inputs
-        validation_error = await self.validate_inputs(config, context)
-        if validation_error:
-            return StepResult.error(config.id, validation_error)
+        # Check for existing approval request (for resume scenarios)
+        if check_existing:
+            existing_approvals = await self.state_manager.get_workflow_approvals(
+                context.workflow_run_id
+            )
+            for approval in existing_approvals:
+                if approval.step_id == config.id:
+                    # Found existing approval for this step
+                    return await self._handle_existing_approval(config, approval)
         
-        # Determine approval type
-        approval_type = self._determine_approval_type(config, amount)
+        # Auto-approval logic
+        if auto_approve and threshold and amount <= threshold:
+            self.logger.info(
+                f"Auto-approving: amount {amount} within threshold {threshold}"
+            )
+            return StepResult.success(
+                config.id,
+                {
+                    "approved": True,
+                    "approver": "system",
+                    "reason": f"Auto-approved: within threshold of {threshold}",
+                    "approved_at": datetime.now(timezone.utc).isoformat(),
+                    "amount": amount,
+                    "currency": currency
+                }
+            )
+        
+        # Create approval request for manual processing
+        approval_request = await self.state_manager.create_approval_request(
+            workflow_run_id=context.workflow_run_id,
+            step_id=config.id,
+            approver=approver,
+            amount=amount,
+            currency=currency,
+            context={
+                "account_id": context.account_id,
+                "user_id": context.user_id,
+                "proposal_id": context.get("proposal_id"),
+                "metadata": config.metadata
+            },
+            timeout_hours=timeout_hours,
+            escalation_path=escalation_path
+        )
         
         self.logger.info(
-            f"Processing approval using {approval_type.value} strategy",
+            f"Created approval request {approval_request.request_id} for {approver}",
             extra={
-                "step_id": config.id,
+                "request_id": approval_request.request_id,
+                "workflow_run_id": context.workflow_run_id,
                 "amount": amount,
                 "currency": currency
             }
         )
         
-        # Execute strategy
-        strategy = self._strategies.get(approval_type)
-        if not strategy:
-            return StepResult.error(
-                config.id,
-                f"No strategy available for approval type: {approval_type.value}"
-            )
-        
-        try:
-            return await strategy.execute(config, context, amount, currency)
-        except Exception as e:
-            self.logger.error(f"Error executing approval strategy: {str(e)}")
-            return StepResult.error(config.id, f"Approval processing failed: {str(e)}")
+        # Return PENDING status with approval request details
+        return StepResult(
+            step_id=config.id,
+            status=StepStatus.PENDING,
+            outputs={
+                "approval_request_id": approval_request.request_id,
+                "approver": approver,
+                "amount": amount,
+                "currency": currency,
+                "timeout_at": approval_request.timeout_at.isoformat(),
+                "status": "pending_approval",
+                "message": f"Awaiting approval from {approver}",
+                "check_status_url": f"/api/v1/approvals/{approval_request.request_id}"
+            }
+        )
     
-    async def validate_inputs(
+    async def _handle_existing_approval(
         self,
         config: StepConfig,
-        context: ExecutionContext
-    ) -> Optional[str]:
-        """Validate approval inputs."""
-        amount = self._get_amount(context)
-        if amount is None:
-            return "No amount found in context for approval"
-        if amount < 0:
-            return "Amount cannot be negative"
+        approval: ApprovalRequest
+    ) -> StepResult:
+        """Handle checking an existing approval request."""
         
-        # Validate strategy config
-        approval_type = self._determine_approval_type(config, amount)
-        strategy = self._strategies.get(approval_type)
-        if strategy:
-            return strategy.validate_config(config)
+        # Check for timeout
+        if await self.state_manager.check_for_timeout(approval.request_id):
+            # Handle timeout - could escalate or fail
+            if approval.escalation_path:
+                new_approver = await self.state_manager.escalate_approval(
+                    approval.request_id
+                )
+                if new_approver:
+                    return StepResult(
+                        step_id=config.id,
+                        status=StepStatus.PENDING,
+                        outputs={
+                            "approval_request_id": approval.request_id,
+                            "approver": new_approver,
+                            "status": "escalated",
+                            "message": f"Escalated to {new_approver} due to timeout"
+                        }
+                    )
+            
+            # No escalation available, fail the step
+            return StepResult.error(
+                config.id,
+                f"Approval request timed out after {config.inputs.get('timeout_hours', 24)} hours"
+            )
         
-        return None
-    
-    def _determine_approval_type(self, config: StepConfig, amount: float) -> ApprovalType:
-        """Determine which approval type to use."""
-        # Check for explicit type
-        explicit_type = config.inputs.get("approval_type")
-        if explicit_type:
-            try:
-                return ApprovalType(explicit_type)
-            except ValueError:
-                pass
-        
-        # Check configuration
-        has_auto = config.inputs.get("auto_approve", False) or config.inputs.get("auto_threshold")
-        has_manual = config.inputs.get("approver") or config.inputs.get("approvers")
-        
-        if has_auto and has_manual:
-            return ApprovalType.HYBRID
-        elif has_auto:
-            return ApprovalType.AUTO
+        # Check current status
+        if approval.status == ApprovalStatus.APPROVED:
+            return StepResult.success(
+                config.id,
+                {
+                    "approved": True,
+                    "approver": approval.decision_by,
+                    "approved_at": approval.decision_at.isoformat(),
+                    "comment": approval.decision_comment,
+                    "amount": approval.amount,
+                    "currency": approval.currency
+                }
+            )
+        elif approval.status == ApprovalStatus.REJECTED:
+            return StepResult.error(
+                config.id,
+                f"Approval rejected by {approval.decision_by}",
+                {
+                    "approved": False,
+                    "rejected_by": approval.decision_by,
+                    "rejected_at": approval.decision_at.isoformat(),
+                    "comment": approval.decision_comment
+                }
+            )
         else:
-            return ApprovalType.MANUAL
+            # Still pending
+            return StepResult(
+                step_id=config.id,
+                status=StepStatus.PENDING,
+                outputs={
+                    "approval_request_id": approval.request_id,
+                    "approver": approval.approver,
+                    "status": "still_pending",
+                    "message": f"Still awaiting approval from {approval.approver}",
+                    "created_at": approval.created_at.isoformat(),
+                    "timeout_at": approval.timeout_at.isoformat()
+                }
+            )
     
-    def _get_amount(self, context: ExecutionContext) -> Optional[float]:
-        """Extract amount from context."""
-        for field in ["amount", "budget_requested", "total_amount", "cost"]:
-            amount = context.get(field)
-            if amount is not None:
-                try:
-                    return float(amount)
-                except (TypeError, ValueError):
-                    continue
-        return None
+    async def check_approval_status(self, request_id: str) -> Dict[str, Any]:
+        """
+        Check the status of an approval request.
+        
+        This method can be called by external systems to check status.
+        """
+        approval = await self.state_manager.get_approval_request(request_id)
+        if not approval:
+            return {"error": "Approval request not found"}
+        
+        return {
+            "request_id": approval.request_id,
+            "status": approval.status.value,
+            "approver": approval.approver,
+            "amount": approval.amount,
+            "currency": approval.currency,
+            "created_at": approval.created_at.isoformat(),
+            "timeout_at": approval.timeout_at.isoformat(),
+            "decision": approval.decision,
+            "decision_by": approval.decision_by,
+            "decision_at": approval.decision_at.isoformat() if approval.decision_at else None,
+            "decision_comment": approval.decision_comment
+        }
+
+
+# API Handler for external approval updates (would be in a FastAPI router)
+async def handle_approval_decision(
+    request_id: str,
+    approved: bool,
+    decided_by: str,
+    comment: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Handle approval decision from external source.
+    
+    This would typically be called from an API endpoint.
+    """
+    success = await approval_state_manager.update_approval_decision(
+        request_id=request_id,
+        approved=approved,
+        decided_by=decided_by,
+        comment=comment
+    )
+    
+    if success:
+        # Notify workflow executor to resume
+        # This would trigger the workflow to continue
+        return {
+            "success": True,
+            "message": f"Approval {'approved' if approved else 'rejected'}",
+            "request_id": request_id
+        }
+    else:
+        return {
+            "success": False,
+            "message": "Failed to update approval decision",
+            "request_id": request_id
+        }
+
+
+# Polling function for workflow executor
+async def poll_for_approval_completion(
+    request_id: str,
+    poll_interval: int = 5,
+    max_attempts: int = 720  # 1 hour with 5-second intervals
+) -> Optional[ApprovalRequest]:
+    """
+    Poll for approval completion.
+    
+    Used by workflow executor to wait for external approval.
+    """
+    for attempt in range(max_attempts):
+        approval = await approval_state_manager.get_approval_request(request_id)
+        
+        if not approval:
+            logger.error(f"Approval request {request_id} not found")
+            return None
+        
+        if approval.status in [ApprovalStatus.APPROVED, ApprovalStatus.REJECTED]:
+            return approval
+        
+        if approval.status == ApprovalStatus.TIMEOUT:
+            return approval
+        
+        await asyncio.sleep(poll_interval)
+    
+    # Max attempts reached
+    logger.warning(f"Polling timeout for approval {request_id}")
+    return None
