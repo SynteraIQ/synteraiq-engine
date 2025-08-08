@@ -234,7 +234,6 @@ class CapExProposalRepository:
         # Include relationships
         stmt = stmt.options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.department),
             selectinload(CapExProposal.submitter),
             selectinload(CapExProposal.approver),
             selectinload(CapExProposal.attachment_records)

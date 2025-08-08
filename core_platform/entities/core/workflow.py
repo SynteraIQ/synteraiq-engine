@@ -9,7 +9,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
 from sqlalchemy import (
-    Column, String, Text, Boolean, DateTime, ForeignKey, 
+    Column, String, Text, Boolean, DateTime, ForeignKey, Integer,
     DECIMAL, JSON, Enum, ARRAY, Index, UniqueConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
