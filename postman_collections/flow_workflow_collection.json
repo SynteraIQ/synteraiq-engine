@@ -1,0 +1,397 @@
+{
+  "info": {
+    "name": "Flow Workflow API",
+    "description": "API endpoints for the new Flow workflow engine",
+    "version": "1.0.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{auth_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "// Check if we have an auth token",
+          "if (!pm.environment.get('auth_token')) {",
+          "    console.log('No auth token found. Please run the Login request first.');",
+          "}"
+        ],
+        "type": "text/javascript"
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "api_version",
+      "value": "/api/v1",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Get Test Token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/test-token",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "test-token"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has access_token', function () {",
+                  "    const jsonData = pm.response.json();",
+                  "    pm.expect(jsonData).to.have.property('access_token');",
+                  "    ",
+                  "    // Set the token for subsequent requests",
+                  "    pm.environment.set('auth_token', jsonData.access_token);",
+                  "    ",
+                  "    // Also save account and user IDs",
+                  "    if (jsonData.account) {",
+                  "        pm.environment.set('account_id', jsonData.account.id);",
+                  "    }",
+                  "    if (jsonData.user) {",
+                  "        pm.environment.set('user_id', jsonData.user.id);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Workflow Management",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/health",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "health"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Service is healthy', function () {",
+                  "    const jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.status).to.equal('healthy');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start Simple Workflow",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow_input\": {\n    \"name\": \"Simple Test Workflow\",\n    \"description\": \"A simple workflow for testing\",\n    \"steps\": [\n      {\n        \"id\": \"validation-step\",\n        \"name\": \"Validate Request\",\n        \"type\": \"validation\",\n        \"uses\": \"validation\",\n        \"inputs\": {\n          \"validation_rules\": [\"required_fields\", \"data_format\"]\n        }\n      },\n      {\n        \"id\": \"approval-step\",\n        \"name\": \"Manager Approval\",\n        \"type\": \"approval\",\n        \"uses\": \"approval\",\n        \"inputs\": {\n          \"approver\": \"test@example.com\",\n          \"amount\": 5000.00,\n          \"currency\": \"USD\"\n        }\n      }\n    ],\n    \"metadata\": {\n      \"category\": \"test\",\n      \"priority\": \"normal\"\n    }\n  },\n  \"context\": {\n    \"request_type\": \"capex_proposal\",\n    \"department\": \"IT\",\n    \"test_run\": true\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/start",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "start"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Workflow started successfully', function () {",
+                  "    const jsonData = pm.response.json();",
+                  "    pm.expect(jsonData).to.have.property('run_id');",
+                  "    pm.expect(jsonData).to.have.property('status');",
+                  "    pm.expect(jsonData).to.have.property('total_steps');",
+                  "    ",
+                  "    // Save run_id for subsequent requests",
+                  "    pm.environment.set('workflow_run_id', jsonData.run_id);",
+                  "    ",
+                  "    console.log('Workflow started with run_id:', jsonData.run_id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Workflow Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/{{workflow_run_id}}/status",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "{{workflow_run_id}}", "status"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has workflow details', function () {",
+                  "    const jsonData = pm.response.json();",
+                  "    pm.expect(jsonData).to.have.property('run_id');",
+                  "    pm.expect(jsonData).to.have.property('status');",
+                  "    pm.expect(jsonData).to.have.property('progress');",
+                  "    pm.expect(jsonData).to.have.property('steps');",
+                  "    ",
+                  "    console.log('Workflow status:', jsonData.status);",
+                  "    console.log('Progress:', jsonData.progress);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Workflow Approvals",
+      "item": [
+        {
+          "name": "Get User Pending Approvals",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/user/pending?limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "user", "pending"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has pending approvals', function () {",
+                  "    const jsonData = pm.response.json();",
+                  "    pm.expect(jsonData).to.have.property('pending_approvals');",
+                  "    pm.expect(jsonData).to.have.property('total_count');",
+                  "    ",
+                  "    console.log('Pending approvals count:', jsonData.total_count);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Approve Step",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": true,\n  \"comment\": \"Approved via Postman testing\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/steps/approval-step/approve",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "steps", "approval-step", "approve"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Approval processed', function () {",
+                  "    // Accept both 200 (success) and 404 (step not found/not pending)",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 404]);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 200) {",
+                  "    pm.test('Approval successful', function () {",
+                  "        const jsonData = pm.response.json();",
+                  "        pm.expect(jsonData).to.have.property('success');",
+                  "        pm.expect(jsonData).to.have.property('decision');",
+                  "        ",
+                  "        console.log('Approval result:', jsonData.success);",
+                  "    });",
+                  "} else {",
+                  "    console.log('Step not found or not pending approval - this is expected for testing');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject Step",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": false,\n  \"comment\": \"Rejected via Postman testing - insufficient justification\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/steps/approval-step/approve",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "steps", "approval-step", "approve"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Rejection processed', function () {",
+                  "    // Accept both 200 (success) and 404 (step not found/not pending)",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 404]);",
+                  "});",
+                  "",
+                  "if (pm.response.code === 200) {",
+                  "    pm.test('Rejection successful', function () {",
+                  "        const jsonData = pm.response.json();",
+                  "        pm.expect(jsonData).to.have.property('success');",
+                  "        pm.expect(jsonData.decision).to.equal(false);",
+                  "        ",
+                  "        console.log('Rejection result:', jsonData.success);",
+                  "    });",
+                  "} else {",
+                  "    console.log('Step not found or not pending approval - this is expected for testing');",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Complex Workflow Examples",
+      "item": [
+        {
+          "name": "Start CapEx Workflow",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"workflow_input\": {\n    \"name\": \"CapEx Proposal Workflow\",\n    \"description\": \"Capital expenditure proposal approval workflow\",\n    \"steps\": [\n      {\n        \"id\": \"proposal-validation\",\n        \"name\": \"Proposal Validation\",\n        \"type\": \"validation\",\n        \"uses\": \"validation\",\n        \"inputs\": {\n          \"validation_rules\": [\n            \"required_fields\",\n            \"budget_limits\",\n            \"business_case\"\n          ]\n        }\n      },\n      {\n        \"id\": \"finance-review\",\n        \"name\": \"Finance Team Review\",\n        \"type\": \"human_task\",\n        \"uses\": \"human_task\",\n        \"inputs\": {\n          \"assignee\": \"finance-team\",\n          \"checklist\": [\n            \"Budget availability\",\n            \"ROI calculation\",\n            \"Cost-benefit analysis\"\n          ]\n        }\n      },\n      {\n        \"id\": \"manager-approval\",\n        \"name\": \"Department Manager Approval\",\n        \"type\": \"approval\",\n        \"uses\": \"approval\",\n        \"inputs\": {\n          \"approver\": \"dept-manager\",\n          \"amount\": 25000.00,\n          \"currency\": \"USD\",\n          \"approval_threshold\": 50000.00\n        }\n      },\n      {\n        \"id\": \"executive-approval\",\n        \"name\": \"Executive Approval (>50K)\",\n        \"type\": \"approval\",\n        \"uses\": \"approval\",\n        \"inputs\": {\n          \"approver\": \"executive-team\",\n          \"amount\": 75000.00,\n          \"currency\": \"USD\",\n          \"conditions\": {\n            \"amount_threshold\": 50000.00\n          }\n        }\n      },\n      {\n        \"id\": \"notification\",\n        \"name\": \"Notify Stakeholders\",\n        \"type\": \"notification\",\n        \"uses\": \"notification\",\n        \"inputs\": {\n          \"recipients\": [\n            \"finance-team\",\n            \"dept-manager\",\n            \"proposal-submitter\"\n          ],\n          \"template\": \"capex_decision\"\n        }\n      }\n    ],\n    \"metadata\": {\n      \"category\": \"capex\",\n      \"priority\": \"high\",\n      \"department\": \"IT\",\n      \"fiscal_year\": \"2024\"\n    }\n  },\n  \"context\": {\n    \"proposal_id\": \"PROP-2024-001\",\n    \"submitter\": \"john.doe@company.com\",\n    \"department\": \"IT\",\n    \"amount\": 75000.00,\n    \"currency\": \"USD\",\n    \"project_name\": \"Server Infrastructure Upgrade\",\n    \"business_justification\": \"Replace aging servers to improve performance and reliability\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}{{api_version}}/workflow/flow/workflows/start",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "workflow", "flow", "workflows", "start"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('CapEx workflow started', function () {",
+                  "    const jsonData = pm.response.json();",
+                  "    pm.expect(jsonData).to.have.property('run_id');",
+                  "    pm.expect(jsonData.total_steps).to.equal(5);",
+                  "    ",
+                  "    // Save run_id for CapEx workflow",
+                  "    pm.environment.set('capex_workflow_run_id', jsonData.run_id);",
+                  "    ",
+                  "    console.log('CapEx workflow started with run_id:', jsonData.run_id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

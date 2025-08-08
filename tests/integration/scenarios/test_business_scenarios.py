@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from orchestrator.capex_orchestrator import process_capex_auto_fill
+from assistants.finance.capex.orchestrator import process_capex_auto_fill
 
 
 class TestBusinessScenarios:

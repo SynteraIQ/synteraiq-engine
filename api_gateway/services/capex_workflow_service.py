@@ -11,7 +11,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.routers.capex.models import (
+from api_gateway.routers.finance.capex.models import (
     CapExProposalRequest,
     WorkflowRunResponse,
     Department

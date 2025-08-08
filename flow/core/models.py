@@ -211,11 +211,13 @@ class WorkflowDefinition:
     Complete workflow definition.
     
     Represents the static structure of a workflow, including all steps and groups.
+    Supports both direct steps (for simple workflows) and step groups (for complex workflows).
     """
     name: str
     description: str
     version: str = "1.0.0"
-    step_groups: List[StepGroup] = field(default_factory=list)
+    steps: List[Step] = field(default_factory=list)  # Direct steps for simple workflows
+    step_groups: List[StepGroup] = field(default_factory=list)  # Groups for complex workflows
     triggers: List[Dict[str, Any]] = field(default_factory=list)  # Event triggers
     inputs_schema: Dict[str, Any] = field(default_factory=dict)  # Required inputs
     outputs_schema: Dict[str, Any] = field(default_factory=dict)  # Expected outputs
@@ -223,11 +225,14 @@ class WorkflowDefinition:
     tags: List[str] = field(default_factory=list)
     
     def get_all_steps(self) -> List[Step]:
-        """Get all steps from all groups."""
-        steps = []
+        """Get all steps from both direct steps and step groups."""
+        all_steps = []
+        # Add direct steps
+        all_steps.extend(self.steps)
+        # Add steps from groups
         for group in self.step_groups:
-            steps.extend(group.steps)
-        return steps
+            all_steps.extend(group.steps)
+        return all_steps
     
     def get_step_by_id(self, step_id: str) -> Optional[Step]:
         """Find a step by its ID."""

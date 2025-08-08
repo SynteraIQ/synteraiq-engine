@@ -14,7 +14,7 @@ This package contains utility modules for workflow management:
 # Existing utilities
 from .metrics import MetricsCollector, WorkflowMetrics
 from .visualization import WorkflowVisualizer
-from .templates import get_template, list_templates
+from .templates import get_template
 from .retry import (
     RetryConfig, RetryManager, CompensationConfig, CompensationManager,
     RetryPolicies, RetryWithTimeout, retry_fast, retry_with_approval_timeout

@@ -13,7 +13,7 @@ import logging
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.workflow import (
-    ChildWorkflowOptions,
+    ChildWorkflowConfig,
     ParentClosePolicy
 )
 
@@ -172,7 +172,7 @@ class GroupWorkflow:
         )
         
         # Configure child workflow options
-        child_options = ChildWorkflowOptions(
+        child_options = ChildWorkflowConfig(
             parent_close_policy=ParentClosePolicy.TERMINATE,
             retry_policy=RetryPolicy(
                 maximum_attempts=1  # Let StepWorkflow handle its own retries
@@ -266,7 +266,7 @@ class GroupWorkflow:
         accumulated_context = dict(input_data.context)
         
         # Configure child workflow options
-        child_options = ChildWorkflowOptions(
+        child_options = ChildWorkflowConfig(
             parent_close_policy=ParentClosePolicy.TERMINATE,
             retry_policy=RetryPolicy(
                 maximum_attempts=1

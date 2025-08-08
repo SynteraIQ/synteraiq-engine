@@ -446,6 +446,25 @@ class WorkflowMonitor:
             context
         )
     
+    async def trace_workflow_start(
+        self,
+        workflow_id: str,
+        workflow_name: str,
+        context: Optional[Dict[str, Any]] = None
+    ) -> None:
+        """Async wrapper for trace_workflow_start."""
+        self.start()
+    
+    async def trace_workflow_end(
+        self,
+        workflow_id: str,
+        status: str,
+        outputs: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None
+    ) -> None:
+        """Async wrapper for trace_workflow_end."""
+        self.end(status, outputs, error)
+    
     def log_step(
         self,
         step_id: str,

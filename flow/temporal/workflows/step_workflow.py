@@ -17,7 +17,7 @@ import traceback
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.workflow import ActivityOptions
+from temporalio.workflow import ActivityConfig
 from temporalio.exceptions import ActivityError, ApplicationError
 
 logger = logging.getLogger(__name__)
@@ -246,7 +246,7 @@ class StepWorkflow:
                 retry_count=retry_count
             )
     
-    def _configure_activity_options(self, input_data: StepInput) -> ActivityOptions:
+    def _configure_activity_options(self, input_data: StepInput) -> ActivityConfig:
         """
         Configure activity options with appropriate timeouts and retry policy.
         
@@ -254,7 +254,7 @@ class StepWorkflow:
             input_data: Step input configuration
             
         Returns:
-            Configured ActivityOptions
+            Configured ActivityConfig
         """
         # Calculate timeouts
         timeout = timedelta(minutes=input_data.timeout_minutes)
@@ -274,7 +274,7 @@ class StepWorkflow:
             ]
         )
         
-        return ActivityOptions(
+        return ActivityConfig(
             start_to_close_timeout=timeout,
             schedule_to_close_timeout=schedule_timeout,
             retry_policy=retry_policy,
@@ -285,7 +285,7 @@ class StepWorkflow:
         self,
         rules: List[Dict[str, Any]],
         context: Dict[str, Any],
-        activity_options: ActivityOptions
+        activity_options: ActivityConfig
     ) -> bool:
         """
         Evaluate rules to determine if step should execute.
@@ -325,7 +325,7 @@ class StepWorkflow:
     async def _execute_with_retries(
         self,
         input_data: StepInput,
-        activity_options: ActivityOptions,
+        activity_options: ActivityConfig,
         retry_count: int
     ) -> Dict[str, Any]:
         """
@@ -391,7 +391,7 @@ class StepWorkflow:
         step_id: str,
         status: StepStatus,
         data: Dict[str, Any],
-        activity_options: ActivityOptions
+        activity_options: ActivityConfig
     ) -> None:
         """
         Update step status in database.
@@ -451,7 +451,7 @@ class SimpleStepWorkflow:
         step_name = step.get("name", step_id)
         
         # Simple activity options
-        activity_options = ActivityOptions(
+        activity_options = ActivityConfig(
             start_to_close_timeout=timedelta(minutes=30),
             retry_policy=RetryPolicy(
                 maximum_attempts=3,

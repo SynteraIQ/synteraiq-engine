@@ -18,8 +18,8 @@ import uuid
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.workflow import (
-    ActivityOptions,
-    ChildWorkflowOptions,
+    ActivityConfig,
+    ChildWorkflowConfig,
     ParentClosePolicy
 )
 
@@ -146,7 +146,7 @@ class StepWorkflow:
         timeout_minutes = step.get("timeout_minutes", 60)
         retry_attempts = step.get("retry_attempts", 3)
         
-        activity_options = ActivityOptions(
+        activity_options = ActivityConfig(
             start_to_close_timeout=timedelta(minutes=timeout_minutes),
             schedule_to_close_timeout=timedelta(minutes=timeout_minutes * 2),
             retry_policy=RetryPolicy(
@@ -254,7 +254,7 @@ class ConductorWorkflow:
         workflow_def = self._parse_workflow_definition(input_data.workflow_definition)
         
         # Configure default activity options
-        default_activity_options = ActivityOptions(
+        default_activity_options = ActivityConfig(
             start_to_close_timeout=timedelta(minutes=5),
             schedule_to_close_timeout=timedelta(minutes=10),
             retry_policy=RetryPolicy(
@@ -387,7 +387,7 @@ class ConductorWorkflow:
         context: Dict[str, Any],
         account_id: Optional[str],
         user_id: Optional[str],
-        activity_options: ActivityOptions
+        activity_options: ActivityConfig
     ):
         """Initialize workflow run in database."""
         await workflow.execute_activity(
@@ -407,7 +407,7 @@ class ConductorWorkflow:
     async def _finalize_workflow_run(
         self,
         status: str,
-        activity_options: ActivityOptions
+        activity_options: ActivityConfig
     ):
         """Finalize workflow run in database."""
         await workflow.execute_activity(
@@ -444,7 +444,7 @@ class ConductorWorkflow:
         workflow.logger.info(f"[Conductor] Executing {len(group.steps)} steps in parallel")
         
         # Configure child workflow options
-        child_options = ChildWorkflowOptions(
+        child_options = ChildWorkflowConfig(
             parent_close_policy=ParentClosePolicy.TERMINATE,
             retry_policy=RetryPolicy(
                 maximum_attempts=1  # Let the child workflow handle its own retries
@@ -542,7 +542,7 @@ class ConductorWorkflow:
             step_context = {**accumulated_context, **step.inputs}
             
             # Configure child workflow options
-            child_options = ChildWorkflowOptions(
+            child_options = ChildWorkflowConfig(
                 parent_close_policy=ParentClosePolicy.TERMINATE,
                 retry_policy=RetryPolicy(
                     maximum_attempts=1
@@ -656,3 +656,8 @@ class ConductorWorkflow:
             return "running_with_errors"
         else:
             return "running"
+
+
+# Legacy aliases for backward compatibility
+WorkflowInput = ConductorInput
+WorkflowResult = ConductorResult

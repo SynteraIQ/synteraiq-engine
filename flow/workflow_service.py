@@ -1,0 +1,710 @@
+"""
+Comprehensive Workflow Service for the Flow Engine.
+
+This module provides a unified interface for:
+- Starting workflow runs with dynamic input
+- Managing step approvals
+- Tracking workflow status
+- Integrating Temporal, agents, notifications, and rules
+"""
+from typing import Dict, Any, Optional, List, Union
+from datetime import datetime, timezone, timedelta
+from uuid import UUID, uuid4
+from enum import Enum
+import asyncio
+import logging
+import json
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.client import Client as TemporalClient
+
+from flow.core.models import (
+    WorkflowDefinition,
+    WorkflowRun,
+    StepRun,
+    Step,
+    StepGroup,
+    ExecutionType
+)
+from flow.agents.approval import (
+    ApprovalAgent,
+    approval_state_manager,
+    ApprovalStatus
+)
+from flow.temporal.client import get_temporal_client
+from flow.temporal.workflows import ConductorWorkflow
+from flow.utils.monitoring import WorkflowMonitor, log_step_result
+from flow.utils.serialization import to_dict, from_dict
+from flow.temporal.activities.notifications import NotificationChannel
+
+logger = logging.getLogger(__name__)
+
+
+class WorkflowStatus(Enum):
+    """Workflow execution status."""
+    PENDING = "pending"
+    RUNNING = "running"
+    PAUSED = "paused"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class WorkflowService:
+    """
+    Main workflow service that orchestrates the entire workflow system.
+    
+    This service:
+    - Accepts dynamic workflow definitions
+    - Launches Temporal workflows
+    - Manages approvals
+    - Tracks execution status
+    - Handles notifications
+    """
+    
+    def __init__(self, session: Optional[AsyncSession] = None):
+        self.session = session
+        self.temporal_client: Optional[TemporalClient] = None
+        self._active_runs: Dict[str, WorkflowRun] = {}
+        self._step_runs: Dict[str, Dict[str, StepRun]] = {}  # run_id -> {step_id -> StepRun}
+        self._temporal_handles: Dict[str, Any] = {}  # run_id -> TemporalHandle
+    
+    async def initialize(self):
+        """Initialize the workflow service."""
+        try:
+            self.temporal_client = await get_temporal_client()
+            logger.info("Workflow service initialized with Temporal client")
+        except Exception as e:
+            logger.warning(f"Running without Temporal: {e}")
+            self.temporal_client = None
+    
+    async def start_workflow_run(
+        self,
+        workflow_input: Dict[str, Any],
+        context: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """
+        Start a new workflow run from dynamic input.
+        
+        Args:
+            workflow_input: Dynamic workflow definition including:
+                - name: Workflow name
+                - steps: List of step definitions
+                - groups: Optional step groups
+                - metadata: Optional metadata
+            context: Execution context including:
+                - account_id: Account identifier
+                - user_id: User initiating the workflow
+                - proposal_id: Optional proposal ID (for CapEx)
+                - Any other domain-specific data
+        
+        Returns:
+            Dictionary containing:
+                - run_id: Unique workflow run identifier
+                - status: Current workflow status
+                - temporal_id: Temporal workflow ID (if using Temporal)
+                - message: Status message
+        """
+        try:
+            # Create workflow definition from input
+            workflow_def = self._create_workflow_definition(workflow_input)
+            
+            # Generate run ID
+            run_id = str(uuid4())
+            
+            # Create workflow run
+            workflow_run = WorkflowRun(
+                id=run_id,
+                workflow_name=workflow_def.name,
+                started_at=datetime.now(timezone.utc),
+                status="pending",
+                context=context
+            )
+            
+            # Create step runs
+            step_runs = self._create_step_runs(workflow_def, run_id)
+            self._step_runs[run_id] = {sr.step_id: sr for sr in step_runs}
+            
+            # Store active run
+            self._active_runs[run_id] = workflow_run
+            
+            # Create monitor for this workflow
+            monitor = WorkflowMonitor(workflow_def.name, run_id)
+            
+            # Log workflow start
+            await monitor.trace_workflow_start(
+                workflow_id=run_id,
+                workflow_name=workflow_def.name,
+                context=context
+            )
+            
+            # Launch Temporal workflow if available
+            temporal_id = None
+            if self.temporal_client:
+                temporal_id = await self._launch_temporal_workflow(
+                    run_id,
+                    workflow_def,
+                    context
+                )
+                workflow_run.metadata = {"temporal_id": temporal_id}
+            else:
+                # Execute locally for MVP
+                asyncio.create_task(
+                    self._execute_local_workflow(run_id, workflow_def, context)
+                )
+            
+            # Update status to running
+            workflow_run.mark_started()
+            
+            logger.info(
+                f"Started workflow run {run_id}",
+                extra={
+                    "run_id": run_id,
+                    "workflow_name": workflow_def.name,
+                    "temporal_id": temporal_id,
+                    "context": context
+                }
+            )
+            
+            # Send notification
+            await self._send_notification(
+                channel="in-app",
+                recipient=context.get("user_id", "system"),
+                subject="Workflow Started",
+                message=f"Workflow '{workflow_def.name}' has been started",
+                metadata={"run_id": run_id}
+            )
+            
+            return {
+                "run_id": run_id,
+                "status": "running",
+                "temporal_id": temporal_id,
+                "message": f"Workflow '{workflow_def.name}' started successfully",
+                "total_steps": len(workflow_def.get_all_steps()),
+                "context": context
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to start workflow: {e}", exc_info=True)
+            return {
+                "run_id": None,
+                "status": "failed",
+                "error": str(e),
+                "message": f"Failed to start workflow: {e}"
+            }
+    
+    async def approve_step(
+        self,
+        step_id: str,
+        user_id: str,
+        decision: bool = True,
+        comment: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Approve or reject a workflow step.
+        
+        Args:
+            step_id: Step identifier (can be approval_request_id or step_id)
+            user_id: User making the approval decision
+            decision: True for approve, False for reject
+            comment: Optional comment for the decision
+        
+        Returns:
+            Dictionary containing:
+                - success: Whether the approval was processed
+                - step_id: The step that was approved/rejected
+                - decision: The decision made
+                - message: Status message
+        """
+        try:
+            # First check if this is an approval request ID
+            approval_request = await approval_state_manager.get_approval_request(step_id)
+            
+            if approval_request:
+                # Handle approval request
+                success = await approval_state_manager.update_approval_decision(
+                    request_id=step_id,
+                    approved=decision,
+                    decided_by=user_id,
+                    comment=comment
+                )
+                
+                if success:
+                    # Find and update the corresponding step run
+                    run_id = approval_request.workflow_run_id
+                    step_id_actual = approval_request.step_id
+                    
+                    if run_id in self._step_runs and step_id_actual in self._step_runs[run_id]:
+                        step_run = self._step_runs[run_id][step_id_actual]
+                        step_run.status = "approved" if decision else "rejected"
+                        step_run.completed_at = datetime.now(timezone.utc)
+                        step_run.outputs = {
+                            "approved": decision,
+                            "approved_by": user_id,
+                            "comment": comment,
+                            "approved_at": datetime.now(timezone.utc).isoformat()
+                        }
+                        
+                        # Log the result
+                        log_step_result({
+                            "step_id": step_id_actual,
+                            "status": step_run.status,
+                            "outputs": step_run.outputs
+                        })
+                        
+                        # Resume workflow if using Temporal
+                        if run_id in self._temporal_handles:
+                            # Signal Temporal workflow to continue
+                            handle = self._temporal_handles[run_id]
+                            await handle.signal(
+                                "approval_decision",
+                                {
+                                    "step_id": step_id_actual,
+                                    "approved": decision,
+                                    "user_id": user_id
+                                }
+                            )
+                    
+                    # Send notification
+                    await self._send_notification(
+                        channel="in-app",
+                        recipient=approval_request.context.get("user_id", "system"),
+                        subject=f"Step {'Approved' if decision else 'Rejected'}",
+                        message=f"Step {step_id_actual} has been {'approved' if decision else 'rejected'} by {user_id}",
+                        metadata={
+                            "run_id": run_id,
+                            "step_id": step_id_actual,
+                            "decision": decision
+                        }
+                    )
+                    
+                    return {
+                        "success": True,
+                        "step_id": step_id_actual,
+                        "decision": decision,
+                        "message": f"Step {'approved' if decision else 'rejected'} successfully",
+                        "decided_by": user_id,
+                        "comment": comment
+                    }
+                else:
+                    return {
+                        "success": False,
+                        "step_id": step_id,
+                        "message": "Failed to update approval decision",
+                        "error": "Approval may have already been decided"
+                    }
+            
+            # If not an approval request, try to find step directly
+            for run_id, steps in self._step_runs.items():
+                if step_id in steps:
+                    step_run = steps[step_id]
+                    if step_run.status == "pending_approval":
+                        step_run.status = "approved" if decision else "rejected"
+                        step_run.completed_at = datetime.now(timezone.utc)
+                        step_run.outputs = {
+                            "approved": decision,
+                            "approved_by": user_id,
+                            "comment": comment
+                        }
+                        
+                        return {
+                            "success": True,
+                            "step_id": step_id,
+                            "decision": decision,
+                            "message": f"Step {'approved' if decision else 'rejected'} successfully"
+                        }
+            
+            return {
+                "success": False,
+                "step_id": step_id,
+                "message": "Step not found or not pending approval",
+                "error": "Invalid step ID or step is not awaiting approval"
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to process approval: {e}", exc_info=True)
+            return {
+                "success": False,
+                "step_id": step_id,
+                "error": str(e),
+                "message": f"Failed to process approval: {e}"
+            }
+    
+    async def get_workflow_status(
+        self,
+        run_id: str
+    ) -> Dict[str, Any]:
+        """
+        Get the current status of a workflow run.
+        
+        Args:
+            run_id: Workflow run identifier
+        
+        Returns:
+            Dictionary containing:
+                - run_id: Workflow run ID
+                - status: Current workflow status
+                - started_at: When the workflow started
+                - completed_at: When completed (if applicable)
+                - current_step: Currently executing step
+                - steps: Status of all steps
+                - context: Workflow context
+        """
+        try:
+            # Check active runs
+            if run_id not in self._active_runs:
+                return {
+                    "run_id": run_id,
+                    "status": "not_found",
+                    "message": f"Workflow run {run_id} not found",
+                    "error": "Invalid run ID"
+                }
+            
+            workflow_run = self._active_runs[run_id]
+            step_runs = self._step_runs.get(run_id, {})
+            
+            # Determine current step
+            current_step = None
+            pending_approvals = []
+            completed_steps = []
+            failed_steps = []
+            
+            for step_id, step_run in step_runs.items():
+                if step_run.status in ["running", "pending_approval"]:
+                    current_step = step_id
+                    if step_run.status == "pending_approval":
+                        # Get approval details
+                        approval_info = await self._get_approval_info(run_id, step_id)
+                        if approval_info:
+                            pending_approvals.append(approval_info)
+                elif step_run.status in ["completed", "approved"]:
+                    completed_steps.append(step_id)
+                elif step_run.status in ["failed", "rejected"]:
+                    failed_steps.append(step_id)
+            
+            # Calculate progress
+            total_steps = len(step_runs)
+            completed_count = len(completed_steps)
+            progress_percentage = (completed_count / total_steps * 100) if total_steps > 0 else 0
+            
+            # Build step details
+            steps_detail = []
+            for step_id, step_run in step_runs.items():
+                steps_detail.append({
+                    "step_id": step_id,
+                    "name": step_run.name,
+                    "status": step_run.status,
+                    "started_at": step_run.started_at.isoformat() if step_run.started_at else None,
+                    "completed_at": step_run.completed_at.isoformat() if step_run.completed_at else None,
+                    "outputs": step_run.outputs
+                })
+            
+            # Check if workflow is complete
+            if failed_steps:
+                workflow_run.status = "failed"
+                workflow_run.completed_at = datetime.now(timezone.utc)
+            elif completed_count == total_steps:
+                workflow_run.status = "completed"
+                workflow_run.completed_at = datetime.now(timezone.utc)
+                # Create monitor for completion logging
+                monitor = WorkflowMonitor(workflow_run.workflow_name, run_id)
+                await monitor.trace_workflow_end(
+                    workflow_id=run_id,
+                    status="success"
+                )
+            
+            return {
+                "run_id": run_id,
+                "status": workflow_run.status,
+                "workflow_name": workflow_run.workflow_name,
+                "started_at": workflow_run.started_at.isoformat(),
+                "completed_at": workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
+                "current_step": current_step,
+                "progress": {
+                    "completed": completed_count,
+                    "total": total_steps,
+                    "percentage": round(progress_percentage, 2)
+                },
+                "steps": steps_detail,
+                "pending_approvals": pending_approvals,
+                "failed_steps": failed_steps,
+                "context": workflow_run.context,
+                "metadata": workflow_run.metadata,
+                "message": self._get_status_message(workflow_run.status, current_step)
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to get workflow status: {e}", exc_info=True)
+            return {
+                "run_id": run_id,
+                "status": "error",
+                "error": str(e),
+                "message": f"Failed to retrieve workflow status: {e}"
+            }
+    
+    # ========================================================================
+    # Helper Methods
+    # ========================================================================
+    
+    def _create_workflow_definition(self, workflow_input: Dict[str, Any]) -> WorkflowDefinition:
+        """Create workflow definition from dynamic input."""
+        # Extract required fields
+        name = workflow_input.get("name", "Dynamic Workflow")
+        description = workflow_input.get("description", "Dynamically created workflow")
+        steps = workflow_input.get("steps", [])
+        groups = workflow_input.get("groups", [])
+        metadata = workflow_input.get("metadata", {})
+        
+        # Convert steps to Step objects if needed
+        step_objects = []
+        for step_data in steps:
+            if isinstance(step_data, dict):
+                # Map common step types to valid StepType enum values
+                step_type = step_data.get("type", "validation")
+                if step_type == "task":
+                    step_type = "validation"  # Default mapping for generic tasks
+                elif step_type not in ["approval", "validation", "notification", "computation", "decision", "data_fetch", "integration", "human_task", "ai_task"]:
+                    step_type = "validation"  # Fallback to validation
+                
+                step = Step(
+                    id=step_data.get("id", str(uuid4())),
+                    name=step_data.get("name", "Step"),
+                    type=step_type,
+                    agent_type=step_data.get("uses", "validation"),  # uses -> agent_type
+                    inputs=step_data.get("inputs", {}),
+                    metadata=step_data.get("metadata", {})
+                )
+                step_objects.append(step)
+            else:
+                step_objects.append(step_data)
+        
+        # Convert groups to StepGroup objects if needed
+        step_groups = []
+        for group_data in groups:
+            if isinstance(group_data, dict):
+                # Convert execution_type string to enum
+                execution_type = group_data.get("execution_type", "sequential")
+                if execution_type == "sequential":
+                    execution_type = ExecutionType.SEQUENTIAL
+                elif execution_type == "parallel":
+                    execution_type = ExecutionType.PARALLEL
+                
+                group = StepGroup(
+                    id=group_data.get("id", str(uuid4())),
+                    name=group_data.get("name", "Group"),
+                    steps=group_data.get("steps", []),
+                    execution_type=execution_type,
+                    stop_on_failure=group_data.get("stop_on_failure", True)
+                )
+                step_groups.append(group)
+            else:
+                step_groups.append(group_data)
+        
+        return WorkflowDefinition(
+            name=name,
+            description=description,
+            steps=step_objects,  # Direct steps for simple workflows
+            step_groups=step_groups,  # Groups for complex workflows  
+            metadata=metadata
+        )
+    
+    def _create_step_runs(self, workflow_def: WorkflowDefinition, run_id: str) -> List[StepRun]:
+        """Create step run objects for all workflow steps."""
+        step_runs = []
+        # Use get_all_steps() to get both direct steps and steps from groups
+        for step in workflow_def.get_all_steps():
+            step_run = StepRun(
+                step_id=step.id,
+                name=step.name,
+                started_at=None,
+                status="pending",
+                inputs=step.inputs
+            )
+            step_runs.append(step_run)
+        return step_runs
+    
+    async def _launch_temporal_workflow(
+        self,
+        run_id: str,
+        workflow_def: WorkflowDefinition,
+        context: Dict[str, Any]
+    ) -> str:
+        """Launch workflow using Temporal."""
+        workflow_input = {
+            "workflow_run_id": run_id,
+            "workflow_definition": workflow_def.to_dict(),
+            "context": context
+        }
+        
+        handle = await self.temporal_client.start_workflow(
+            ConductorWorkflow.run,
+            workflow_input,
+            id=f"workflow-{run_id}",
+            task_queue="flow-workflows"
+        )
+        
+        # Store handle for later use
+        self._temporal_handles[run_id] = handle
+        
+        return handle.id
+    
+    async def _execute_local_workflow(
+        self,
+        run_id: str,
+        workflow_def: WorkflowDefinition,
+        context: Dict[str, Any]
+    ):
+        """Execute workflow locally (MVP fallback when Temporal not available)."""
+        try:
+            workflow_run = self._active_runs[run_id]
+            step_runs = self._step_runs[run_id]
+            
+            # Execute all steps sequentially
+            for step in workflow_def.get_all_steps():
+                step_run = step_runs[step.id]
+                step_run.started_at = datetime.now(timezone.utc)
+                step_run.status = "running"
+                
+                # Check if this is an approval step
+                if step.type == "approval":
+                    step_run.status = "pending_approval"
+                    # Approval will be handled externally
+                    logger.info(f"Step {step.id} requires approval")
+                    
+                    # Wait for approval (simplified - in production use proper async waiting)
+                    max_wait = 60  # seconds
+                    for _ in range(max_wait):
+                        await asyncio.sleep(1)
+                        if step_run.status != "pending_approval":
+                            break
+                    
+                    if step_run.status == "rejected":
+                        workflow_run.status = "failed"
+                        break
+                else:
+                    # Simulate step execution
+                    await asyncio.sleep(1)  # Simulate work
+                    step_run.status = "completed"
+                    step_run.completed_at = datetime.now(timezone.utc)
+                    step_run.outputs = {"result": "success"}
+            
+            # Mark workflow as completed
+            if workflow_run.status != "failed":
+                workflow_run.status = "completed"
+                workflow_run.completed_at = datetime.now(timezone.utc)
+            
+        except Exception as e:
+            logger.error(f"Local workflow execution failed: {e}", exc_info=True)
+            workflow_run = self._active_runs.get(run_id)
+            if workflow_run:
+                workflow_run.status = "failed"
+                workflow_run.error = str(e)
+    
+    async def _get_approval_info(self, run_id: str, step_id: str) -> Optional[Dict[str, Any]]:
+        """Get approval information for a step."""
+        # Check approval state manager
+        approvals = await approval_state_manager.get_workflow_approvals(run_id)
+        for approval in approvals:
+            if approval.step_id == step_id:
+                return {
+                    "approval_request_id": approval.request_id,
+                    "approver": approval.approver,
+                    "amount": approval.amount,
+                    "currency": approval.currency,
+                    "timeout_at": approval.timeout_at.isoformat(),
+                    "status": approval.status.value
+                }
+        return None
+    
+    async def _send_notification(
+        self,
+        channel: str,
+        recipient: str,
+        subject: str,
+        message: str,
+        metadata: Optional[Dict[str, Any]] = None
+    ):
+        """Send notification through specified channel."""
+        try:
+            # For MVP, just log the notification
+            logger.info(
+                f"Notification sent",
+                extra={
+                    "channel": channel,
+                    "recipient": recipient,
+                    "subject": subject,
+                    "message": message,
+                    "metadata": metadata
+                }
+            )
+            
+            # In production, integrate with notification service
+            # await notification_service.send(...)
+            
+        except Exception as e:
+            logger.error(f"Failed to send notification: {e}")
+    
+    def _get_status_message(self, status: str, current_step: Optional[str]) -> str:
+        """Generate human-readable status message."""
+        if status == "pending":
+            return "Workflow is pending execution"
+        elif status == "running":
+            if current_step:
+                return f"Workflow is running - currently at step: {current_step}"
+            return "Workflow is running"
+        elif status == "paused":
+            return "Workflow is paused awaiting approval"
+        elif status == "completed":
+            return "Workflow completed successfully"
+        elif status == "failed":
+            return "Workflow failed during execution"
+        elif status == "cancelled":
+            return "Workflow was cancelled"
+        else:
+            return f"Workflow status: {status}"
+
+
+# ============================================================================
+# Global Service Instance
+# ============================================================================
+
+_workflow_service: Optional[WorkflowService] = None
+
+
+async def get_workflow_service() -> WorkflowService:
+    """Get or create the global workflow service instance."""
+    global _workflow_service
+    if _workflow_service is None:
+        _workflow_service = WorkflowService()
+        await _workflow_service.initialize()
+    return _workflow_service
+
+
+# ============================================================================
+# Convenience Functions
+# ============================================================================
+
+async def start_workflow(
+    workflow_input: Dict[str, Any],
+    context: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Convenience function to start a workflow."""
+    service = await get_workflow_service()
+    return await service.start_workflow_run(workflow_input, context)
+
+
+async def approve_workflow_step(
+    step_id: str,
+    user_id: str,
+    decision: bool = True,
+    comment: Optional[str] = None
+) -> Dict[str, Any]:
+    """Convenience function to approve a workflow step."""
+    service = await get_workflow_service()
+    return await service.approve_step(step_id, user_id, decision, comment)
+
+
+async def get_workflow_run_status(run_id: str) -> Dict[str, Any]:
+    """Convenience function to get workflow status."""
+    service = await get_workflow_service()
+    return await service.get_workflow_status(run_id)

@@ -1,0 +1,322 @@
+{
+  "info": {
+    "name": "AOP Upload Test Collection",
+    "description": "Test collection for AOP file upload functionality",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Check if token exists",
+          "if (!pm.environment.get('token')) {",
+          "    console.log('No token found. Please run Login request first.');",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Get Test Token",
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Response has token', function () {",
+                "    const jsonData = pm.response.json();",
+                "    pm.expect(jsonData).to.have.property('access_token');",
+                "    pm.expect(jsonData).to.have.property('account');",
+                "});",
+                "",
+                "// Save token and account info",
+                "const jsonData = pm.response.json();",
+                "pm.environment.set('token', jsonData.access_token);",
+                "pm.environment.set('account_id', jsonData.account.id);",
+                "pm.environment.set('account_name', jsonData.account.name);",
+                "pm.environment.set('user_id', jsonData.user.id);",
+                "",
+                "console.log('Token saved for account:', jsonData.account.name);"
+              ]
+            }
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/auth/test-token",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "test-token"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "AOP Upload Tests",
+      "item": [
+        {
+          "name": "Upload CSV - Simple",
+          "event": {
+            "listen": "prerequest",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "// Create CSV content",
+                "const csvContent = `Project Name,Department,Cost,Type,Nature,Priority",
+                "New ERP System,IT Department,5000000,Growth,New,High",
+                "Office Renovation,Corporate HQ,2000000,Maintenance,Upgrade,Medium",
+                "Solar Panel Installation,Finance,3000000,Strategic,New,Critical`;",
+                "",
+                "// Set as variable for use in body",
+                "pm.variables.set('csv_content', csvContent);"
+              ]
+            }
+          },
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Upload successful', function () {",
+                "    const jsonData = pm.response.json();",
+                "    pm.expect(jsonData.success).to.be.true;",
+                "    pm.expect(jsonData.projects_created).to.be.greaterThan(0);",
+                "});",
+                "",
+                "const jsonData = pm.response.json();",
+                "console.log('Projects created:', jsonData.projects_created);",
+                "console.log('Projects skipped:', jsonData.projects_skipped);",
+                "if (jsonData.errors && jsonData.errors.length > 0) {",
+                "    console.log('Errors:', jsonData.errors);",
+                "}"
+              ]
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "test_simple.csv",
+                  "description": "CSV file with project data"
+                },
+                {
+                  "key": "version_note",
+                  "value": "Test upload from Postman",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/finance/aop/upload",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "upload"]
+            },
+            "description": "Upload a simple CSV file with basic project data"
+          }
+        },
+        {
+          "name": "Upload CSV - With Year Allocations",
+          "event": {
+            "listen": "prerequest",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "// Create CSV with year allocations",
+                "const csvContent = `Project Name,Department,Cost,Type,Nature,Priority,FY2024 Planned,FY2025 Planned",
+                "Cloud Migration,IT Department,8000000,Strategic,New,Critical,3000000,5000000",
+                "Security Upgrade,IT Department,4000000,Regulatory,Upgrade,High,2000000,2000000`;",
+                "",
+                "pm.variables.set('csv_with_years', csvContent);"
+              ]
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "test_with_years.csv",
+                  "description": "CSV with year allocations"
+                },
+                {
+                  "key": "version_note",
+                  "value": "Upload with fiscal year allocations",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/finance/aop/upload",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "upload"]
+            }
+          }
+        },
+        {
+          "name": "Upload Excel File",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "test_projects.xlsx",
+                  "description": "Excel file with project data"
+                },
+                {
+                  "key": "version_note",
+                  "value": "Excel upload test",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/finance/aop/upload",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "upload"]
+            },
+            "description": "Test upload with Excel format"
+          }
+        },
+        {
+          "name": "Upload with Missing Required Fields",
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Should report missing fields', function () {",
+                "    const jsonData = pm.response.json();",
+                "    pm.expect(jsonData.errors).to.have.length.greaterThan(0);",
+                "    pm.expect(jsonData.errors[0]).to.include('Missing required fields');",
+                "});"
+              ]
+            }
+          },
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "test_invalid.csv",
+                  "description": "CSV with missing required fields"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/finance/aop/upload",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "upload"]
+            },
+            "description": "Test validation for missing required fields"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AOP Dashboard",
+      "item": [
+        {
+          "name": "Get Dashboard Metrics",
+          "event": {
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Status code is 200', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "",
+                "pm.test('Has dashboard metrics', function () {",
+                "    const jsonData = pm.response.json();",
+                "    pm.expect(jsonData).to.have.property('total_projects');",
+                "    pm.expect(jsonData).to.have.property('total_budget');",
+                "    pm.expect(jsonData).to.have.property('by_department');",
+                "});",
+                "",
+                "const jsonData = pm.response.json();",
+                "console.log('Total projects:', jsonData.total_projects);",
+                "console.log('Total budget:', jsonData.total_budget);"
+              ]
+            }
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/dashboard",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "dashboard"]
+            }
+          }
+        },
+        {
+          "name": "List Projects",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/finance/aop/projects?limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["finance", "aop", "projects"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000/api/v1",
+      "type": "string"
+    }
+  ]
+}
