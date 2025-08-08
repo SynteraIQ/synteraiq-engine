@@ -45,13 +45,32 @@ DATABASE_URL = os.getenv(
 async def init_database():
     """Initialize database with tables and demo data."""
     
+    # First run Alembic migrations to create/update schema
+    print("Running Alembic migrations...")
+    import subprocess
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    alembic_cmd = os.path.join(project_root, "venv", "bin", "alembic")
+    if not os.path.exists(alembic_cmd):
+        # Fallback to system alembic
+        alembic_cmd = "alembic"
+    
+    result = subprocess.run(
+        [alembic_cmd, "upgrade", "head"],
+        capture_output=True,
+        text=True,
+        cwd=project_root
+    )
+    if result.returncode != 0:
+        print(f"Error running migrations: {result.stderr}")
+        # Continue anyway as tables might already exist
+    else:
+        print("Migrations completed successfully")
+    
     # Create async engine
     engine = create_async_engine(DATABASE_URL, echo=True)
     
-    # Create all tables
-    async with engine.begin() as conn:
-        print("Creating database tables...")
-        await conn.run_sync(Base.metadata.create_all)
+    # Note: Tables are created by Alembic migrations above
+    # No need to create tables with metadata.create_all since migrations handle it
     
     # Create async session
     async_session = sessionmaker(

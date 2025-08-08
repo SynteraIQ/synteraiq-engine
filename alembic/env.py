@@ -35,6 +35,13 @@ from core_platform.entities.core import (
     account_security_config,
     account_workflow_config,
 )
+# Import finance entities to ensure they're included in migrations
+from core_platform.entities.finance import (
+    AOPProject,
+    AOPProjectYear,
+    CapExProposal,
+    CapExProposalAttachment
+)
 
 # Set the target metadata for autogenerate
 target_metadata = Base.metadata

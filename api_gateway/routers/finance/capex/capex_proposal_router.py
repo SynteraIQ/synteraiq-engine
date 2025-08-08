@@ -407,6 +407,7 @@ async def create_proposal_with_attachments(
                 
                 # Add attachments to proposal for response
                 created_proposal.attachment_records = attachments
+                logger.info(f"Added {len(attachments)} attachments to proposal response")
         
         # Use hardcoded base currency for now to avoid greenlet issue
         # TODO: Fix async session handling for finance_config
@@ -463,6 +464,10 @@ async def create_proposal_with_attachments(
         }
         
         # Add attachment data if present
+        logger.info(f"Checking for attachments: hasattr={hasattr(created_proposal, 'attachment_records')}")
+        if hasattr(created_proposal, 'attachment_records'):
+            logger.info(f"Found attachment_records: {len(created_proposal.attachment_records) if created_proposal.attachment_records else 0}")
+        
         if hasattr(created_proposal, 'attachment_records') and created_proposal.attachment_records:
             from assistants.finance.schemas.capex_attachment_schema import CapExAttachmentResponse
             response_data['attachment_records'] = [
@@ -471,6 +476,7 @@ async def create_proposal_with_attachments(
             ]
             response_data['attachment_count'] = len(created_proposal.attachment_records)
             response_data['has_attachments'] = True
+            logger.info(f"Added {len(created_proposal.attachment_records)} attachments to response")
             
             # Find primary attachments
             for att in created_proposal.attachment_records:
