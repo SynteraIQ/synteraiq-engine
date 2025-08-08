@@ -68,7 +68,7 @@ def get_capex_proposal_workflow() -> WorkflowDefinition:
                     Step(
                         id="extract_details",
                         name="Extract Details with LLM",
-                        type="llm_extraction",
+                        type="ai_task",
                         agent_type="llm_extract",
                         inputs={
                             "source_field": "justification",
@@ -313,7 +313,7 @@ def get_capex_proposal_workflow() -> WorkflowDefinition:
                     Step(
                         id="archive_documents",
                         name="Archive Documents",
-                        type="data_processing",
+                        type="computation",
                         agent_type="transform",
                         inputs={
                             "type": "mapping",
@@ -373,7 +373,7 @@ def get_capex_resubmission_workflow() -> WorkflowDefinition:
                     Step(
                         id="compare_versions",
                         name="Compare with Previous Version",
-                        type="data_processing",
+                        type="computation",
                         agent_type="transform",
                         inputs={
                             "type": "enrich",
@@ -442,7 +442,7 @@ def get_capex_resubmission_workflow() -> WorkflowDefinition:
                     Step(
                         id="update_status",
                         name="Update Proposal Status",
-                        type="data_processing",
+                        type="computation",
                         agent_type="transform",
                         inputs={
                             "type": "enrich",

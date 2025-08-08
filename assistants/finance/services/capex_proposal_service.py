@@ -24,6 +24,15 @@ from assistants.finance.schemas.capex_proposal_schema import (
 )
 from assistants.finance.services.finance_config_service import get_finance_config_service
 
+# Import workflow service for triggering approvals
+try:
+    from flow.workflow_service import WorkflowService
+    from flow.flows.finance.capex.proposal_workflow import get_capex_proposal_workflow
+    WORKFLOW_ENABLED = True
+except ImportError:
+    logger.warning("Workflow service not available - workflows will not be triggered")
+    WORKFLOW_ENABLED = False
+
 logger = logging.getLogger(__name__)
 
 
@@ -53,7 +62,8 @@ class CapExProposalService:
         self,
         account_id: UUID,
         user_id: UUID,
-        data: CapExProposalCreate
+        data: CapExProposalCreate,
+        auto_submit: bool = False
     ) -> CapExProposal:
         """
         Create a new CapEx proposal.
@@ -139,6 +149,18 @@ class CapExProposalService:
         
         # Reload with relationships
         proposal = await self.proposal_repo.find_by_id(proposal.id, account_id)
+        
+        # Auto-submit if requested (useful for testing and automated flows)
+        if auto_submit:
+            logger.info(f"Auto-submitting proposal {proposal.proposal_no}")
+            from assistants.finance.schemas.capex_proposal_schema import CapExProposalSubmit
+            submit_data = CapExProposalSubmit(notes="Auto-submitted on creation")
+            proposal = await self.submit_proposal(
+                proposal_id=proposal.id,
+                account_id=account_id,
+                user_id=user_id,
+                data=submit_data
+            )
         
         return proposal
     
@@ -332,7 +354,105 @@ class CapExProposalService:
         
         await self.proposal_repo.update(proposal_id, update_data)
         
-        # TODO: Trigger workflow for approval process
+        # Trigger workflow for approval process
+        workflow_instance_id = None
+        if WORKFLOW_ENABLED:
+            try:
+                workflow_service = WorkflowService(self.session)
+                await workflow_service.initialize()
+                
+                # Get the workflow definition
+                workflow_def = get_capex_proposal_workflow()
+                
+                # Prepare workflow context
+                context = {
+                    'account_id': str(account_id),
+                    'user_id': str(user_id),
+                    'proposal_id': str(proposal_id),
+                    'proposal_no': proposal.proposal_no,
+                    'project_name': proposal.name,
+                    'amount': float(proposal.budget_base),  # Use base currency amount
+                    'currency': proposal.currency,
+                    'department': 'Finance',  # Default department
+                    'justification': proposal.justification or '',
+                    'category': proposal.category.value,
+                    'priority': proposal.priority,
+                    'requester_email': 'test@example.com'  # Should get from user profile
+                }
+                
+                # Convert workflow definition to dict format
+                # Handle different serialization methods
+                step_groups_data = []
+                for group in workflow_def.step_groups:
+                    if hasattr(group, 'model_dump'):
+                        step_groups_data.append(group.model_dump())
+                    elif hasattr(group, 'dict'):
+                        step_groups_data.append(group.dict())
+                    elif hasattr(group, '__dict__'):
+                        # Manual conversion for dataclass or regular class
+                        group_dict = {
+                            'id': group.id,
+                            'name': group.name,
+                            'execution_type': group.execution_type,
+                            'steps': []
+                        }
+                        if hasattr(group, 'stop_on_failure'):
+                            group_dict['stop_on_failure'] = group.stop_on_failure
+                        
+                        for step in group.steps:
+                            step_dict = {
+                                'id': step.id,
+                                'name': step.name,
+                                'type': step.type,
+                                'agent_type': step.agent_type,
+                                'inputs': step.inputs
+                            }
+                            if hasattr(step, 'rules') and step.rules:
+                                step_dict['rules'] = [
+                                    {
+                                        'name': rule.name,
+                                        'conditions': [
+                                            {
+                                                'field': cond.field,
+                                                'operator': cond.operator,
+                                                'value': cond.value
+                                            } for cond in rule.conditions
+                                        ],
+                                        'action': rule.action,
+                                        'reason': rule.reason
+                                    } for rule in step.rules
+                                ]
+                            group_dict['steps'].append(step_dict)
+                        step_groups_data.append(group_dict)
+                    else:
+                        logger.error(f"Cannot serialize step group: {group}")
+                
+                workflow_input = {
+                    'name': workflow_def.name,
+                    'description': workflow_def.description,
+                    'version': workflow_def.version,
+                    'step_groups': step_groups_data,
+                    'metadata': workflow_def.metadata
+                }
+                
+                # Start the workflow
+                result = await workflow_service.start_workflow_run(
+                    workflow_input=workflow_input,
+                    context=context
+                )
+                
+                workflow_instance_id = result.get('run_id')
+                logger.info(f"Started workflow {workflow_instance_id} for proposal {proposal.proposal_no}")
+                
+                # Update proposal with workflow instance ID
+                await self.proposal_repo.update(proposal_id, {
+                    'workflow_instance_id': workflow_instance_id,
+                    'status': ProposalStatus.PENDING_APPROVAL
+                })
+                
+            except Exception as e:
+                logger.error(f"Failed to start workflow for proposal {proposal.proposal_no}: {e}")
+                # Continue without workflow - proposal stays in SUBMITTED status
         
         logger.info(f"Proposal {proposal.proposal_no} submitted by user {user_id}")
         

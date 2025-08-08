@@ -263,6 +263,9 @@ async def create_proposal_with_attachments(
     justification: Optional[str] = Form(None, description="Business justification"),
     payback_roi: Optional[str] = Form(None, description="Payback period and ROI details"),
     
+    # Auto-submit option
+    auto_submit: bool = Form(default=False, description="Auto-submit proposal and trigger workflow"),
+    
     # Category and linking
     category: ProposalCategory = Form(ProposalCategory.BUDGETED, description="Budgeted or Unbudgeted"),
     aop_project_id: Optional[str] = Form(None, description="AOP project UUID if budgeted"),
@@ -350,7 +353,8 @@ async def create_proposal_with_attachments(
         created_proposal = await service.create_proposal(
             account_id=account_id,
             user_id=user_id,
-            data=proposal_data
+            data=proposal_data,
+            auto_submit=auto_submit
         )
         
         # 2. If files provided, upload them
@@ -519,6 +523,7 @@ async def create_proposal_with_attachments(
 )
 async def create_proposal(
     proposal: CapExProposalCreate,
+    auto_submit: bool = Query(default=False, description="Auto-submit proposal and trigger workflow"),
     session: AsyncSession = Depends(get_async_session),
     account_id: UUID = Depends(get_account_id),
     user_id: UUID = Depends(get_user_id)
@@ -556,7 +561,8 @@ async def create_proposal(
         created_proposal = await service.create_proposal(
             account_id=account_id,
             user_id=user_id,
-            data=proposal
+            data=proposal,
+            auto_submit=auto_submit
         )
         
         logger.info(f"  ✅ Proposal created with ID: {created_proposal.id}")

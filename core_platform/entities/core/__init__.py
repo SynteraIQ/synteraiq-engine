@@ -31,21 +31,21 @@ __all__ = [
     "BaseEntity",
     "SoftDeleteMixin",
     "TenantScopedMixin",
-    
+
     # Account
     "Account",
-    "AccountType", 
+    "AccountType",
     "AccountStatus",
     "AccountAIConfig",
     "AccountComplianceConfig",
     "AccountIntegrationConfig",
     "AccountSecurityConfig",
     "AccountWorkflowConfig",
-    
+
     # Workspace
     "Workspace",
     "WorkspaceType",
-    
+
     # Users and RBAC
     "User",
     "UserStatus",
