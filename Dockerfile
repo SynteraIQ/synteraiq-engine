@@ -115,4 +115,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/app/entrypoint.sh"]
 
 # Default command from CLAUDE.md
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]
