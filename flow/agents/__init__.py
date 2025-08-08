@@ -12,18 +12,8 @@ from flow.agents.base import (
     ExecutionContext
 )
 
-# Import approval strategies
-from flow.agents.approval_strategy import ApprovalStrategy, ApprovalType
-from flow.agents.auto_approval_agent import AutoApprovalAgent
-from flow.agents.manual_approval_agent import ManualApprovalAgent
-
 # Import all agents to trigger registration
 from flow.agents.approval import ApprovalAgent
-from flow.agents.approval_refactored import (
-    ApprovalAgentV2,
-    HybridApprovalAgent,
-    ApprovalStrategyFactory
-)
 from flow.agents.notification import NotificationAgent
 from flow.agents.transform import TransformAgent, ValidationAgent
 from flow.agents.llm import LLMExtractionAgent, DecisionAgent
@@ -43,16 +33,8 @@ __all__ = [
     "StepResult",
     "StepStatus",
     "ExecutionContext",
-    # Approval strategies
-    "ApprovalStrategy",
-    "ApprovalType",
-    "AutoApprovalAgent",
-    "ManualApprovalAgent",
-    "HybridApprovalAgent",
-    "ApprovalStrategyFactory",
     # Concrete agents
     "ApprovalAgent",
-    "ApprovalAgentV2",
     "NotificationAgent",
     "TransformAgent",
     "ValidationAgent",

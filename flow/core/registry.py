@@ -8,7 +8,7 @@ This module provides an advanced registry system for workflow agents with:
 - Health checks and validation
 - Scoped registries for isolation
 """
-from typing import Dict, Type, Optional, Any, Set, Protocol, runtime_checkable
+from typing import Dict, Type, Optional, Any, Set, Protocol, runtime_checkable, List
 from dataclasses import dataclass, field
 from abc import ABC, abstractmethod
 from enum import Enum
