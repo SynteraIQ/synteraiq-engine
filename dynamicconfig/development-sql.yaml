@@ -1,0 +1,34 @@
+# Minimal dynamic configuration for Temporal development
+
+# System configuration
+system.enableLogSampling:
+  - value: false
+    constraints: {}
+
+# Frontend service configuration
+frontend.enableClientVersionCheck:
+  - value: true
+    constraints: {}
+
+# History service configuration
+history.maxAutoResetPoints:
+  - value: 20
+    constraints: {}
+
+# Matching service configuration
+matching.numTaskqueueWritePartitions:
+  - value: 1
+    constraints: {}
+
+matching.numTaskqueueReadPartitions:
+  - value: 1
+    constraints: {}
+
+# Archival configuration (disabled for development)
+archival.history.state:
+  - value: "disabled"
+    constraints: {}
+
+archival.visibility.state:
+  - value: "disabled"
+    constraints: {}

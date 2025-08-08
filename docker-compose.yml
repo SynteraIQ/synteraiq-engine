@@ -25,28 +25,51 @@ services:
 
   # Temporal Server with PostgreSQL
   temporal:
-    image: temporalio/server:1.22.3
-    container_name: synteraiq_temporal
+    image: temporalio/auto-setup:1.22.4
+    container_name: temporal-server
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       - DB=postgresql
       - DB_PORT=5432
       - POSTGRES_USER=postgres
       - POSTGRES_PWD=postgres
       - POSTGRES_SEEDS=postgres
-      - POSTGRES_DB=synteraiq_engine
-      - TEMPORAL_ADDRESS=0.0.0.0:7233
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
     ports:
       - "7233:7233"
-    depends_on:
-      - postgres
+    volumes:
+      - ./dynamicconfig:/etc/temporal/config/dynamicconfig
     networks:
       - synteraiq
-    restart: unless-stopped
-  # healthcheck:
-  #   test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
-  #   interval: 30s
-  #   timeout: 10s
-  #   retries: 3
+    healthcheck:
+      test: ["CMD", "tctl", "--address", "temporal:7233", "workflow", "list"]
+      interval: 30s
+      timeout: 10s
+  # temporal:
+  #   image: temporalio/auto-setup:1.22.7
+  #   container_name: synteraiq_temporal
+  #   environment:
+  #     - DB=postgresql
+  #     - DB_PORT=5432
+  #     - POSTGRES_USER=postgres
+  #     - POSTGRES_PWD=postgres
+  #     - POSTGRES_SEEDS=postgres
+  #     - POSTGRES_DB=synteraiq_engine
+  #     - TEMPORAL_ADDRESS=0.0.0.0:7233
+  #   ports:
+  #     - "7233:7233"
+  #   depends_on:
+  #     - postgres
+  #   networks:
+  #     - synteraiq
+  #   restart: unless-stopped
+  # # healthcheck:
+  # #   test: ["CMD", "tctl", "--address", "127.0.0.1:7233", "cluster", "health"]
+  # #   interval: 30s
+  # #   timeout: 10s
+  # #   retries: 3
 
   # Temporal Web UI
   temporal-web:
@@ -64,49 +87,49 @@ services:
       - synteraiq
     restart: unless-stopped
 
-  engineapi:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: synteraiq_engine
-    ports:
-      - "5001:5001"
-    depends_on:
-      - postgres
-      - temporal
-    environment:
-      # Match .env.example database environment variables
-      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/synteraiq_engine"
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_USER: postgres
-      OPENAI_API_KEY: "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"
-      DB_PASSWORD: postgres
-      DB_NAME: synteraiq_engine
-      RUN_MIGRATIONS: true
-      INIT_TEST_DATA: true
-      TEMPORAL_HOST: "temporal:7233"
-    networks:
-      - synteraiq
+# engineapi:
+#   build:
+#     context: .
+#     dockerfile: Dockerfile
+#   container_name: synteraiq_engine
+#   ports:
+#     - "5001:5001"
+#   depends_on:
+#     - postgres
+#     - temporal
+#   environment:
+#     # Match .env.example database environment variables
+#     DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/synteraiq_engine"
+#     DB_HOST: postgres
+#     DB_PORT: 5432
+#     DB_USER: postgres
+#     OPENAI_API_KEY: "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"
+#     DB_PASSWORD: postgres
+#     DB_NAME: synteraiq_engine
+#     RUN_MIGRATIONS: true
+#     INIT_TEST_DATA: true
+#     TEMPORAL_HOST: "temporal:7233"
+#   networks:
+#     - synteraiq
 
-  # Temporal Worker
-  temporal-worker:
-    build:
-      context: ./flow/temporal/go
-      dockerfile: Dockerfile
-    container_name: synteraiq_temporal_worker
-    environment:
-      - TEMPORAL_HOST=temporal:7233
-    depends_on:
-      - temporal
-    networks:
-      - synteraiq
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "ps", "aux", "|", "grep", "main"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+# Temporal Worker
+# temporal-worker:
+#   build:
+#     context: ./flow/temporal/go
+#     dockerfile: Dockerfile
+#   container_name: synteraiq_temporal_worker
+#   environment:
+#     - TEMPORAL_HOST=temporal:7233
+#   depends_on:
+#     - temporal
+#   networks:
+#     - synteraiq
+#   restart: unless-stopped
+#   healthcheck:
+#     test: ["CMD", "ps", "aux", "|", "grep", "main"]
+#     interval: 30s
+#     timeout: 10s
+#     retries: 3
 
 volumes:
   postgres_data:
