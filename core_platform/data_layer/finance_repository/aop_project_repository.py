@@ -119,7 +119,7 @@ class AOPProjectRepository:
     async def list_by_account(
         self,
         account_id: UUID,
-        dept_id: Optional[UUID] = None,
+        department: Optional[str] = None,
         status: Optional[ProjectStatus] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
@@ -131,7 +131,7 @@ class AOPProjectRepository:
         
         Args:
             account_id: Account UUID
-            dept_id: Optional department/workspace filter
+            department: Optional department name filter
             status: Optional status filter
             min_budget: Optional minimum total budget filter
             max_budget: Optional maximum total budget filter
@@ -148,8 +148,8 @@ class AOPProjectRepository:
             )
         ).options(selectinload(AOPProject.years))
         
-        if dept_id:
-            stmt = stmt.where(AOPProject.dept_id == dept_id)
+        if department:
+            stmt = stmt.where(AOPProject.department == department)
         
         if status:
             stmt = stmt.where(AOPProject.status == status)
@@ -302,8 +302,8 @@ class AOPProjectRepository:
             )
         )
         
-        if dept_id:
-            stmt = stmt.where(AOPProject.dept_id == dept_id)
+        if department:
+            stmt = stmt.where(AOPProject.department == department)
         
         if status:
             stmt = stmt.where(AOPProject.status == status)

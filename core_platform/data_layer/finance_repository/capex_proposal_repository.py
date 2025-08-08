@@ -65,7 +65,6 @@ class CapExProposalRepository:
             )
         ).options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.department),
             selectinload(CapExProposal.submitter),
             selectinload(CapExProposal.approver),
             selectinload(CapExProposal.attachment_records)
@@ -152,7 +151,6 @@ class CapExProposalRepository:
             )
         ).options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.department),
             selectinload(CapExProposal.submitter),
             selectinload(CapExProposal.approver),
             selectinload(CapExProposal.attachment_records)

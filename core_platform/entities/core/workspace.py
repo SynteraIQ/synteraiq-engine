@@ -36,7 +36,16 @@ class Workspace(BaseEntity, SoftDeleteMixin, TenantScopedMixin):
 
     # Hierarchy
     parent_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=True)
-    parent = relationship("Workspace", remote_side="Workspace.id", backref="children")
+    parent = relationship(
+        "Workspace", 
+        back_populates="children",
+        remote_side="Workspace.id"
+    )
+    children = relationship(
+        "Workspace",
+        back_populates="parent",
+        cascade="all, delete-orphan"
+    )
 
     # Relationships
     account = relationship("Account", back_populates="workspaces")

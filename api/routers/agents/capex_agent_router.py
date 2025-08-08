@@ -24,7 +24,7 @@ from api.db.database import get_db
 from api.entities.core.user import User
 from api.framework.middleware.auth import get_current_user
 from api.services.integrations.file_processing_service import FileProcessingService
-from orchestrator.capex_orchestrator import process_capex_auto_fill
+from assistants.finance.capex.orchestrator import process_capex_auto_fill
 
 logger = logging.getLogger(__name__)
 

@@ -8,7 +8,7 @@ import asyncio
 import json
 from datetime import datetime
 
-from orchestrator.capex_orchestrator import process_capex_auto_fill
+from assistants.finance.capex.orchestrator import process_capex_auto_fill
 
 
 async def test_basic_capex_generation():

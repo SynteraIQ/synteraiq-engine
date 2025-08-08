@@ -121,8 +121,8 @@ class CapExAttachmentResponse(BaseModel):
         
         if uploader_name:
             data['uploader_name'] = uploader_name
-        elif hasattr(entity, 'uploader') and entity.uploader:
-            data['uploader_name'] = entity.uploader.name
+        # Don't try to lazily load uploader - it causes greenlet issues in async context
+        # The uploader_name should be passed explicitly if needed
         
         return cls(**data)
 

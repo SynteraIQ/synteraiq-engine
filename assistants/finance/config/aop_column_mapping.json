@@ -1,0 +1,283 @@
+{
+  "column_mapping": {
+    "project_name": {
+      "aliases": [
+        "Project Name", "Name", "PROJECT_NAME", "project_name",
+        "Project", "PROJECT", "Project Title", "Title",
+        "Description", "Item Description", "Project Description",
+        "Work Description", "Activity", "Task", "Item",
+        "Particulars", "Details", "Work Item", "Scope"
+      ],
+      "required": true,
+      "type": "string",
+      "db_field": "name",
+      "description": "Name or title of the project"
+    },
+    "department": {
+      "aliases": [
+        "Department", "Dept", "DEPARTMENT", "department",
+        "Dept Name", "Department Name", "Unit", "Division",
+        "Department/Unit", "Dept.", "Business Unit", "BU",
+        "Cost Center", "CC", "Location", "Site", "Plant",
+        "Section", "Team", "Group", "Area", "Zone"
+      ],
+      "required": true,
+      "type": "string",
+      "db_field": "department",
+      "description": "Department or business unit"
+    },
+    "project_no": {
+      "aliases": [
+        "Project No", "Project Number", "PROJECT_NO", "project_no",
+        "Project Code", "Code", "Project ID", "Proj No", "Project No.",
+        "S.No", "Sr.No", "Sr. No.", "Serial No", "Sl No", "S. No.",
+        "Item No", "Item Number", "No.", "#", "ID", "Ref No",
+        "Reference", "WBS", "WBS Code", "Project Ref", "Reference No"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "project_no",
+      "auto_generate": true,
+      "description": "Unique project identifier"
+    },
+    "type": {
+      "aliases": [
+        "Type", "Project Type", "TYPE", "type", "Category",
+        "Project Category", "Investment Type"
+      ],
+      "required": false,
+      "type": "enum",
+      "db_field": "type",
+      "enum_class": "ProjectType",
+      "default": "GROWTH",
+      "value_mapping": {
+        "growth": "GROWTH",
+        "maintenance": "MAINTENANCE",
+        "replacement": "REPLACEMENT",
+        "regulatory": "REGULATORY",
+        "strategic": "STRATEGIC",
+        "capex": "GROWTH",
+        "opex": "MAINTENANCE",
+        "expansion": "GROWTH",
+        "compliance": "REGULATORY",
+        "new project fy26": "GROWTH",
+        "new project fy25": "GROWTH",
+        "carry forward": "MAINTENANCE"
+      },
+      "description": "Type of investment project"
+    },
+    "nature": {
+      "aliases": [
+        "Nature of Project", "Nature", "Project Nature", "NATURE", "nature",
+        "Investment Nature", "Project Scope"
+      ],
+      "required": false,
+      "type": "enum",
+      "db_field": "nature",
+      "enum_class": "ProjectNature",
+      "default": "NEW",
+      "value_mapping": {
+        "new": "NEW",
+        "expansion": "EXPANSION",
+        "upgrade": "UPGRADE",
+        "refurbishment": "REFURBISHMENT",
+        "greenfield": "NEW",
+        "brownfield": "EXPANSION",
+        "modification": "UPGRADE",
+        "renovation": "REFURBISHMENT",
+        "must do / statutory": "NEW",
+        "must do": "NEW",
+        "statutory": "NEW",
+        "mandatory": "NEW"
+      },
+      "description": "Nature of the project work"
+    },
+    "priority": {
+      "aliases": [
+        "Priority", "PRIORITY", "priority", "Importance",
+        "Urgency", "Criticality", "Rank"
+      ],
+      "required": false,
+      "type": "enum",
+      "db_field": "priority",
+      "enum_class": "ProjectPriority",
+      "default": "MEDIUM",
+      "value_mapping": {
+        "critical": "CRITICAL",
+        "high": "HIGH",
+        "medium": "MEDIUM",
+        "low": "LOW",
+        "1": "CRITICAL",
+        "2": "HIGH",
+        "3": "MEDIUM",
+        "4": "LOW",
+        "urgent": "CRITICAL",
+        "important": "HIGH",
+        "normal": "MEDIUM",
+        "optional": "LOW"
+      },
+      "description": "Project priority level"
+    },
+    "cost": {
+      "aliases": [
+        "Cost", "Budget", "Total Cost", "COST", "cost",
+        "Amount", "Total Budget", "Project Cost", "Value",
+        "Capital Cost", "CAPEX", "Investment", "Total Amount",
+        "Budget (INR)", "Budget (Rs)", "Budget Rs", "Budget Amount",
+        "Total Value", "Project Value", "Estimated Cost", "Estimate",
+        "Expenditure", "Expense", "Outlay", "Allocation",
+        "Sanctioned Amount", "Approved Budget", "Total", "Total Investment",
+        "Bal Project Value"
+      ],
+      "required": true,
+      "type": "decimal",
+      "db_field": "total_budget",
+      "description": "Total project budget/cost"
+    },
+    "description": {
+      "aliases": [
+        "Description", "DESCRIPTION", "description",
+        "Details", "Project Description", "Summary",
+        "Scope", "Project Details", "Remarks", "Notes"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "description",
+      "description": "Detailed project description"
+    },
+    "wbs_number": {
+      "aliases": [
+        "WBS", "WBS Number", "WBS Code", "wbs_number",
+        "Work Breakdown Structure", "WBS No", "WBS #"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "wbs_number",
+      "description": "Work Breakdown Structure number"
+    },
+    "io_wbs_issued": {
+      "aliases": [
+        "IO/WBS Issued (Yes /No) for Carry forward Projects", "IO/WBS Issued", 
+        "IO WBS Issued", "WBS Issued", "io_wbs_issued", "IO Issued", 
+        "Internal Order Issued"
+      ],
+      "required": false,
+      "type": "boolean",
+      "db_field": "io_wbs_issued",
+      "default": false,
+      "description": "Whether IO/WBS has been issued"
+    },
+    "covered_in_mytp": {
+      "aliases": [
+        "Covered in the Scheme of MYTP as submitted to AERA",
+        "Covered in MYTP", "MYTP", "In MYTP", "covered_in_mytp",
+        "Multi Year Plan", "MYP", "In Multi Year Plan"
+      ],
+      "required": false,
+      "type": "boolean",
+      "db_field": "covered_in_mytp",
+      "default": false,
+      "description": "Whether project is in Multi-Year Plan"
+    },
+    "category": {
+      "aliases": [
+        "Project Category", "Category", "CATEGORY", "category", 
+        "Sub Category", "Investment Category"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "category",
+      "description": "Project category or sub-category"
+    },
+    "project_status": {
+      "aliases": [
+        "Project Status", "Status", "PROJECT_STATUS", "project_status"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "status",
+      "description": "Current project status"
+    },
+    "project_background": {
+      "aliases": [
+        "Project Background", "Background", "PROJECT_BACKGROUND", "project_background"
+      ],
+      "required": false,
+      "type": "string",
+      "db_field": "background",
+      "description": "Project background information"
+    },
+    "spent_till_date": {
+      "aliases": [
+        "Spent till FY24", "Spent till Date", "Spent Amount", "Amount Spent"
+      ],
+      "required": false,
+      "type": "decimal",
+      "db_field": "spent_amount",
+      "description": "Amount already spent on the project"
+    }
+  },
+  "year_patterns": {
+    "fiscal_year_formats": [
+      "FY{year}",
+      "FY_{year}",
+      "FY-{year}",
+      "FY {year}",
+      "FY{short_year}",
+      "FY{short_year}-{next_short_year}",
+      "{year}-{next_short_year}",
+      "Y{year}",
+      "{year}",
+      "Value for FY{short_year}",
+      "Value for FY{year}",
+      "Previously Approved Value for FY{short_year}",
+      "FY {short_year} actual likely"
+    ],
+    "field_types": {
+      "planned": ["PLANNED", "PLAN", "BUDGET", "BUDGETED", "ALLOCATION", "Value for"],
+      "approved": ["APPROVED", "APPROVAL", "SANCTIONED", "AUTHORIZED", "Previously Approved"],
+      "actuals": ["ACTUAL", "ACTUALS", "SPENT", "EXPENDITURE", "REALIZED", "actual likely"],
+      "estimate": ["ESTIMATE", "EST", "FORECAST", "PROJECTED", "Estimated"],
+      "likely": ["LIKELY", "PROBABLE", "EXPECTED", "ANTICIPATED"]
+    },
+    "column_patterns": {
+      "fiscal_year_values": [
+        "Value for\\s*FY(\\d{2,4})",
+        "Value for\\s*\\nFY(\\d{2,4})",
+        "FY\\s*(\\d{2,4})\\s*actual",
+        "Previously Approved Value for FY(\\d{2,4})",
+        "FY(\\d{2,4})\\s*likely"
+      ],
+      "total_patterns": [
+        "Total for Current B. Plan",
+        "Previous Approved B. Plan Total",
+        "Bal Project Value",
+        "Balance"
+      ]
+    }
+  },
+  "boolean_values": {
+    "true": ["true", "yes", "y", "1", "ok", "done", "issued", "✓", "x", "complete"],
+    "false": ["false", "no", "n", "0", "pending", "not issued", "-", "incomplete"]
+  },
+  "currency_symbols": {
+    "remove": ["$", "₹", "€", "£", "¥", "Rs.", "Rs", "INR", "USD", "EUR"],
+    "thousands_separator": [",", " "],
+    "decimal_separator": "."
+  },
+  "validation_rules": {
+    "min_budget": 0,
+    "max_budget": 999999999999,
+    "project_no_pattern": "^[A-Z0-9\\-\\/]+$",
+    "fiscal_year_range": {
+      "past_years": 1,
+      "future_years": 7
+    }
+  },
+  "error_messages": {
+    "missing_required": "Missing required field: {field}",
+    "invalid_format": "Invalid format for {field}: {value}",
+    "invalid_budget": "Budget amount must be greater than zero",
+    "duplicate_project": "Project with number {project_no} already exists"
+  }
+}
