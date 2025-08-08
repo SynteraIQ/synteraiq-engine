@@ -21,10 +21,10 @@ tasks:
   setup:fresh:
     desc: "Fresh setup - removes all containers and data first (cross-platform)"
     cmds:
-      - cmd: python3 scripts/setup_cross_platform.py --fresh
+      - cmd: python3 scripts/setup_cross_platform.py --fresh --yes
         platforms: [darwin, linux]
         ignore_error: false
-      - cmd: python scripts/setup_cross_platform.py --fresh
+      - cmd: python scripts/setup_cross_platform.py --fresh --yes
         platforms: [windows]
         ignore_error: false
   
@@ -77,12 +77,12 @@ tasks:
     desc: "Check Docker availability"
     cmds:
       - docker --version
-      - docker-compose --version
+      - docker compose version
     preconditions:
       - sh: which docker
         msg: "Docker is not installed. Please install Docker first."
-      - sh: which docker-compose
-        msg: "Docker Compose is not installed. Please install Docker Compose first."
+      - sh: docker compose version >/dev/null 2>&1 || which docker-compose >/dev/null 2>&1
+        msg: "Docker Compose is not installed. Please install Docker Compose (V2) or docker-compose (V1)."
 
   # Database tasks
   db:init:
@@ -92,17 +92,17 @@ tasks:
     cmds:
       - |
         echo "Waiting for PostgreSQL to be ready..."
-        until docker-compose exec -T postgres pg_isready -U postgres -d {{.PROJECT_NAME}}; do
+        until docker compose exec -T postgres pg_isready -U postgres -d {{.PROJECT_NAME}}; do
           echo "Waiting for PostgreSQL..."
           sleep 2
         done
       - |
         echo "Creating database if it doesn't exist..."
-        docker-compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} || echo "Database already exists"
+        docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} || echo "Database already exists"
       - |
         if [ -f "scripts/db/init-db.sql" ]; then
           echo "Running SQL initialization..."
-          docker-compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/init-db.sql
+          docker compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/init-db.sql
         fi
       - |
         echo "Running API Gateway database initialization..."
@@ -114,7 +114,7 @@ tasks:
     cmds:
       - |
         echo "Dropping database..."
-        docker-compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
+        docker compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
       - task: db:init
       - task: db:test-user
   
@@ -130,7 +130,7 @@ tasks:
           echo "  - Start fresh with test@example.com"
           echo ""
           echo "Type 'yes' to continue or press Ctrl+C to cancel"
-      - cmd: docker-compose down -v
+      - cmd: docker compose down -v
         ignore_error: true
       - task: services:up
       - task: db:init
@@ -168,7 +168,7 @@ tasks:
     desc: "Open PostgreSQL shell"
     deps: [services:up]
     cmds:
-      - docker-compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
+      - docker compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
 
   db:migrate:
     desc: "Run database migrations"
@@ -259,21 +259,21 @@ tasks:
   services:up:
     desc: "Start all infrastructure services"
     cmds:
-      - docker-compose up -d
+      - docker compose up -d
   services:down:
     desc: "Stop all infrastructure services"
     cmds:
-      - docker-compose down
+      - docker compose down
 
   services:logs:
     desc: "Show service logs"
     cmds:
-      - docker-compose logs -f {{.CLI_ARGS | default "postgres temporal temporal-web temporal-worker"}}
+      - docker compose logs -f {{.CLI_ARGS | default "postgres temporal temporal-web temporal-worker"}}
 
   services:status:
     desc: "Show service status"
     cmds:
-      - docker-compose ps
+      - docker compose ps
 
   # Development tasks
   dev:
@@ -350,7 +350,7 @@ tasks:
     preconditions:
       - sh: test -d venv
         msg: "Virtual environment not found. Run 'task setup:python' first."
-      - sh: docker-compose ps postgres | grep -q "Up"
+      - sh: docker compose ps postgres | grep -q "Up"
         msg: "PostgreSQL not running. Run 'task services:up' first."
 
   worker:
@@ -362,7 +362,7 @@ tasks:
         echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
         source venv/bin/activate && PYTHONPATH=. python -m flow.temporal.python.worker
     preconditions:
-      - sh: docker-compose ps temporal | grep -q "Up"
+      - sh: docker compose ps temporal | grep -q "Up"
         msg: "Temporal server not running. Run 'task services:up' first."
 
   # Testing tasks
@@ -412,7 +412,7 @@ tasks:
     cmds:
       - task: services:down
       - task: clean
-      - docker-compose down -v
+      - docker compose down -v
       - docker system prune -f
 
   docker:fix:

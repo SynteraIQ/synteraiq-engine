@@ -91,9 +91,7 @@ services:
 
   # Temporal Worker
   temporal-worker:
-    build:
-      context: ./flow/temporal/go
-      dockerfile: Dockerfile
+    image: ghcr.io/synteraiq/worker:1.0.0
     container_name: synteraiq_temporal_worker
     environment:
       - TEMPORAL_HOST=temporal:7233
