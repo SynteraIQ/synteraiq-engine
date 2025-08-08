@@ -1,23 +1,39 @@
 """
 Finance Entities
 
-Financial planning and budgeting entities.
+Financial planning and budgeting entities organized by subdomain.
 """
 
-from .aop_project import AOPProject, AOPProjectYear, ProjectType, ProjectNature, ProjectPriority, ProjectStatus
-from .capex_proposal import CapExProposal, ProposalCategory, ProposalStatus
-from .capex_proposal_attachment import CapExProposalAttachment, AttachmentType
+# Import all CapEx entities from the capex subfolder
+from .capex import (
+    AOPProject,
+    AOPProjectYear,
+    ProjectType,
+    ProjectNature,
+    ProjectPriority,
+    ProjectStatus,
+    CapExProposal,
+    ProposalStatus,
+    ProposalCategory,
+    CapExProposalAttachment,
+    AttachmentType
+)
 
 __all__ = [
+    # AOP Project entities
     "AOPProject",
     "AOPProjectYear", 
     "ProjectType",
     "ProjectNature",
     "ProjectPriority",
     "ProjectStatus",
+    
+    # CapEx Proposal entities
     "CapExProposal",
-    "ProposalCategory",
     "ProposalStatus",
+    "ProposalCategory",
+    
+    # CapEx Attachments
     "CapExProposalAttachment",
     "AttachmentType"
 ]

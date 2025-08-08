@@ -63,12 +63,12 @@ class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     __tablename__ = "aop_projects"
     __table_args__ = (
         UniqueConstraint("account_id", "project_no", name="uq_aop_project_account_no"),
-        Index("ix_aop_project_dept", "dept_id"),
+        Index("ix_aop_project_dept", "department"),
         Index("ix_aop_project_status", "status"),
     )
     
-    # Department/Organization
-    dept_id = Column(UUID(as_uuid=True), nullable=False)  # Department/Workspace ID
+    # Department/Organization (as text from Excel, not a foreign key)
+    department = Column(String(255), nullable=False)  # Department name from Excel
     
     # Project Identification
     project_no = Column(String(50), nullable=False)  # Unique project number
