@@ -381,6 +381,40 @@ This user is automatically created by `scripts/db/init_gateway_db.py` and has fu
   - Test files should ONLY exist in the tests/ folder
   - Any temporary test files created for quick testing MUST be deleted immediately after use
 
+### 9.1 Code Enhancement Rules
+
+**CRITICAL: When enhancing existing functionality:**
+
+**NEVER create new files with similar names:**
+- ❌ WRONG: Creating `approval_enhanced.py` when `approval.py` exists
+- ❌ WRONG: Creating `executor_v2.py` when `executor.py` exists
+- ❌ WRONG: Creating `models_new.py` when `models.py` exists
+
+**ALWAYS follow this enhancement pattern:**
+1. **Backup the original**: Move original to `demos/examples/` or create a backup with descriptive name
+   ```bash
+   # Example: Backing up before enhancement
+   cp flow/agents/approval.py flow/demos/examples/agents/approval_original.py
+   ```
+
+2. **Enhance in place**: Modify the existing file directly
+   ```python
+   # Enhance the existing approval.py, don't create approval_enhanced.py
+   ```
+
+3. **Document the enhancement**: Add comments explaining what was enhanced
+   ```python
+   # Enhanced: Added PENDING state support for manual approvals
+   # Enhanced: Added external approval API integration
+   ```
+
+**Why this matters:**
+- Prevents confusion from multiple similar files
+- Maintains clean codebase
+- Preserves import paths
+- Reduces maintenance burden
+- Examples remain in demos/examples for reference
+
 ### 10. Common Mistakes to Avoid
 
 1. **DON'T mix concerns:**
