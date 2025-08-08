@@ -33,7 +33,7 @@ async_engine = create_async_engine(
     pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "1800")),
     pool_pre_ping=True,
     echo=os.getenv("DB_ECHO", "False").lower() == "true",
-    connect_args=connect_args if connect_args else None,
+    connect_args=connect_args,
 )
 
 logger.info(f"Async engine created for: {DATABASE_URL.split('@')[1] if '@' in DATABASE_URL else DATABASE_URL}")

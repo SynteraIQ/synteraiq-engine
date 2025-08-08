@@ -95,10 +95,10 @@ RUN rm -rf \
 COPY --chown=appuser:appgroup docker-entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh && \
     if [ -f scripts/init-test-data.sh ]; then \
-        chmod +x scripts/init-test-data.sh && \
-        echo "init-test-data.sh found and made executable"; \
+    chmod +x scripts/init-test-data.sh && \
+    echo "init-test-data.sh found and made executable"; \
     else \
-        echo "WARNING: init-test-data.sh not found"; \
+    echo "WARNING: init-test-data.sh not found"; \
     fi
 
 # Switch to non-root user
@@ -115,4 +115,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 ENTRYPOINT ["/usr/bin/dumb-init", "--", "/app/entrypoint.sh"]
 
 # Default command from CLAUDE.md
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]
+CMD ["uvicorn", "api_gateway.main:app", "--host", "0.0.0.0", "--port", "5001", "--workers", "1"]
