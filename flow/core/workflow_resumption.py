@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from flow.core.entities.approval import ApprovalRequest, WorkflowExecution, ApprovalStatus
 from flow.core.repositories.approval_repository import WorkflowExecutionRepository
 from flow.core.models import WorkflowDefinition, Step, StepGroup
-from flow.core.executor_enhanced import execute_workflow_with_pause
+from flow.core.executor import execute_workflow_with_pause
 
 logger = logging.getLogger(__name__)
 

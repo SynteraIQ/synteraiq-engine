@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.session import get_async_session
 from core_platform.auth.dependencies import get_current_user_account
 from flow.agents.approval_enhanced import approval_state_manager, handle_approval_decision
-from flow.core.executor_enhanced import resume_workflow_after_approval, execution_manager
+from flow.core.executor import resume_workflow_after_approval, execution_manager
 
 router = APIRouter(
     prefix="/approvals",
