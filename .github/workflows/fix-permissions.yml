@@ -1,0 +1,44 @@
+name: Test GHCR Permissions
+
+on:
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test-permissions:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Test push permissions
+        run: |
+          OWNER_LC=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "Testing push to: ${REGISTRY}/${OWNER_LC}/engine:test"
+          
+          # Create minimal test image
+          echo "FROM alpine:latest" > Dockerfile.test
+          echo "LABEL test=permissions" >> Dockerfile.test
+          
+          # Build and push test image
+          docker build -f Dockerfile.test -t ${REGISTRY}/${OWNER_LC}/engine:test-permissions .
+          docker push ${REGISTRY}/${OWNER_LC}/engine:test-permissions
+          
+          echo "✅ Permissions test successful!"
+          
+          # Clean up
+          docker rmi ${REGISTRY}/${OWNER_LC}/engine:test-permissions || true
