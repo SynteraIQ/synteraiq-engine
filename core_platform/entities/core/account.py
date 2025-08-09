@@ -10,7 +10,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from .base import BaseEntity
-from .mixins import SoftDeleteMixin, AuditMixin
+from .mixins import SoftDeleteMixin
 
 
 class AccountType(str, enum.Enum):
@@ -27,7 +27,7 @@ class AccountStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
+class Account(BaseEntity, SoftDeleteMixin):
     """Multi-tenant account - top-level enterprise container"""
     __tablename__ = "accounts"
     __table_args__ = (
@@ -72,6 +72,7 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
     meta_data = Column("metadata", JSON, default=dict, nullable=False)  # Custom data - renamed to avoid SQLAlchemy conflict
 
     # ---------- Relationships ----------
+    users = relationship("User", back_populates="account", cascade="all, delete-orphan")
     workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")
     roles = relationship("Role", back_populates="account")
 

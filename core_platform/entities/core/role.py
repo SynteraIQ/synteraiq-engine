@@ -3,10 +3,9 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
 
 from .base import BaseEntity
-from .mixins import AuditMixin
 
 
-class Role(BaseEntity, AuditMixin):
+class Role(BaseEntity):
     __tablename__ = "roles"
     
     name = Column(String, nullable=False)

@@ -87,6 +87,110 @@ task down          # Stop services
 - All entities use versioning (each change = new record)
 - Critical entities (CapexProposal, AOPProject) have version tracking built-in
 
+### 8. Multi-Tenancy Architecture
+
+**CRITICAL Security Model:**
+- **Account** = Customer/Company (e.g., GMR, United Airlines) - COMPLETE ISOLATION
+- **Workspace** = Logical containers within account (org/department/team) - REQUIRED
+- **User** = Belongs to ONE account only (no cross-customer access)
+
+**Workspace Requirements:**
+- Every account has default workspace(s) created during provisioning
+- WorkflowDefinition MUST belong to a workspace (e.g., "Finance Dept CapEx Approval")
+- WorkflowRun MUST belong to a workspace (tracks which dept executed it)
+- NO "account-level" workflows - everything is workspace-scoped for proper organization
+
+**Entity Base Classes:**
+```python
+# Standard entities with audit trail (MOST COMMON - use this by default)
+class User(BaseEntity, StandardEntityMixin):
+    # BaseEntity provides: id, created_at, updated_at, created_by, updated_by
+    # StandardEntityMixin adds: account_id, deleted_at
+    
+# Minimal entities without audit trail (RARE - only for system tables)
+class SystemLog(MinimalEntity):
+    # MinimalEntity provides: id, created_at, updated_at (no audit trail)
+```
+
+**Entity Patterns:**
+```python
+# Standard business entities (80% of cases)
+class User(BaseEntity, StandardEntityMixin):
+    # Total fields: id, timestamps, audit, account_id, deleted_at
+    
+# Workspace-specific entities
+class WorkspaceProject(BaseEntity, WorkspaceEntityMixin):
+    # Total fields: id, timestamps, audit, account_id, workspace_id, deleted_at
+    
+# Versioned critical entities  
+class CapExProposal(BaseEntity, VersionedBusinessEntityMixin):
+    # Total fields: id, timestamps, audit, account_id, version fields, deleted_at
+    
+# Global platform entities (no account scoping)
+class SystemConfig(BaseEntity):
+    # Total fields: id, timestamps, audit (no account_id)
+```
+
+**Combined Mixins (USE THESE):**
+- `StandardEntityMixin`: Account-scoped entities (account + soft delete)
+- `WorkspaceEntityMixin`: Workspace-specific (account + workspace + soft delete)
+- `VersionedBusinessEntityMixin`: Critical business entities (account + versioning + soft delete)
+
+**Base Mixins (for custom combinations):**
+- `TenantScopedMixin`: Adds account_id
+- `WorkspaceScopedMixin`: Adds workspace_id
+- `SoftDeleteMixin`: Adds deleted_at, deleted_by, restore() method
+- `VersionedEntityMixin`: Full immutable versioning support
+
+**When to use SoftDeleteMixin:**
+✅ USE for:
+- Business entities (User, Account, Workspace)
+- Financial records (CapExProposal, Invoice)
+- Any data that might need recovery
+
+❌ DON'T USE for:
+- Junction tables (UserRole) - hard delete for clean relationships
+- Audit logs (WorkflowRun, StepRun) - immutable history
+- Reference data (Permission, Role) - typically permanent
+- Versioned entities - use versioning instead
+
+**Versioning Strategy (VersionedEntityMixin):**
+```python
+class CapExProposal(BaseEntity, VersionedBusinessEntityMixin):
+    __tablename__ = "capex_proposals"
+    __version_unique_with__ = ['proposal_no']  # Identifies entity across versions
+    
+# Creating new versions:
+proposal.create_new_version("patch")  # 1.0.0 → 1.0.1 (typos, minor fixes)
+proposal.create_new_version("minor")  # 1.0.0 → 1.1.0 (new fields, non-breaking)  
+proposal.create_new_version("major")  # 1.0.0 → 2.0.0 (requires re-approval)
+
+# Version lifecycle:
+proposal.is_draft      # Can be edited
+proposal.publish(user_id)  # Makes it current and locks from editing
+proposal.archive(user_id, reason)  # Retires the version
+```
+
+**Entities Using Versioning:**
+- **CapExProposal, AOPProject**: Financial documents needing approval history
+- **WorkflowTemplate**: Reusable patterns (e.g., "Standard CapEx Approval v2.0")
+- **WorkflowDefinition**: Specific instances (e.g., "Finance CapEx Approval v1.2")
+- **CapexApprovalRule**: Business rules that change over time
+
+**Version Benefits:**
+- Complete audit trail (who changed what, when)
+- Rollback capability (revert to previous version)
+- Approval workflow support (draft → published)
+- Immutable history for compliance
+
+**Note:** BaseEntity now includes audit trail (created_by/updated_by) by default!
+
+**Security Rules:**
+1. NEVER allow users from one account to access another account's data
+2. Users are scoped to accounts (john@gmr.com in GMR ≠ john@contractor.com in United)
+3. Email/username unique within account, not globally
+4. UserRole maps users to roles with scope (global/account/workspace)
+
 ## 🔒 FROZEN FILES - DO NOT MODIFY
 
 ### /api_gateway/routers/core/auth_router.py

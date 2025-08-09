@@ -13,9 +13,10 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID, JSONB, ARRAY
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
+from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin
 
 
-class WorkflowRun(BaseEntity):
+class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     Execution instance of a workflow.
     Tracks runtime state, results, and metrics.
@@ -25,22 +26,13 @@ class WorkflowRun(BaseEntity):
     - Tracks complete execution state
     - Links to any target entity generically
     - Supports resubmission/revision
+    - NO soft delete - audit logs must be immutable
+    - MUST belong to a workspace for proper scoping
     """
     __tablename__ = "workflow_runs"
     
-    # ========== Multi-tenancy ==========
-    account_id = Column(
-        PGUUID(as_uuid=True), 
-        nullable=False, 
-        index=True,
-        comment="Account context"
-    )
-    
-    workspace_id = Column(
-        PGUUID(as_uuid=True), 
-        nullable=True,
-        comment="Workspace context"
-    )
+    # account_id comes from TenantScopedMixin (required)
+    # workspace_id comes from WorkspaceScopedMixin (required)
     
     # ========== Link to Definition (REQUIRED) ==========
     definition_id = Column(
@@ -277,7 +269,7 @@ class WorkflowRun(BaseEntity):
         return f"<WorkflowRun {self.id} ({self.domain}:{self.status})>"
 
 
-class StepRun(BaseEntity):
+class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     Execution of a single step (agent invocation) within a workflow.
     
@@ -286,6 +278,8 @@ class StepRun(BaseEntity):
     - Agent performance metrics
     - Input/output data
     - Decisions and approvals
+    - NO soft delete - audit logs must be immutable
+    - Inherits workspace scope from parent WorkflowRun
     """
     __tablename__ = "step_runs"
     
@@ -294,6 +288,7 @@ class StepRun(BaseEntity):
         PGUUID(as_uuid=True), 
         ForeignKey("workflow_runs.id"), 
         nullable=False,
+        index=True,
         comment="Parent workflow run"
     )
     

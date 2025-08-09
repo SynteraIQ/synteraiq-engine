@@ -3,33 +3,33 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship, declared_attr
 from sqlalchemy.ext.declarative import declared_attr
 from datetime import datetime, timezone
+from uuid import UUID as UUIDType
 
 
-class AuditMixin:
-    """Adds audit trail fields to track who created/updated entities."""
-    
-    created_by = Column(
-        UUID(as_uuid=True), 
-        ForeignKey("users.id"), 
-        nullable=True,  # Nullable for system-created entities
-        index=True
-    )
-    
-    updated_by = Column(
-        UUID(as_uuid=True), 
-        ForeignKey("users.id"), 
-        nullable=True,
-        index=True
-    )
-
+# ============================================================================
+# BASE MIXINS - Single responsibility mixins
+# ============================================================================
 
 class SoftDeleteMixin:
-    """Adds soft-delete support to entities."""
-    deleted_at = Column(DateTime(timezone=True), nullable=True)
+    """
+    Adds soft-delete support to entities.
+    
+    Use for: Business entities that should be recoverable
+    Don't use for: Junction tables, audit logs, reference data
+    """
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    deleted_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
 
-    def soft_delete(self):
+    def soft_delete(self, user_id: UUIDType = None):
         """Mark entity as deleted."""
         self.deleted_at = datetime.now(timezone.utc)
+        if user_id:
+            self.deleted_by = user_id
+
+    def restore(self):
+        """Restore a soft-deleted entity."""
+        self.deleted_at = None
+        self.deleted_by = None
 
     @property
     def is_deleted(self) -> bool:
@@ -43,6 +43,16 @@ class TenantScopedMixin:
     )
 
 
+class WorkspaceScopedMixin:
+    """
+    Adds workspace scoping for entities that belong to a specific workspace.
+    Note: Entities with this mixin should also have TenantScopedMixin for account isolation.
+    """
+    workspace_id = Column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=False, index=True
+    )
+
+
 class VersionedEntityMixin:
     """
     Adds immutable versioning support to any entity.
@@ -50,20 +60,36 @@ class VersionedEntityMixin:
     Key features:
     - Each version is a new record (immutable)
     - Tracks version lineage via parent_version_id
-    - Semantic versioning support
+    - Semantic versioning support (major.minor.patch)
     - Complete audit trail in metadata
     - Status tracking (draft, published, archived)
     
     Usage:
         class CapexProposal(BaseEntity, VersionedEntityMixin):
-            __versioned__ = True
-            __version_unique_with__ = ['proposal_number']  # Fields that identify the entity
+            __tablename__ = "capex_proposals"
+            __version_unique_with__ = ['proposal_no']  # Fields that identify the entity
+            __table_args_orig__ = (...)  # Original constraints to preserve
+    
+    Versioning Strategy:
+    - 1.0.0 → 1.0.1 (patch): Minor corrections, typos
+    - 1.0.0 → 1.1.0 (minor): New fields, changes that don't break approval
+    - 1.0.0 → 2.0.0 (major): Significant changes requiring re-approval
     """
     
     # Version fields
-    version = Column(String(50), nullable=False, default="1.0.0")
-    version_status = Column(String(20), nullable=False, default="draft")
-    is_current = Column(Boolean, default=False, nullable=False)
+    version = Column(String(50), nullable=False, default="1.0.0", index=True)
+    version_status = Column(
+        String(20), 
+        nullable=False, 
+        default="draft",
+        comment="draft|published|archived"
+    )
+    is_current = Column(
+        Boolean, 
+        default=False, 
+        nullable=False,
+        comment="Only one version can be current"
+    )
     
     # Lineage tracking
     @declared_attr
@@ -125,17 +151,45 @@ class VersionedEntityMixin:
         
         return tuple(args)
     
-    def create_new_version(self, new_version: str, change_summary: str = None):
+    def create_new_version(self, 
+                          version_type: str = "patch", 
+                          change_summary: str = None,
+                          user_id: UUIDType = None):
         """
         Create a new version of this entity.
-        Returns a new instance with updated version.
+        
+        Args:
+            version_type: "major", "minor", or "patch" (default: "patch")
+            change_summary: Description of changes
+            user_id: User creating the new version
+            
+        Returns:
+            New instance with incremented version
         """
+        # Calculate new version number
+        current_parts = self.version.split('.')
+        major = int(current_parts[0])
+        minor = int(current_parts[1]) if len(current_parts) > 1 else 0
+        patch = int(current_parts[2]) if len(current_parts) > 2 else 0
+        
+        if version_type == "major":
+            new_version = f"{major + 1}.0.0"
+        elif version_type == "minor":
+            new_version = f"{major}.{minor + 1}.0"
+        else:  # patch
+            new_version = f"{major}.{minor}.{patch + 1}"
+        
         # Copy all attributes except id and version fields
         new_data = {}
+        excluded_fields = {
+            'id', 'created_at', 'updated_at', 'created_by', 'updated_by',
+            'version', 'parent_version_id', 'published_at', 'published_by',
+            'version_status', 'is_current', 'archived_at', 'archived_by',
+            'archived_reason', 'version_metadata'
+        }
+        
         for column in self.__table__.columns:
-            if column.name not in ['id', 'created_at', 'updated_at', 'version', 
-                                   'parent_version_id', 'published_at', 'published_by',
-                                   'version_status', 'is_current']:
+            if column.name not in excluded_fields:
                 new_data[column.name] = getattr(self, column.name)
         
         # Create new instance
@@ -145,17 +199,24 @@ class VersionedEntityMixin:
         new_instance.version_status = "draft"
         new_instance.is_current = False
         
+        # Set audit fields if user provided
+        if user_id:
+            new_instance.created_by = user_id
+            new_instance.updated_by = user_id
+        
         # Track change in metadata
         new_instance.version_metadata = {
             'created_from': str(self.id),
             'previous_version': self.version,
+            'version_type': version_type,
             'change_summary': change_summary,
-            'created_at': datetime.now(timezone.utc).isoformat()
+            'created_at': datetime.now(timezone.utc).isoformat(),
+            'created_by': str(user_id) if user_id else None
         }
         
         return new_instance
     
-    def publish(self, user_id: UUID):
+    def publish(self, user_id: UUIDType):
         """Publish this version and mark as current."""
         # Mark all other versions as not current
         self.is_current = True
@@ -171,7 +232,7 @@ class VersionedEntityMixin:
             'by': str(user_id)
         }
     
-    def archive(self, user_id: UUID, reason: str = None):
+    def archive(self, user_id: UUIDType, reason: str = None):
         """Archive this version."""
         self.version_status = "archived"
         self.is_current = False
@@ -187,3 +248,74 @@ class VersionedEntityMixin:
             'by': str(user_id),
             'reason': reason
         }
+    
+    @property
+    def is_draft(self) -> bool:
+        """Check if this version is a draft."""
+        return self.version_status == "draft"
+    
+    @property
+    def is_published(self) -> bool:
+        """Check if this version is published."""
+        return self.version_status == "published"
+    
+    @property
+    def is_archived(self) -> bool:
+        """Check if this version is archived."""
+        return self.version_status == "archived"
+    
+    @property
+    def version_info(self) -> dict:
+        """Get parsed version information."""
+        parts = self.version.split('.')
+        return {
+            'major': int(parts[0]) if parts else 0,
+            'minor': int(parts[1]) if len(parts) > 1 else 0,
+            'patch': int(parts[2]) if len(parts) > 2 else 0,
+            'full': self.version
+        }
+    
+    def can_edit(self) -> bool:
+        """Check if this version can be edited (only drafts can be edited)."""
+        return self.version_status == "draft"
+    
+    def get_change_summary(self) -> str:
+        """Get the change summary from metadata."""
+        if self.version_metadata and 'change_summary' in self.version_metadata:
+            return self.version_metadata['change_summary']
+        return None
+
+
+# ============================================================================
+# COMBINED MIXINS - Common patterns for convenience
+# ============================================================================
+
+class StandardEntityMixin(TenantScopedMixin, SoftDeleteMixin):
+    """
+    Standard entity pattern for most business entities.
+    Combines with BaseEntity to provide: account_id, deleted_at
+    (BaseEntity already has: id, created_at, updated_at, created_by, updated_by)
+    
+    Use for: User, Workspace, Project, etc.
+    """
+    pass
+
+
+class WorkspaceEntityMixin(TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin):
+    """
+    For entities that belong to a specific workspace.
+    Combines with BaseEntity to provide: account_id, workspace_id, deleted_at
+    
+    Use for: WorkspaceProject, WorkspaceTask, etc.
+    """
+    pass
+
+
+class VersionedBusinessEntityMixin(TenantScopedMixin, VersionedEntityMixin, SoftDeleteMixin):
+    """
+    For critical business entities that need version tracking.
+    Combines with BaseEntity to provide: account_id, version fields, deleted_at
+    
+    Use for: CapExProposal, AOPProject, Contract, etc.
+    """
+    pass

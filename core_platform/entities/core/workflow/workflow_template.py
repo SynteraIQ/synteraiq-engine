@@ -14,10 +14,10 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import AuditMixin
+from core_platform.entities.core.mixins import VersionedEntityMixin
 
 
-class WorkflowTemplate(BaseEntity, AuditMixin):
+class WorkflowTemplate(BaseEntity, VersionedEntityMixin):
     """
     Reusable workflow template that defines the pattern.
     
@@ -54,6 +54,7 @@ class WorkflowTemplate(BaseEntity, AuditMixin):
     }
     """
     __tablename__ = "workflow_templates"
+    __version_unique_with__ = ['slug']  # Slug identifies the template across versions
     
     # ========== Multi-tenancy ==========
     account_id = Column(

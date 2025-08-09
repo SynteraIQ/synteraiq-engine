@@ -5,8 +5,18 @@ Core domain models for the SynteraIQ platform.
 """
 
 # Base classes
-from .base import Base, BaseEntity
-from .mixins import SoftDeleteMixin, TenantScopedMixin, VersionedEntityMixin, AuditMixin
+from .base import Base, BaseEntity, MinimalEntity
+from .mixins import (
+    # Base mixins
+    SoftDeleteMixin, 
+    TenantScopedMixin, 
+    WorkspaceScopedMixin, 
+    VersionedEntityMixin,
+    # Combined mixins
+    StandardEntityMixin,
+    WorkspaceEntityMixin,
+    VersionedBusinessEntityMixin
+)
 
 # Account and configurations
 from .account import Account, AccountType, AccountStatus
@@ -49,10 +59,16 @@ __all__ = [
     # Base
     "Base",
     "BaseEntity",
+    "MinimalEntity",
+    # Base mixins
     "SoftDeleteMixin",
     "TenantScopedMixin",
+    "WorkspaceScopedMixin",
     "VersionedEntityMixin",
-    "AuditMixin",
+    # Combined mixins
+    "StandardEntityMixin",
+    "WorkspaceEntityMixin",
+    "VersionedBusinessEntityMixin",
 
     # Account
     "Account",

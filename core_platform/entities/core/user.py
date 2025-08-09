@@ -4,7 +4,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import SoftDeleteMixin, AuditMixin
+from core_platform.entities.core.mixins import StandardEntityMixin
 
 
 class UserStatus(str, enum.Enum):
@@ -15,16 +15,18 @@ class UserStatus(str, enum.Enum):
     PENDING = "pending"
 
 
-class User(BaseEntity, SoftDeleteMixin, AuditMixin):
-    """Global user entity - can belong to multiple accounts/workspaces via roles"""
+class User(BaseEntity, StandardEntityMixin):
+    """Account-scoped user entity - belongs to one account, can have roles in multiple workspaces"""
     __tablename__ = "users"
     __table_args__ = (
         Index('ix_users_status', 'status'),
+        Index('ix_users_account_email', 'account_id', 'email', unique=True),
+        Index('ix_users_account_username', 'account_id', 'username', unique=True),
     )
     
-    # Authentication
-    email = Column(String(255), unique=True, nullable=False, index=True)
-    username = Column(String(100), unique=True, nullable=True)
+    # Authentication (unique within account, not globally)
+    email = Column(String(255), nullable=False, index=True)
+    username = Column(String(100), nullable=True)
     password_hash = Column(String(255), nullable=True)  # Null for SSO users
     
     # Profile
@@ -55,6 +57,7 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
     meta_data = Column("metadata", JSON, default=dict, nullable=False)
     
     # Relationships
+    account = relationship("Account", back_populates="users")
     user_roles = relationship("UserRole", back_populates="user", cascade="all, delete-orphan", foreign_keys="UserRole.user_id")
     
     @property

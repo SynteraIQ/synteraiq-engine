@@ -15,10 +15,10 @@ from sqlalchemy.orm import relationship, validates
 import re
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import AuditMixin, TenantScopedMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin, VersionedEntityMixin
 
 
-class WorkflowDefinition(BaseEntity, TenantScopedMixin, AuditMixin):
+class WorkflowDefinition(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, VersionedEntityMixin):
     """
     Specific instance/version of a workflow template.
     
@@ -27,6 +27,7 @@ class WorkflowDefinition(BaseEntity, TenantScopedMixin, AuditMixin):
     - Contains specific configuration and version
     - Immutable (each version is a new record, never updated)
     - What actually gets executed in WorkflowRuns
+    - MUST belong to a workspace (e.g., "Finance Dept", "Engineering")
     
     Relationship:
     - Template: "CapEx Approval Template" (the pattern)
@@ -49,21 +50,10 @@ class WorkflowDefinition(BaseEntity, TenantScopedMixin, AuditMixin):
     }
     """
     __tablename__ = "workflow_definitions"
+    __version_unique_with__ = ['slug']  # Slug identifies the workflow across versions
     
-    # ========== Multi-tenancy ==========
-    account_id = Column(
-        PGUUID(as_uuid=True), 
-        nullable=False, 
-        index=True,
-        comment="Account that owns this definition"
-    )
-    
-    workspace_id = Column(
-        PGUUID(as_uuid=True), 
-        nullable=True, 
-        index=True,
-        comment="Optional workspace scope"
-    )
+    # account_id comes from TenantScopedMixin
+    # workspace_id comes from WorkspaceScopedMixin
     
     # ========== Template Reference ==========
     template_id = Column(
@@ -79,14 +69,10 @@ class WorkflowDefinition(BaseEntity, TenantScopedMixin, AuditMixin):
         String(255), 
         nullable=False, 
         index=True,
-        comment="Unique identifier, e.g., 'capex-approval-finance-v1'"
+        comment="Unique identifier, e.g., 'capex-approval-finance'"
     )
     
-    version = Column(
-        String(50), 
-        nullable=False,
-        comment="Semantic version: 1.0.0"
-    )
+    # version field comes from VersionedEntityMixin
     
     name = Column(
         String(255), 
