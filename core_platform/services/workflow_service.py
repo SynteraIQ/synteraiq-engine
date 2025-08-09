@@ -12,7 +12,7 @@ from core_platform.data_layer.workflow_repository import (
     WorkflowRepository, WorkflowTemplateRepository,
     WorkflowRunRepository, StepRunRepository, StepRuleRepository
 )
-from core_platform.entities.core.workflow import (
+from core_platform.entities.core.workflow_types import (
     Workflow, WorkflowTemplate, WorkflowRun, StepRun, StepRule,
     WorkflowRunStatus, StepRunStatus
 )

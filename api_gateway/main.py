@@ -17,6 +17,7 @@ from api_gateway.routers.core import account_router
 from api_gateway.routers.core.auth_router import router as auth_router
 from api_gateway.routers.core.workspace_router import router as workspace_router
 from api_gateway.routers.core.user_router import router as user_router
+from api_gateway.routers.core.role_router import router as role_router
 from api_gateway.routers.finance.aop import aop_project_router, aop_upload_router
 from api_gateway.routers.finance.capex import capex_proposal_router, capex_workflow_router
 from api_gateway.routers.workflow.flow_router import router as flow_router
@@ -219,6 +220,10 @@ app.include_router(
 )
 app.include_router(
     user_router,
+    prefix=f"{settings.API_V1_STR}/core",
+)
+app.include_router(
+    role_router,
     prefix=f"{settings.API_V1_STR}/core",
 )
 app.include_router(

@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 import json
 
-from core_platform.entities.core.workflow import (
+from core_platform.entities.core.workflow_types import (
     WorkflowRun as WorkflowRunEntity, 
     StepRun as StepRunEntity,
     Workflow as WorkflowEntity,

@@ -19,7 +19,7 @@ from core_platform.entities.finance.capex.capex_approval_rules import (
     RuleSet,
     RuleAction
 )
-from core_platform.entities.core.workflow import (
+from core_platform.entities.core.workflow_types import (
     WorkflowTemplate,
     WorkflowDefinition
 )

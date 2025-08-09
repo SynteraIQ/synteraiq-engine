@@ -26,15 +26,19 @@ from .role import Role
 from .permission import Permission
 from .user_role import UserRole, RoleScope
 
-# Workflow entities
-from .workflow import (
+# Workflow entities and types
+from .workflow_types import (
     WorkflowTemplate,
     WorkflowDefinition,
     WorkflowRun,
     StepRun,
     WorkflowStatus,
     RunStatus,
-    StepStatus
+    StepStatus,
+    StepType,
+    AgentType,
+    ExecutionMode,
+    ApprovalDecision
 )
 
 __all__ = [
@@ -68,12 +72,18 @@ __all__ = [
     "UserRole",
     "RoleScope",
     
-    # Workflow
+    # Workflow entities
     "WorkflowTemplate",
     "WorkflowDefinition",
     "WorkflowRun",
     "StepRun",
+    
+    # Workflow types/enums
     "WorkflowStatus",
     "RunStatus",
     "StepStatus",
+    "StepType",
+    "AgentType",
+    "ExecutionMode",
+    "ApprovalDecision",
 ]

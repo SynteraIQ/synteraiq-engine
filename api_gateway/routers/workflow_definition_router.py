@@ -23,7 +23,7 @@ from api_gateway.schemas.workflow_definition_schemas import (
 )
 from core_platform.services.workflow_authoring_service import WorkflowAuthoringService
 from core_platform.services.workflow_execution_service import WorkflowExecutionService
-from core_platform.entities.core.workflow import WorkflowDefinition
+from core_platform.entities.core.workflow_types import WorkflowDefinition
 from api_gateway.dependencies import get_db_session, get_current_user, CurrentUser
 
 

@@ -20,7 +20,7 @@ from api.schemas.capex_schemas import (
 from api_gateway.dependencies import get_current_user, CurrentUser
 from core_platform.database import get_async_session
 from core_platform.entities.capex_proposal import ProposalStatus
-from core_platform.entities.core.workflow import StepRunStatus, WorkflowRunStatus
+from core_platform.entities.core.workflow_types import StepRunStatus, WorkflowRunStatus
 from core_platform.repositories.capex_repository import CapexRepository
 from core_platform.repositories.workflow_repository import WorkflowRepository
 from flow.temporal.client_worker.client import get_temporal_client

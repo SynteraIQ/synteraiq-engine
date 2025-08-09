@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.workflow_authoring_service import WorkflowAuthoringService
 from core_platform.services.workflow_execution_service import WorkflowExecutionService
-from core_platform.entities.core.workflow import WorkflowStatus as WorkflowDefinitionStatus
+from core_platform.entities.core.workflow_types import WorkflowStatus as WorkflowDefinitionStatus
 
 
 @pytest.mark.asyncio
@@ -282,7 +282,7 @@ async def test_workflow_resubmission(session: AsyncSession):
     }
     
     # Create mock original run for testing
-    from core_platform.entities.core.workflow import WorkflowRun, WorkflowRunStatus
+    from core_platform.entities.core.workflow_types import WorkflowRun, WorkflowRunStatus
     
     original_run = WorkflowRun(
         id=original_run_id,

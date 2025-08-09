@@ -7,8 +7,8 @@ The actual entity definitions are organized under core/engine/ for clarity.
 
 from enum import Enum as PyEnum
 
-# Import all engine entities
-from .engine import (
+# Import all workflow entities
+from .workflow import (
     WorkflowTemplate,
     WorkflowDefinition,
     WorkflowRun,

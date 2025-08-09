@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from core_platform.entities.core import Base
-from core_platform.entities.core.workflow import (
+from core_platform.entities.core.workflow_types import (
     WorkflowRun, StepRun, Workflow,
     WorkflowRunStatus, StepRunStatus
 )

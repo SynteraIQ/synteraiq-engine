@@ -1,5 +1,5 @@
 import enum
-from sqlalchemy import Column, ForeignKey, DateTime, UniqueConstraint, CheckConstraint, String, Enum
+from sqlalchemy import Column, ForeignKey, DateTime, UniqueConstraint, CheckConstraint, String, Enum, Boolean
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -44,7 +44,10 @@ class UserRole(BaseEntity):
     
     # Assignment metadata
     assigned_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    granted_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)  # Alias for assigned_by
+    granted_at = Column(DateTime(timezone=True), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
     
     # Relationships
     user = relationship("User", back_populates="user_roles", foreign_keys=[user_id])

@@ -14,7 +14,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
-from core_platform.entities.core.engine import WorkflowTemplate
+from core_platform.entities.core.workflow import WorkflowTemplate
 from core_platform.data_layer.base_repository import BaseRepository
 
 

@@ -8,7 +8,7 @@ from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.core.workflow import (
+from core_platform.entities.core.workflow_types import (
     WorkflowDefinition,
     WorkflowStatus as WorkflowDefinitionStatus
 )

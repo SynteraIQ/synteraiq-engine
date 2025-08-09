@@ -19,7 +19,7 @@ from core_platform.services.simple_capex_workflow import SimpleCapexWorkflow
 from core_platform.services.capex_rule_evaluator import CapexRuleEvaluator
 from assistants.finance.services.capex_proposal_service import CapExProposalService
 from core_platform.entities.finance.capex.capex_proposal import CapexProposal
-from core_platform.entities.core.workflow import WorkflowTemplate
+from core_platform.entities.core.workflow_types import WorkflowTemplate
 from core_platform.data_layer.workflow_repository import WorkflowRepository
 
 

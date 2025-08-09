@@ -1,8 +1,10 @@
 """
-Workflow Engine Entities
+Workflow Entities
 
-Core entities for the workflow execution engine.
-Organized for clarity and modularity.
+Core workflow domain entities organized by lifecycle:
+- Template: Reusable workflow blueprints
+- Definition: Concrete workflow instances
+- Run: Workflow execution tracking
 """
 
 from .workflow_template import WorkflowTemplate

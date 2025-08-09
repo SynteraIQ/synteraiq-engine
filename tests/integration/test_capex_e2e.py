@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from core_platform.entities.core import BaseEntity
 from core_platform.entities.capex_proposal import CapexProposal, ProposalStatus
-from core_platform.entities.core.workflow import WorkflowRun, StepRun, WorkflowRunStatus, StepRunStatus
+from core_platform.entities.core.workflow_types import WorkflowRun, StepRun, WorkflowRunStatus, StepRunStatus
 from core_platform.repositories.capex_repository import CapexRepository
 from core_platform.repositories.workflow_repository import WorkflowRepository
 from assistants.finance.capex.services.workflow_builder import CapexWorkflowBuilder

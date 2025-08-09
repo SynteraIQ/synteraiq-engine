@@ -9,7 +9,7 @@ from uuid import uuid4
 from datetime import datetime, timezone
 
 # In production, these would be proper imports
-# from core_platform.entities.core.workflow import Workflow, WorkflowRun
+# from core_platform.entities.core.workflow_types import Workflow, WorkflowRun
 # from core_platform.services.workflow_service import WorkflowService
 
 

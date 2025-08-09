@@ -24,8 +24,8 @@ from api_gateway.schemas.workflow_run_schemas import (
 )
 from core_platform.services.workflow_execution_service import WorkflowExecutionService
 from core_platform.services.workflow_authoring_service import WorkflowAuthoringService
-from core_platform.entities.core.workflow import WorkflowRun, StepRun
-from core_platform.entities.core.workflow import WorkflowStatus as WorkflowDefinitionStatus
+from core_platform.entities.core.workflow_types import WorkflowRun, StepRun
+from core_platform.entities.core.workflow_types import WorkflowStatus as WorkflowDefinitionStatus
 from api_gateway.dependencies import get_db_session, get_current_user, CurrentUser
 from assistants.finance.services.capex_proposal_service import CapExProposalService
 
