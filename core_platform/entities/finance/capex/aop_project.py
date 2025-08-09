@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin
 
 
 class ProjectType(str, enum.Enum):
@@ -54,15 +54,21 @@ class ProjectStatus(str, enum.Enum):
     COMPLETED = "completed"
 
 
-class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
+class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
-    AOP Project entity - represents a budgeted project line item.
+    AOP Project entity with Versioning - represents a budgeted project line item.
+    
+    Versioning:
+    - Tracks all budget changes and approvals
+    - Each modification creates a new immutable version
+    - Maintains complete audit trail of budget adjustments
     
     Contains metadata about a CapEx project and links to multi-year allocations.
     """
     __tablename__ = "aop_projects"
-    __table_args__ = (
-        UniqueConstraint("account_id", "project_no", name="uq_aop_project_account_no"),
+    __version_unique_with__ = ['project_no']  # Project number identifies the entity across versions
+    __table_args_orig__ = (  # Original constraints, will be merged with version constraints
+        # Note: Unique constraint now handled by versioning mixin with version field
         Index("ix_aop_project_dept", "department"),
         Index("ix_aop_project_status", "status"),
     )

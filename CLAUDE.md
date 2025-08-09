@@ -81,10 +81,11 @@ task down          # Stop services
 
 **IMPORTANT for MVP:**
 - `task setup:fresh` ALWAYS drops and recreates all tables
-- Uses `scripts/db/create_mvp_tables.sql` directly (bypasses alembic timeout issues)
+- Uses `scripts/db/create_mvp_tables.sql` directly 
 - Creates 25+ tables including: accounts, users, workspaces, workflows, finance (AOP/CapEx)
-- No incremental migrations during MVP - all tables in one SQL file
-- Alembic is stamped but not used for execution (to avoid timeout issues)
+- **NO MIGRATIONS** - Fresh installation only
+- All entities use versioning (each change = new record)
+- Critical entities (CapexProposal, AOPProject) have version tracking built-in
 
 ## 🔒 FROZEN FILES - DO NOT MODIFY
 

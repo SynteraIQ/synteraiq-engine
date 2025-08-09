@@ -6,7 +6,7 @@ Core domain models for the SynteraIQ platform.
 
 # Base classes
 from .base import Base, BaseEntity
-from .mixins import SoftDeleteMixin, TenantScopedMixin
+from .mixins import SoftDeleteMixin, TenantScopedMixin, VersionedEntityMixin
 
 # Account and configurations
 from .account import Account, AccountType, AccountStatus
@@ -18,6 +18,7 @@ from .account_workflow_config import AccountWorkflowConfig
 
 # Workspace
 from .workspace import Workspace, WorkspaceType
+from .workspace_config import WorkspaceConfig
 
 # Users and RBAC
 from .user import User, UserStatus
@@ -25,12 +26,24 @@ from .role import Role
 from .permission import Permission
 from .user_role import UserRole, RoleScope
 
+# Workflow entities
+from .workflow import (
+    WorkflowTemplate,
+    WorkflowDefinition,
+    WorkflowRun,
+    StepRun,
+    WorkflowStatus,
+    RunStatus,
+    StepStatus
+)
+
 __all__ = [
     # Base
     "Base",
     "BaseEntity",
     "SoftDeleteMixin",
     "TenantScopedMixin",
+    "VersionedEntityMixin",
 
     # Account
     "Account",
@@ -45,6 +58,7 @@ __all__ = [
     # Workspace
     "Workspace",
     "WorkspaceType",
+    "WorkspaceConfig",
 
     # Users and RBAC
     "User",
@@ -53,4 +67,13 @@ __all__ = [
     "Permission",
     "UserRole",
     "RoleScope",
+    
+    # Workflow
+    "WorkflowTemplate",
+    "WorkflowDefinition",
+    "WorkflowRun",
+    "StepRun",
+    "WorkflowStatus",
+    "RunStatus",
+    "StepStatus",
 ]

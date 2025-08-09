@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin
 
 
 class ProposalCategory(str, enum.Enum):
@@ -39,21 +39,27 @@ class ProposalStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
+class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
-    Capital Expenditure Proposal Entity
+    Capital Expenditure Proposal Entity with Versioning
     
     Represents a request for capital expenditure with full multi-currency support.
     Can be linked to AOP projects (budgeted) or standalone (unbudgeted).
+    
+    Versioning:
+    - Each modification creates a new version (immutable records)
+    - Tracks complete history of changes
+    - Supports draft/published/archived lifecycle
     """
     
     __tablename__ = "capex_proposals"
-    __table_args__ = (
+    __version_unique_with__ = ['proposal_no']  # Proposal number identifies the entity across versions
+    __table_args_orig__ = (  # Original constraints, will be merged with version constraints
         Index('ix_capex_proposals_account_status', 'account_id', 'status'),
         Index('ix_capex_proposals_aop_project', 'aop_project_id'),
         Index('ix_capex_proposals_submitted_by', 'submitted_by'),
         Index('ix_capex_proposals_proposal_no', 'proposal_no'),
-        UniqueConstraint('account_id', 'proposal_no', name='uq_capex_proposal_no_per_account'),
+        # Note: Unique constraint now handled by versioning mixin with version field
     )
     
     # ========== Identification ==========
@@ -207,6 +213,13 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     )
     
     # ========== Workflow Integration ==========
+    workflow_template_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey('workflow_templates.id', ondelete='SET NULL'),
+        nullable=True,
+        comment="Reference to workflow template to use for approvals"
+    )
+    
     workflow_instance_id = Column(
         String(100),
         nullable=True,
@@ -225,6 +238,11 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
         "AOPProject",
         back_populates="capex_proposals",
         foreign_keys=[aop_project_id]
+    )
+    
+    workflow_template = relationship(
+        "WorkflowTemplate",
+        foreign_keys=[workflow_template_id]
     )
     
     submitter = relationship(

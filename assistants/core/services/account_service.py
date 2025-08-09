@@ -4,13 +4,16 @@ Account Service
 Business logic layer for account management.
 """
 
-from typing import List, Optional
-from uuid import UUID
+from typing import List, Optional, Dict, Any
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.data_layer import AccountRepository
-from core_platform.entities.core import Account, AccountStatus
+from core_platform.entities.core import (
+    Account, AccountStatus, AccountType,
+    Workspace, WorkspaceType
+)
 
 from ..schemas.account_schema import (
     AccountCreateRequest,
@@ -29,7 +32,12 @@ class AccountService:
         self, request: AccountCreateRequest
     ) -> AccountResponse:
         """
-        Create a new account with default configurations.
+        Create a new account with default configurations and workspaces.
+        
+        Creates default workspaces based on account type:
+        - INDIVIDUAL: Single "Personal" workspace
+        - BUSINESS: "Operations", "Finance", "HR" workspaces
+        - ENTERPRISE: Department-based workspaces + "Corporate"
         
         Args:
             request: Account creation request
@@ -37,6 +45,7 @@ class AccountService:
         Returns:
             Created account response
         """
+        # Create the account
         account = await self.repository.create(
             name=request.name,
             slug=request.slug,
@@ -46,7 +55,148 @@ class AccountService:
             meta_data=request.meta_data,
         )
         
+        # Create default workspaces based on account type
+        await self._create_default_workspaces(account)
+        
         return AccountResponse.from_entity(account)
+    
+    async def _create_default_workspaces(self, account: Account) -> None:
+        """
+        Create default workspaces based on account type.
+        
+        Args:
+            account: The newly created account
+        """
+        session = self.repository.session
+        default_workspaces = self._get_default_workspace_config(account.type)
+        
+        for ws_config in default_workspaces:
+            workspace = Workspace(
+                id=uuid4(),
+                account_id=account.id,
+                name=ws_config["name"],
+                slug=ws_config["slug"],
+                description=ws_config.get("description"),
+                type=ws_config.get("type", WorkspaceType.DEPARTMENT),
+                metadata={
+                    "is_default": True,
+                    "created_with_account": True,
+                    "purpose": ws_config.get("purpose", "general")
+                }
+            )
+            session.add(workspace)
+        
+        await session.flush()
+    
+    def _get_default_workspace_config(self, account_type: AccountType) -> List[Dict[str, Any]]:
+        """
+        Get default workspace configuration based on account type.
+        
+        Args:
+            account_type: Type of account
+            
+        Returns:
+            List of workspace configurations
+        """
+        if account_type == AccountType.INDIVIDUAL:
+            return [
+                {
+                    "name": "Personal Workspace",
+                    "slug": "personal",
+                    "description": "Default personal workspace",
+                    "type": WorkspaceType.TEAM,
+                    "purpose": "personal"
+                }
+            ]
+        
+        elif account_type == AccountType.BUSINESS:
+            return [
+                {
+                    "name": "Operations",
+                    "slug": "operations",
+                    "description": "Operations and project management",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "operations"
+                },
+                {
+                    "name": "Finance",
+                    "slug": "finance",
+                    "description": "Financial planning and budgeting",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "finance"
+                },
+                {
+                    "name": "Human Resources",
+                    "slug": "hr",
+                    "description": "HR and people management",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "hr"
+                }
+            ]
+        
+        elif account_type == AccountType.ENTERPRISE:
+            return [
+                {
+                    "name": "Corporate",
+                    "slug": "corporate",
+                    "description": "Corporate headquarters",
+                    "type": WorkspaceType.ORGANIZATION,
+                    "purpose": "corporate"
+                },
+                {
+                    "name": "Finance",
+                    "slug": "finance",
+                    "description": "Financial planning and control",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "finance"
+                },
+                {
+                    "name": "Engineering",
+                    "slug": "engineering",
+                    "description": "Engineering and R&D",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "engineering"
+                },
+                {
+                    "name": "Operations",
+                    "slug": "operations",
+                    "description": "Operations and supply chain",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "operations"
+                },
+                {
+                    "name": "Sales & Marketing",
+                    "slug": "sales-marketing",
+                    "description": "Sales and marketing operations",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "sales"
+                },
+                {
+                    "name": "Human Resources",
+                    "slug": "hr",
+                    "description": "HR and talent management",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "hr"
+                },
+                {
+                    "name": "Legal & Compliance",
+                    "slug": "legal",
+                    "description": "Legal affairs and compliance",
+                    "type": WorkspaceType.DEPARTMENT,
+                    "purpose": "legal"
+                }
+            ]
+        
+        # Default fallback
+        return [
+            {
+                "name": "Default Workspace",
+                "slug": "default",
+                "description": "Default workspace",
+                "type": WorkspaceType.DEPARTMENT,
+                "purpose": "general"
+            }
+        ]
 
     async def get_account(self, account_id: UUID) -> Optional[AccountResponse]:
         """

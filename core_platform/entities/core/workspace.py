@@ -49,4 +49,9 @@ class Workspace(BaseEntity, SoftDeleteMixin, TenantScopedMixin):
 
     # Relationships
     account = relationship("Account", back_populates="workspaces")
-    config = relationship("WorkspaceConfig", back_populates="workspace", uselist=False, cascade="all, delete-orphan")
+    config = relationship(
+        "core_platform.entities.core.workspace_config.WorkspaceConfig",
+        back_populates="workspace",
+        uselist=False,
+        cascade="all, delete-orphan"
+    )

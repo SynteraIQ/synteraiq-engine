@@ -1,0 +1,490 @@
+{
+  "slug": "capex-approval",
+  "name": "CapEx Approval (Enterprise)",
+  "description": "Enterprise CapEx approval workflow with multi-level DoP and finance hygiene",
+  "domain": "finance",
+  "category": "approval",
+  "version": "2.0.0",
+  "is_system": true,
+  "supports_rules": true,
+  "rule_evaluation_order": "priority",
+  
+  "template_schema": {
+    "version": "2.0",
+    "policy": {
+      "currency_source": "proposal.currency",
+      "sla": {
+        "enabled": true,
+        "default_timeout_hours": 48,
+        "escalation_enabled": true
+      },
+      "meeting_support": true,
+      "comments_required": true
+    },
+    
+    "step_groups": [
+      {
+        "id": "g_initial_validation",
+        "name": "Initial Validation",
+        "execution_type": "sequential",
+        "stop_on_failure": true,
+        "steps": [
+          {
+            "id": "system_validation",
+            "name": "System Validation",
+            "type": "validation",
+            "agent_type": "system",
+            "config": {
+              "validations": [
+                "required_fields",
+                "budget_availability",
+                "attachment_check",
+                "duplicate_check",
+                "aop_linkage"
+              ],
+              "fail_on_error": true
+            }
+          }
+        ]
+      },
+      
+      {
+        "id": "g_hod_review",
+        "name": "HOD Review",
+        "execution_type": "sequential",
+        "stop_on_failure": true,
+        "guard": {
+          "all": [
+            {"field": "proposal.is_budgeted", "op": "equals", "value": true}
+          ]
+        },
+        "steps": [
+          {
+            "id": "hod_approval",
+            "name": "HOD Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:DEPT_HEAD",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_meeting", "add_comments", "return"],
+              "timeout_hours": 48,
+              "escalation": {
+                "enabled": true,
+                "after_hours": 24,
+                "escalate_to": "role:VP"
+              }
+            },
+            "rules": [
+              {
+                "when": {
+                  "all": [
+                    {"field": "proposal.comments_addressed", "op": "equals", "value": true}
+                  ]
+                },
+                "then": {"action": "allow_approve"},
+                "else": {"action": "block_approve", "message": "Please address all comments first"}
+              },
+              {
+                "when": {
+                  "any": [
+                    {"field": "proposal.meeting_requested", "op": "equals", "value": true}
+                  ]
+                },
+                "then": {"action": "pause_until", "field": "proposal.meeting_outcome_recorded"}
+              }
+            ]
+          }
+        ]
+      },
+      
+      {
+        "id": "g_finance_hygiene",
+        "name": "Finance Hygiene Check",
+        "execution_type": "sequential",
+        "stop_on_failure": true,
+        "steps": [
+          {
+            "id": "finance_hygiene",
+            "name": "Finance Hygiene Review",
+            "type": "review",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:FINANCE_TEAM",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_clarification", "add_comments"],
+              "timeout_hours": 48,
+              "review_checklist": [
+                "roi_calculation_verified",
+                "payback_period_acceptable",
+                "budget_alignment_confirmed",
+                "cash_flow_impact_assessed",
+                "tax_implications_reviewed"
+              ]
+            }
+          }
+        ]
+      },
+      
+      {
+        "id": "g_dop_matrix",
+        "name": "Delegation of Power Matrix",
+        "execution_type": "sequential",
+        "stop_on_failure": true,
+        "steps": [
+          {
+            "id": "gm_approval",
+            "name": "GM Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:GM",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_meeting", "add_comments"],
+              "timeout_hours": 48
+            },
+            "condition": {
+              "all": [
+                {"field": "proposal.amount", "op": "gt", "value": 0}
+              ]
+            }
+          },
+          {
+            "id": "vp_approval",
+            "name": "VP Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:VP",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_meeting", "add_comments"],
+              "timeout_hours": 48
+            },
+            "condition": {
+              "all": [
+                {"field": "proposal.amount", "op": "gt", "value": 0}
+              ]
+            }
+          },
+          {
+            "id": "evp_approval",
+            "name": "EVP Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:EVP",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_meeting", "add_comments"],
+              "timeout_hours": 48
+            },
+            "condition": {
+              "all": [
+                {"field": "proposal.amount", "op": "gt", "value": 0}
+              ]
+            }
+          },
+          {
+            "id": "dy_ceo_approval",
+            "name": "Dy. CEO Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:DY_CEO",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_meeting", "add_comments"],
+              "timeout_hours": 72
+            },
+            "condition": {
+              "all": [
+                {"field": "proposal.amount", "op": "gt", "value": 0}
+              ]
+            }
+          },
+          {
+            "id": "ceo_approval",
+            "name": "CEO Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "role:CEO",
+              "min_approvals": 1,
+              "allow_actions": ["approve", "reject", "request_meeting", "add_comments"],
+              "timeout_hours": 72,
+              "require_comment": true
+            },
+            "condition": {
+              "all": [
+                {"field": "proposal.amount", "op": "gt", "value": 2000000}
+              ]
+            }
+          },
+          {
+            "id": "md_committee_approval",
+            "name": "MD/Committee Approval",
+            "type": "approval",
+            "agent_type": "human",
+            "config": {
+              "approvers_source": "group:BOARD_COMMITTEE",
+              "min_approvals": 3,
+              "approval_type": "majority",
+              "allow_actions": ["approve", "reject", "defer", "add_comments"],
+              "timeout_hours": 168,
+              "require_comment": true,
+              "meeting_required": true
+            },
+            "condition": {
+              "all": [
+                {"field": "proposal.amount", "op": "gt", "value": 5000000}
+              ]
+            }
+          }
+        ]
+      },
+      
+      {
+        "id": "g_finance_processing",
+        "name": "Finance Processing",
+        "execution_type": "parallel",
+        "stop_on_failure": false,
+        "steps": [
+          {
+            "id": "finance_notification",
+            "name": "Notify Finance Back Office",
+            "type": "notification",
+            "agent_type": "system",
+            "config": {
+              "notify": ["role:FINANCE_BACKOFFICE", "role:FINANCE_CONTROLLER"],
+              "template": "capex_approved_for_processing",
+              "include_attachments": true
+            }
+          },
+          {
+            "id": "budget_reservation",
+            "name": "Reserve Budget",
+            "type": "integration",
+            "agent_type": "system",
+            "config": {
+              "system": "BUDGET_SYSTEM",
+              "operation": "reserve_capex_budget",
+              "payload_from": "proposal"
+            }
+          }
+        ]
+      },
+      
+      {
+        "id": "g_sap_integration",
+        "name": "SAP Integration",
+        "execution_type": "sequential",
+        "stop_on_failure": false,
+        "steps": [
+          {
+            "id": "io_creation",
+            "name": "Create Internal Order",
+            "type": "integration",
+            "agent_type": "system",
+            "config": {
+              "system": "SAP",
+              "operation": "create_internal_order",
+              "payload_from": "proposal_and_approvals",
+              "retry_attempts": 3,
+              "timeout_seconds": 30
+            }
+          },
+          {
+            "id": "wbs_creation",
+            "name": "Create WBS Element",
+            "type": "integration",
+            "agent_type": "system",
+            "config": {
+              "system": "SAP",
+              "operation": "create_wbs_element",
+              "payload_from": "proposal_and_io",
+              "retry_attempts": 3,
+              "timeout_seconds": 30
+            }
+          },
+          {
+            "id": "sap_confirmation",
+            "name": "Confirm SAP Creation",
+            "type": "notification",
+            "agent_type": "system",
+            "config": {
+              "notify": ["submitter", "finance_team", "approvers"],
+              "template": "sap_objects_created",
+              "include_io_wbs": true
+            }
+          }
+        ]
+      }
+    ],
+    
+    "flow": [
+      "g_initial_validation",
+      "g_hod_review",
+      "g_finance_hygiene",
+      "g_dop_matrix",
+      "g_finance_processing",
+      "g_sap_integration"
+    ],
+    
+    "transitions": {
+      "on_approval": "next_step",
+      "on_rejection": "terminate_and_notify",
+      "on_return": "g_hod_review",
+      "on_meeting_request": "pause_for_meeting",
+      "on_timeout": "escalate"
+    },
+    
+    "routing_rules": [
+      {
+        "description": "Finance L1 Approver for amounts <= 25 Lacs",
+        "if": {
+          "all": [
+            {"field": "proposal.amount", "op": "lte", "value": 2500000}
+          ]
+        },
+        "route_to": "role:FINANCE_APPROVER_L1"
+      },
+      {
+        "description": "Finance L2 Approver for amounts 25L-1Cr",
+        "if": {
+          "all": [
+            {"field": "proposal.amount", "op": "gt", "value": 2500000},
+            {"field": "proposal.amount", "op": "lte", "value": 10000000}
+          ]
+        },
+        "route_to": "role:FINANCE_APPROVER_L2"
+      },
+      {
+        "description": "CFO for amounts > 1Cr",
+        "if": {
+          "all": [
+            {"field": "proposal.amount", "op": "gt", "value": 10000000}
+          ]
+        },
+        "route_to": "role:CFO"
+      }
+    ]
+  },
+  
+  "default_config": {
+    "sla_hours": 240,
+    "allow_partial_approval": false,
+    "auto_approve_threshold": 100000,
+    "require_attachments": true,
+    "minimum_attachments": 2,
+    "required_documents": [
+      "business_case",
+      "roi_calculation",
+      "vendor_quotations"
+    ],
+    "allowed_file_types": ["pdf", "xlsx", "docx", "png", "jpg"],
+    "notification_channels": ["email", "in_app", "teams"],
+    "audit_trail": true,
+    "version_control": true,
+    "meeting_support": {
+      "enabled": true,
+      "calendar_integration": "outlook",
+      "recording_required": true
+    }
+  },
+  
+  "customizable_fields": [
+    "sla_hours",
+    "auto_approve_threshold",
+    "minimum_attachments",
+    "notification_channels",
+    "escalation.after_hours",
+    "meeting_support.recording_required"
+  ],
+  
+  "required_context": {
+    "proposal_id": "uuid",
+    "proposal_no": "string",
+    "amount": "decimal",
+    "currency": "string",
+    "department": "string",
+    "is_budgeted": "boolean",
+    "aop_project_id": "uuid",
+    "submitter_id": "uuid",
+    "justification": "string",
+    "category": "string",
+    "priority": "string",
+    "vendor_id": "uuid",
+    "expected_delivery_date": "date"
+  },
+  
+  "approval_matrix": {
+    "description": "Delegation of Power Matrix for CapEx Approvals",
+    "currency": "INR",
+    "levels": [
+      {
+        "threshold_min": 0,
+        "threshold_max": 2000000,
+        "label": "<= 20 Lacs",
+        "approvers": ["GM", "VP", "EVP", "Dy_CEO"],
+        "sequence": "sequential"
+      },
+      {
+        "threshold_min": 2000001,
+        "threshold_max": 5000000,
+        "label": ">20L & <= 50 Lacs",
+        "approvers": ["GM", "VP", "EVP", "Dy_CEO", "CEO"],
+        "sequence": "sequential"
+      },
+      {
+        "threshold_min": 5000001,
+        "threshold_max": null,
+        "label": "> 50 Lacs",
+        "approvers": ["GM", "VP", "EVP", "Dy_CEO", "CEO", "MD_Committee"],
+        "sequence": "sequential"
+      }
+    ]
+  },
+  
+  "integration_points": {
+    "pre_execution": {
+      "webhook": "${webhook_base_url}/workflow/capex/starting",
+      "timeout_ms": 5000,
+      "include_proposal": true
+    },
+    "post_approval": {
+      "webhook": "${webhook_base_url}/workflow/capex/approved",
+      "include_approval_chain": true
+    },
+    "post_step": {
+      "webhook": "${webhook_base_url}/workflow/step-complete",
+      "include_data": true,
+      "async": true
+    },
+    "sap_integration": {
+      "endpoint": "${sap_base_url}/api/capex",
+      "auth_type": "oauth2",
+      "timeout_ms": 30000
+    },
+    "completion": {
+      "webhook": "${webhook_base_url}/workflow/capex/complete",
+      "include_full_history": true,
+      "include_io_wbs": true
+    }
+  },
+  
+  "escalation_matrix": {
+    "HOD": {"escalate_to": "VP", "after_hours": 24},
+    "GM": {"escalate_to": "VP", "after_hours": 24},
+    "VP": {"escalate_to": "EVP", "after_hours": 24},
+    "EVP": {"escalate_to": "Dy_CEO", "after_hours": 48},
+    "Dy_CEO": {"escalate_to": "CEO", "after_hours": 48},
+    "CEO": {"escalate_to": "MD", "after_hours": 72}
+  },
+  
+  "metadata": {
+    "author": "System",
+    "tags": ["finance", "capex", "dop", "multi-level", "sap"],
+    "compliance": ["SOX", "ISO-9001", "Internal Audit"],
+    "documentation_url": "https://docs.synteraiq.com/workflows/capex-approval",
+    "last_review_date": "2024-01-01",
+    "next_review_date": "2024-07-01"
+  }
+}

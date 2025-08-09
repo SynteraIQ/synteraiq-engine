@@ -372,6 +372,11 @@ def with_capabilities(*capabilities: AgentCapability):
 # Global registry instance
 global_registry = EnhancedAgentRegistry(name="global")
 
+# Convenience function to get global registry
+def get_registry() -> EnhancedAgentRegistry:
+    """Get the global agent registry."""
+    return global_registry
+
 # Workflow-scoped registry factory
 def create_workflow_registry(workflow_id: str) -> EnhancedAgentRegistry:
     """Create a workflow-specific registry."""
@@ -444,6 +449,7 @@ __all__ = [
     "register_agent",
     "with_capabilities",
     "global_registry",
+    "get_registry",
     "create_workflow_registry",
     "TenantScope",
     "current_tenant"

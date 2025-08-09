@@ -229,51 +229,140 @@ CREATE TABLE IF NOT EXISTS workflows (
     FOREIGN KEY(account_id) REFERENCES accounts (id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS workflow_templates (
+-- Workflow Definitions (Specific instances of templates)
+CREATE TABLE IF NOT EXISTS workflow_definitions (
     id UUID NOT NULL DEFAULT gen_random_uuid(),
+    account_id UUID NOT NULL,
+    workspace_id UUID,
+    template_id UUID NOT NULL,
+    slug VARCHAR(255) NOT NULL,
+    version VARCHAR(50) NOT NULL,
     name VARCHAR(255) NOT NULL,
-    category VARCHAR(100),
     description TEXT,
-    definition JSON NOT NULL,
-    parameters JSON,
-    is_public BOOLEAN DEFAULT false NOT NULL,
+    domain VARCHAR(50) NOT NULL,
+    category VARCHAR(50),
+    purpose TEXT,
+    schema_json JSONB NOT NULL,
+    context_schema JSONB,
+    output_schema JSONB,
+    agents JSONB DEFAULT '{}' NOT NULL,
+    config JSONB DEFAULT '{}' NOT NULL,
+    ui_config JSONB DEFAULT '{}' NOT NULL,
+    sla_hours INTEGER,
+    cost_estimate JSONB,
+    status VARCHAR(20) DEFAULT 'draft' NOT NULL,
+    parent_version_id UUID,
+    metadata JSONB DEFAULT '{}' NOT NULL,
+    tags JSONB DEFAULT '[]' NOT NULL,
+    created_by UUID NOT NULL,
+    published_at TIMESTAMP WITH TIME ZONE,
+    published_by UUID,
+    archived_at TIMESTAMP WITH TIME ZONE,
+    archived_by UUID,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE,
-    PRIMARY KEY (id)
+    PRIMARY KEY (id),
+    FOREIGN KEY(account_id) REFERENCES accounts (id),
+    FOREIGN KEY(workspace_id) REFERENCES workspaces (id),
+    FOREIGN KEY(template_id) REFERENCES workflow_templates (id),
+    FOREIGN KEY(parent_version_id) REFERENCES workflow_definitions (id),
+    FOREIGN KEY(created_by) REFERENCES users (id),
+    FOREIGN KEY(published_by) REFERENCES users (id),
+    FOREIGN KEY(archived_by) REFERENCES users (id),
+    UNIQUE(account_id, slug, version),
+    CHECK (version ~ '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?$')
+);
+
+-- Workflow Templates (Reusable patterns)
+CREATE TABLE IF NOT EXISTS workflow_templates (
+    id UUID NOT NULL DEFAULT gen_random_uuid(),
+    account_id UUID NOT NULL,
+    slug VARCHAR(255) NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    domain VARCHAR(50) NOT NULL,
+    category VARCHAR(50),
+    template_schema JSONB NOT NULL,
+    default_config JSONB DEFAULT '{}' NOT NULL,
+    customizable_fields JSONB DEFAULT '[]' NOT NULL,
+    required_context JSONB DEFAULT '{}' NOT NULL,
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    is_system BOOLEAN DEFAULT false NOT NULL,
+    created_by UUID NOT NULL,
+    published_at TIMESTAMP WITH TIME ZONE,
+    published_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE,
+    PRIMARY KEY (id),
+    FOREIGN KEY(account_id) REFERENCES accounts (id),
+    FOREIGN KEY(created_by) REFERENCES users (id),
+    FOREIGN KEY(published_by) REFERENCES users (id),
+    UNIQUE(account_id, slug)
 );
 
 CREATE TABLE IF NOT EXISTS workflow_runs (
     id UUID NOT NULL DEFAULT gen_random_uuid(),
-    workflow_id UUID NOT NULL,
     account_id UUID NOT NULL,
     workspace_id UUID,
-    initiated_by UUID NOT NULL,
-    status VARCHAR(50) NOT NULL,
-    context JSON,
-    result JSON,
-    error TEXT,
-    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    definition_id UUID NOT NULL,
+    definition_version VARCHAR(50) NOT NULL,
+    definition_snapshot JSONB NOT NULL,
+    target_type VARCHAR(100) NOT NULL,
+    target_id UUID NOT NULL,
+    domain VARCHAR(50) NOT NULL,
+    context JSONB DEFAULT '{}' NOT NULL,
+    status VARCHAR(20) DEFAULT 'pending' NOT NULL,
+    current_group_id VARCHAR(255),
+    current_step_id VARCHAR(255),
+    outputs JSONB,
+    error_message TEXT,
+    total_cost DECIMAL(10, 4),
+    tokens_used INTEGER,
+    api_calls_made INTEGER,
+    started_at TIMESTAMP WITH TIME ZONE,
     completed_at TIMESTAMP WITH TIME ZONE,
+    timeout_at TIMESTAMP WITH TIME ZONE,
+    initiated_by UUID NOT NULL,
+    parent_run_id UUID,
+    revision_number INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE,
     PRIMARY KEY (id),
-    FOREIGN KEY(workflow_id) REFERENCES workflows (id),
     FOREIGN KEY(account_id) REFERENCES accounts (id),
     FOREIGN KEY(workspace_id) REFERENCES workspaces (id),
-    FOREIGN KEY(initiated_by) REFERENCES users (id)
+    FOREIGN KEY(definition_id) REFERENCES workflow_definitions (id),
+    FOREIGN KEY(initiated_by) REFERENCES users (id),
+    FOREIGN KEY(parent_run_id) REFERENCES workflow_runs (id)
 );
 
 CREATE TABLE IF NOT EXISTS step_runs (
     id UUID NOT NULL DEFAULT gen_random_uuid(),
     workflow_run_id UUID NOT NULL,
+    group_id VARCHAR(255) NOT NULL,
     step_id VARCHAR(255) NOT NULL,
     step_name VARCHAR(255) NOT NULL,
-    status VARCHAR(50) NOT NULL,
-    input_data JSON,
-    output_data JSON,
-    error TEXT,
-    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    completed_at TIMESTAMP WITH TIME ZONE,
+    agent_type VARCHAR(50) NOT NULL,
+    agent_engine VARCHAR(50) NOT NULL,
+    agent_config JSONB DEFAULT '{}' NOT NULL,
+    status VARCHAR(20) DEFAULT 'pending' NOT NULL,
+    inputs JSONB DEFAULT '{}' NOT NULL,
+    outputs JSONB,
+    error_message TEXT,
+    start_time TIMESTAMP WITH TIME ZONE,
+    end_time TIMESTAMP WITH TIME ZONE,
+    duration_ms INTEGER,
+    cost DECIMAL(10, 6),
+    tokens_used INTEGER,
+    api_calls INTEGER,
+    retry_count INTEGER DEFAULT 0,
+    max_retries INTEGER DEFAULT 3,
+    assigned_to TEXT[],
+    decisions JSONB,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE,
     PRIMARY KEY (id),
-    FOREIGN KEY(workflow_run_id) REFERENCES workflow_runs (id) ON DELETE CASCADE
+    FOREIGN KEY(workflow_run_id) REFERENCES workflow_runs (id) ON DELETE CASCADE,
+    UNIQUE(workflow_run_id, step_id)
 );
 
 CREATE TABLE IF NOT EXISTS step_rules (
@@ -347,12 +436,26 @@ CREATE TABLE IF NOT EXISTS aop_projects (
     total_budget NUMERIC(15, 2),
     budget_currency VARCHAR(3) DEFAULT 'INR',
     metadata JSON,
+    -- Versioning fields
+    version VARCHAR(50) DEFAULT '1.0.0' NOT NULL,
+    version_status VARCHAR(20) DEFAULT 'draft' NOT NULL,
+    is_current BOOLEAN DEFAULT false NOT NULL,
+    parent_version_id UUID,
+    version_metadata JSONB DEFAULT '{}' NOT NULL,
+    published_at TIMESTAMP WITH TIME ZONE,
+    published_by UUID,
+    archived_at TIMESTAMP WITH TIME ZONE,
+    archived_by UUID,
+    archived_reason VARCHAR(500),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE,
     PRIMARY KEY (id),
+    FOREIGN KEY(parent_version_id) REFERENCES aop_projects (id),
+    FOREIGN KEY(published_by) REFERENCES users (id),
+    FOREIGN KEY(archived_by) REFERENCES users (id),
     FOREIGN KEY(account_id) REFERENCES accounts (id) ON DELETE CASCADE,
     FOREIGN KEY(workspace_id) REFERENCES workspaces (id),
-    CONSTRAINT uq_aop_project_code UNIQUE (account_id, project_code)
+    CONSTRAINT uq_aop_project_version UNIQUE (account_id, project_code, version)
 );
 
 CREATE TABLE IF NOT EXISTS aop_project_years (
@@ -392,6 +495,7 @@ CREATE TABLE IF NOT EXISTS capex_proposals (
     aop_project_id UUID,
     aop_project_year_id UUID,
     status proposalstatus NOT NULL DEFAULT 'DRAFT',
+    workflow_template_id UUID,
     workflow_run_id UUID,
     submitted_by UUID,
     submitted_at TIMESTAMP WITH TIME ZONE,
@@ -402,17 +506,32 @@ CREATE TABLE IF NOT EXISTS capex_proposals (
     financial_analysis JSON,
     implementation_timeline JSON,
     metadata JSON,
+    -- Versioning fields
+    version VARCHAR(50) DEFAULT '1.0.0' NOT NULL,
+    version_status VARCHAR(20) DEFAULT 'draft' NOT NULL,
+    is_current BOOLEAN DEFAULT false NOT NULL,
+    parent_version_id UUID,
+    version_metadata JSONB DEFAULT '{}' NOT NULL,
+    published_at TIMESTAMP WITH TIME ZONE,
+    published_by UUID,
+    archived_at TIMESTAMP WITH TIME ZONE,
+    archived_by UUID,
+    archived_reason VARCHAR(500),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE,
     PRIMARY KEY (id),
+    FOREIGN KEY(parent_version_id) REFERENCES capex_proposals (id),
+    FOREIGN KEY(published_by) REFERENCES users (id),
+    FOREIGN KEY(archived_by) REFERENCES users (id),
     FOREIGN KEY(account_id) REFERENCES accounts (id) ON DELETE CASCADE,
     FOREIGN KEY(workspace_id) REFERENCES workspaces (id),
     FOREIGN KEY(aop_project_id) REFERENCES aop_projects (id),
     FOREIGN KEY(aop_project_year_id) REFERENCES aop_project_years (id),
+    FOREIGN KEY(workflow_template_id) REFERENCES workflow_templates (id),
     FOREIGN KEY(workflow_run_id) REFERENCES workflow_runs (id),
     FOREIGN KEY(submitted_by) REFERENCES users (id),
     FOREIGN KEY(approved_by) REFERENCES users (id),
-    CONSTRAINT uq_capex_proposal_number UNIQUE (account_id, proposal_number)
+    CONSTRAINT uq_capex_proposal_version UNIQUE (account_id, proposal_number, version)
 );
 
 CREATE TABLE IF NOT EXISTS capex_proposal_attachments (
@@ -437,9 +556,31 @@ CREATE INDEX IF NOT EXISTS idx_account_slug ON accounts (slug);
 CREATE INDEX IF NOT EXISTS idx_user_email ON users (email);
 CREATE INDEX IF NOT EXISTS idx_role_account ON roles (account_id);
 CREATE INDEX IF NOT EXISTS idx_workspace_account ON workspaces (account_id);
-CREATE INDEX IF NOT EXISTS idx_workflow_account ON workflows (account_id);
+-- Workflow Template Indexes
+CREATE INDEX IF NOT EXISTS idx_template_domain ON workflow_templates (domain, category);
+CREATE INDEX IF NOT EXISTS idx_template_active ON workflow_templates (is_active);
+CREATE INDEX IF NOT EXISTS idx_template_account ON workflow_templates (account_id);
+
+-- Workflow Definition Indexes
+CREATE INDEX IF NOT EXISTS idx_workflow_def_domain_category ON workflow_definitions (domain, category);
+CREATE INDEX IF NOT EXISTS idx_workflow_def_account_status ON workflow_definitions (account_id, status);
+CREATE INDEX IF NOT EXISTS idx_workflow_def_template ON workflow_definitions (template_id);
+CREATE INDEX IF NOT EXISTS idx_workflow_def_agents ON workflow_definitions USING gin (agents);
+CREATE INDEX IF NOT EXISTS idx_workflow_def_metadata ON workflow_definitions USING gin (metadata);
+
+-- Workflow Run Indexes
 CREATE INDEX IF NOT EXISTS idx_workflow_run_status ON workflow_runs (status);
+CREATE INDEX IF NOT EXISTS idx_workflow_run_definition ON workflow_runs (definition_id);
+CREATE INDEX IF NOT EXISTS idx_workflow_run_target ON workflow_runs (target_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_workflow_run_domain_status ON workflow_runs (domain, status);
+CREATE INDEX IF NOT EXISTS idx_workflow_run_account_status ON workflow_runs (account_id, status);
+
+-- Step Run Indexes
 CREATE INDEX IF NOT EXISTS idx_step_run_workflow ON step_runs (workflow_run_id);
+CREATE INDEX IF NOT EXISTS idx_step_run_agent_type ON step_runs (agent_type, agent_engine);
+CREATE INDEX IF NOT EXISTS idx_step_run_status ON step_runs (status);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_account ON workflows (account_id);
 CREATE INDEX IF NOT EXISTS idx_pending_approvals ON workflow_approval_requests (status, timeout_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_approvals ON workflow_approval_requests (workflow_run_id, status);
 CREATE INDEX IF NOT EXISTS idx_approver_pending ON workflow_approval_requests (approver, status, created_at);
@@ -447,15 +588,88 @@ CREATE INDEX IF NOT EXISTS idx_polling ON workflow_approval_requests (status, la
 CREATE INDEX IF NOT EXISTS idx_execution_state ON workflow_executions (state, last_updated);
 CREATE INDEX IF NOT EXISTS idx_paused_executions ON workflow_executions (state, paused_at);
 CREATE INDEX IF NOT EXISTS idx_aop_project_account ON aop_projects (account_id);
+-- Versioning indexes for AOP Projects
+CREATE INDEX IF NOT EXISTS idx_aop_version_status ON aop_projects (version_status);
+CREATE INDEX IF NOT EXISTS idx_aop_is_current ON aop_projects (is_current);
+CREATE INDEX IF NOT EXISTS idx_aop_parent_version ON aop_projects (parent_version_id);
+CREATE INDEX IF NOT EXISTS idx_aop_current_project ON aop_projects (project_code) WHERE is_current = true;
 CREATE INDEX IF NOT EXISTS idx_capex_proposal_account ON capex_proposals (account_id);
 CREATE INDEX IF NOT EXISTS idx_capex_proposal_status ON capex_proposals (status);
+-- Versioning indexes for CapEx Proposals
+CREATE INDEX IF NOT EXISTS idx_capex_version_status ON capex_proposals (version_status);
+CREATE INDEX IF NOT EXISTS idx_capex_is_current ON capex_proposals (is_current);
+CREATE INDEX IF NOT EXISTS idx_capex_parent_version ON capex_proposals (parent_version_id);
+CREATE INDEX IF NOT EXISTS idx_capex_current_proposal ON capex_proposals (proposal_number) WHERE is_current = true;
 CREATE INDEX IF NOT EXISTS idx_capex_attachment_proposal ON capex_proposal_attachments (proposal_id);
 
--- Create alembic version table
-CREATE TABLE IF NOT EXISTS alembic_version (
-    version_num VARCHAR(32) NOT NULL,
-    CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
+-- CapEx Approval Rules Tables
+CREATE TABLE IF NOT EXISTS capex_approval_rules (
+    id UUID NOT NULL DEFAULT gen_random_uuid(),
+    account_id UUID NOT NULL,
+    rule_code VARCHAR(50) NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    priority INTEGER DEFAULT 100 NOT NULL,
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    conditions JSONB DEFAULT '[]' NOT NULL,
+    actions JSONB DEFAULT '[]' NOT NULL,
+    step_group_template JSONB,
+    applicable_departments TEXT[],
+    applicable_categories TEXT[],
+    applicable_regions TEXT[],
+    min_amount DECIMAL(15, 2),
+    max_amount DECIMAL(15, 2),
+    currency VARCHAR(3) DEFAULT 'USD' NOT NULL,
+    tags JSONB DEFAULT '[]' NOT NULL,
+    metadata JSONB DEFAULT '{}' NOT NULL,
+    -- Versioning fields
+    version VARCHAR(50) DEFAULT '1.0.0' NOT NULL,
+    version_status VARCHAR(20) DEFAULT 'draft' NOT NULL,
+    is_current BOOLEAN DEFAULT false NOT NULL,
+    parent_version_id UUID,
+    version_metadata JSONB DEFAULT '{}' NOT NULL,
+    published_at TIMESTAMP WITH TIME ZONE,
+    published_by UUID,
+    archived_at TIMESTAMP WITH TIME ZONE,
+    archived_by UUID,
+    archived_reason VARCHAR(500),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE,
+    created_by UUID NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(account_id) REFERENCES accounts (id),
+    FOREIGN KEY(parent_version_id) REFERENCES capex_approval_rules (id),
+    FOREIGN KEY(published_by) REFERENCES users (id),
+    FOREIGN KEY(archived_by) REFERENCES users (id),
+    FOREIGN KEY(created_by) REFERENCES users (id),
+    CONSTRAINT uq_capex_rule_version UNIQUE (account_id, rule_code, version),
+    CONSTRAINT check_priority_range CHECK (priority >= 0 AND priority <= 1000)
 );
 
--- Mark as migrated
-INSERT INTO alembic_version (version_num) VALUES ('b12b26a06819') ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS capex_rule_sets (
+    id UUID NOT NULL DEFAULT gen_random_uuid(),
+    account_id UUID NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    is_active BOOLEAN DEFAULT true NOT NULL,
+    rule_ids UUID[] DEFAULT '{}' NOT NULL,
+    evaluation_mode VARCHAR(20) DEFAULT 'all' NOT NULL,
+    workflow_template_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE,
+    created_by UUID NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(account_id) REFERENCES accounts (id),
+    FOREIGN KEY(workflow_template_id) REFERENCES workflow_templates (id),
+    FOREIGN KEY(created_by) REFERENCES users (id)
+);
+
+-- Indexes for Rules
+CREATE INDEX IF NOT EXISTS idx_capex_rules_priority ON capex_approval_rules (priority);
+CREATE INDEX IF NOT EXISTS idx_capex_rules_active ON capex_approval_rules (is_active);
+CREATE INDEX IF NOT EXISTS idx_capex_rules_current ON capex_approval_rules (is_current);
+CREATE INDEX IF NOT EXISTS idx_capex_rules_amount ON capex_approval_rules (min_amount, max_amount);
+CREATE INDEX IF NOT EXISTS idx_capex_rules_account ON capex_approval_rules (account_id, is_active, is_current);
+
+-- No migrations needed - Fresh installation only
+-- This script creates all tables from scratch

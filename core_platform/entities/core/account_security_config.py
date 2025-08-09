@@ -13,5 +13,10 @@ class AccountSecurityConfig(BaseEntity):
     mfa_required = Column(Boolean, default=True, nullable=False)
     ip_whitelist = Column(JSON, default=list, nullable=False)
     session_timeout_minutes = Column(Integer, default=30, nullable=False)
+    
+    # Change tracking (lightweight audit)
+    change_history = Column(JSON, default=list, nullable=False)
+    # Example: [{"changed_at": "2024-01-15", "changed_by": "user-id", "changes": {"mfa_required": [false, true]}}]
+    last_modified_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
 
     account = relationship("Account", back_populates="security_config")

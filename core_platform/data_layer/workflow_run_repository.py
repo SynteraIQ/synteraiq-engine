@@ -1,0 +1,506 @@
+"""
+Repository layer for Workflow Run operations.
+
+Handles workflow execution tracking, including creating runs with
+immutable definition snapshots and managing step execution state.
+"""
+
+from typing import List, Optional, Dict, Any, Tuple
+from uuid import UUID, uuid4
+from datetime import datetime, timedelta
+from sqlalchemy import select, and_, or_, func, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from core_platform.entities.core.workflow import (
+    WorkflowRun,
+    StepRun,
+    RunStatus as WorkflowRunStatus,
+    StepStatus as StepRunStatus
+)
+from core_platform.data_layer.base_repository import BaseRepository
+
+
+class WorkflowRunRepository(BaseRepository[WorkflowRun]):
+    """Repository for workflow run operations."""
+    
+    def __init__(self, session: AsyncSession):
+        super().__init__(WorkflowRun, session)
+    
+    async def create_run_with_snapshot(
+        self,
+        workflow_id: UUID,
+        definition_id: Optional[UUID],
+        definition_version: Optional[str],
+        definition_snapshot: Dict[str, Any],
+        target_entity_type: str,
+        target_entity_id: UUID,
+        context: Dict[str, Any],
+        timeout_minutes: Optional[int] = 1440
+    ) -> WorkflowRun:
+        """
+        Create a new workflow run with immutable definition snapshot.
+        
+        Args:
+            workflow_id: ID of the Workflow entity (legacy)
+            definition_id: ID of WorkflowDefinition (canonical)
+            definition_version: Version of the definition
+            definition_snapshot: Complete workflow definition at execution time
+            target_entity_type: Type of entity (e.g., "CapExProposal")
+            target_entity_id: ID of the target entity
+            context: Runtime context data
+            timeout_minutes: Timeout in minutes (default 24 hours)
+        
+        Returns:
+            Created WorkflowRun with initial state
+        """
+        # Calculate timeout and due_at
+        now = datetime.utcnow()
+        timeout_at = None
+        due_at = None
+        if timeout_minutes:
+            timeout_at = now + timedelta(minutes=timeout_minutes)
+            due_at = timeout_at  # Use same value for SLA tracking
+        
+        # Enhance context with audit metadata
+        enhanced_context = context or {}
+        enhanced_context['audit'] = {
+            'run_started_at': now.isoformat(),
+            'initiated_from': 'workflow_execution_service',
+            'definition_version': definition_version,
+            'snapshot_taken': True,
+            'timeout_minutes': timeout_minutes,
+            'target': {
+                'type': target_entity_type,
+                'id': str(target_entity_id)
+            }
+        }
+        
+        # Create the run
+        workflow_run = WorkflowRun(
+            id=uuid4(),
+            workflow_id=workflow_id,
+            definition_id=definition_id,
+            definition_version=definition_version,
+            definition_snapshot=definition_snapshot,  # Immutable snapshot
+            target_entity_type=target_entity_type,
+            target_entity_id=target_entity_id,
+            status=WorkflowRunStatus.PENDING.value,
+            context=enhanced_context,
+            created_at=now,
+            timeout_at=timeout_at,
+            due_at=due_at
+        )
+        
+        self.session.add(workflow_run)
+        await self.session.flush()
+        
+        return workflow_run
+    
+    async def seed_initial_step_runs(
+        self,
+        workflow_run_id: UUID,
+        first_group_steps: List[Dict[str, Any]]
+    ) -> List[StepRun]:
+        """
+        Create initial StepRun records for the first executable group.
+        
+        Args:
+            workflow_run_id: ID of the workflow run
+            first_group_steps: List of step definitions from first group
+        
+        Returns:
+            List of created StepRun records
+        """
+        step_runs = []
+        
+        for step_def in first_group_steps:
+            step_run = StepRun(
+                id=uuid4(),
+                workflow_run_id=workflow_run_id,
+                step_id=step_def['id'],
+                status=StepRunStatus.PENDING.value,
+                assigned_to=[],  # Will be populated by assignment logic
+                approvals_received=[],
+                created_at=datetime.utcnow()
+            )
+            
+            self.session.add(step_run)
+            step_runs.append(step_run)
+        
+        await self.session.flush()
+        return step_runs
+    
+    async def update_run_status(
+        self,
+        workflow_run_id: UUID,
+        status: WorkflowRunStatus,
+        completed_at: Optional[datetime] = None
+    ) -> Optional[WorkflowRun]:
+        """
+        Update the status of a workflow run.
+        
+        Args:
+            workflow_run_id: ID of the workflow run
+            status: New status
+            completed_at: Completion timestamp (for terminal states)
+        
+        Returns:
+            Updated WorkflowRun or None if not found
+        """
+        workflow_run = await self.get(workflow_run_id)
+        if not workflow_run:
+            return None
+        
+        workflow_run.status = status
+        workflow_run.updated_at = datetime.utcnow()
+        
+        # Set completion time for terminal states
+        if status in [WorkflowRunStatus.APPROVED, WorkflowRunStatus.REJECTED, 
+                      WorkflowRunStatus.COMPLETED, WorkflowRunStatus.FAILED]:
+            workflow_run.completed_at = completed_at or datetime.utcnow()
+        
+        await self.session.flush()
+        return workflow_run
+    
+    async def list_runs_by_target(
+        self,
+        target_entity_type: str,
+        target_entity_id: UUID,
+        include_step_runs: bool = False,
+        skip: int = 0,
+        limit: int = 100
+    ) -> Tuple[List[WorkflowRun], int]:
+        """
+        List workflow runs for a specific target entity.
+        
+        Args:
+            target_entity_type: Type of entity
+            target_entity_id: ID of the target entity
+            include_step_runs: Whether to eager load step runs
+            skip: Pagination offset
+            limit: Pagination limit
+        
+        Returns:
+            Tuple of (runs list, total count)
+        """
+        # Base query
+        query = select(WorkflowRun).where(
+            and_(
+                WorkflowRun.target_entity_type == target_entity_type,
+                WorkflowRun.target_entity_id == target_entity_id
+            )
+        )
+        
+        # Optionally include step runs
+        if include_step_runs:
+            query = query.options(selectinload(WorkflowRun.step_runs))
+        
+        # Get total count
+        count_query = select(func.count()).select_from(query.subquery())
+        total_result = await self.session.execute(count_query)
+        total = total_result.scalar() or 0
+        
+        # Apply pagination and ordering
+        query = query.order_by(WorkflowRun.created_at.desc())
+        query = query.offset(skip).limit(limit)
+        
+        # Execute query
+        result = await self.session.execute(query)
+        runs = list(result.scalars().all())
+        
+        return runs, total
+    
+    async def get_run_with_steps(
+        self,
+        workflow_run_id: UUID
+    ) -> Optional[WorkflowRun]:
+        """
+        Get a workflow run with all its step runs.
+        
+        Args:
+            workflow_run_id: ID of the workflow run
+        
+        Returns:
+            WorkflowRun with step_runs loaded or None
+        """
+        query = (
+            select(WorkflowRun)
+            .options(selectinload(WorkflowRun.step_runs))
+            .where(WorkflowRun.id == workflow_run_id)
+        )
+        
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
+    
+    async def update_step_run(
+        self,
+        step_run_id: UUID,
+        status: Optional[StepRunStatus] = None,
+        assigned_to: Optional[List[str]] = None,
+        approvals_received: Optional[List[str]] = None,
+        started_at: Optional[datetime] = None,
+        completed_at: Optional[datetime] = None
+    ) -> Optional[StepRun]:
+        """
+        Update a step run record.
+        
+        Args:
+            step_run_id: ID of the step run
+            status: New status
+            assigned_to: List of assigned users
+            approvals_received: List of users who approved
+            started_at: Start timestamp
+            completed_at: Completion timestamp
+        
+        Returns:
+            Updated StepRun or None if not found
+        """
+        query = select(StepRun).where(StepRun.id == step_run_id)
+        result = await self.session.execute(query)
+        step_run = result.scalar_one_or_none()
+        
+        if not step_run:
+            return None
+        
+        if status is not None:
+            step_run.status = status
+        
+        if assigned_to is not None:
+            step_run.assigned_to = assigned_to
+        
+        if approvals_received is not None:
+            step_run.approvals_received = approvals_received
+        
+        if started_at is not None:
+            step_run.started_at = started_at
+        
+        if completed_at is not None:
+            step_run.completed_at = completed_at
+        
+        step_run.updated_at = datetime.utcnow()
+        
+        await self.session.flush()
+        return step_run
+    
+    async def create_step_run(
+        self,
+        workflow_run_id: UUID,
+        step_id: str,
+        status: StepRunStatus = StepRunStatus.PENDING,
+        assigned_to: Optional[List[str]] = None
+    ) -> StepRun:
+        """
+        Create a new step run record.
+        
+        Args:
+            workflow_run_id: ID of the workflow run
+            step_id: ID of the step definition
+            status: Initial status
+            assigned_to: Initial assignees
+        
+        Returns:
+            Created StepRun
+        """
+        step_run = StepRun(
+            id=uuid4(),
+            workflow_run_id=workflow_run_id,
+            step_id=step_id,
+            status=status,
+            assigned_to=assigned_to or [],
+            approvals_received=[],
+            created_at=datetime.utcnow()
+        )
+        
+        self.session.add(step_run)
+        await self.session.flush()
+        
+        return step_run
+    
+    async def get_step_run(
+        self,
+        workflow_run_id: UUID,
+        step_id: str
+    ) -> Optional[StepRun]:
+        """
+        Get a specific step run by workflow run ID and step ID.
+        
+        Args:
+            workflow_run_id: ID of the workflow run
+            step_id: ID of the step
+        
+        Returns:
+            StepRun or None if not found
+        """
+        query = select(StepRun).where(
+            and_(
+                StepRun.workflow_run_id == workflow_run_id,
+                StepRun.step_id == step_id
+            )
+        )
+        
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
+    
+    async def create_resubmission(
+        self,
+        original_run_id: UUID,
+        revision_comment: str,
+        updated_context: Dict[str, Any]
+    ) -> WorkflowRun:
+        """
+        Create a resubmission of a workflow run.
+        
+        Args:
+            original_run_id: ID of the original run
+            revision_comment: Comment explaining the resubmission
+            updated_context: Updated context data
+        
+        Returns:
+            New WorkflowRun for the resubmission
+        
+        Raises:
+            ValueError: If original run not found
+        """
+        # Get original run
+        original_run = await self.get(original_run_id)
+        if not original_run:
+            raise ValueError(f"Original run {original_run_id} not found")
+        
+        # Create new run with same definition snapshot
+        resubmission = WorkflowRun(
+            id=uuid4(),
+            workflow_id=original_run.workflow_id,
+            definition_id=original_run.definition_id,
+            definition_version=original_run.definition_version,
+            definition_snapshot=original_run.definition_snapshot,
+            target_entity_type=original_run.target_entity_type,
+            target_entity_id=original_run.target_entity_id,
+            status=WorkflowRunStatus.PENDING.value,
+            context=updated_context,
+            created_at=datetime.utcnow(),
+            timeout_at=original_run.timeout_at,
+            parent_run_id=original_run_id,
+            revision_number=(original_run.revision_number or 0) + 1,
+            revision_comment=revision_comment
+        )
+        
+        self.session.add(resubmission)
+        await self.session.flush()
+        
+        return resubmission
+    
+    async def get_active_runs_for_timeout_check(
+        self,
+        batch_size: int = 100
+    ) -> List[WorkflowRun]:
+        """
+        Get active workflow runs that might need timeout checking.
+        
+        Args:
+            batch_size: Number of runs to fetch
+        
+        Returns:
+            List of active WorkflowRun records
+        """
+        query = select(WorkflowRun).where(
+            and_(
+                WorkflowRun.status.in_([
+                    WorkflowRunStatus.PENDING,
+                    WorkflowRunStatus.RUNNING
+                ]),
+                WorkflowRun.timeout_at.isnot(None),
+                WorkflowRun.timeout_at <= datetime.utcnow()
+            )
+        ).limit(batch_size)
+        
+        result = await self.session.execute(query)
+        return list(result.scalars().all())
+    
+    async def list_runs_by_definition(
+        self,
+        definition_id: UUID,
+        skip: int = 0,
+        limit: int = 100
+    ) -> Tuple[List[WorkflowRun], int]:
+        """
+        List workflow runs for a specific definition.
+        
+        Args:
+            definition_id: ID of the workflow definition
+            skip: Pagination offset
+            limit: Pagination limit
+        
+        Returns:
+            Tuple of (runs list, total count)
+        """
+        # Base query
+        query = select(WorkflowRun).where(
+            WorkflowRun.definition_id == definition_id
+        )
+        
+        # Get total count
+        count_query = select(func.count()).select_from(query.subquery())
+        total_result = await self.session.execute(count_query)
+        total = total_result.scalar() or 0
+        
+        # Apply pagination and ordering
+        query = query.order_by(WorkflowRun.created_at.desc())
+        
+        if limit > 0:
+            query = query.offset(skip).limit(limit)
+        
+        # Execute query
+        result = await self.session.execute(query)
+        runs = list(result.scalars().all())
+        
+        return runs, total
+    
+    async def create_resubmission(
+        self,
+        original_run_id: UUID,
+        revision_comment: str,
+        updated_context: Dict[str, Any]
+    ) -> WorkflowRun:
+        """
+        Create a new workflow run as a resubmission of a previous run.
+        
+        Args:
+            original_run_id: ID of the original run
+            revision_comment: Comment explaining the changes
+            updated_context: Updated context for resubmission
+        
+        Returns:
+            New WorkflowRun linked to original
+        
+        Raises:
+            ValueError: If original run not found
+        """
+        original_run = await self.get(original_run_id)
+        if not original_run:
+            raise ValueError(f"Original workflow run {original_run_id} not found")
+        
+        # Create new run with same snapshot but updated context
+        resubmitted_run = WorkflowRun(
+            id=uuid4(),
+            workflow_id=original_run.workflow_id,
+            definition_id=original_run.definition_id,
+            definition_version=original_run.definition_version,
+            definition_snapshot=original_run.definition_snapshot,  # Same snapshot
+            target_entity_type=original_run.target_entity_type,
+            target_entity_id=original_run.target_entity_id,
+            status=WorkflowRunStatus.RESUBMITTED,
+            context=updated_context,
+            resubmitted_from=original_run_id,
+            revision_comment=revision_comment,
+            created_at=datetime.utcnow(),
+            timeout_at=original_run.timeout_at
+        )
+        
+        self.session.add(resubmitted_run)
+        
+        # Update original run status
+        original_run.status = WorkflowRunStatus.RESUBMITTED
+        
+        await self.session.flush()
+        return resubmitted_run
