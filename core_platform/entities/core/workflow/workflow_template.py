@@ -14,9 +14,10 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
+from core_platform.entities.core.mixins import AuditMixin
 
 
-class WorkflowTemplate(BaseEntity):
+class WorkflowTemplate(BaseEntity, AuditMixin):
     """
     Reusable workflow template that defines the pattern.
     

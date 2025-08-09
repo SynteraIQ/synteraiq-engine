@@ -4,6 +4,25 @@ from sqlalchemy.orm import relationship, declared_attr
 from sqlalchemy.ext.declarative import declared_attr
 from datetime import datetime, timezone
 
+
+class AuditMixin:
+    """Adds audit trail fields to track who created/updated entities."""
+    
+    created_by = Column(
+        UUID(as_uuid=True), 
+        ForeignKey("users.id"), 
+        nullable=True,  # Nullable for system-created entities
+        index=True
+    )
+    
+    updated_by = Column(
+        UUID(as_uuid=True), 
+        ForeignKey("users.id"), 
+        nullable=True,
+        index=True
+    )
+
+
 class SoftDeleteMixin:
     """Adds soft-delete support to entities."""
     deleted_at = Column(DateTime(timezone=True), nullable=True)

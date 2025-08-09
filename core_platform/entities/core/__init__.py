@@ -6,19 +6,23 @@ Core domain models for the SynteraIQ platform.
 
 # Base classes
 from .base import Base, BaseEntity
-from .mixins import SoftDeleteMixin, TenantScopedMixin, VersionedEntityMixin
+from .mixins import SoftDeleteMixin, TenantScopedMixin, VersionedEntityMixin, AuditMixin
 
 # Account and configurations
 from .account import Account, AccountType, AccountStatus
-from .account_ai_config import AccountAIConfig
-from .account_compliance_config import AccountComplianceConfig
-from .account_integration_config import AccountIntegrationConfig
+# MVP configs only
 from .account_security_config import AccountSecurityConfig
 from .account_workflow_config import AccountWorkflowConfig
 
+# DEFER TO V2: Advanced configurations
+# from .account_ai_config import AccountAIConfig
+# from .account_compliance_config import AccountComplianceConfig
+# from .account_integration_config import AccountIntegrationConfig
+
 # Workspace
 from .workspace import Workspace, WorkspaceType
-from .workspace_config import WorkspaceConfig
+# DEFER TO V2: Workspace advanced config
+# from .workspace_config import WorkspaceConfig
 
 # Users and RBAC
 from .user import User, UserStatus
@@ -48,21 +52,19 @@ __all__ = [
     "SoftDeleteMixin",
     "TenantScopedMixin",
     "VersionedEntityMixin",
+    "AuditMixin",
 
     # Account
     "Account",
     "AccountType",
     "AccountStatus",
-    "AccountAIConfig",
-    "AccountComplianceConfig",
-    "AccountIntegrationConfig",
+    # MVP configs only
     "AccountSecurityConfig",
     "AccountWorkflowConfig",
 
     # Workspace
     "Workspace",
     "WorkspaceType",
-    "WorkspaceConfig",
 
     # Users and RBAC
     "User",

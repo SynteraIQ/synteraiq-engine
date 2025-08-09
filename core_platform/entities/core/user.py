@@ -4,7 +4,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import SoftDeleteMixin
+from core_platform.entities.core.mixins import SoftDeleteMixin, AuditMixin
 
 
 class UserStatus(str, enum.Enum):
@@ -15,7 +15,7 @@ class UserStatus(str, enum.Enum):
     PENDING = "pending"
 
 
-class User(BaseEntity, SoftDeleteMixin):
+class User(BaseEntity, SoftDeleteMixin, AuditMixin):
     """Global user entity - can belong to multiple accounts/workspaces via roles"""
     __tablename__ = "users"
     __table_args__ = (

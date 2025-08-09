@@ -15,9 +15,10 @@ from sqlalchemy.orm import relationship, validates
 import re
 
 from core_platform.entities.core.base import BaseEntity
+from core_platform.entities.core.mixins import AuditMixin, TenantScopedMixin
 
 
-class WorkflowDefinition(BaseEntity):
+class WorkflowDefinition(BaseEntity, TenantScopedMixin, AuditMixin):
     """
     Specific instance/version of a workflow template.
     

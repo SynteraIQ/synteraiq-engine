@@ -144,6 +144,32 @@ class WorkspaceService:
         else:
             raise ValueError("Either workspace_id or (slug and account_id) must be provided")
     
+    async def count_workspaces(
+        self,
+        account_id: UUID,
+        workspace_type: Optional[WorkspaceType] = None,
+        parent_id: Optional[UUID] = None,
+        search_term: Optional[str] = None
+    ) -> int:
+        """
+        Count workspaces with filters.
+        
+        Args:
+            account_id: Account ID
+            workspace_type: Optional workspace type filter
+            parent_id: Optional parent workspace filter
+            search_term: Optional search term
+            
+        Returns:
+            Count of workspaces
+        """
+        return await self.workspace_repo.count_workspaces(
+            account_id=account_id,
+            search_term=search_term,
+            workspace_type=workspace_type,
+            parent_id=parent_id
+        )
+    
     async def list_workspaces(
         self,
         account_id: UUID,
@@ -387,9 +413,71 @@ class WorkspaceService:
             source_children = [w for w in children if w.parent_id == source_workspace_id]
             
             for child in source_children:
-                await self.clone_workspace(
+                # Clone child workspace with new parent pointing to the cloned parent
+                await self._clone_workspace_with_parent(
                     source_workspace_id=child.id,
                     new_name=f"{child.name} (Copy)",
+                    new_parent_id=cloned.id,
+                    include_children=True
+                )
+        
+        return cloned
+    
+    async def _clone_workspace_with_parent(
+        self,
+        source_workspace_id: UUID,
+        new_name: str,
+        new_parent_id: UUID,
+        new_slug: Optional[str] = None,
+        include_children: bool = False
+    ) -> Workspace:
+        """
+        Internal helper to clone a workspace with a specific parent.
+        Used for recursive cloning of children.
+        
+        Args:
+            source_workspace_id: Source workspace ID
+            new_name: Name for cloned workspace
+            new_parent_id: Parent ID for the cloned workspace
+            new_slug: Optional slug for cloned workspace
+            include_children: Whether to clone child workspaces
+            
+        Returns:
+            Cloned workspace
+        """
+        source = await self.workspace_repo.get_by_id(source_workspace_id)
+        if not source:
+            raise ValueError("Source workspace not found")
+        
+        # Create clone with specified parent
+        cloned = await self.create_workspace(
+            account_id=source.account_id,
+            name=new_name,
+            workspace_type=source.type,
+            description=f"Cloned from {source.name}",
+            parent_id=new_parent_id,  # Use the specified parent
+            slug=new_slug,
+            display_name_override=source.display_name_override,
+            meta_data={
+                **source.meta_data,
+                "cloned_from": str(source_workspace_id),
+                "cloned_at": datetime.now(timezone.utc).isoformat()
+            }
+        )
+        
+        # Clone children if requested
+        if include_children:
+            children = await self.workspace_repo.get_by_account(
+                account_id=source.account_id
+            )
+            source_children = [w for w in children if w.parent_id == source_workspace_id]
+            
+            for child in source_children:
+                # Recursively clone child with the cloned workspace as parent
+                await self._clone_workspace_with_parent(
+                    source_workspace_id=child.id,
+                    new_name=f"{child.name} (Copy)",
+                    new_parent_id=cloned.id,
                     include_children=True
                 )
         

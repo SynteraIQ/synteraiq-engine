@@ -10,7 +10,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from .base import BaseEntity
-from .mixins import SoftDeleteMixin
+from .mixins import SoftDeleteMixin, AuditMixin
 
 
 class AccountType(str, enum.Enum):
@@ -27,7 +27,7 @@ class AccountStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-class Account(BaseEntity, SoftDeleteMixin):
+class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
     """Multi-tenant account - top-level enterprise container"""
     __tablename__ = "accounts"
     __table_args__ = (
@@ -76,8 +76,11 @@ class Account(BaseEntity, SoftDeleteMixin):
     roles = relationship("Role", back_populates="account")
 
     # Configurations (1-1 child tables)
+    # MVP: Only essential configs
     security_config = relationship("AccountSecurityConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    integration_config = relationship("AccountIntegrationConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    compliance_config = relationship("AccountComplianceConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    ai_config = relationship("AccountAIConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
     workflow_config = relationship("AccountWorkflowConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    
+    # DEFER TO V2: Advanced configurations
+    # integration_config = relationship("AccountIntegrationConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    # compliance_config = relationship("AccountComplianceConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
+    # ai_config = relationship("AccountAIConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")

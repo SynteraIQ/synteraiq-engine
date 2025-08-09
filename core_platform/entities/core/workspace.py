@@ -10,7 +10,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from .base import BaseEntity
-from .mixins import SoftDeleteMixin, TenantScopedMixin
+from .mixins import SoftDeleteMixin, TenantScopedMixin, AuditMixin
 
 
 class WorkspaceType(str, enum.Enum):
@@ -20,7 +20,7 @@ class WorkspaceType(str, enum.Enum):
     TEAM = "team"
 
 
-class Workspace(BaseEntity, SoftDeleteMixin, TenantScopedMixin):
+class Workspace(BaseEntity, SoftDeleteMixin, TenantScopedMixin, AuditMixin):
     """Logical container for orgs, departments, or teams within an account"""
     __tablename__ = "workspaces"
     __table_args__ = (
@@ -49,9 +49,11 @@ class Workspace(BaseEntity, SoftDeleteMixin, TenantScopedMixin):
 
     # Relationships
     account = relationship("Account", back_populates="workspaces")
-    config = relationship(
-        "core_platform.entities.core.workspace_config.WorkspaceConfig",
-        back_populates="workspace",
-        uselist=False,
-        cascade="all, delete-orphan"
-    )
+    
+    # DEFER TO V2: Workspace configuration
+    # config = relationship(
+    #     "core_platform.entities.core.workspace_config.WorkspaceConfig",
+    #     back_populates="workspace",
+    #     uselist=False,
+    #     cascade="all, delete-orphan"
+    # )

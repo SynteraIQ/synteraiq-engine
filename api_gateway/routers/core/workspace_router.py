@@ -235,19 +235,17 @@ async def list_workspaces(
             offset=offset
         )
         
-        # Get total count
-        all_workspaces = await service.list_workspaces(
+        # Get total count efficiently
+        total = await service.count_workspaces(
             account_id=account_id,
             workspace_type=workspace_type,
             parent_id=parent_id,
-            search_term=search,
-            limit=1000,
-            offset=0
+            search_term=search
         )
         
         return WorkspaceListResponse(
             workspaces=[WorkspaceResponse.from_entity(w) for w in workspaces],
-            total=len(all_workspaces),
+            total=total,
             limit=limit,
             offset=offset
         )

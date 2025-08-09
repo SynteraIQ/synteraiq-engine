@@ -334,6 +334,51 @@ class WorkspaceRepository:
             "updated_at": workspace.updated_at
         }
     
+    async def count_workspaces(
+        self,
+        account_id: UUID,
+        search_term: Optional[str] = None,
+        workspace_type: Optional[WorkspaceType] = None,
+        parent_id: Optional[UUID] = None
+    ) -> int:
+        """
+        Count workspaces with filters.
+        
+        Args:
+            account_id: Account ID
+            search_term: Optional search term for name/slug
+            workspace_type: Optional workspace type filter
+            parent_id: Optional parent workspace filter
+            
+        Returns:
+            Count of matching workspaces
+        """
+        stmt = select(func.count(Workspace.id)).where(
+            and_(
+                Workspace.account_id == account_id,
+                Workspace.deleted_at.is_(None)
+            )
+        )
+        
+        if search_term:
+            search_pattern = f"%{search_term}%"
+            stmt = stmt.where(
+                or_(
+                    Workspace.name.ilike(search_pattern),
+                    Workspace.slug.ilike(search_pattern),
+                    Workspace.description.ilike(search_pattern)
+                )
+            )
+        
+        if workspace_type:
+            stmt = stmt.where(Workspace.type == workspace_type)
+        
+        if parent_id is not None:
+            stmt = stmt.where(Workspace.parent_id == parent_id)
+        
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+    
     async def search_workspaces(
         self,
         account_id: UUID,
