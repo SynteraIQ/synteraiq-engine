@@ -75,13 +75,3 @@ class Account(BaseEntity, SoftDeleteMixin):
     users = relationship("User", back_populates="account", cascade="all, delete-orphan")
     workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")
     roles = relationship("Role", back_populates="account")
-
-    # Configurations (1-1 child tables)
-    # MVP: Only essential configs
-    security_config = relationship("AccountSecurityConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    workflow_config = relationship("AccountWorkflowConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    
-    # DEFER TO V2: Advanced configurations
-    # integration_config = relationship("AccountIntegrationConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    # compliance_config = relationship("AccountComplianceConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")
-    # ai_config = relationship("AccountAIConfig", back_populates="account", uselist=False, cascade="all, delete-orphan")

@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin
 
 
 class ProposalCategory(str, enum.Enum):
@@ -39,7 +39,7 @@ class ProposalStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
+class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
     Capital Expenditure Proposal Entity with Versioning
     
@@ -255,12 +255,8 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEnt
         foreign_keys=[approved_by]
     )
     
-    attachment_records = relationship(
-        "CapExProposalAttachment",
-        back_populates="proposal",
-        cascade="all, delete-orphan",
-        order_by="CapExProposalAttachment.uploaded_at.desc()"
-    )
+    # Attachments are transient during workflow - not persisted in MVP
+    # Will use external storage (S3/Azure) with presigned URLs when needed
     
     # ========== Validations ==========
     @validates('budget_requested')
@@ -343,37 +339,7 @@ class CapExProposal(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEnt
         """Calculate total cost (CapEx + OpEx)"""
         return self.total_capex + self.total_opex
     
-    @property
-    def has_attachments(self) -> bool:
-        """Check if proposal has any attachments"""
-        if hasattr(self, 'attachment_records'):
-            return len(self.attachment_records) > 0
-        return False
-    
-    @property
-    def attachment_count(self) -> int:
-        """Get count of attachments"""
-        if hasattr(self, 'attachment_records'):
-            return len(self.attachment_records)
-        return 0
-    
-    @property
-    def primary_sow(self):
-        """Get primary Statement of Work attachment"""
-        if hasattr(self, 'attachment_records'):
-            for attachment in self.attachment_records:
-                if attachment.file_type == "sow" and attachment.is_primary:
-                    return attachment
-        return None
-    
-    @property
-    def primary_estimate(self):
-        """Get primary estimate/quote attachment"""
-        if hasattr(self, 'attachment_records'):
-            for attachment in self.attachment_records:
-                if attachment.file_type == "estimate" and attachment.is_primary:
-                    return attachment
-        return None
+    # Attachment properties removed - attachments are transient in workflow only
     
     # ========== Methods ==========
     def validate_currency_conversion(self) -> bool:

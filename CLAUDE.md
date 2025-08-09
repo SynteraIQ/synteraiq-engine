@@ -87,6 +87,12 @@ task down          # Stop services
 - All entities use versioning (each change = new record)
 - Critical entities (CapexProposal, AOPProject) have version tracking built-in
 
+**MVP Simplifications:**
+- **NO attachment persistence** - Attachments are transient during workflow only
+- Files used for smart autofill but not stored in database
+- Will implement external storage (S3/Azure) with presigned URLs post-MVP
+- Removed `CapExProposalAttachment` entity to reduce complexity
+
 ### 8. Multi-Tenancy Architecture
 
 **CRITICAL Security Model:**

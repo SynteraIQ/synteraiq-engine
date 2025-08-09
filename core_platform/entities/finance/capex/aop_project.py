@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin
 
 
 class ProjectType(str, enum.Enum):
@@ -54,7 +54,7 @@ class ProjectStatus(str, enum.Enum):
     COMPLETED = "completed"
 
 
-class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
+class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
     AOP Project entity with Versioning - represents a budgeted project line item.
     
@@ -64,17 +64,16 @@ class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEntity
     - Maintains complete audit trail of budget adjustments
     
     Contains metadata about a CapEx project and links to multi-year allocations.
+    Belongs to a workspace (department/organization).
     """
     __tablename__ = "aop_projects"
     __version_unique_with__ = ['project_no']  # Project number identifies the entity across versions
     __table_args_orig__ = (  # Original constraints, will be merged with version constraints
         # Note: Unique constraint now handled by versioning mixin with version field
-        Index("ix_aop_project_dept", "department"),
         Index("ix_aop_project_status", "status"),
     )
     
-    # Department/Organization (as text from Excel, not a foreign key)
-    department = Column(String(255), nullable=False)  # Department name from Excel
+    # workspace_id from WorkspaceScopedMixin replaces department column
     
     # Project Identification
     project_no = Column(String(50), nullable=False)  # Unique project number
@@ -115,7 +114,7 @@ class AOPProject(BaseEntity, TenantScopedMixin, SoftDeleteMixin, VersionedEntity
     )
 
 
-class AOPProjectYear(BaseEntity, SoftDeleteMixin):
+class AOPProjectYear(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     """
     AOP Project Year - represents financial allocation for a specific fiscal year.
     
