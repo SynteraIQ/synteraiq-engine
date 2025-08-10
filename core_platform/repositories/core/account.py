@@ -17,15 +17,16 @@ from core_platform.entities.core import (
     AccountStatus, 
     AccountType
 )
+from core_platform.repositories.base import BaseRepository
 
 
-class AccountRepository:
+class AccountRepository(BaseRepository[Account]):
     """Repository for Account entity operations"""
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, Account)
     
-    async def create(self, 
+    async def create_account(self, 
                      name: str,
                      slug: str,
                      display_name: str,
@@ -54,11 +55,7 @@ class AccountRepository:
                 **kwargs
             )
             
-            self.session.add(account)
-            await self.session.commit()
-            await self.session.refresh(account)
-            
-            return account
+            return await super().create(account)
             
         except IntegrityError as e:
             await self.session.rollback()
@@ -70,27 +67,18 @@ class AccountRepository:
     
     async def get_by_id(self, account_id: UUID) -> Optional[Account]:
         """Get account by ID with relationships loaded"""
-        query = select(Account).where(
-            Account.id == account_id
-        ).options(
-            selectinload(Account.workspaces),
-            selectinload(Account.roles)
+        return await super().get_by_id(
+            account_id, 
+            load_relationships=['workspaces', 'roles']
         )
-        
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
     
     async def get_by_slug(self, slug: str) -> Optional[Account]:
         """Get account by slug"""
-        query = select(Account).where(
-            Account.slug == slug
-        ).options(
-            selectinload(Account.workspaces),
-            selectinload(Account.roles)
+        return await super().find_by_field(
+            'slug', 
+            slug, 
+            load_relationships=['workspaces', 'roles']
         )
-        
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
     
     async def list(self, 
                    skip: int = 0, 
@@ -122,7 +110,7 @@ class AccountRepository:
         result = await self.session.execute(query)
         return list(result.scalars().all())
     
-    async def update(self, account_id: UUID, **updates) -> Optional[Account]:
+    async def update_account(self, account_id: UUID, **updates) -> Optional[Account]:
         """
         Update account fields.
         
@@ -145,18 +133,9 @@ class AccountRepository:
         if 'status' in updates:
             return await self._update_status(account_id, updates.pop('status'), updates)
         
-        # Regular update
-        stmt = update(Account).where(
-            Account.id == account_id
-        ).values(
-            **updates,
-            updated_at=datetime.now(timezone.utc)
-        )
-        
-        await self.session.execute(stmt)
-        await self.session.commit()
-        
-        return await self.get_by_id(account_id)
+        # Use base update for regular updates
+        updates['updated_at'] = datetime.now(timezone.utc)
+        return await super().update(account_id, updates)
     
     async def delete(self, account_id: UUID) -> bool:
         """
@@ -168,18 +147,10 @@ class AccountRepository:
         Returns:
             True if deleted, False if not found
         """
-        stmt = update(Account).where(
-            Account.id == account_id,
-            Account.deleted_at.is_(None)
-        ).values(
-            deleted_at=datetime.now(timezone.utc),
-            status=AccountStatus.CANCELLED
-        )
-        
-        result = await self.session.execute(stmt)
-        await self.session.commit()
-        
-        return result.rowcount > 0
+        # First update status to CANCELLED
+        await super().update(account_id, {'status': AccountStatus.CANCELLED})
+        # Then soft delete
+        return await super().soft_delete(account_id)
     
     async def search(self, query: str, limit: int = 50) -> List[Account]:
         """
@@ -207,16 +178,7 @@ class AccountRepository:
     
     async def count(self, filters: Optional[Dict[str, Any]] = None) -> int:
         """Count accounts with optional filters"""
-        query = select(func.count(Account.id))
-        
-        if filters:
-            if 'status' in filters:
-                query = query.where(Account.status == filters['status'])
-            if 'type' in filters:
-                query = query.where(Account.type == filters['type'])
-                
-        result = await self.session.execute(query)
-        return result.scalar()
+        return await super().count(filters)
     
     # Private helper methods
     async def _update_status(self, account_id: UUID, new_status: AccountStatus, 

@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.core import User, UserStatus, UserRole, Account, Workspace
+from core_platform.repositories.base import BaseRepository
 
 
-class UserRepository:
+class UserRepository(BaseRepository[User]):
     """Repository for user data operations"""
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, User)
     
     async def get_by_id(self, user_id: UUID) -> Optional[User]:
         """
@@ -438,16 +439,10 @@ class UserRepository:
         Returns:
             True if deleted, False if not found
         """
-        user = await self.get_by_id(user_id)
-        if not user:
-            return False
-        
-        user.deleted_at = datetime.now(timezone.utc)
-        user.status = UserStatus.INACTIVE
-        
-        await self.session.commit()
-        
-        return True
+        # First update status to INACTIVE
+        await super().update(user_id, {'status': UserStatus.INACTIVE})
+        # Then use base soft delete
+        return await super().soft_delete(user_id)
     
     async def delete(self, user_id: UUID) -> bool:
         """
@@ -459,14 +454,8 @@ class UserRepository:
         Returns:
             True if deleted, False if not found
         """
-        user = await self.get_by_id(user_id)
-        if not user:
-            return False
-        
-        await self.session.delete(user)
-        await self.session.commit()
-        
-        return True
+        # Use base delete for hard delete
+        return await super().delete(user_id)
     
     async def search_users(
         self,

@@ -13,28 +13,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.finance import AOPProject, AOPProjectYear, ProjectStatus
+from core_platform.repositories.base import BaseRepository
 
 
-class AOPProjectRepository:
+class AOPProjectRepository(BaseRepository[AOPProject]):
     """Repository for AOP Project data operations"""
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, AOPProject)
     
-    async def create(self, project: AOPProject) -> AOPProject:
-        """
-        Save a new AOP project.
-        
-        Args:
-            project: AOPProject entity to save
-            
-        Returns:
-            Created AOPProject with ID
-        """
-        self.session.add(project)
-        await self.session.commit()
-        await self.session.refresh(project)
-        return project
+    # create method inherited from BaseRepository
     
     async def find_by_id(
         self, 
@@ -90,7 +78,9 @@ class AOPProjectRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
     
-    async def bulk_create(self, projects: List[AOPProject]) -> List[AOPProject]:
+    # bulk_create method inherited from BaseRepository
+    
+    async def bulk_create_projects(self, projects: List[AOPProject]) -> List[AOPProject]:
         """
         Insert multiple projects at once.
         

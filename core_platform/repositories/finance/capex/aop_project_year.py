@@ -12,54 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert
 
 from core_platform.entities.finance import AOPProjectYear
+from core_platform.repositories.base import BaseRepository
 
 
-class AOPProjectYearRepository:
+class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     """Repository for AOP Project Year data operations"""
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, AOPProjectYear)
     
-    async def create(self, year: AOPProjectYear) -> AOPProjectYear:
-        """
-        Save a year record.
-        
-        Args:
-            year: AOPProjectYear entity to save
-            
-        Returns:
-            Created AOPProjectYear with ID
-        """
-        self.session.add(year)
-        await self.session.commit()
-        await self.session.refresh(year)
-        return year
+    # create method inherited from BaseRepository
     
-    async def bulk_create(self, years: List[AOPProjectYear]) -> List[AOPProjectYear]:
-        """
-        Insert multiple year records at once.
-        
-        Args:
-            years: List of AOPProjectYear entities to insert
-            
-        Returns:
-            List of created AOPProjectYear entities
-        """
-        if not years:
-            return []
-        
-        # Add all years to session
-        for year in years:
-            self.session.add(year)
-        
-        # Commit all at once
-        await self.session.commit()
-        
-        # Refresh all years to get generated fields
-        for year in years:
-            await self.session.refresh(year)
-        
-        return years
+    # bulk_create method inherited from BaseRepository
     
     async def find_by_id(self, year_id: UUID) -> Optional[AOPProjectYear]:
         """

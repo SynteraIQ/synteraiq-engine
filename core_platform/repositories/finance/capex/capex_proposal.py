@@ -16,9 +16,10 @@ from sqlalchemy.orm import selectinload
 from core_platform.entities.finance import (
     CapExProposal, ProposalCategory, ProposalStatus
 )
+from core_platform.repositories.base import BaseRepository
 
 
-class CapExProposalRepository:
+class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
     Repository for CapEx proposal data operations.
     
@@ -26,22 +27,9 @@ class CapExProposalRepository:
     """
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, CapExProposal)
     
-    async def create(self, proposal: CapExProposal) -> CapExProposal:
-        """
-        Create a new CapEx proposal.
-        
-        Args:
-            proposal: CapExProposal entity to save
-            
-        Returns:
-            Created CapExProposal with ID
-        """
-        self.session.add(proposal)
-        await self.session.commit()
-        await self.session.refresh(proposal)
-        return proposal
+    # create method inherited from BaseRepository
     
     async def find_by_id(
         self,
@@ -76,11 +64,11 @@ class CapExProposalRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
     
-    async def update(
+    async def update_proposal(
         self,
         proposal_id: UUID,
         update_data: Dict[str, Any]
-    ) -> bool:
+    ) -> Optional[CapExProposal]:
         """
         Update a CapEx proposal.
         
@@ -89,27 +77,9 @@ class CapExProposalRepository:
             update_data: Dictionary of fields to update
             
         Returns:
-            True if updated, False if not found
+            Updated proposal if found
         """
-        stmt = select(CapExProposal).where(
-            and_(
-                CapExProposal.id == proposal_id,
-                CapExProposal.deleted_at.is_(None)
-            )
-        )
-        
-        result = await self.session.execute(stmt)
-        proposal = result.scalar_one_or_none()
-        
-        if not proposal:
-            return False
-        
-        for key, value in update_data.items():
-            if hasattr(proposal, key):
-                setattr(proposal, key, value)
-        
-        await self.session.commit()
-        return True
+        return await super().update(proposal_id, update_data)
     
     async def delete(self, proposal_id: UUID) -> bool:
         """
@@ -121,12 +91,7 @@ class CapExProposalRepository:
         Returns:
             True if deleted, False if not found
         """
-        from datetime import datetime
-        
-        return await self.update(
-            proposal_id, 
-            {'deleted_at': datetime.utcnow()}
-        )
+        return await super().soft_delete(proposal_id)
     
     async def find_by_proposal_no(
         self,

@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.core import Workspace, WorkspaceType, Account
+from core_platform.repositories.base import BaseRepository
 
 
-class WorkspaceRepository:
+class WorkspaceRepository(BaseRepository[Workspace]):
     """Repository for workspace data operations"""
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, Workspace)
     
     async def get_by_id(self, workspace_id: UUID) -> Optional[Workspace]:
         """
@@ -29,6 +30,7 @@ class WorkspaceRepository:
         Returns:
             Workspace if found, None otherwise
         """
+        # Override to check deleted_at
         stmt = select(Workspace).where(
             and_(
                 Workspace.id == workspace_id,
@@ -204,11 +206,7 @@ class WorkspaceRepository:
             display_name_override=display_name_override
         )
         
-        self.session.add(workspace)
-        await self.session.commit()
-        await self.session.refresh(workspace)
-        
-        return workspace
+        return await super().create(workspace)
     
     async def update_workspace(
         self,
@@ -275,10 +273,8 @@ class WorkspaceRepository:
             for child in workspace.children:
                 await self.soft_delete_workspace(child.id, cascade_children=True)
         
-        workspace.deleted_at = datetime.now(timezone.utc)
-        await self.session.commit()
-        
-        return True
+        # Use base soft delete
+        return await super().soft_delete(workspace_id)
     
     async def delete(self, workspace_id: UUID) -> bool:
         """
@@ -290,14 +286,8 @@ class WorkspaceRepository:
         Returns:
             True if deleted, False if not found
         """
-        workspace = await self.get_by_id(workspace_id)
-        if not workspace:
-            return False
-        
-        await self.session.delete(workspace)
-        await self.session.commit()
-        
-        return True
+        # Use base delete for hard delete
+        return await super().delete(workspace_id)
     
     async def get_workspace_stats(self, workspace_id: UUID) -> Dict[str, Any]:
         """

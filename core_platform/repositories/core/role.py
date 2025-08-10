@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.core import UserRole, User, Role, Account, Workspace, RoleScope
+from core_platform.repositories.base import BaseRepository
 
 
-class UserRoleRepository:
+class UserRoleRepository(BaseRepository[UserRole]):
     """Repository for user-role assignment operations"""
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session, UserRole)
     
     async def get_by_id(self, user_role_id: UUID) -> Optional[UserRole]:
         """
@@ -29,17 +30,10 @@ class UserRoleRepository:
         Returns:
             UserRole if found, None otherwise
         """
-        stmt = select(UserRole).where(
-            UserRole.id == user_role_id
-        ).options(
-            selectinload(UserRole.user),
-            selectinload(UserRole.role),
-            selectinload(UserRole.account),
-            selectinload(UserRole.workspace)
+        return await super().get_by_id(
+            user_role_id,
+            load_relationships=['user', 'role', 'account', 'workspace']
         )
-        
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
     
     async def get_user_roles(
         self,
