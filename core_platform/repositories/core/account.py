@@ -12,15 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
-from ...entities.core import (
+from core_platform.entities.core import (
     Account, 
     AccountStatus, 
-    AccountType,
-    AccountAIConfig,
-    AccountSecurityConfig,
-    AccountIntegrationConfig,
-    AccountComplianceConfig,
-    AccountWorkflowConfig
+    AccountType
 )
 
 
@@ -60,16 +55,10 @@ class AccountRepository:
             )
             
             self.session.add(account)
-            await self.session.flush()  # Get the account ID
-            
-            # Create default configurations
-            await self._create_default_configurations(account.id)
-            
             await self.session.commit()
             await self.session.refresh(account)
             
-            # Load relationships
-            return await self.get_by_id(account.id)
+            return account
             
         except IntegrityError as e:
             await self.session.rollback()
@@ -80,15 +69,10 @@ class AccountRepository:
             raise
     
     async def get_by_id(self, account_id: UUID) -> Optional[Account]:
-        """Get account by ID with all configurations loaded"""
+        """Get account by ID with relationships loaded"""
         query = select(Account).where(
             Account.id == account_id
         ).options(
-            selectinload(Account.security_config),
-            selectinload(Account.integration_config),
-            selectinload(Account.compliance_config),
-            selectinload(Account.ai_config),
-            selectinload(Account.workflow_config),
             selectinload(Account.workspaces),
             selectinload(Account.roles)
         )
@@ -101,11 +85,8 @@ class AccountRepository:
         query = select(Account).where(
             Account.slug == slug
         ).options(
-            selectinload(Account.security_config),
-            selectinload(Account.integration_config),
-            selectinload(Account.compliance_config),
-            selectinload(Account.ai_config),
-            selectinload(Account.workflow_config)
+            selectinload(Account.workspaces),
+            selectinload(Account.roles)
         )
         
         result = await self.session.execute(query)
@@ -237,62 +218,7 @@ class AccountRepository:
         result = await self.session.execute(query)
         return result.scalar()
     
-    # Configuration management methods
-    async def update_ai_config(self, account_id: UUID, **updates) -> Optional[AccountAIConfig]:
-        """Update AI configuration for account"""
-        stmt = update(AccountAIConfig).where(
-            AccountAIConfig.account_id == account_id
-        ).values(**updates)
-        
-        await self.session.execute(stmt)
-        await self.session.commit()
-        
-        # Get updated config
-        query = select(AccountAIConfig).where(
-            AccountAIConfig.account_id == account_id
-        )
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-    
-    async def update_security_config(self, account_id: UUID, **updates) -> Optional[AccountSecurityConfig]:
-        """Update security configuration for account"""
-        stmt = update(AccountSecurityConfig).where(
-            AccountSecurityConfig.account_id == account_id
-        ).values(**updates)
-        
-        await self.session.execute(stmt)
-        await self.session.commit()
-        
-        # Get updated config
-        query = select(AccountSecurityConfig).where(
-            AccountSecurityConfig.account_id == account_id
-        )
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-    
     # Private helper methods
-    async def _create_default_configurations(self, account_id: UUID):
-        """Create default configuration entities for account"""
-        # AI Config
-        ai_config = AccountAIConfig(account_id=account_id)
-        self.session.add(ai_config)
-        
-        # Security Config
-        security_config = AccountSecurityConfig(account_id=account_id)
-        self.session.add(security_config)
-        
-        # Integration Config
-        integration_config = AccountIntegrationConfig(account_id=account_id)
-        self.session.add(integration_config)
-        
-        # Compliance Config
-        compliance_config = AccountComplianceConfig(account_id=account_id)
-        self.session.add(compliance_config)
-        
-        # Workflow Config
-        workflow_config = AccountWorkflowConfig(account_id=account_id)
-        self.session.add(workflow_config)
-    
     async def _update_status(self, account_id: UUID, new_status: AccountStatus, 
                            other_updates: Dict[str, Any]) -> Optional[Account]:
         """Update account status with metadata tracking"""

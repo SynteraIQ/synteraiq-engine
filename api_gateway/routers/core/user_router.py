@@ -16,8 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core import UserStatus, RoleScope
-from core_platform.services.user_service import UserService
-from core_platform.services.token_service import decode_token
+from api_gateway.services.core import UserService, decode_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/users", tags=["Users"])

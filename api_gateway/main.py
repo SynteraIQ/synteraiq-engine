@@ -18,11 +18,11 @@ from api_gateway.routers.core.auth_router import router as auth_router
 from api_gateway.routers.core.workspace_router import router as workspace_router
 from api_gateway.routers.core.user_router import router as user_router
 from api_gateway.routers.core.role_router import router as role_router
-from api_gateway.routers.finance.aop import aop_project_router, aop_upload_router
-from api_gateway.routers.finance.capex import capex_proposal_router, capex_workflow_router
-from api_gateway.routers.workflow.flow_router import router as flow_router
-from api_gateway.routers.workflow_definition_router import router as workflow_definition_router
-from api_gateway.routers.workflow_run_router import router as workflow_run_router
+from api_gateway.routers.finance.aop_router import router as aop_router
+from api_gateway.routers.finance.capex_router import router as capex_router
+from api_gateway.routers.workflow.definition_router import router as workflow_definition_router
+from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
+from api_gateway.routers.workflow.approval_router import router as approval_router
 from api_gateway.routers.health_router import router as health_router
 from core_platform.config import settings
 
@@ -265,32 +265,24 @@ app.include_router(
     prefix=f"{settings.API_V1_STR}/core",
 )
 app.include_router(
-    aop_project_router,
+    aop_router,
     prefix=f"{settings.API_V1_STR}/finance",
 )
 app.include_router(
-    aop_upload_router,
+    capex_router,
     prefix=f"{settings.API_V1_STR}/finance",
-)
-app.include_router(
-    capex_proposal_router,
-    prefix=f"{settings.API_V1_STR}/finance",
-)
-app.include_router(
-    capex_workflow_router,
-    prefix=f"{settings.API_V1_STR}/finance",
-)
-app.include_router(
-    flow_router,
-    prefix=f"{settings.API_V1_STR}/workflow",
 )
 app.include_router(
     workflow_definition_router,
-    prefix="",  # Prefix already defined in router
+    prefix=f"{settings.API_V1_STR}/workflow",
 )
 app.include_router(
-    workflow_run_router,
-    prefix="",  # Prefix already defined in router
+    workflow_execution_router,
+    prefix=f"{settings.API_V1_STR}/workflow",
+)
+app.include_router(
+    approval_router,
+    prefix=f"{settings.API_V1_STR}/workflow",
 )
 
 

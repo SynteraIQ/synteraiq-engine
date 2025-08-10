@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.finance import (
     AOPProject, AOPProjectYear, ProjectStatus
 )
-from core_platform.data_layer.finance_repository import (
+from core_platform.repositories import (
     AOPProjectRepository, AOPProjectYearRepository
 )
 from assistants.finance.schemas import (
