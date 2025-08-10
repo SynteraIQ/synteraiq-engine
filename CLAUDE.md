@@ -259,12 +259,20 @@ class WorkspaceResponse(BaseModel):
 2. **During development:** Follow layered architecture
 3. **After changes:** Run linting and tests
 4. **Server issues:** Always kill existing servers before starting new ones
+5. **IMPORTANT: After testing:** ALWAYS kill the server when done testing
 
 ```bash
+# Kill existing servers before starting new ones
 pkill -f "uvicorn" 2>/dev/null
 lsof -ti:8000 | xargs kill -9 2>/dev/null
 task dev
+
+# ALWAYS kill server after testing
+pkill -f "uvicorn" 2>/dev/null
+pkill -f "run_api_gateway.py" 2>/dev/null
 ```
+
+**⚠️ CRITICAL: Never leave servers running after testing. Always kill them.**
 
 ## Testing Strategy
 

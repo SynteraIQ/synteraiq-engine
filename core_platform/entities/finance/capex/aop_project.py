@@ -73,9 +73,11 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
         Index("ix_aop_project_status", "status"),
     )
     
-    # workspace_id from WorkspaceScopedMixin replaces department column
+    # workspace_id from WorkspaceScopedMixin for organizational hierarchy
+    # department field stores the department name as text for display/reporting
     
     # Project Identification
+    department = Column(String(100), nullable=False)  # Department name as text
     project_no = Column(String(50), nullable=False)  # Unique project number
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)

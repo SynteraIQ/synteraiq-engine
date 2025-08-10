@@ -803,6 +803,20 @@ class AOPUploadService:
         Returns:
             Number of projects created
         """
+        # Get default workspace for the account
+        from sqlalchemy import select, and_
+        workspace_stmt = select(Workspace).where(
+            and_(
+                Workspace.account_id == account_id,
+                Workspace.deleted_at.is_(None)
+            )
+        ).limit(1)
+        workspace_result = await self.session.execute(workspace_stmt)
+        default_workspace = workspace_result.scalar_one_or_none()
+        
+        if not default_workspace:
+            raise ValueError(f"No workspace found for account {account_id}")
+        
         created_projects = []
 
         for data in projects_data:
@@ -810,6 +824,7 @@ class AOPUploadService:
             project = AOPProject(
                 id=uuid4(),
                 account_id=account_id,
+                workspace_id=default_workspace.id,  # Use default workspace
                 department=data.get('department', 'Unknown'),
                 project_no=data['project_no'],
                 name=data['name'],
@@ -841,6 +856,7 @@ class AOPUploadService:
                     year = AOPProjectYear(
                         id=uuid4(),
                         project_id=project.id,
+                        account_id=account_id,  # Add account_id for TenantScopedMixin
                         **year_data
                     )
                     all_years.append(year)

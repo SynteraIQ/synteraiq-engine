@@ -8,14 +8,14 @@ import logging
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, UploadFile, File, Form
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.finance import ProjectStatus
 from api_gateway.services.core.token_service import decode_token
-from assistants.finance.services import AOPProjectService
+from assistants.finance.services import AOPProjectService, AOPUploadService
 from assistants.finance.schemas import (
     AOPProjectResponse,
     AOPProjectWithYearsCreate,
@@ -23,7 +23,7 @@ from assistants.finance.schemas import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/aop/projects", tags=["AOP Projects"])
+router = APIRouter(prefix="/aop", tags=["AOP Projects"])
 security = HTTPBearer()
 
 
@@ -91,14 +91,14 @@ async def get_account_id(
 # ============================================================================
 
 @router.post(
-    "",
+    "/projects",
     response_model=AOPProjectResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create AOP Project",
     description="Create a new AOP project with optional year allocations"
 )
 @router.post(
-    "/",
+    "/projects/",
     response_model=AOPProjectResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create AOP Project",
@@ -149,7 +149,7 @@ async def create_project(
 
 
 @router.get(
-    "/{project_id}",
+    "/projects/{project_id}",
     response_model=AOPProjectResponse,
     summary="Get AOP Project",
     description="Get a project by ID with all year data and computed fields"
@@ -191,13 +191,13 @@ async def get_project(
 
 
 @router.get(
-    "",
+    "/projects",
     response_model=List[AOPProjectResponse],
     summary="List AOP Projects",
     description="List all projects for the account with optional filters"
 )
 @router.get(
-    "/",
+    "/projects/",
     response_model=List[AOPProjectResponse],
     summary="List AOP Projects",
     description="List all projects for the account with optional filters"
@@ -249,7 +249,7 @@ async def list_projects(
 
 
 @router.patch(
-    "/{project_id}",
+    "/projects/{project_id}",
     response_model=AOPProjectResponse,
     summary="Update AOP Project",
     description="Update project and/or year allocations"
@@ -298,7 +298,7 @@ async def update_project(
 
 
 @router.delete(
-    "/{project_id}",
+    "/projects/{project_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete AOP Project",
     description="Soft delete a project and its year allocations"
@@ -337,7 +337,7 @@ async def delete_project(
 
 
 @router.post(
-    "/{project_id}/upload",
+    "/projects/{project_id}/upload",
     response_model=AOPProjectResponse,
     summary="Upload/Import Project Data",
     description="Upload new project data and increment version"
@@ -387,7 +387,7 @@ async def upload_project_data(
 
 
 @router.patch(
-    "/{project_id}/status",
+    "/projects/{project_id}/status",
     response_model=AOPProjectResponse,
     summary="Update Project Status",
     description="Update project approval status"
@@ -432,7 +432,7 @@ async def update_project_status(
 
 
 @router.post(
-    "/bulk",
+    "/projects/bulk",
     response_model=List[AOPProjectResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Bulk Create AOP Projects",
@@ -475,7 +475,7 @@ async def bulk_create_projects(
 
 
 @router.get(
-    "/version/latest",
+    "/projects/version/latest",
     summary="Get Latest Version",
     description="Get the highest version number for projects in the account"
 )
@@ -532,3 +532,99 @@ async def get_project_statistics(
     stats = await service.get_project_statistics(account_id, dept_id)
     
     return stats
+
+
+# ============================================================================
+# Excel Upload Endpoint
+# ============================================================================
+
+@router.post(
+    "/upload/excel",
+    summary="Upload AOP Projects from Excel",
+    description="Upload AOP projects from Excel/CSV file with automatic validation and processing"
+)
+async def upload_excel(
+    file: UploadFile = File(...),
+    fiscal_year: Optional[int] = Form(None),
+    validate_only: bool = Form(False),
+    version_note: Optional[str] = Form(None),
+    current_user: dict = Depends(get_current_user),
+    account_id: UUID = Depends(get_account_id),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Upload AOP projects from Excel/CSV file.
+    
+    Args:
+        file: Excel/CSV file containing AOP projects
+        fiscal_year: Optional fiscal year override
+        validate_only: If true, only validate without saving
+        version_note: Optional note for this version
+        current_user: Current authenticated user
+        account_id: Account UUID from token
+        session: Database session
+        
+    Returns:
+        Upload result with created/updated/skipped counts
+        
+    Raises:
+        400: If file format is invalid
+        401: If not authenticated
+        403: If no account associated
+    """
+    # Check file extension
+    if not file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No filename provided"
+        )
+    
+    filename = file.filename.lower()
+    if not (filename.endswith('.xlsx') or filename.endswith('.xls') or filename.endswith('.csv')):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid file format. Please upload Excel (.xlsx, .xls) or CSV file"
+        )
+    
+    try:
+        # Read file content
+        content = await file.read()
+        
+        if validate_only:
+            # Just validate without saving
+            logger.info(f"Validating upload for account {account_id}")
+            # TODO: Implement validation-only mode
+            return {
+                "success": True,
+                "message": "Validation not yet implemented",
+                "validated": True
+            }
+        
+        # Process upload
+        service = AOPUploadService(session)
+        user_id = UUID(current_user.get("user_id", current_user.get("sub")))
+        
+        result = await service.upload_aop(
+            file=content,
+            filename=file.filename,
+            account_id=account_id,
+            user_id=user_id,
+            version_note=version_note
+        )
+        
+        if not result.get('success'):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result.get('error', 'Upload failed')
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Excel upload failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to process upload: {str(e)}"
+        )

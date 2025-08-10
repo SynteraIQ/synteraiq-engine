@@ -566,15 +566,21 @@
                   "key": "validate_only",
                   "value": "false",
                   "type": "text"
+                },
+                {
+                  "key": "version_note",
+                  "value": "Initial upload",
+                  "type": "text",
+                  "description": "Optional note for this version"
                 }
               ]
             },
             "url": {
-              "raw": "{{api_base}}/finance/aop/upload/csv",
+              "raw": "{{api_base}}/finance/aop/upload/excel",
               "host": ["{{api_base}}"],
-              "path": ["finance", "aop", "upload", "csv"]
+              "path": ["finance", "aop", "upload", "excel"]
             },
-            "description": "Upload AOP projects from CSV file"
+            "description": "Upload AOP projects from CSV file\n\nSample CSV format:\n```\nProject Name,Department,Cost,Type,Priority,Nature,Category\nInfrastructure Upgrade,IT,5000000,GROWTH,HIGH,NEW,Infrastructure\nSecurity Enhancement,IT,2000000,MAINTENANCE,CRITICAL,UPGRADE,Security\nOffice Expansion,Facilities,3000000,GROWTH,MEDIUM,EXPANSION,Real Estate\n```\n\nSupported columns:\n- Project Name (required)\n- Department (required)\n- Cost/Budget/Amount (required)\n- Type: GROWTH, MAINTENANCE, REPLACEMENT, REGULATORY, STRATEGIC\n- Priority: CRITICAL, HIGH, MEDIUM, LOW\n- Nature: NEW, EXPANSION, UPGRADE, REFURBISHMENT\n- Category, WBS Number, Description (optional)"
           }
         },
         {
@@ -606,6 +612,12 @@
                   "key": "validate_only",
                   "value": "false",
                   "type": "text"
+                },
+                {
+                  "key": "version_note",
+                  "value": "Initial upload",
+                  "type": "text",
+                  "description": "Optional note for this version"
                 }
               ]
             },
@@ -614,7 +626,7 @@
               "host": ["{{api_base}}"],
               "path": ["finance", "aop", "upload", "excel"]
             },
-            "description": "Upload AOP projects from Excel file"
+            "description": "Upload AOP projects from Excel file (.xlsx or .xls)\n\nThe Excel file should have columns similar to the CSV format:\n- Project Name / Description / Item (required)\n- Department / Unit / Division (required)\n- Cost / Budget / Amount (required)\n- Type, Priority, Nature (optional, with defaults)\n\nThe upload service intelligently detects column headers and maps them to the correct fields."
           }
         },
         {
@@ -696,7 +708,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n    \"project_code\": \"IT-2024-001\",\n    \"project_name\": \"Infrastructure Upgrade\",\n    \"description\": \"Upgrade IT infrastructure\",\n    \"department\": \"IT\",\n    \"fiscal_year\": 2024,\n    \"total_budget\": 5000000,\n    \"budget_currency\": \"USD\",\n    \"project_type\": \"capex\",\n    \"project_nature\": \"new\",\n    \"priority\": \"high\",\n    \"status\": \"active\"\n}"
+              "raw": "{\n    \"project\": {\n        \"workspace_id\": \"{{workspace_id}}\",\n        \"department\": \"IT\",\n        \"project_no\": \"IT-2024-001\",\n        \"name\": \"Infrastructure Upgrade\",\n        \"description\": \"Upgrade IT infrastructure\",\n        \"type\": \"growth\",\n        \"nature\": \"new\",\n        \"priority\": \"high\",\n        \"category\": \"Infrastructure\",\n        \"io_wbs_issued\": false,\n        \"covered_in_mytp\": true,\n        \"status\": \"draft\"\n    },\n    \"years\": [\n        {\n            \"fiscal_year\": 2024,\n            \"currency\": \"USD\",\n            \"exchange_rate\": 1.0,\n            \"planned\": 5000000,\n            \"approved\": 0\n        }\n    ]\n}"
             },
             "url": {
               "raw": "{{api_base}}/finance/aop/projects",

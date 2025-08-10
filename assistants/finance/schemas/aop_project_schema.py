@@ -148,7 +148,8 @@ class AOPProjectYearResponse(BaseModel):
 class AOPProjectCreate(BaseModel):
     """Create schema for AOP Project"""
     
-    dept_id: UUID = Field(..., description="Department/Workspace ID")
+    workspace_id: UUID = Field(..., description="Workspace ID for organizational hierarchy")
+    department: str = Field(..., max_length=100, description="Department name")
     project_no: str = Field(..., max_length=50, description="Unique project number")
     name: str = Field(..., max_length=255, description="Project name")
     description: Optional[str] = Field(None, description="Project description")
@@ -188,7 +189,8 @@ class AOPProjectResponse(BaseModel):
     
     id: UUID
     account_id: UUID
-    dept_id: UUID
+    workspace_id: UUID  # Workspace for organizational hierarchy
+    department: str  # Department name as text
     project_no: str
     name: str
     description: Optional[str]
