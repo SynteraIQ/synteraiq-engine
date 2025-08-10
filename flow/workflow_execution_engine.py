@@ -446,6 +446,30 @@ class WorkflowService:
                     
                     logger.info(f"Step {step_run_entity.step_id} {'approved' if decision else 'rejected'} by {user_id}")
                     
+                    # If rejected, we may want to stop the workflow immediately
+                    if not decision:
+                        # Mark workflow as failed immediately on rejection
+                        update_stmt = update(WorkflowRunEntity).where(
+                            WorkflowRunEntity.id == step_run_entity.workflow_run_id
+                        ).values(
+                            status="FAILED",
+                            completed_at=datetime.utcnow(),
+                            error_message=f"Rejected at {step_run_entity.step_name} step"
+                        )
+                        await self.session.execute(update_stmt)
+                        await self.session.flush()
+                        
+                        # Also mark any pending steps as skipped
+                        update_stmt = update(StepRunEntity).where(
+                            StepRunEntity.workflow_run_id == step_run_entity.workflow_run_id,
+                            StepRunEntity.status.in_(["PENDING", "PENDING_APPROVAL"])
+                        ).values(
+                            status="SKIPPED",
+                            error_message="Workflow stopped due to rejection"
+                        )
+                        await self.session.execute(update_stmt)
+                        await self.session.flush()
+                    
                     # If this was an approval in a CapEx proposal, update the proposal status
                     if step_run_entity.workflow_run_id:
                         # Check if all approvals are complete
@@ -473,6 +497,44 @@ class WorkflowService:
                             )
                             await self.session.execute(update_stmt)
                             await self.session.flush()
+                            
+                            # Update CapEx proposal status if this is a CapEx workflow
+                            # Get the workflow run to check if it's linked to a proposal
+                            stmt = select(WorkflowRunEntity).where(
+                                WorkflowRunEntity.id == step_run_entity.workflow_run_id
+                            )
+                            result = await self.session.execute(stmt)
+                            workflow_run = result.scalar_one_or_none()
+                            
+                            if workflow_run and workflow_run.target_type == "CapExProposal":
+                                from core_platform.entities.finance import CapExProposal, ProposalStatus
+                                
+                                # Build rejection reason if rejected
+                                rejection_reason = None
+                                if any_rejected:
+                                    # Find which step was rejected
+                                    rejected_step = next((s for s in all_approval_steps if s.status == "REJECTED"), None)
+                                    if rejected_step:
+                                        rejection_details = rejected_step.outputs or {}
+                                        rejection_reason = f"Rejected at {rejected_step.step_name} step"
+                                        if rejection_details.get('comment'):
+                                            rejection_reason += f": {rejection_details['comment']}"
+                                
+                                # Update the proposal status
+                                update_stmt = update(CapExProposal).where(
+                                    CapExProposal.id == workflow_run.target_id
+                                ).values(
+                                    status=ProposalStatus.APPROVED if all_approved else ProposalStatus.REJECTED,
+                                    approved_by=UUID(user_id) if all_approved else None,
+                                    approved_at=datetime.utcnow() if all_approved else None,
+                                    rejection_reason=rejection_reason,
+                                    updated_by=UUID(user_id),
+                                    updated_at=datetime.utcnow()
+                                )
+                                await self.session.execute(update_stmt)
+                                await self.session.flush()
+                                
+                                logger.info(f"Updated CapEx proposal {workflow_run.target_id} status to {'APPROVED' if all_approved else 'REJECTED'}")
                     
                     return {
                         "success": True,
