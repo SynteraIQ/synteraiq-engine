@@ -375,7 +375,7 @@ async def get_test_token(
         # Return error if test user doesn't exist
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Test user not found. Please run: python scripts/seed_data/quick_test_user.py"
+            detail="Test user (test@example.com) not found. Please create it using the account management API first."
         )
     
     # If user exists but no account, create or find test account
@@ -479,17 +479,18 @@ async def get_test_token(
 
 @router.post("/test-token", response_model=TokenResponse)
 async def post_test_token(
-    email: str = "test@example.com",
+    request: LoginRequest,
     session: AsyncSession = Depends(get_async_session)
 ):
     """
     Generate a test JWT token for development/testing (POST method for compatibility).
     
     This endpoint is disabled in production environment.
-    Same as GET /test-token but accepts POST requests.
+    Accepts email and password in request body but always uses test@example.com account.
     """
-    # Call the GET version to avoid code duplication
-    return await get_test_token(email, session)
+    # For test endpoint, always use test@example.com regardless of input
+    # This maintains compatibility with the Postman collection
+    return await get_test_token("test@example.com", session)
 
 
 @router.post("/logout")

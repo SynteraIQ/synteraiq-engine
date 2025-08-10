@@ -193,12 +193,8 @@ class WorkflowTemplate(BaseEntity, VersionedEntityMixin):
         comment="Template version"
     )
     
-    parent_template_id = Column(
-        PGUUID(as_uuid=True), 
-        ForeignKey("workflow_templates.id"),
-        nullable=True,
-        comment="Parent template if this is a version"
-    )
+    # parent_version_id comes from VersionedEntityMixin
+    # No need for separate parent_template_id
     
     # ========== Integration ==========
     integration_points = Column(
@@ -255,11 +251,8 @@ class WorkflowTemplate(BaseEntity, VersionedEntityMixin):
         cascade="all, delete-orphan"
     )
     
-    parent_template = relationship(
-        "WorkflowTemplate",
-        remote_side="WorkflowTemplate.id",
-        backref="child_versions"
-    )
+    # parent_version relationship comes from VersionedEntityMixin
+    # It provides parent_version and child_versions relationships
     
     # ========== Constraints ==========
     __table_args__ = (

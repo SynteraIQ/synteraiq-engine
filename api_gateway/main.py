@@ -164,6 +164,13 @@ async def log_requests(request: Request, call_next):
 @app.exception_handler(404)
 async def not_found_handler(request: Request, exc):  # noqa: ARG001
     """Handle 404 errors."""
+    # If it's an HTTPException with a detail, preserve it
+    from fastapi import HTTPException
+    if isinstance(exc, HTTPException) and exc.detail:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": exc.detail},
+        )
     return JSONResponse(
         status_code=404,
         content={"detail": "Resource not found"},
