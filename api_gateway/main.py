@@ -24,7 +24,7 @@ from api_gateway.routers.workflow.flow_router import router as flow_router
 # TODO: Fix workflow entity imports
 # from api_gateway.routers.workflow.definition_router import router as workflow_definition_router
 # from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
-# from api_gateway.routers.workflow.approval_router import router as approval_router
+from api_gateway.routers.finance.approval_router import router as finance_approval_router
 from api_gateway.routers.health_router import router as health_router
 from core_platform.config import settings
 
@@ -294,10 +294,10 @@ app.include_router(
 #     workflow_execution_router,
 #     prefix=f"{settings.API_V1_STR}/workflow",
 # )
-# app.include_router(
-#     approval_router,
-#     prefix=f"{settings.API_V1_STR}/workflow",
-# )
+app.include_router(
+    finance_approval_router,
+    prefix=f"{settings.API_V1_STR}/finance",
+)
 
 
 if __name__ == "__main__":

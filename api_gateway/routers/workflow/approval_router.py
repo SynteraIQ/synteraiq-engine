@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.db.session import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.auth.dependencies import get_current_user_account
-from flow.agents.approval_enhanced import approval_state_manager, handle_approval_decision
-from flow.core.executor import resume_workflow_after_approval, execution_manager
+# from flow.agents.approval_enhanced import approval_state_manager, handle_approval_decision
+# from flow.core.executor import resume_workflow_after_approval, execution_manager
 
 router = APIRouter(
     prefix="/approvals",
@@ -65,6 +65,90 @@ class ApprovalDelegationRequest(BaseModel):
 
 
 # --- API Endpoints ---
+
+@router.get("/requests", response_model=List[Dict[str, Any]])
+async def get_approval_requests(
+    current_user: Dict = Depends(get_current_user_account),
+    session: AsyncSession = Depends(get_async_session),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    limit: int = Query(100, description="Maximum number of results"),
+    offset: int = Query(0, description="Offset for pagination")
+) -> List[Dict[str, Any]]:
+    """
+    Get all approval requests (for frontend approval list).
+    
+    Returns approvals in a format compatible with the frontend.
+    FOLLOWS LAYERED ARCHITECTURE: Router -> Service -> Repository -> Entity
+    """
+    from core_platform.services.workflow.approval_service import ApprovalService
+    
+    user = current_user.get("user")
+    account_id = current_user.get("account_id")
+    user_id = current_user.get("user_id")
+    
+    # Use service layer - NO direct DB access in router!
+    approval_service = ApprovalService(session)
+    approvals = await approval_service.get_approval_requests(
+        account_id=account_id,
+        user_id=user_id,
+        status=status,
+        limit=limit,
+        offset=offset
+    )
+    
+    return approvals
+
+
+@router.post("/requests/{request_id}/approve")
+async def approve_request(
+    request_id: str,
+    current_user: Dict = Depends(get_current_user_account),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Approve an approval request.
+    
+    FOLLOWS LAYERED ARCHITECTURE: Router -> Service
+    """
+    from core_platform.services.workflow.approval_service import ApprovalService
+    
+    user_id = current_user.get("user_id")
+    
+    approval_service = ApprovalService(session)
+    result = await approval_service.approve_step(
+        step_id=request_id,
+        user_id=user_id,
+        comment="Approved via UI"
+    )
+    
+    return {"success": True, "message": "Approval successful", "data": result}
+
+
+@router.post("/requests/{request_id}/reject")
+async def reject_request(
+    request_id: str,
+    reason: Optional[str] = Query("Rejected via UI", description="Rejection reason"),
+    current_user: Dict = Depends(get_current_user_account),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Reject an approval request.
+    
+    FOLLOWS LAYERED ARCHITECTURE: Router -> Service
+    """
+    from core_platform.services.workflow.approval_service import ApprovalService
+    
+    user_id = current_user.get("user_id")
+    
+    approval_service = ApprovalService(session)
+    result = await approval_service.reject_step(
+        step_id=request_id,
+        user_id=user_id,
+        reason=reason
+    )
+    
+    return {"success": True, "message": "Rejection successful", "data": result}
+
 
 @router.get("/pending", response_model=PendingApprovalSummary)
 async def get_pending_approvals(
