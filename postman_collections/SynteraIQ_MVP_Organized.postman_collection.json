@@ -1,0 +1,1199 @@
+{
+  "info": {
+    "name": "SynteraIQ MVP Collection",
+    "description": "Complete API collection for SynteraIQ Engine MVP - Organized by workflow: Auth → Account → Roles → Workspace → AOP → CapEx → Approvals → Workflows",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "2.0.0"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "api_base",
+      "value": "{{base_url}}/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "account_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "workspace_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "proposal_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "project_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "workflow_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "role_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentication",
+      "item": [
+        {
+          "name": "Test Token (Quick Login)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token', response.access_token);",
+                  "    pm.collectionVariables.set('user_id', response.user.id);",
+                  "    pm.collectionVariables.set('account_id', response.user.account_id);",
+                  "    console.log('Token saved:', response.access_token);",
+                  "    console.log('Account ID saved:', response.user.account_id);",
+                  "}",
+                  "",
+                  "pm.test('Status code is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Response has access token', function () {",
+                  "    const response = pm.response.json();",
+                  "    pm.expect(response).to.have.property('access_token');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"test@example.com\",\n    \"password\": \"Test@123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/test-token",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "test-token"]
+            },
+            "description": "Quick login with test credentials for development"
+          }
+        },
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token', response.access_token);",
+                  "    pm.collectionVariables.set('user_id', response.user.id);",
+                  "    pm.collectionVariables.set('account_id', response.user.account_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"admin@example.com\",\n    \"password\": \"Admin@123\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/auth/login",
+              "host": ["{{api_base}}"],
+              "path": ["auth", "login"]
+            },
+            "description": "Login with email and password"
+          }
+        },
+        {
+          "name": "Get Current User",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/auth/me",
+              "host": ["{{api_base}}"],
+              "path": ["auth", "me"]
+            },
+            "description": "Get current authenticated user details"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/auth/logout",
+              "host": ["{{api_base}}"],
+              "path": ["auth", "logout"]
+            },
+            "description": "Logout and invalidate token"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Account Management",
+      "item": [
+        {
+          "name": "List Accounts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/core/accounts?limit=10&skip=0",
+              "host": ["{{api_base}}"],
+              "path": ["core", "accounts"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "skip",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Get list of all accounts"
+          }
+        },
+        {
+          "name": "Get Account by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/core/accounts/{{account_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["core", "accounts", "{{account_id}}"]
+            },
+            "description": "Get specific account details"
+          }
+        },
+        {
+          "name": "Create Account",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('account_id', response.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"Acme Corporation\",\n    \"slug\": \"acme-corp\",\n    \"display_name\": \"Acme Corp\",\n    \"account_type\": \"business\",\n    \"description\": \"Test account for MVP\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/core/accounts",
+              "host": ["{{api_base}}"],
+              "path": ["core", "accounts"]
+            },
+            "description": "Create a new account"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Role Management",
+      "item": [
+        {
+          "name": "Setup Organizational Roles",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"create_hierarchy\": true,\n    \"roles\": [\n        \"GM\", \"VP\", \"EVP\", \"DY_CEO\", \"CEO\", \"MD\",\n        \"CFO\", \"CTO\", \"CMO\", \"COO\", \"CHRO\",\n        \"DEPT_HEAD\", \"FINANCE_TEAM\", \"FINANCE_CONTROLLER\",\n        \"FINANCE_BACKOFFICE\", \"FINANCE_APPROVER_L1\", \"FINANCE_APPROVER_L2\"\n    ]\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/roles/organizational-setup?account_id={{account_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["roles", "organizational-setup"],
+              "query": [
+                {
+                  "key": "account_id",
+                  "value": "{{account_id}}"
+                }
+              ]
+            },
+            "description": "Setup standard organizational roles for CapEx workflow approval matrix"
+          }
+        },
+        {
+          "name": "List Roles",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/roles/{{account_id}}/roles?include_inactive=false",
+              "host": ["{{api_base}}"],
+              "path": ["roles", "{{account_id}}", "roles"],
+              "query": [
+                {
+                  "key": "include_inactive",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "List all roles for an account"
+          }
+        },
+        {
+          "name": "Create Role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"CUSTOM_APPROVER\",\n    \"display_name\": \"Custom Approver\",\n    \"description\": \"Custom approval role\",\n    \"permissions\": [\"capex.approve\", \"capex.view\"],\n    \"approval_level\": 1,\n    \"is_system\": false\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/roles/{{account_id}}/roles",
+              "host": ["{{api_base}}"],
+              "path": ["roles", "{{account_id}}", "roles"]
+            },
+            "description": "Create a new role for an account"
+          }
+        },
+        {
+          "name": "Assign Role to User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"user_id\": \"{{user_id}}\",\n    \"role_id\": \"{{role_id}}\",\n    \"workspace_id\": \"{{workspace_id}}\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/roles/{{account_id}}/assign-role?assigned_by={{user_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["roles", "{{account_id}}", "assign-role"],
+              "query": [
+                {
+                  "key": "assigned_by",
+                  "value": "{{user_id}}"
+                }
+              ]
+            },
+            "description": "Assign a role to a user"
+          }
+        },
+        {
+          "name": "Get Role Mappings",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/roles/{{account_id}}/role-mappings",
+              "host": ["{{api_base}}"],
+              "path": ["roles", "{{account_id}}", "role-mappings"]
+            },
+            "description": "Get mapping of template roles to organizational roles for workflow engine"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Workspace Management",
+      "item": [
+        {
+          "name": "List Workspaces",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/core/workspaces?limit=10&offset=0",
+              "host": ["{{api_base}}"],
+              "path": ["core", "workspaces"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Get list of workspaces for the account"
+          }
+        },
+        {
+          "name": "Get Workspace",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/core/workspaces/{{workspace_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["core", "workspaces", "{{workspace_id}}"]
+            },
+            "description": "Get specific workspace details"
+          }
+        },
+        {
+          "name": "Create Workspace",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('workspace_id', response.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"Finance Department\",\n    \"slug\": \"finance\",\n    \"type\": \"department\",\n    \"description\": \"Finance workspace for CapEx management\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/core/workspaces",
+              "host": ["{{api_base}}"],
+              "path": ["core", "workspaces"]
+            },
+            "description": "Create a new workspace"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. AOP Upload",
+      "item": [
+        {
+          "name": "Upload AOP Projects (CSV)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "aop_projects.csv",
+                  "description": "CSV file with AOP projects"
+                },
+                {
+                  "key": "fiscal_year",
+                  "value": "2024",
+                  "type": "text"
+                },
+                {
+                  "key": "validate_only",
+                  "value": "false",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/aop/upload/csv",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "aop", "upload", "csv"]
+            },
+            "description": "Upload AOP projects from CSV file"
+          }
+        },
+        {
+          "name": "Upload AOP Projects (Excel)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "aop_projects.xlsx",
+                  "description": "Excel file with AOP projects"
+                },
+                {
+                  "key": "fiscal_year",
+                  "value": "2024",
+                  "type": "text"
+                },
+                {
+                  "key": "validate_only",
+                  "value": "false",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/aop/upload/excel",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "aop", "upload", "excel"]
+            },
+            "description": "Upload AOP projects from Excel file"
+          }
+        },
+        {
+          "name": "List AOP Projects",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/finance/aop/projects?limit=10&offset=0",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "aop", "projects"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Get list of AOP projects"
+          }
+        },
+        {
+          "name": "Get AOP Project",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/finance/aop/projects/{{project_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "aop", "projects", "{{project_id}}"]
+            },
+            "description": "Get specific AOP project details"
+          }
+        },
+        {
+          "name": "Create AOP Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('project_id', response.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"project_code\": \"IT-2024-001\",\n    \"project_name\": \"Infrastructure Upgrade\",\n    \"description\": \"Upgrade IT infrastructure\",\n    \"department\": \"IT\",\n    \"fiscal_year\": 2024,\n    \"total_budget\": 5000000,\n    \"budget_currency\": \"USD\",\n    \"project_type\": \"capex\",\n    \"project_nature\": \"new\",\n    \"priority\": \"high\",\n    \"status\": \"active\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/aop/projects",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "aop", "projects"]
+            },
+            "description": "Create a new AOP project"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. CapEx Proposals",
+      "item": [
+        {
+          "name": "List CapEx Proposals",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals?limit=10&offset=0",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                },
+                {
+                  "key": "status",
+                  "value": "draft",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Get list of CapEx proposals"
+          }
+        },
+        {
+          "name": "Create CapEx Proposal",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('proposal_id', response.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"New Server Infrastructure\",\n    \"description\": \"Purchase of new servers for data center expansion\",\n    \"category\": \"unbudgeted\",\n    \"budget_requested\": 250000,\n    \"currency\": \"USD\",\n    \"justification\": \"Required for business growth and scalability\",\n    \"expected_start_date\": \"2024-03-01\",\n    \"expected_completion_date\": \"2024-06-30\",\n    \"department\": \"IT\",\n    \"priority\": \"HIGH\",\n    \"aop_project_id\": null\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals"]
+            },
+            "description": "Create a new CapEx proposal"
+          }
+        },
+        {
+          "name": "Get CapEx Proposal",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/{{proposal_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "{{proposal_id}}"]
+            },
+            "description": "Get specific CapEx proposal details"
+          }
+        },
+        {
+          "name": "Submit CapEx Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"comments\": \"Submitting for approval\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/{{proposal_id}}/submit",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "{{proposal_id}}", "submit"]
+            },
+            "description": "Submit a CapEx proposal for approval"
+          }
+        },
+        {
+          "name": "Update CapEx Proposal",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"Updated Server Infrastructure\",\n    \"budget_requested\": 300000\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/{{proposal_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "{{proposal_id}}"]
+            },
+            "description": "Update a CapEx proposal"
+          }
+        },
+        {
+          "name": "Dashboard Metrics",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/dashboard",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "dashboard"]
+            },
+            "description": "Get CapEx dashboard metrics"
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Approvals",
+      "item": [
+        {
+          "name": "Get Pending Approvals",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/pending-approvals",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "pending-approvals"]
+            },
+            "description": "Get list of proposals pending approval"
+          }
+        },
+        {
+          "name": "Approve CapEx Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"approval_notes\": \"Approved for implementation\",\n    \"conditions\": \"Subject to quarterly review\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/{{proposal_id}}/approve",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "{{proposal_id}}", "approve"]
+            },
+            "description": "Approve a CapEx proposal"
+          }
+        },
+        {
+          "name": "Reject CapEx Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"rejection_reason\": \"Budget constraints\",\n    \"suggestions\": \"Please resubmit with reduced scope\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/{{proposal_id}}/reject",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "{{proposal_id}}", "reject"]
+            },
+            "description": "Reject a CapEx proposal"
+          }
+        },
+        {
+          "name": "Request Changes",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"requested_changes\": \"Please provide detailed cost breakdown\",\n    \"return_to\": \"submitter\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/finance/capex/proposals/{{proposal_id}}/request-changes",
+              "host": ["{{api_base}}"],
+              "path": ["finance", "capex", "proposals", "{{proposal_id}}", "request-changes"]
+            },
+            "description": "Request changes to a CapEx proposal"
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Workflows",
+      "item": [
+        {
+          "name": "List Workflow Templates",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/workflow/templates",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "templates"]
+            },
+            "description": "Get list of workflow templates"
+          }
+        },
+        {
+          "name": "Get Workflow Template",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/workflow/templates/{{workflow_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "templates", "{{workflow_id}}"]
+            },
+            "description": "Get specific workflow template"
+          }
+        },
+        {
+          "name": "List Workflow Instances",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/workflow/instances?limit=10",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "instances"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "status",
+                  "value": "active",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Get list of workflow instances"
+          }
+        },
+        {
+          "name": "Get Workflow Instance",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{api_base}}/workflow/instances/{{instance_id}}",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "instances", "{{instance_id}}"]
+            },
+            "description": "Get specific workflow instance details"
+          }
+        },
+        {
+          "name": "Start Workflow",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"template_id\": \"{{workflow_template_id}}\",\n    \"entity_type\": \"capex_proposal\",\n    \"entity_id\": \"{{proposal_id}}\",\n    \"input_data\": {\n        \"proposal_id\": \"{{proposal_id}}\",\n        \"amount\": 250000\n    }\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/workflow/start",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "start"]
+            },
+            "description": "Start a new workflow instance"
+          }
+        },
+        {
+          "name": "Execute Workflow Action",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"action\": \"approve\",\n    \"comments\": \"Approved for processing\",\n    \"data\": {}\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/workflow/instances/{{instance_id}}/action",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "instances", "{{instance_id}}", "action"]
+            },
+            "description": "Execute an action on a workflow instance"
+          }
+        },
+        {
+          "name": "Cancel Workflow",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"reason\": \"Request withdrawn by submitter\"\n}"
+            },
+            "url": {
+              "raw": "{{api_base}}/workflow/instances/{{instance_id}}/cancel",
+              "host": ["{{api_base}}"],
+              "path": ["workflow", "instances", "{{instance_id}}", "cancel"]
+            },
+            "description": "Cancel a workflow instance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Health & Status",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": ["{{base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Check API health status"
+          }
+        },
+        {
+          "name": "API Info",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/",
+              "host": ["{{base_url}}"],
+              "path": [""]
+            },
+            "description": "Get API information"
+          }
+        }
+      ]
+    }
+  ]
+}

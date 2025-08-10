@@ -54,8 +54,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         ).options(
             selectinload(CapExProposal.aop_project),
             selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver),
-            selectinload(CapExProposal.attachment_records)
+            selectinload(CapExProposal.approver)
         )
         
         if account_id:
@@ -117,8 +116,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         ).options(
             selectinload(CapExProposal.aop_project),
             selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver),
-            selectinload(CapExProposal.attachment_records)
+            selectinload(CapExProposal.approver)
         )
         
         result = await self.session.execute(stmt)
@@ -200,8 +198,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         stmt = stmt.options(
             selectinload(CapExProposal.aop_project),
             selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver),
-            selectinload(CapExProposal.attachment_records)
+            selectinload(CapExProposal.approver)
         )
         
         result = await self.session.execute(stmt)

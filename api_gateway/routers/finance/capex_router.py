@@ -452,11 +452,10 @@ async def create_proposal_with_attachments(
             'priority': created_proposal.priority,
             'expected_completion_date': created_proposal.expected_completion_date,
             'vendor_details': created_proposal.vendor_details,
-            'attachment_records': [],
+            # Attachments handled separately in workflow
+            'attachments': [],
             'attachment_count': 0,
             'has_attachments': False,
-            'primary_sow': None,
-            'primary_estimate': None,
             'workflow_instance_id': created_proposal.workflow_instance_id,
             'workflow_state': created_proposal.workflow_state,
             'is_budgeted': created_proposal.is_budgeted,
@@ -467,27 +466,8 @@ async def create_proposal_with_attachments(
             'deleted_at': created_proposal.deleted_at
         }
         
-        # Add attachment data if present
-        logger.info(f"Checking for attachments: hasattr={hasattr(created_proposal, 'attachment_records')}")
-        if hasattr(created_proposal, 'attachment_records'):
-            logger.info(f"Found attachment_records: {len(created_proposal.attachment_records) if created_proposal.attachment_records else 0}")
-        
-        if hasattr(created_proposal, 'attachment_records') and created_proposal.attachment_records:
-            from assistants.finance.schemas.capex_attachment_schema import CapExAttachmentResponse
-            response_data['attachment_records'] = [
-                CapExAttachmentResponse.from_entity(att) 
-                for att in created_proposal.attachment_records
-            ]
-            response_data['attachment_count'] = len(created_proposal.attachment_records)
-            response_data['has_attachments'] = True
-            logger.info(f"Added {len(created_proposal.attachment_records)} attachments to response")
-            
-            # Find primary attachments
-            for att in created_proposal.attachment_records:
-                if att.file_type == AttachmentType.SOW and att.is_primary:
-                    response_data['primary_sow'] = CapExAttachmentResponse.from_entity(att)
-                elif att.file_type == AttachmentType.ESTIMATE and att.is_primary:
-                    response_data['primary_estimate'] = CapExAttachmentResponse.from_entity(att)
+        # Attachments are handled separately in the workflow
+        # They are not stored directly on the proposal entity
         
         return CapExProposalResponse(**response_data)
         
@@ -514,7 +494,15 @@ async def create_proposal_with_attachments(
 
 
 @router.post(
-    "",  # Changed from "/" to "" to handle both with and without trailing slash
+    "",
+    response_model=CapExProposalResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create CapEx Proposal",
+    description="Create a new CapEx proposal with multi-currency support. "
+                "Currency defaults to account base currency if not specified."
+)
+@router.post(
+    "/",
     response_model=CapExProposalResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create CapEx Proposal",
@@ -1029,7 +1017,13 @@ async def delete_proposal(
 # ============================================================================
 
 @router.get(
-    "",  # Changed from "/" to "" for consistency
+    "",
+    response_model=CapExProposalListResponse,
+    summary="List CapEx Proposals",
+    description="List CapEx proposals with optional filters. All monetary values are in base currency."
+)
+@router.get(
+    "/",
     response_model=CapExProposalListResponse,
     summary="List CapEx Proposals",
     description="List CapEx proposals with optional filters. All monetary values are in base currency."
