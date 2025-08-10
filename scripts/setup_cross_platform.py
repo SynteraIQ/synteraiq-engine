@@ -232,102 +232,89 @@ def init_database():
     """Initialize database with test data using Alembic"""
     print_info("Initializing database...")
 
-    # Get Python path based on OS
+    # Get Python and alembic paths based on OS
     if platform.system() == "Windows":
         python_path = Path("venv/Scripts/python.exe")
+        alembic_path = Path("venv/Scripts/alembic.exe")
     else:
         python_path = Path("venv/bin/python")
+        alembic_path = Path("venv/bin/alembic")
 
     # Check if venv python exists, otherwise use system python
     if not python_path.exists():
         print_warning(f"Virtual environment Python not found at {python_path}, using system Python")
         python_path = sys.executable
 
-    # Run database initialization
-    init_script = Path("scripts/db/init_gateway_db.py")
-    if init_script.exists():
-        # Set environment variables for database connection
-        env = os.environ.copy()
-        env['DATABASE_URL'] = 'postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_engine'
     # Set environment variables for database connection
     env = os.environ.copy()
     env['DATABASE_URL'] = 'postgresql://postgres:postgres@localhost:5432/synteraiq_engine'
     env['PYTHONPATH'] = str(Path.cwd())
 
-    # Use the Alembic-based reset script that creates tables from entities
-    reset_script = Path("scripts/db/reset_db_with_alembic.py")
-
-    if reset_script.exists():
-        print_info("Using Alembic to reset database and create tables from entity definitions...")
-
-        result = subprocess.run(
-            [str(python_path), str(reset_script)],
-            capture_output=True,
-            text=True,
-            env=env
-        )
-
-        if result.returncode == 0:
-            print_success("Database initialized successfully with test user")
-            print_info("Test user created: test@example.com / Test@123")
-            return True  # Skip the test data initialization since reset script does it
+    # Step 1: Create database if it doesn't exist
+    print_info("Creating database if it doesn't exist...")
+    
+    # Check if database exists
+    check_db_cmd = compose_cmd("exec", "-T", "postgres", "psql", "-U", "postgres", "-lqt")
+    result = subprocess.run(check_db_cmd, capture_output=True, text=True)
+    
+    if "synteraiq_engine" not in result.stdout:
+        # Create database
+        create_db_cmd = compose_cmd("exec", "-T", "postgres", "createdb", "-U", "postgres", "synteraiq_engine")
+        if run_command(create_db_cmd):
+            print_success("Database created successfully")
         else:
-            print_warning("Alembic reset failed, falling back to SQL file...")
-            if result.stderr:
-                print(result.stderr[:500])
-
-    # Step 2: Create database tables using SQL file directly
-    print_info("Creating database tables...")
-
-    # Use the pre-generated SQL file for MVP tables
-    sql_file = Path("scripts/db/create_mvp_tables.sql")
-
-    if sql_file.exists():
-        try:
-            # Apply the SQL file directly
-            print_info("Applying database schema...")
-
-            # Read the SQL file
-            with open(sql_file, 'r') as f:
-                sql_content = f.read()
-
-            # Apply it to the database
-            result = subprocess.run(
-                ['docker-compose', 'exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-d', 'synteraiq_engine'],
-                input=sql_content,
-                capture_output=True,
-                text=True,
-                timeout=30
-            )
-
-            # Check for success
-            if result.returncode == 0:
-                # Count how many CREATE commands succeeded
-                creates = result.stdout.count('CREATE')
-                if creates > 0:
-                    print_success(f"Database tables created successfully ({creates} objects)")
-                else:
-                    print_info("Database tables already exist")
-            else:
-                if "already exists" in result.stderr:
-                    print_info("Database tables already exist")
-                else:
-                    print_error("Error creating tables - check database logs")
-                    if result.stderr:
-                        print(result.stderr[:500])  # Print first 500 chars of error
-
-        except subprocess.TimeoutExpired:
-            print_error("Database operation timed out - check connection")
-        except Exception as e:
-            print_error(f"Error creating database tables: {str(e)}")
+            print_error("Failed to create database")
+            return False
     else:
-        print_error(f"SQL file not found: {sql_file}")
-        print_info("Please ensure scripts/db/create_mvp_tables.sql exists")
+        print_info("Database already exists")
 
-    # Step 3 is now handled by reset_db_with_alembic.py script
-    # which creates the test user automatically
+    # Step 2: Run Alembic migrations to create tables
+    print_info("Running Alembic migrations to create database schema...")
+    
+    # Run alembic upgrade head
+    result = subprocess.run(
+        [str(alembic_path), "upgrade", "head"],
+        capture_output=True,
+        text=True,
+        env=env
+    )
 
-    return True  # Return True even if there were minor issues
+    if result.returncode == 0:
+        print_success("Database schema created successfully")
+        if result.stdout:
+            # Check if test data was inserted
+            if "MVP test data inserted successfully" in result.stdout:
+                print_success("Test users created:")
+                print_info("  - test@example.com / Test@123")
+                print_info("  - admin@example.com / Admin@123")
+            print(result.stdout)
+    else:
+        print_error("Failed to run database migrations")
+        if result.stderr:
+            print_error(result.stderr[:500])
+        return False
+
+    # Step 3: Verify database has tables
+    print_info("Verifying database setup...")
+    
+    check_tables_cmd = compose_cmd(
+        "exec", "-T", "postgres", "psql", "-U", "postgres", "-d", "synteraiq_engine",
+        "-t", "-c", "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';"
+    )
+    
+    result = subprocess.run(check_tables_cmd, capture_output=True, text=True)
+    
+    if result.returncode == 0:
+        try:
+            table_count = int(result.stdout.strip())
+            if table_count > 0:
+                print_success(f"Database has {table_count} tables")
+            else:
+                print_warning("No tables found in database")
+        except ValueError:
+            print_warning("Could not verify table count")
+    
+    return True  # Return True even if verification had minor issues
 
 
 def verify_setup():
