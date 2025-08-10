@@ -59,9 +59,9 @@ class WorkflowDefinition(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, Ve
     template_id = Column(
         PGUUID(as_uuid=True), 
         ForeignKey("workflow_templates.id"), 
-        nullable=False, 
+        nullable=True,  # Made nullable for MVP - templates are optional
         index=True,
-        comment="Source template this was created from"
+        comment="Source template this was created from (optional for MVP)"
     )
     
     # ========== Identity ==========

@@ -514,7 +514,6 @@ class CapExProposalService:
                 
                 workflow_instance_id = result.get('run_id')
                 workflow_definition_id = result.get('definition_id')
-                workflow_template_id = result.get('template_id')
                 
                 logger.info(f"Started workflow {workflow_instance_id} for proposal {proposal.proposal_no}")
                 
@@ -526,9 +525,6 @@ class CapExProposalService:
                 
                 if workflow_definition_id:
                     update_data['workflow_definition_id'] = workflow_definition_id
-                    
-                if workflow_template_id:
-                    update_data['workflow_template_id'] = workflow_template_id
                 
                 await self.proposal_repo.update(proposal_id, update_data)
                 

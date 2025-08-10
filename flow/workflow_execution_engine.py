@@ -176,43 +176,9 @@ class WorkflowService:
                     definition_id = existing_def_id
                     logger.info(f"Using existing workflow definition {definition_id}")
                 else:
-                    # First, create or get a workflow template
-                    template_slug = f"{workflow_def.name.lower().replace(' ', '-')}-template"[:255]
-                    
-                    # Check if template exists
-                    stmt = select(WorkflowTemplateEntity.id).where(
-                        WorkflowTemplateEntity.slug == template_slug
-                    ).limit(1)
-                    result = await self.session.execute(stmt)
-                    template_id = result.scalar_one_or_none()
-                    
-                    if not template_id:
-                        # Create template
-                        template_id = uuid4()
-                        template = WorkflowTemplateEntity(
-                            id=template_id,
-                            account_id=UUID(account_id) if account_id else None,
-                            workspace_id=workspace_id,
-                            slug=template_slug,
-                            name=f"{workflow_def.name} Template",
-                            description=f"Template for {workflow_def.name}",
-                            domain="finance" if context.get('proposal_id') else "general",
-                            category="approval",
-                            is_active=True,
-                            is_public=False,
-                            template_schema={
-                                "version": "1.0",
-                                "type": "approval_workflow"
-                            },
-                            default_config={},
-                            metadata={},
-                            tags=[],
-                            created_by=UUID(context['user_id']) if context.get('user_id') else None,
-                            updated_by=UUID(context['user_id']) if context.get('user_id') else None
-                        )
-                        self.session.add(template)
-                        await self.session.flush()
-                        logger.info(f"Created workflow template {template_id}")
+                    # For MVP, skip template creation - just create the definition
+                    # Templates are for reusable patterns, definitions are actual workflows
+                    template_id = None  # No template for MVP
                     
                     # Create new definition
                     slug = f"{workflow_def.name.lower().replace(' ', '-')}-{workspace_id or 'default'}"[:255]
@@ -221,7 +187,7 @@ class WorkflowService:
                         id=definition_id,
                         account_id=UUID(account_id) if account_id else None,
                         workspace_id=workspace_id,
-                        template_id=template_id,  # Required field
+                        template_id=template_id,  # Optional for MVP (will be None)
                         slug=slug,  # Required field
                         name=workflow_def.name,
                         description=workflow_def.description or f"Auto-created definition for {workflow_def.name}",
@@ -271,6 +237,7 @@ class WorkflowService:
                     workspace_id=workspace_id,
                     definition_id=definition_id,  # Use the real definition ID
                     definition_version=workflow_def.version,
+                    initiated_by=UUID(context['user_id']) if context.get('user_id') else None,  # Add initiated_by
                     definition_snapshot={
                         "name": workflow_def.name,
                         "description": workflow_def.description,
@@ -378,7 +345,6 @@ class WorkflowService:
             return {
                 "run_id": run_id,
                 "definition_id": str(definition_id) if workflow_run_entity else None,
-                "template_id": str(template_id) if workflow_run_entity else None,
                 "status": "running",
                 "temporal_id": temporal_id,
                 "message": f"Workflow '{workflow_def.name}' started successfully",

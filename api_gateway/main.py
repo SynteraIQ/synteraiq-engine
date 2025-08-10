@@ -20,6 +20,7 @@ from api_gateway.routers.core.user_router import router as user_router
 from api_gateway.routers.core.role_router import router as role_router
 from api_gateway.routers.finance.aop_router import router as aop_router
 from api_gateway.routers.finance.capex_router import router as capex_router
+from api_gateway.routers.workflow.flow_router import router as flow_router
 # TODO: Fix workflow entity imports
 # from api_gateway.routers.workflow.definition_router import router as workflow_definition_router
 # from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
@@ -279,6 +280,10 @@ app.include_router(
 app.include_router(
     capex_router,
     prefix=f"{settings.API_V1_STR}/finance",
+)
+app.include_router(
+    flow_router,
+    prefix=f"{settings.API_V1_STR}",
 )
 # TODO: Fix workflow entity imports
 # app.include_router(
