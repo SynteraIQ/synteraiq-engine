@@ -539,8 +539,8 @@ async def get_project_statistics(
 # ============================================================================
 
 @router.post(
-    "/upload/excel",
-    summary="Upload AOP Projects from Excel",
+    "/upload",
+    summary="Upload AOP Projects",
     description="Upload AOP projects from Excel/CSV file with automatic validation and processing"
 )
 async def upload_excel(

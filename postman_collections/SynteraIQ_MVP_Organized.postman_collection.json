@@ -576,9 +576,9 @@
               ]
             },
             "url": {
-              "raw": "{{api_base}}/finance/aop/upload/excel",
+              "raw": "{{api_base}}/finance/aop/upload",
               "host": ["{{api_base}}"],
-              "path": ["finance", "aop", "upload", "excel"]
+              "path": ["finance", "aop", "upload"]
             },
             "description": "Upload AOP projects from CSV file\n\nSample CSV format:\n```\nProject Name,Department,Cost,Type,Priority,Nature,Category\nInfrastructure Upgrade,IT,5000000,GROWTH,HIGH,NEW,Infrastructure\nSecurity Enhancement,IT,2000000,MAINTENANCE,CRITICAL,UPGRADE,Security\nOffice Expansion,Facilities,3000000,GROWTH,MEDIUM,EXPANSION,Real Estate\n```\n\nSupported columns:\n- Project Name (required)\n- Department (required)\n- Cost/Budget/Amount (required)\n- Type: GROWTH, MAINTENANCE, REPLACEMENT, REGULATORY, STRATEGIC\n- Priority: CRITICAL, HIGH, MEDIUM, LOW\n- Nature: NEW, EXPANSION, UPGRADE, REFURBISHMENT\n- Category, WBS Number, Description (optional)"
           }
@@ -622,9 +622,9 @@
               ]
             },
             "url": {
-              "raw": "{{api_base}}/finance/aop/upload/excel",
+              "raw": "{{api_base}}/finance/aop/upload",
               "host": ["{{api_base}}"],
-              "path": ["finance", "aop", "upload", "excel"]
+              "path": ["finance", "aop", "upload"]
             },
             "description": "Upload AOP projects from Excel file (.xlsx or .xls)\n\nThe Excel file should have columns similar to the CSV format:\n- Project Name / Description / Item (required)\n- Department / Unit / Division (required)\n- Cost / Budget / Amount (required)\n- Type, Priority, Nature (optional, with defaults)\n\nThe upload service intelligently detects column headers and maps them to the correct fields."
           }
