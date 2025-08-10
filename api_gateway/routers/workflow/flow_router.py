@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.auth.dependencies import get_current_user_account
-from flow.workflow_execution_engine import get_workflow_service, WorkflowService
+from flow.workflow_execution_engine import WorkflowService
 import logging
 
 logger = logging.getLogger(__name__)
@@ -117,8 +117,9 @@ async def start_workflow(
         HTTPException 500: If workflow start fails
     """
     try:
-        # Get workflow service
-        service = await get_workflow_service()
+        # Get workflow service with session
+        service = WorkflowService(session)
+        await service.initialize()
         
         # Add user and account info to context
         enriched_context = {
@@ -203,8 +204,9 @@ async def get_workflow_status(
         HTTPException 500: If status retrieval fails
     """
     try:
-        # Get workflow service
-        service = await get_workflow_service()
+        # Get workflow service with session
+        service = WorkflowService(session)
+        await service.initialize()
         
         logger.info(f"Getting status for workflow run {run_id}")
         
@@ -275,8 +277,9 @@ async def approve_workflow_step(
         HTTPException 500: If approval processing fails
     """
     try:
-        # Get workflow service
-        service = await get_workflow_service()
+        # Get workflow service with session
+        service = WorkflowService(session)
+        await service.initialize()
         
         user_id = current_user["user"]["id"]
         
@@ -387,7 +390,9 @@ async def get_user_pending_approvals(
 
 
 @router.get("/workflows/health")
-async def workflow_service_health() -> Dict[str, Any]:
+async def workflow_service_health(
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
     """
     Check the health of the workflow service.
     
@@ -397,8 +402,9 @@ async def workflow_service_health() -> Dict[str, Any]:
         Dictionary with health status
     """
     try:
-        # Get workflow service
-        service = await get_workflow_service()
+        # Get workflow service with session
+        service = WorkflowService(session)
+        await service.initialize()
         
         # Basic health check
         health_info = {

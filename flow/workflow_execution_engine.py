@@ -287,6 +287,33 @@ class WorkflowService:
             step_runs = self._create_step_runs(workflow_def, run_id)
             self._step_runs[run_id] = {sr.step_id: sr for sr in step_runs}
             
+            # Persist step runs to database if session is available
+            if self.session and workflow_run_entity:
+                all_steps = workflow_def.get_all_steps()
+                logger.info(f"Found {len(all_steps)} steps in workflow definition")
+                for idx, step in enumerate(all_steps):
+                    logger.debug(f"Creating step run for step {step.id}: {step.name}")
+                    step_run_entity = StepRunEntity(
+                        id=uuid4(),
+                        account_id=UUID(account_id) if account_id else None,
+                        workspace_id=workspace_id,
+                        workflow_run_id=UUID(run_id),
+                        group_id="default",  # Default group for MVP
+                        step_id=step.id,
+                        step_name=step.name,
+                        step_type=step.type,
+                        agent_type=step.agent_type if hasattr(step, 'agent_type') else "system",
+                        agent_engine="local",  # Local execution for MVP
+                        agent_config={},
+                        status="PENDING",
+                        inputs=step.inputs,
+                        created_by=UUID(context['user_id']) if context.get('user_id') else None,
+                        updated_by=UUID(context['user_id']) if context.get('user_id') else None
+                    )
+                    self.session.add(step_run_entity)
+                await self.session.flush()
+                logger.info(f"Persisted {len(workflow_def.get_all_steps())} step runs to database")
+            
             # Store active run
             self._active_runs[run_id] = workflow_run
             
@@ -372,7 +399,7 @@ class WorkflowService:
         Approve or reject a workflow step.
         
         Args:
-            step_id: Step identifier (can be approval_request_id or step_id)
+            step_id: Step identifier (either the step_run.id or step_run.step_id)
             user_id: User making the approval decision
             decision: True for approve, False for reject
             comment: Optional comment for the decision
@@ -385,9 +412,87 @@ class WorkflowService:
                 - message: Status message
         """
         try:
-            # TODO: Refactor to remove separate approval system
-            # For now, skip the approval_request lookup since we removed that module
-            approval_request = None  # await approval_state_manager.get_approval_request(step_id)
+            # Try to find the step run in the database
+            if self.session:
+                from sqlalchemy import select, update, or_
+                
+                # Find step run by ID or step_id
+                stmt = select(StepRunEntity).where(
+                    or_(
+                        StepRunEntity.id == UUID(step_id) if len(step_id) == 36 else False,
+                        StepRunEntity.step_id == step_id
+                    )
+                )
+                result = await self.session.execute(stmt)
+                step_run_entity = result.scalar_one_or_none()
+                
+                if step_run_entity and step_run_entity.status in ["PENDING", "PENDING_APPROVAL"]:
+                    # Update the step run
+                    update_stmt = update(StepRunEntity).where(
+                        StepRunEntity.id == step_run_entity.id
+                    ).values(
+                        status="APPROVED" if decision else "REJECTED",
+                        end_time=datetime.utcnow(),
+                        outputs={
+                            "approved": decision,
+                            "approved_by": user_id,
+                            "comment": comment,
+                            "approved_at": datetime.utcnow().isoformat()
+                        },
+                        updated_by=UUID(user_id) if user_id else None
+                    )
+                    await self.session.execute(update_stmt)
+                    await self.session.flush()
+                    
+                    logger.info(f"Step {step_run_entity.step_id} {'approved' if decision else 'rejected'} by {user_id}")
+                    
+                    # If this was an approval in a CapEx proposal, update the proposal status
+                    if step_run_entity.workflow_run_id:
+                        # Check if all approvals are complete
+                        stmt = select(StepRunEntity).where(
+                            StepRunEntity.workflow_run_id == step_run_entity.workflow_run_id,
+                            StepRunEntity.step_type == "approval"
+                        )
+                        result = await self.session.execute(stmt)
+                        all_approval_steps = result.scalars().all()
+                        
+                        all_approved = all(
+                            s.status == "APPROVED" for s in all_approval_steps
+                        )
+                        any_rejected = any(
+                            s.status == "REJECTED" for s in all_approval_steps
+                        )
+                        
+                        if all_approved or any_rejected:
+                            # Update workflow run status
+                            update_stmt = update(WorkflowRunEntity).where(
+                                WorkflowRunEntity.id == step_run_entity.workflow_run_id
+                            ).values(
+                                status="COMPLETED" if all_approved else "FAILED",
+                                completed_at=datetime.utcnow() if all_approved or any_rejected else None
+                            )
+                            await self.session.execute(update_stmt)
+                            await self.session.flush()
+                    
+                    return {
+                        "success": True,
+                        "step_id": str(step_run_entity.id),
+                        "step_name": step_run_entity.step_name,
+                        "decision": decision,
+                        "message": f"Step '{step_run_entity.step_name}' {'approved' if decision else 'rejected'} successfully",
+                        "decided_by": user_id,
+                        "comment": comment
+                    }
+                else:
+                    return {
+                        "success": False,
+                        "step_id": step_id,
+                        "message": "Step not found or not pending approval",
+                        "error": "Invalid step ID or step is not awaiting approval"
+                    }
+            
+            # Fall back to in-memory tracking (keeping for compatibility)
+            approval_request = None
             
             if approval_request:
                 # This path won't execute since approval_request is None
@@ -511,7 +616,79 @@ class WorkflowService:
                 - context: Workflow context
         """
         try:
-            # Check active runs
+            # First try to load from database if session is available
+            if self.session:
+                from sqlalchemy import select
+                
+                # Get workflow run from database
+                stmt = select(WorkflowRunEntity).where(WorkflowRunEntity.id == UUID(run_id))
+                result = await self.session.execute(stmt)
+                workflow_run_entity = result.scalar_one_or_none()
+                
+                if workflow_run_entity:
+                    # Get step runs from database
+                    stmt = select(StepRunEntity).where(
+                        StepRunEntity.workflow_run_id == UUID(run_id)
+                    ).order_by(StepRunEntity.created_at)  # Order by creation time instead
+                    result = await self.session.execute(stmt)
+                    step_run_entities = result.scalars().all()
+                    
+                    # Build response from database data
+                    steps_detail = []
+                    current_step = None
+                    pending_approvals = []
+                    failed_steps = []
+                    completed_count = 0
+                    
+                    for step_entity in step_run_entities:
+                        step_dict = {
+                            "step_id": step_entity.step_id,  # Use step_id directly
+                            "name": step_entity.step_name,
+                            "status": step_entity.status.lower(),
+                            "started_at": step_entity.start_time.isoformat() if step_entity.start_time else None,
+                            "completed_at": step_entity.end_time.isoformat() if step_entity.end_time else None,
+                            "outputs": step_entity.outputs
+                        }
+                        steps_detail.append(step_dict)
+                        
+                        # Track current step
+                        if step_entity.status in ["RUNNING", "PENDING_APPROVAL"]:
+                            current_step = step_entity.step_id
+                            if step_entity.status == "PENDING_APPROVAL":
+                                pending_approvals.append({
+                                    "step_id": str(step_entity.id),
+                                    "step_name": step_entity.step_name,
+                                    "type": step_entity.step_type
+                                })
+                        elif step_entity.status in ["COMPLETED", "APPROVED"]:
+                            completed_count += 1
+                        elif step_entity.status in ["FAILED", "REJECTED"]:
+                            failed_steps.append(step_entity.step_id)
+                    
+                    total_steps = len(step_run_entities)
+                    progress_percentage = (completed_count / total_steps * 100) if total_steps > 0 else 0
+                    
+                    return {
+                        "run_id": run_id,
+                        "status": workflow_run_entity.status.lower(),
+                        "workflow_name": workflow_run_entity.definition_snapshot.get("name", "Unknown"),
+                        "started_at": workflow_run_entity.started_at.isoformat() if workflow_run_entity.started_at else None,
+                        "completed_at": workflow_run_entity.completed_at.isoformat() if workflow_run_entity.completed_at else None,
+                        "current_step": current_step,
+                        "progress": {
+                            "completed": completed_count,
+                            "total": total_steps,
+                            "percentage": round(progress_percentage, 2)
+                        },
+                        "steps": steps_detail,
+                        "pending_approvals": pending_approvals,
+                        "failed_steps": failed_steps,
+                        "context": workflow_run_entity.context if workflow_run_entity.context else {},
+                        "metadata": workflow_run_entity.metadata if isinstance(workflow_run_entity.metadata, dict) else {},
+                        "message": self._get_status_message(workflow_run_entity.status.lower(), current_step)
+                    }
+            
+            # Fall back to in-memory check
             if run_id not in self._active_runs:
                 return {
                     "run_id": run_id,
@@ -611,8 +788,9 @@ class WorkflowService:
         # Extract required fields
         name = workflow_input.get("name", "Dynamic Workflow")
         description = workflow_input.get("description", "Dynamically created workflow")
+        version = workflow_input.get("version", "1.0.0")
         steps = workflow_input.get("steps", [])
-        groups = workflow_input.get("groups", [])
+        groups = workflow_input.get("step_groups", [])  # Use step_groups consistently
         metadata = workflow_input.get("metadata", {})
         
         # Convert steps to Step objects if needed
@@ -649,10 +827,26 @@ class WorkflowService:
                 elif execution_type == "parallel":
                     execution_type = ExecutionType.PARALLEL
                 
+                # Convert steps in the group to Step objects
+                group_steps = []
+                for step_data in group_data.get("steps", []):
+                    if isinstance(step_data, dict):
+                        step = Step(
+                            id=step_data.get("id", str(uuid4())),
+                            name=step_data.get("name", "Step"),
+                            type=step_data.get("type", "validation"),
+                            agent_type=step_data.get("agent_type", "system"),
+                            inputs=step_data.get("inputs", {}),
+                            metadata=step_data.get("metadata", {})
+                        )
+                        group_steps.append(step)
+                    else:
+                        group_steps.append(step_data)
+                
                 group = StepGroup(
                     id=group_data.get("id", str(uuid4())),
                     name=group_data.get("name", "Group"),
-                    steps=group_data.get("steps", []),
+                    steps=group_steps,
                     execution_type=execution_type,
                     stop_on_failure=group_data.get("stop_on_failure", True)
                 )
@@ -663,6 +857,7 @@ class WorkflowService:
         return WorkflowDefinition(
             name=name,
             description=description,
+            version=version,
             steps=step_objects,  # Direct steps for simple workflows
             step_groups=step_groups,  # Groups for complex workflows  
             metadata=metadata
