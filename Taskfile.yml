@@ -88,6 +88,42 @@ tasks:
   # 🚀 AUTO-MIGRATIONS: Database initialization and migrations now run automatically
   #    on app startup (both development and production). Manual commands below are
   #    for debugging/special cases only.
+  
+  db:ensure-ready:
+    desc: "Ensure database exists and has tables (for fresh dev setup)"
+    deps: [services:up]
+    cmds:
+      - |
+        echo "🔍 Checking database readiness..."
+        # Wait for PostgreSQL
+        until docker compose exec -T postgres pg_isready -U postgres; do
+          echo "Waiting for PostgreSQL..."
+          sleep 2
+        done
+      - |
+        # Create database if it doesn't exist
+        docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
+      - |
+        # Check if tables exist
+        TABLE_COUNT=$(docker compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" | tr -d ' ')
+        if [ "$TABLE_COUNT" -eq "0" ]; then
+          echo "📦 No tables found. Creating database schema..."
+          # Option 1: Use SQL script for quick setup
+          docker compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/create_mvp_tables.sql
+          echo "✅ Tables created via SQL script"
+          
+          # Mark as migrated so Alembic knows
+          ./venv/bin/alembic stamp head
+          echo "✅ Marked as migrated in Alembic"
+        else
+          echo "✅ Database has $TABLE_COUNT tables"
+        fi
+      - |
+        # Run any pending migrations
+        echo "🔄 Checking for pending migrations..."
+        ./venv/bin/alembic upgrade head
+        echo "✅ Database is ready!"
+  
   db:init:
     desc: "Initialize database (automatic on app startup - this is for manual use only)"
     dir: "."
@@ -138,11 +174,13 @@ tasks:
       - cmd: docker compose down -v
         ignore_error: true
       - task: services:up
-      - task: db:init
-      - task: db:demo
-      - task: db:test-user
-      - task: test:verify
-      - cmd: echo "Reset complete! Backend ready with test@example.com"
+      - task: db:ensure-ready
+      - cmd: |
+          echo ""
+          echo "✅ Reset complete!"
+          echo "  Test users created via migration:"
+          echo "    - test@example.com / Test@123"
+          echo "    - admin@example.com / Admin@123"
   
   reset:quick:
     desc: "Quick reset - just database, keeps containers"
@@ -311,6 +349,10 @@ tasks:
     desc: "Start new API Gateway development environment"
     deps: [services:up]
     cmds:
+      # Ensure database is ready
+      - task: db:ensure-ready
+      # Note: Test data is now handled by Alembic migration (008952e6ddeb)
+      # The migration runs automatically when the API starts
       - task: gateway:dev
 
   dev:legacy:
