@@ -17,10 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.finance import ProposalCategory, ProposalStatus, AttachmentType
-from core_platform.services.token_service import decode_token
+from api_gateway.services.core.token_service import decode_token
 from assistants.finance.services import CapExProposalService
 from assistants.finance.services.finance_config_service import get_finance_config_service
-from assistants.finance.services.capex_attachment_service import CapExAttachmentService
 from assistants.finance.schemas.capex_proposal_schema import (
     CapExProposalCreate,
     CapExProposalUpdate,
@@ -401,17 +400,18 @@ async def create_proposal_with_attachments(
                     })
                 
                 # Upload attachments
-                attachment_service = CapExAttachmentService(session)
-                attachments = await attachment_service.upload_attachments(
-                    proposal_id=created_proposal.id,
-                    account_id=account_id,
-                    user_id=user_id,
-                    files=file_data_list
-                )
+                # TODO: Add attachment entity
+                # # attachment_service = CapExAttachmentService(session)
+                # attachments = await attachment_service.upload_attachments(
+                #     proposal_id=created_proposal.id,
+                #     account_id=account_id,
+                #     user_id=user_id,
+                #     files=file_data_list
+                # )
                 
                 # Add attachments to proposal for response
-                created_proposal.attachment_records = attachments
-                logger.info(f"Added {len(attachments)} attachments to proposal response")
+                # created_proposal.attachment_records = attachments
+                # logger.info(f"Added {len(attachments)} attachments to proposal response")
         
         # Use hardcoded base currency for now to avoid greenlet issue
         # TODO: Fix async session handling for finance_config
@@ -801,7 +801,7 @@ async def update_proposal_with_attachments(
             
             # 2. Delete attachments if requested
             if delete_attachment_ids:
-                attachment_service = CapExAttachmentService(session)
+                # attachment_service = CapExAttachmentService(session)
                 attachment_ids = [UUID(aid.strip()) for aid in delete_attachment_ids.split(',')]
                 
                 for attachment_id in attachment_ids:
@@ -840,7 +840,7 @@ async def update_proposal_with_attachments(
                         description = f"{file_type.value.title()} document: {file.filename}"
                         
                         # Check if this type already has a primary
-                        attachment_service = CapExAttachmentService(session)
+                        # attachment_service = CapExAttachmentService(session)
                         existing = await attachment_service.list_proposal_attachments(
                             proposal_id=proposal_id,
                             account_id=account_id,
@@ -857,7 +857,7 @@ async def update_proposal_with_attachments(
                         })
                     
                     # Upload attachments
-                    attachment_service = CapExAttachmentService(session)
+                    # attachment_service = CapExAttachmentService(session)
                     await attachment_service.upload_attachments(
                         proposal_id=proposal_id,
                         account_id=account_id,

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.finance import ProjectStatus
-from core_platform.services.token_service import decode_token
+from api_gateway.services.core.token_service import decode_token
 from assistants.finance.services import AOPProjectService
 from assistants.finance.schemas import (
     AOPProjectResponse,

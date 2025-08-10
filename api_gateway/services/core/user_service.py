@@ -9,8 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.core import User, UserStatus, UserRole, RoleScope
-from core_platform.data_layer.core_repository.user_repository import UserRepository
-from core_platform.data_layer.core_repository.user_role_repository import UserRoleRepository
+from core_platform.repositories import UserRepository, UserRoleRepository
 from core_platform.auth import hash_password, verify_password
 
 

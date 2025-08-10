@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_db
-from core_platform.services.role_service import RoleService
+from api_gateway.services.core.role_service import RoleService
 
 router = APIRouter(prefix="/roles", tags=["roles"])
 

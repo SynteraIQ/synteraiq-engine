@@ -39,6 +39,16 @@ class ProposalStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
+class AttachmentType(str, enum.Enum):
+    """Type of attachment for CapEx proposals"""
+    SUPPORTING = "supporting"      # Supporting documentation
+    QUOTATION = "quotation"        # Vendor quotation
+    INVOICE = "invoice"            # Invoice document
+    TECHNICAL = "technical"        # Technical specifications
+    APPROVAL = "approval"          # Approval documents
+    OTHER = "other"                # Other documents
+
+
 class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
     Capital Expenditure Proposal Entity with Versioning

@@ -36,7 +36,7 @@ from core_platform.entities.core.account_workflow_config import AccountWorkflowC
 from core_platform.entities.core.workspace_config import WorkspaceConfig
 from core_platform.entities.finance import (
     AOPProject, AOPProjectYear, 
-    CapExProposal, CapExProposalAttachment
+    CapExProposal
 )
 from flow.core.entities.approval import ApprovalRequest, WorkflowExecution
 

@@ -10,7 +10,7 @@ from .base import BaseRepository
 from .core.account import AccountRepository
 from .core.user import UserRepository
 from .core.workspace import WorkspaceRepository
-from .core.role import RoleRepository
+from .core.role import UserRoleRepository
 
 # Finance repositories  
 from .finance.capex.aop_project import AOPProjectRepository
@@ -30,7 +30,7 @@ __all__ = [
     "AccountRepository",
     "UserRepository",
     "WorkspaceRepository",
-    "RoleRepository",
+    "UserRoleRepository",
     
     # Finance
     "AOPProjectRepository",

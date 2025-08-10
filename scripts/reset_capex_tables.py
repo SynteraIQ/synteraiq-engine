@@ -15,10 +15,8 @@ from sqlalchemy import text
 from core_platform.db.async_session import async_engine, AsyncSessionLocal
 from core_platform.entities.finance import (
     CapExProposal, 
-    CapExProposalAttachment,
     AOPProject,
-    AOPProjectYear,
-    AOPCategory
+    AOPProjectYear
 )
 from scripts.db.init_gateway_db import create_test_data
 
@@ -39,11 +37,9 @@ async def reset_capex_tables():
         
         print("✨ Creating fresh tables...")
         # Create tables (SQLAlchemy will create them in correct order)
-        await conn.run_sync(AOPCategory.metadata.create_all)
         await conn.run_sync(AOPProject.metadata.create_all)
         await conn.run_sync(AOPProjectYear.metadata.create_all)
         await conn.run_sync(CapExProposal.metadata.create_all)
-        await conn.run_sync(CapExProposalAttachment.metadata.create_all)
     
     print("✅ Tables recreated successfully!")
     

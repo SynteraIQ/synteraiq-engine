@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from core_platform.entities.core import Account
-from core_platform.data_layer.core_repository import AccountRepository
+from core_platform.repositories import AccountRepository
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.core import Workspace, WorkspaceType, Account
-from core_platform.data_layer.core_repository import WorkspaceRepository, AccountRepository
+from core_platform.repositories import WorkspaceRepository, AccountRepository
 
 
 class WorkspaceService:

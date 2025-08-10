@@ -14,7 +14,7 @@ from sqlalchemy import select
 from pydantic import BaseModel
 
 from core_platform.db.async_session import get_async_session
-from core_platform.services.token_service import decode_token
+from api_gateway.services.core.token_service import decode_token
 from core_platform.entities.core import User, UserRole, Role, Account
 
 

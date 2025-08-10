@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core import User, UserStatus, Account, UserRole, Role
 from core_platform.auth import hash_password, verify_password
-from core_platform.services.token_service import create_access_token, decode_token
-from core_platform.data_layer import AccountRepository
+from api_gateway.services.core.token_service import create_access_token, decode_token
+from core_platform.repositories import AccountRepository
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -386,7 +386,7 @@ async def get_test_token(
     # If user exists but no account, create or find test account
     if user_data["user"] and not user_data["account"]:
         from core_platform.entities.core import AccountType, AccountStatus
-        from core_platform.data_layer.core_repository import AccountRepository
+        from core_platform.repositories import AccountRepository
         from uuid import uuid4
         
         # Check if test account already exists

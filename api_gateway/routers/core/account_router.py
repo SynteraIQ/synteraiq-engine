@@ -25,7 +25,7 @@ from core_platform.entities.core import (
     User, Role, Permission, UserRole,
     WorkflowTemplate, Workspace
 )
-from core_platform.services.token_service import hash_password
+from core_platform.auth.password import hash_password
 from core_platform.services.workflow_template_loader import WorkflowTemplateLoader
 from sqlalchemy import select
 

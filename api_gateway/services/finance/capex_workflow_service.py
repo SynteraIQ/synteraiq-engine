@@ -11,11 +11,8 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.routers.finance.capex.models import (
-    CapExProposalRequest,
-    WorkflowRunResponse,
-    Department
-)
+from assistants.finance.schemas.capex_proposal_schema import CapExProposalCreate
+from api_gateway.schemas.workflow_run_schemas import WorkflowRunResponse
 from flow.core.models import (
     WorkflowDefinition,
     Step,
@@ -42,7 +39,7 @@ class CapExWorkflowService:
     
     async def create_workflow_for_proposal(
         self,
-        proposal: CapExProposalRequest,
+        proposal: CapExProposalCreate,
         account_id: str
     ) -> WorkflowRunResponse:
         """
@@ -81,7 +78,7 @@ class CapExWorkflowService:
             temporal_ids
         )
     
-    def _build_workflow_definition(self, proposal: CapExProposalRequest) -> WorkflowDefinition:
+    def _build_workflow_definition(self, proposal: CapExProposalCreate) -> WorkflowDefinition:
         """
         Dynamically construct workflow based on proposal details.
         
@@ -208,7 +205,7 @@ class CapExWorkflowService:
         
         return workflow
     
-    def _create_approval_steps(self, proposal: CapExProposalRequest) -> List[Step]:
+    def _create_approval_steps(self, proposal: CapExProposalCreate) -> List[Step]:
         """
         Create approval steps based on business rules.
         """
@@ -245,7 +242,7 @@ class CapExWorkflowService:
     
     def _determine_approvers(
         self,
-        proposal: CapExProposalRequest
+        proposal: CapExProposalCreate
     ) -> List[Tuple[str, str, Optional[float]]]:
         """
         Determine approvers based on amount and department.
@@ -309,7 +306,7 @@ class CapExWorkflowService:
     async def _create_workflow_run(
         self,
         workflow_def: WorkflowDefinition,
-        proposal: CapExProposalRequest,
+        proposal: CapExProposalCreate,
         account_id: str
     ) -> WorkflowRun:
         """
@@ -367,7 +364,7 @@ class CapExWorkflowService:
         self,
         workflow_run: WorkflowRun,
         workflow_def: WorkflowDefinition,
-        proposal: CapExProposalRequest,
+        proposal: CapExProposalCreate,
         account_id: str
     ) -> Dict[str, str]:
         """
@@ -417,7 +414,7 @@ class CapExWorkflowService:
         self,
         workflow_run: WorkflowRun,
         workflow_def: WorkflowDefinition,
-        proposal: CapExProposalRequest,
+        proposal: CapExProposalCreate,
         temporal_ids: Dict[str, str]
     ) -> WorkflowRunResponse:
         """Build response model."""

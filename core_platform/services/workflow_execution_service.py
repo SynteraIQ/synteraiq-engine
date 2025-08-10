@@ -20,13 +20,11 @@ from core_platform.entities.core.workflow_types import (
     StepRun,
     Workflow
 )
-from core_platform.data_layer.workflow_definition_repository import (
-    WorkflowDefinitionRepository
+from core_platform.repositories import (
+    WorkflowDefinitionRepository,
+    WorkflowRunRepository,
+    WorkflowRepository
 )
-from core_platform.data_layer.workflow_run_repository import (
-    WorkflowRunRepository
-)
-from core_platform.data_layer.workflow_repository import WorkflowRepository
 from flow.core.models import WorkflowDefinition as WorkflowModel
 from flow.core.validator import validate_and_normalize, ValidationError
 from flow.temporal.workflows.conductor_workflow import ConductorWorkflow

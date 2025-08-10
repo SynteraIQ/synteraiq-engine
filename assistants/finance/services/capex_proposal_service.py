@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.finance import (
     CapExProposal, ProposalCategory, ProposalStatus
 )
-from core_platform.data_layer.finance_repository import (
+from core_platform.repositories import (
     CapExProposalRepository, AOPProjectRepository
 )
 from assistants.finance.schemas.capex_proposal_schema import (

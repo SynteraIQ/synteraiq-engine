@@ -15,6 +15,7 @@ from .capex import (
     CapExProposal,
     ProposalStatus,
     ProposalCategory,
+    AttachmentType,
     ApprovalThreshold
 )
 
@@ -31,6 +32,7 @@ __all__ = [
     "CapExProposal",
     "ProposalStatus",
     "ProposalCategory",
+    "AttachmentType",
     
     # CapEx Approval
     "ApprovalThreshold"

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from core_platform.entities.core import Permission, Role, User
 from core_platform.auth.exceptions import AuthenticationError, AuthorizationError
-from core_platform.services.token_service import TokenService
+from api_gateway.services.core.token_service import TokenService
 
 
 class AuthService:

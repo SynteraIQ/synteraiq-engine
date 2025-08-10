@@ -21,7 +21,7 @@ from core_platform.entities.core import (
     UserRole, RoleScope,
     Workspace, WorkspaceType,
 )
-from core_platform.data_layer.core_repository import AccountRepository
+from core_platform.repositories import AccountRepository
 from core_platform.auth.password import hash_password
 
 logger = logging.getLogger(__name__)

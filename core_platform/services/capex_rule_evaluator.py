@@ -23,7 +23,7 @@ from core_platform.entities.core.workflow_types import (
     WorkflowTemplate,
     WorkflowDefinition
 )
-from core_platform.data_layer.base_repository import BaseRepository
+from core_platform.repositories.base import BaseRepository
 
 logger = logging.getLogger(__name__)
 

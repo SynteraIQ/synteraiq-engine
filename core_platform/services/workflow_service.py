@@ -8,7 +8,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.data_layer.workflow_repository import (
+from core_platform.repositories import (
     WorkflowRepository, WorkflowTemplateRepository,
     WorkflowRunRepository, StepRunRepository, StepRuleRepository
 )

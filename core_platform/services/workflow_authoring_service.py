@@ -17,9 +17,7 @@ from core_platform.entities.core.workflow_types import (
     WorkflowDefinition,
     WorkflowStatus as WorkflowDefinitionStatus
 )
-from core_platform.data_layer.workflow_definition_repository import (
-    WorkflowDefinitionRepository
-)
+from core_platform.repositories import WorkflowDefinitionRepository
 from flow.core.models import (
     WorkflowDefinition as WorkflowModel,
     StepGroup,

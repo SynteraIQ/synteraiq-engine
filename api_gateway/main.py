@@ -20,9 +20,10 @@ from api_gateway.routers.core.user_router import router as user_router
 from api_gateway.routers.core.role_router import router as role_router
 from api_gateway.routers.finance.aop_router import router as aop_router
 from api_gateway.routers.finance.capex_router import router as capex_router
-from api_gateway.routers.workflow.definition_router import router as workflow_definition_router
-from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
-from api_gateway.routers.workflow.approval_router import router as approval_router
+# TODO: Fix workflow entity imports
+# from api_gateway.routers.workflow.definition_router import router as workflow_definition_router
+# from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
+# from api_gateway.routers.workflow.approval_router import router as approval_router
 from api_gateway.routers.health_router import router as health_router
 from core_platform.config import settings
 
@@ -272,18 +273,19 @@ app.include_router(
     capex_router,
     prefix=f"{settings.API_V1_STR}/finance",
 )
-app.include_router(
-    workflow_definition_router,
-    prefix=f"{settings.API_V1_STR}/workflow",
-)
-app.include_router(
-    workflow_execution_router,
-    prefix=f"{settings.API_V1_STR}/workflow",
-)
-app.include_router(
-    approval_router,
-    prefix=f"{settings.API_V1_STR}/workflow",
-)
+# TODO: Fix workflow entity imports
+# app.include_router(
+#     workflow_definition_router,
+#     prefix=f"{settings.API_V1_STR}/workflow",
+# )
+# app.include_router(
+#     workflow_execution_router,
+#     prefix=f"{settings.API_V1_STR}/workflow",
+# )
+# app.include_router(
+#     approval_router,
+#     prefix=f"{settings.API_V1_STR}/workflow",
+# )
 
 
 if __name__ == "__main__":

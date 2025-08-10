@@ -23,10 +23,9 @@ from core_platform.entities.finance import (
     ProjectType, ProjectNature, ProjectPriority, ProjectStatus
 )
 from core_platform.entities.core import Workspace
-from core_platform.data_layer.finance_repository import (
-    AOPProjectRepository, AOPProjectYearRepository
+from core_platform.repositories import (
+    AOPProjectRepository, AOPProjectYearRepository, WorkspaceRepository
 )
-from core_platform.data_layer.core_repository import WorkspaceRepository
 from assistants.finance.schemas.aop_upload_schema import (
     AOPUploadResponse, AOPDashboardMetrics, DepartmentMetrics
 )

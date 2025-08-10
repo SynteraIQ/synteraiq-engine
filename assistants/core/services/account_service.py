@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.data_layer import AccountRepository
+from core_platform.repositories import AccountRepository
 from core_platform.entities.core import (
     Account, AccountStatus, AccountType,
     Workspace, WorkspaceType

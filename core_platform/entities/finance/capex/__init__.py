@@ -19,7 +19,8 @@ from .aop_project import (
 from .capex_proposal import (
     CapExProposal,
     ProposalStatus,
-    ProposalCategory
+    ProposalCategory,
+    AttachmentType
 )
 
 from .approval_threshold import ApprovalThreshold
@@ -37,6 +38,7 @@ __all__ = [
     "CapExProposal",
     "ProposalStatus",
     "ProposalCategory",
+    "AttachmentType",
     
     # CapEx Approval
     "ApprovalThreshold",

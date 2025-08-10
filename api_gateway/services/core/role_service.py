@@ -14,7 +14,7 @@ from sqlalchemy import select, and_, or_
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.core import Role, UserRole, User, Account
-from core_platform.data_layer.base_repository import BaseRepository
+from core_platform.repositories.base import BaseRepository
 
 
 class RoleService:
