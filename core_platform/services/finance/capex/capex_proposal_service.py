@@ -18,11 +18,13 @@ from core_platform.entities.finance import (
 from core_platform.repositories import (
     CapExProposalRepository, AOPProjectRepository
 )
-from assistants.finance.schemas.capex_proposal_schema import (
+from core_platform.schemas.finance.capex import (
     CapExProposalCreate, CapExProposalUpdate,
     CapExProposalSubmit, CapExProposalApprove, CapExProposalReject
 )
-from assistants.finance.services.finance_config_service import get_finance_config_service
+from ..finance_config_service import get_finance_config_service
+
+logger = logging.getLogger(__name__)
 
 # Import workflow service for triggering approvals
 try:
@@ -32,8 +34,6 @@ try:
 except ImportError:
     logger.warning("Workflow service not available - workflows will not be triggered")
     WORKFLOW_ENABLED = False
-
-logger = logging.getLogger(__name__)
 
 
 class CapExProposalService:
@@ -111,6 +111,69 @@ class CapExProposalService:
         if not data.budget_base:
             data.budget_base = data.budget_requested * data.exchange_rate
         
+        # Handle workspace_id - auto-determine if not provided
+        from core_platform.entities.core import Workspace
+        from sqlalchemy import select, and_
+        
+        if data.workspace_id:
+            # Validate provided workspace_id belongs to the account
+            workspace_stmt = select(Workspace).where(
+                and_(
+                    Workspace.id == data.workspace_id,
+                    Workspace.account_id == account_id,
+                    Workspace.deleted_at.is_(None)
+                )
+            )
+            workspace_result = await self.session.execute(workspace_stmt)
+            workspace = workspace_result.scalar_one_or_none()
+            
+            if not workspace:
+                raise ValueError(f"Workspace {data.workspace_id} not found or doesn't belong to this account")
+            
+            workspace_id = data.workspace_id
+        else:
+            # Auto-determine workspace_id
+            # Option 1: If budgeted, get workspace from AOP project
+            if data.category == ProposalCategory.BUDGETED and data.aop_project_id:
+                aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
+                if aop_project and aop_project.workspace_id:
+                    workspace_id = aop_project.workspace_id
+                    logger.info(f"Using workspace {workspace_id} from AOP project")
+                else:
+                    # Fall back to default workspace
+                    workspace_stmt = select(Workspace).where(
+                        and_(
+                            Workspace.account_id == account_id,
+                            Workspace.deleted_at.is_(None)
+                        )
+                    ).order_by(Workspace.created_at).limit(1)
+                    workspace_result = await self.session.execute(workspace_stmt)
+                    workspace = workspace_result.scalar_one_or_none()
+                    
+                    if not workspace:
+                        raise ValueError("No workspace found for this account")
+                    
+                    workspace_id = workspace.id
+                    logger.info(f"Using default workspace {workspace_id}")
+            else:
+                # Option 2: Use the account's default workspace
+                workspace_stmt = select(Workspace).where(
+                    and_(
+                        Workspace.account_id == account_id,
+                        Workspace.deleted_at.is_(None)
+                    )
+                ).order_by(Workspace.created_at).limit(1)
+                workspace_result = await self.session.execute(workspace_stmt)
+                workspace = workspace_result.scalar_one_or_none()
+                
+                if not workspace:
+                    raise ValueError("No workspace found for this account")
+                
+                workspace_id = workspace.id
+                logger.info(f"Using default workspace {workspace_id}")
+        
+        logger.info(f"Creating proposal in workspace {workspace_id}")
+        
         # Validate AOP project link if budgeted
         if data.category == ProposalCategory.BUDGETED:
             if not data.aop_project_id:
@@ -120,6 +183,13 @@ class CapExProposalService:
             aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
             if not aop_project:
                 raise ValueError(f"AOP project {data.aop_project_id} not found")
+            
+            # Optional: Validate that AOP project is in the same workspace
+            if aop_project.workspace_id != workspace_id:
+                logger.warning(
+                    f"CapEx proposal workspace {workspace_id} differs from "
+                    f"AOP project workspace {aop_project.workspace_id}"
+                )
         
         # Handle proposal number - use provided or generate
         if data.proposal_no:
@@ -134,12 +204,13 @@ class CapExProposalService:
             proposal_no = await self.proposal_repo.generate_proposal_no(account_id)
             logger.info(f"Generated proposal number: {proposal_no}")
         
-        # Create entity
+        # Create entity with determined workspace_id
         proposal = CapExProposal(
             id=uuid4(),
             account_id=account_id,
+            workspace_id=workspace_id,  # Use determined workspace_id
             proposal_no=proposal_no,
-            **data.model_dump(exclude={'id', 'account_id', 'proposal_no'})
+            **data.model_dump(exclude={'id', 'account_id', 'workspace_id', 'proposal_no'})
         )
         
         # Save to database
@@ -153,7 +224,7 @@ class CapExProposalService:
         # Auto-submit if requested (useful for testing and automated flows)
         if auto_submit:
             logger.info(f"Auto-submitting proposal {proposal.proposal_no}")
-            from assistants.finance.schemas.capex_proposal_schema import CapExProposalSubmit
+            from core_platform.schemas.finance.capex import CapExProposalSubmit
             submit_data = CapExProposalSubmit(notes="Auto-submitted on creation")
             proposal = await self.submit_proposal(
                 proposal_id=proposal.id,
@@ -442,13 +513,24 @@ class CapExProposalService:
                 )
                 
                 workflow_instance_id = result.get('run_id')
+                workflow_definition_id = result.get('definition_id')
+                workflow_template_id = result.get('template_id')
+                
                 logger.info(f"Started workflow {workflow_instance_id} for proposal {proposal.proposal_no}")
                 
-                # Update proposal with workflow instance ID
-                await self.proposal_repo.update(proposal_id, {
+                # Update proposal with workflow IDs
+                update_data = {
                     'workflow_instance_id': workflow_instance_id,
                     'status': ProposalStatus.PENDING_APPROVAL
-                })
+                }
+                
+                if workflow_definition_id:
+                    update_data['workflow_definition_id'] = workflow_definition_id
+                    
+                if workflow_template_id:
+                    update_data['workflow_template_id'] = workflow_template_id
+                
+                await self.proposal_repo.update(proposal_id, update_data)
                 
             except Exception as e:
                 logger.error(f"Failed to start workflow for proposal {proposal.proposal_no}: {e}")

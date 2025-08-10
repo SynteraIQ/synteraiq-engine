@@ -20,12 +20,15 @@ from temporalio.client import Client as TemporalClient
 
 from flow.core.models import (
     WorkflowDefinition,
-    WorkflowRun,
-    StepRun,
     Step,
     StepGroup,
     ExecutionType
 )
+# Import database entities for persistence
+from core_platform.entities.core.workflow import WorkflowRun as WorkflowRunEntity, StepRun as StepRunEntity
+from core_platform.repositories.workflow import WorkflowRunRepository
+# Keep in-memory models for compatibility
+from flow.core.models import WorkflowRun, StepRun
 from flow.agents.approval import (
     ApprovalAgent,
     approval_state_manager,
@@ -112,7 +115,192 @@ class WorkflowService:
             # Generate run ID
             run_id = str(uuid4())
             
-            # Create workflow run
+            # Initialize workflow_run_entity
+            workflow_run_entity = None
+            
+            # Persist to database if session is available
+            if self.session:
+                # Get account_id and workspace_id from context
+                account_id = context.get('account_id')
+                workspace_id = context.get('workspace_id')
+                
+                # Import SQLAlchemy functions
+                from sqlalchemy import select, and_
+                
+                # If workspace_id not provided, get from proposal or use default
+                if not workspace_id and context.get('proposal_id'):
+                    # Get workspace from proposal
+                    from core_platform.entities.finance import CapExProposal
+                    stmt = select(CapExProposal.workspace_id).where(
+                        CapExProposal.id == UUID(context['proposal_id'])
+                    )
+                    result = await self.session.execute(stmt)
+                    workspace_id = result.scalar_one_or_none()
+                
+                # If still no workspace, get default
+                if not workspace_id and account_id:
+                    from core_platform.entities.core import Workspace
+                    stmt = select(Workspace.id).where(
+                        and_(
+                            Workspace.account_id == UUID(account_id),
+                            Workspace.deleted_at.is_(None)
+                        )
+                    ).order_by(Workspace.created_at).limit(1)
+                    result = await self.session.execute(stmt)
+                    workspace_id = result.scalar_one_or_none()
+                
+                # Create a WorkflowDefinition record if it doesn't exist
+                from core_platform.entities.core.workflow import WorkflowDefinition as WorkflowDefinitionEntity
+                from core_platform.entities.core.workflow import WorkflowTemplate as WorkflowTemplateEntity
+                definition_id = uuid4()
+                
+                # Check if a definition with this name and version already exists
+                stmt = select(WorkflowDefinitionEntity.id).where(
+                    and_(
+                        WorkflowDefinitionEntity.name == workflow_def.name,
+                        WorkflowDefinitionEntity.version == workflow_def.version,
+                        WorkflowDefinitionEntity.account_id == UUID(account_id) if account_id else None
+                    )
+                ).limit(1)
+                result = await self.session.execute(stmt)
+                existing_def_id = result.scalar_one_or_none()
+                
+                if existing_def_id:
+                    definition_id = existing_def_id
+                    logger.info(f"Using existing workflow definition {definition_id}")
+                else:
+                    # First, create or get a workflow template
+                    template_slug = f"{workflow_def.name.lower().replace(' ', '-')}-template"[:255]
+                    
+                    # Check if template exists
+                    stmt = select(WorkflowTemplateEntity.id).where(
+                        WorkflowTemplateEntity.slug == template_slug
+                    ).limit(1)
+                    result = await self.session.execute(stmt)
+                    template_id = result.scalar_one_or_none()
+                    
+                    if not template_id:
+                        # Create template
+                        template_id = uuid4()
+                        template = WorkflowTemplateEntity(
+                            id=template_id,
+                            account_id=UUID(account_id) if account_id else None,
+                            workspace_id=workspace_id,
+                            slug=template_slug,
+                            name=f"{workflow_def.name} Template",
+                            description=f"Template for {workflow_def.name}",
+                            domain="finance" if context.get('proposal_id') else "general",
+                            category="approval",
+                            is_active=True,
+                            is_public=False,
+                            template_schema={
+                                "version": "1.0",
+                                "type": "approval_workflow"
+                            },
+                            default_config={},
+                            metadata={},
+                            tags=[],
+                            created_by=UUID(context['user_id']) if context.get('user_id') else None,
+                            updated_by=UUID(context['user_id']) if context.get('user_id') else None
+                        )
+                        self.session.add(template)
+                        await self.session.flush()
+                        logger.info(f"Created workflow template {template_id}")
+                    
+                    # Create new definition
+                    slug = f"{workflow_def.name.lower().replace(' ', '-')}-{workspace_id or 'default'}"[:255]
+                    
+                    workflow_def_entity = WorkflowDefinitionEntity(
+                        id=definition_id,
+                        account_id=UUID(account_id) if account_id else None,
+                        workspace_id=workspace_id,
+                        template_id=template_id,  # Required field
+                        slug=slug,  # Required field
+                        name=workflow_def.name,
+                        description=workflow_def.description or f"Auto-created definition for {workflow_def.name}",
+                        domain="finance" if context.get('proposal_id') else "general",  # Required field
+                        version=workflow_def.version,
+                        version_status="published",  # Use version_status instead of is_published
+                        is_current=True,
+                        schema_json={
+                            "name": workflow_def.name,
+                            "description": workflow_def.description,
+                            "version": workflow_def.version,
+                            "step_groups": [
+                                {
+                                    "id": group.id,
+                                    "name": group.name,
+                                    "execution_type": group.execution_type,
+                                    "steps": [
+                                        {
+                                            "id": step.id,
+                                            "name": step.name,
+                                            "type": step.type,
+                                            "agent_type": step.agent_type,
+                                            "inputs": step.inputs
+                                        } for step in group.steps
+                                    ]
+                                } for group in workflow_def.step_groups
+                            ] if workflow_def.step_groups else [],
+                            "metadata": workflow_def.metadata
+                        },
+                        agents={},  # Required field - empty for MVP
+                        config={},  # Required field - empty for MVP  
+                        ui_config={},  # Required field - empty for MVP
+                        metadata={},  # Required field
+                        tags=[],  # Required field
+                        version_metadata={},  # Required field from VersionedEntityMixin
+                        created_by=UUID(context['user_id']) if context.get('user_id') else None,
+                        updated_by=UUID(context['user_id']) if context.get('user_id') else None
+                    )
+                    self.session.add(workflow_def_entity)
+                    await self.session.flush()
+                    logger.info(f"Created new workflow definition {definition_id}")
+                
+                # Create workflow run entity
+                workflow_run_entity = WorkflowRunEntity(
+                    id=UUID(run_id),
+                    account_id=UUID(account_id) if account_id else None,
+                    workspace_id=workspace_id,
+                    definition_id=definition_id,  # Use the real definition ID
+                    definition_version=workflow_def.version,
+                    definition_snapshot={
+                        "name": workflow_def.name,
+                        "description": workflow_def.description,
+                        "version": workflow_def.version,
+                        "step_groups": [
+                            {
+                                "id": group.id,
+                                "name": group.name,
+                                "execution_type": group.execution_type,
+                                "steps": [
+                                    {
+                                        "id": step.id,
+                                        "name": step.name,
+                                        "type": step.type,
+                                        "agent_type": step.agent_type,
+                                        "inputs": step.inputs
+                                    } for step in group.steps
+                                ]
+                            } for group in workflow_def.step_groups
+                        ] if workflow_def.step_groups else [],
+                        "metadata": workflow_def.metadata
+                    },
+                    target_type="CapExProposal" if context.get('proposal_id') else "Generic",
+                    target_id=UUID(context['proposal_id']) if context.get('proposal_id') else UUID(run_id),
+                    domain="finance" if context.get('proposal_id') else "general",
+                    context=context,
+                    status="PENDING",
+                    started_at=datetime.utcnow(),  # Use timezone-naive datetime
+                    created_by=UUID(context['user_id']) if context.get('user_id') else None,
+                    updated_by=UUID(context['user_id']) if context.get('user_id') else None
+                )
+                
+                self.session.add(workflow_run_entity)
+                await self.session.flush()
+                logger.info(f"Persisted workflow run {run_id} to database")
+            
+            # Create in-memory workflow run for compatibility
             workflow_run = WorkflowRun(
                 id=run_id,
                 workflow_name=workflow_def.name,
@@ -156,6 +344,11 @@ class WorkflowService:
             # Update status to running
             workflow_run.mark_started()
             
+            # Update database status
+            if self.session and workflow_run_entity:
+                workflow_run_entity.status = "RUNNING"
+                await self.session.flush()
+            
             logger.info(
                 f"Started workflow run {run_id}",
                 extra={
@@ -177,6 +370,8 @@ class WorkflowService:
             
             return {
                 "run_id": run_id,
+                "definition_id": str(definition_id) if workflow_run_entity else None,
+                "template_id": str(template_id) if workflow_run_entity else None,
                 "status": "running",
                 "temporal_id": temporal_id,
                 "message": f"Workflow '{workflow_def.name}' started successfully",

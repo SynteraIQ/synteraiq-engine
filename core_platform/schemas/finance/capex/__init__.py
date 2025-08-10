@@ -1,7 +1,7 @@
 """
-Finance Schemas
+CapEx Schemas
 
-Pydantic models for finance domain.
+Request/Response schemas for CapEx and AOP operations.
 """
 
 from .aop_project_schema import (
@@ -23,7 +23,15 @@ from .capex_proposal_schema import (
     CapExProposalApprove,
     CapExProposalReject,
     CapExProposalFilter,
-    CapExProposalListResponse
+    CapExProposalListItem,
+    CapExProposalListResponse,
+    CapExProposalDashboardMetrics
+)
+
+from .aop_upload_schema import (
+    AOPUploadResponse,
+    AOPDashboardMetrics,
+    DepartmentMetrics
 )
 
 __all__ = [
@@ -44,5 +52,11 @@ __all__ = [
     "CapExProposalApprove",
     "CapExProposalReject",
     "CapExProposalFilter",
-    "CapExProposalListResponse"
+    "CapExProposalListItem",
+    "CapExProposalListResponse",
+    "CapExProposalDashboardMetrics",
+    # AOP Upload
+    "AOPUploadResponse",
+    "AOPDashboardMetrics",
+    "DepartmentMetrics",
 ]

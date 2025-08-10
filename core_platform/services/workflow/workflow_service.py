@@ -13,9 +13,11 @@ from core_platform.repositories import (
     WorkflowRunRepository
 )
 from core_platform.entities.core.workflow import (
-    WorkflowDefinition, WorkflowTemplate, WorkflowRun,
-    WorkflowRunStatus
+    WorkflowDefinition, WorkflowTemplate, WorkflowRun
 )
+from core_platform.entities.core.workflow.workflow_run import StepRun
+from api_gateway.schemas.workflow_run_schemas import WorkflowRunStatus
+from flow.core.models import StepRule
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +339,7 @@ class WorkflowExecutionService:
         self,
         temporal_client,
         workflow_run: WorkflowRun,
-        workflow_def: Workflow,
+        workflow_def: WorkflowDefinition,
         context: Dict[str, Any]
     ):
         """Launch a Temporal workflow for the resubmitted run."""

@@ -18,9 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.finance import ProposalCategory, ProposalStatus, AttachmentType
 from api_gateway.services.core.token_service import decode_token
-from assistants.finance.services import CapExProposalService
-from assistants.finance.services.finance_config_service import get_finance_config_service
-from assistants.finance.schemas.capex_proposal_schema import (
+from core_platform.services.finance.capex import CapExProposalService
+from core_platform.services.finance import get_finance_config_service
+from core_platform.schemas.finance.capex import (
     CapExProposalCreate,
     CapExProposalUpdate,
     CapExProposalResponse,
@@ -578,6 +578,104 @@ async def create_proposal(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create proposal"
         )
+
+
+@router.get(
+    "/{proposal_id}/workflow-definition",
+    summary="Get Workflow Definition",
+    description="Get the approval workflow definition that will be used for this proposal"
+)
+async def get_proposal_workflow_definition(
+    proposal_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id)
+):
+    """
+    Get the workflow definition that will be used for this proposal.
+    
+    This shows the approval steps even for DRAFT proposals,
+    allowing users to understand the approval process before submitting.
+    
+    Returns workflow structure with approval levels based on amount.
+    """
+    # Verify proposal exists and user has access
+    service = CapExProposalService(session)
+    proposal = await service.get_proposal(proposal_id, account_id)
+    
+    if not proposal:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Proposal {proposal_id} not found"
+        )
+    
+    # Get the workflow definition
+    from flow.flows.finance.capex.proposal_workflow import get_capex_proposal_workflow
+    workflow_def = get_capex_proposal_workflow()
+    
+    # Convert to dict for JSON response
+    workflow_dict = {
+        "name": workflow_def.name,
+        "description": workflow_def.description,
+        "version": workflow_def.version,
+        "proposal_status": proposal.status.value,
+        "proposal_amount": float(proposal.budget_base),
+        "step_groups": []
+    }
+    
+    # Add step groups with their steps
+    for group in workflow_def.step_groups:
+        group_dict = {
+            "id": group.id,
+            "name": group.name,
+            "execution_type": group.execution_type,
+            "steps": []
+        }
+        
+        for step in group.steps:
+            step_dict = {
+                "id": step.id,
+                "name": step.name,
+                "type": step.type,
+                "agent_type": step.agent_type,
+                "description": step.inputs.get("description", "")
+            }
+            
+            # Add approval rules if this is an approval step
+            if step.type == "approval" and hasattr(step, 'rules'):
+                step_dict["approval_rules"] = []
+                for rule in step.rules:
+                    rule_dict = {
+                        "name": rule.name,
+                        "conditions": []
+                    }
+                    for condition in rule.conditions:
+                        rule_dict["conditions"].append({
+                            "field": condition.field,
+                            "operator": condition.operator,
+                            "value": condition.value
+                        })
+                    step_dict["approval_rules"].append(rule_dict)
+            
+            group_dict["steps"].append(step_dict)
+        
+        workflow_dict["step_groups"].append(group_dict)
+    
+    # Add summary of approval levels based on amount
+    approval_summary = []
+    if proposal.budget_base <= 10000:
+        approval_summary.append("Department Manager approval only")
+    elif proposal.budget_base <= 50000:
+        approval_summary.append("Department Manager → Finance Manager")
+    elif proposal.budget_base <= 100000:
+        approval_summary.append("Department Manager → Finance Manager → CFO")
+    else:
+        approval_summary.append("Department Manager → Finance Manager → CFO → CEO")
+    
+    workflow_dict["approval_summary"] = approval_summary
+    workflow_dict["is_submitted"] = proposal.status != ProposalStatus.DRAFT
+    workflow_dict["workflow_instance_id"] = proposal.workflow_instance_id
+    
+    return workflow_dict
 
 
 @router.get(

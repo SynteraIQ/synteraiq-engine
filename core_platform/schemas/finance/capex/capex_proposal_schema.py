@@ -13,7 +13,6 @@ from uuid import UUID
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 
 from core_platform.entities.finance import ProposalCategory, ProposalStatus, AttachmentType
-from assistants.finance.schemas.capex_attachment_schema import CapExAttachmentResponse
 
 
 # ============================================================================
@@ -43,7 +42,11 @@ class CapExProposalCreate(BaseModel):
     justification: Optional[str] = Field(None, description="Business justification")
     payback_roi: Optional[str] = Field(None, description="Payback period and ROI details")
     
-    # Category and linking
+    # Workspace and Category
+    workspace_id: Optional[UUID] = Field(
+        None,
+        description="Workspace ID where this proposal belongs (auto-determined if not provided)"
+    )
     category: ProposalCategory = Field(
         ProposalCategory.BUDGETED,
         description="Budgeted (linked to AOP) or Unbudgeted"
@@ -267,16 +270,14 @@ class CapExProposalResponse(BaseModel):
     expected_completion_date: Optional[datetime]
     vendor_details: Dict[str, Any]
     
-    # Attachments (handled separately in workflow, not stored on entity)
-    attachments: List[CapExAttachmentResponse] = Field(
-        default_factory=list,
-        description="List of attachments (managed via workflow)"
-    )
+    # Attachments (MVP: transient in workflow only, not persisted)
     attachment_count: int = Field(0, description="Number of file attachments")
     has_attachments: bool = Field(False, description="Whether proposal has attachments")
     
     # Workflow
-    workflow_instance_id: Optional[str]
+    workflow_template_id: Optional[UUID] = Field(None, description="Workflow template ID")
+    workflow_definition_id: Optional[UUID] = Field(None, description="Workflow definition ID (specific version)")
+    workflow_instance_id: Optional[str] = Field(None, description="Workflow run instance ID")
     workflow_state: Dict[str, Any]
     
     # Computed properties
@@ -328,6 +329,8 @@ class CapExProposalResponse(BaseModel):
             'priority': entity.priority,
             'expected_completion_date': entity.expected_completion_date,
             'vendor_details': entity.vendor_details,
+            'workflow_template_id': entity.workflow_template_id,
+            'workflow_definition_id': entity.workflow_definition_id,
             'workflow_instance_id': entity.workflow_instance_id,
             'workflow_state': entity.workflow_state,
             'is_budgeted': entity.is_budgeted,
@@ -419,6 +422,11 @@ class CapExProposalListItem(BaseModel):
     created_at: datetime
     updated_at: datetime
     
+    # Workflow fields (populated when proposal is submitted)
+    workflow_template_id: Optional[UUID] = Field(None, description="Workflow template ID")
+    workflow_definition_id: Optional[UUID] = Field(None, description="Workflow definition ID (specific version)") 
+    workflow_instance_id: Optional[str] = Field(None, description="Workflow run instance ID")
+    
     @classmethod
     def from_entity(cls, entity, base_currency: str):
         """Create list item from entity"""
@@ -442,7 +450,10 @@ class CapExProposalListItem(BaseModel):
             'is_approved': entity.is_approved,
             'approved_at': entity.approved_at,
             'created_at': entity.created_at,
-            'updated_at': entity.updated_at
+            'updated_at': entity.updated_at,
+            'workflow_template_id': getattr(entity, 'workflow_template_id', None),
+            'workflow_definition_id': getattr(entity, 'workflow_definition_id', None),
+            'workflow_instance_id': getattr(entity, 'workflow_instance_id', None)
         }
         
         # Add relationship names if loaded

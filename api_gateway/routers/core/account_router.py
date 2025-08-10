@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.services.account_service import AccountService
+from core_platform.services.core import AccountService
 from core_platform.db.async_session import get_async_db
 from core_platform.entities.core import (
     AccountStatus, AccountType, Account,
@@ -21,7 +21,7 @@ from core_platform.entities.core import (
     WorkflowTemplate, Workspace
 )
 from core_platform.auth.password import hash_password
-from core_platform.services.workflow_template_loader import WorkflowTemplateLoader
+from core_platform.services.workflow import WorkflowTemplateLoader
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)

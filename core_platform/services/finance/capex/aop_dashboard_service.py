@@ -22,10 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.finance import (
     AOPProject, AOPProjectYear, ProjectStatus, ProjectType, ProjectPriority
 )
-from assistants.finance.schemas.aop_upload_schema import (
+from core_platform.schemas.finance.capex import (
     AOPDashboardMetrics, DepartmentMetrics
 )
-from assistants.finance.services.finance_config_service import get_finance_config_service
+from ..finance_config_service import get_finance_config_service
 
 logger = logging.getLogger(__name__)
 

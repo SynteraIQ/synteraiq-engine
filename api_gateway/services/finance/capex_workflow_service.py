@@ -11,7 +11,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from assistants.finance.schemas.capex_proposal_schema import CapExProposalCreate
+from core_platform.schemas.finance.capex import CapExProposalCreate
 from api_gateway.schemas.workflow_run_schemas import WorkflowRunResponse
 from flow.core.models import (
     WorkflowDefinition,

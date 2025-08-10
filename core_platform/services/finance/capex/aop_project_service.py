@@ -17,12 +17,12 @@ from core_platform.entities.finance import (
 from core_platform.repositories import (
     AOPProjectRepository, AOPProjectYearRepository
 )
-from assistants.finance.schemas import (
+from core_platform.schemas.finance.capex import (
     AOPProjectCreate, AOPProjectUpdate,
     AOPProjectYearCreate, AOPProjectYearUpdate,
     AOPProjectResponse
 )
-from assistants.finance.services.finance_config_service import get_finance_config_service
+from ..finance_config_service import get_finance_config_service
 
 logger = logging.getLogger(__name__)
 

@@ -1,17 +1,17 @@
 """
-Finance Services
+CapEx Services
 
-Business logic for finance domain.
+Capital Expenditure and Annual Operating Plan services.
 """
 
+from .capex_proposal_service import CapExProposalService
 from .aop_project_service import AOPProjectService
 from .aop_upload_service import AOPUploadService
 from .aop_dashboard_service import AOPDashboardService
-from .capex_proposal_service import CapExProposalService
 
 __all__ = [
-    "AOPProjectService",
-    "AOPUploadService", 
-    "AOPDashboardService",
     "CapExProposalService",
+    "AOPProjectService",
+    "AOPUploadService",
+    "AOPDashboardService",
 ]

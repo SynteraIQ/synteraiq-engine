@@ -6,8 +6,16 @@ All services use AsyncSession and repositories for data access.
 """
 
 from .base import BaseService, CRUDService
-from .account_service import AccountService
-from .auth_service import AuthService
+
+# Core services
+from .core import AccountService, AuthService
+
+# Finance services
+from .finance import *
+from .finance.capex import *
+
+# Workflow services
+from .workflow import *
 
 __all__ = [
     # Base classes
@@ -17,4 +25,23 @@ __all__ = [
     # Core services
     "AccountService",
     "AuthService",
+    
+    # Finance services
+    "FinanceConfigService",
+    "get_finance_config_service",
+    "CurrencyService",
+    
+    # CapEx services
+    "CapExProposalService",
+    "AOPProjectService", 
+    "AOPUploadService",
+    "AOPDashboardService",
+    "CapExRuleEvaluator",
+    
+    # Workflow services
+    "WorkflowService",
+    "WorkflowAuthoringService",
+    "WorkflowExecutionService",
+    "WorkflowTemplateLoader",
+    "SimpleCapExWorkflowService",
 ]

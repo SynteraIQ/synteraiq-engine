@@ -230,6 +230,13 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
         comment="Reference to workflow template to use for approvals"
     )
     
+    workflow_definition_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey('workflow_definitions.id', ondelete='SET NULL'),
+        nullable=True,
+        comment="Reference to the specific workflow definition version used"
+    )
+    
     workflow_instance_id = Column(
         String(100),
         nullable=True,
@@ -253,6 +260,11 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
     workflow_template = relationship(
         "WorkflowTemplate",
         foreign_keys=[workflow_template_id]
+    )
+    
+    workflow_definition = relationship(
+        "WorkflowDefinition",
+        foreign_keys=[workflow_definition_id]
     )
     
     submitter = relationship(

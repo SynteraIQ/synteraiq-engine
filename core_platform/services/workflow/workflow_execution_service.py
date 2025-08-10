@@ -17,13 +17,11 @@ from core_platform.entities.core.workflow_types import (
     WorkflowDefinition,
     WorkflowStatus as WorkflowDefinitionStatus,
     WorkflowRun,
-    StepRun,
-    Workflow
+    StepRun
 )
 from core_platform.repositories import (
     WorkflowDefinitionRepository,
-    WorkflowRunRepository,
-    WorkflowRepository
+    WorkflowRunRepository
 )
 from flow.core.models import WorkflowDefinition as WorkflowModel
 from flow.core.validator import validate_and_normalize, ValidationError
@@ -42,7 +40,6 @@ class WorkflowExecutionService:
         self.temporal_client = temporal_client
         self.definition_repo = WorkflowDefinitionRepository(session)
         self.run_repo = WorkflowRunRepository(session)
-        self.workflow_repo = WorkflowRepository(session)
     
     async def start_workflow_run(
         self,
@@ -101,15 +98,9 @@ class WorkflowExecutionService:
             context=context
         )
         
-        # Get or create legacy Workflow entity (for backward compatibility)
-        workflow = await self._get_or_create_workflow_entity(
-            definition=definition,
-            account_id=account_id
-        )
-        
-        # Create the workflow run with snapshot
+        # Create the workflow run with snapshot (using definition.id directly)
         workflow_run = await self.run_repo.create_run_with_snapshot(
-            workflow_id=workflow.id,
+            workflow_id=definition.id,
             definition_id=definition.id,
             definition_version=definition.version,
             definition_snapshot=snapshot,
@@ -304,39 +295,8 @@ class WorkflowExecutionService:
         
         return []
     
-    async def _get_or_create_workflow_entity(
-        self,
-        definition: WorkflowDefinition,
-        account_id: UUID
-    ) -> Workflow:
-        """Get or create legacy Workflow entity for backward compatibility."""
-        # Try to find existing workflow entity
-        existing = await self.workflow_repo.get_by_name(
-            name=definition.name,
-            tenant_id=account_id
-        )
-        
-        if existing:
-            return existing
-        
-        # Create new workflow entity
-        workflow = Workflow(
-            id=uuid4(),
-            name=definition.name,
-            description=definition.description,
-            version=definition.version,
-            steps=definition.schema_json.get('steps', []),
-            groups=definition.schema_json.get('step_groups', []),
-            flow=[g['id'] for g in definition.schema_json.get('step_groups', [])],
-            created_by=definition.created_by,
-            tenant_id=account_id,
-            is_active=True
-        )
-        
-        self.session.add(workflow)
-        await self.session.flush()
-        
-        return workflow
+    # Removed _get_or_create_workflow_entity - no longer needed without backward compatibility
+    # Now using definition.id directly as workflow_id
     
     async def _start_temporal_workflow(
         self,

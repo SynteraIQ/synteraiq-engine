@@ -28,7 +28,7 @@ import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import AsyncSessionLocal
-from assistants.finance.services import AOPUploadService
+from core_platform.services.finance.capex import AOPUploadService
 
 # Configure logging
 logging.basicConfig(

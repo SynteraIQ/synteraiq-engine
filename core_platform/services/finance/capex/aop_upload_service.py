@@ -26,10 +26,10 @@ from core_platform.entities.core import Workspace
 from core_platform.repositories import (
     AOPProjectRepository, AOPProjectYearRepository, WorkspaceRepository
 )
-from assistants.finance.schemas.aop_upload_schema import (
+from core_platform.schemas.finance.capex import (
     AOPUploadResponse, AOPDashboardMetrics, DepartmentMetrics
 )
-from assistants.finance.services.finance_config_service import get_finance_config_service
+from ..finance_config_service import get_finance_config_service
 
 logger = logging.getLogger(__name__)
 
@@ -960,7 +960,7 @@ class AOPUploadService:
         Returns:
             Dashboard metrics dictionary
         """
-        from assistants.finance.services import AOPDashboardService
+        from .aop_dashboard_service import AOPDashboardService
 
         dashboard_service = AOPDashboardService(self.session)
         metrics = await dashboard_service.get_dashboard_metrics(account_id)
