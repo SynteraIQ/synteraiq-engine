@@ -278,17 +278,12 @@ async def quick_login(
     session: AsyncSession = Depends(get_async_session)
 ):
     """
-    Quick login for test user (development only).
+    Quick login for test user (MVP enabled for production).
     
     Uses test@example.com with password Test@123
     """
-    # This should be disabled in production
-    import os
-    if os.getenv("ENVIRONMENT", "development") == "production":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Quick login is disabled in production"
-        )
+    # MVP: Enabled for production temporarily
+    # TODO: Disable this endpoint before going to actual production
     
     # Use hardcoded test credentials
     login_request = LoginRequest(
