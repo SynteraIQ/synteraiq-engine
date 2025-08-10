@@ -22,14 +22,7 @@ from .capex_proposal import (
     ProposalCategory
 )
 
-from .capex_proposal_attachment import CapExProposalAttachment, AttachmentType
-
-from .capex_approval_rules import (
-    CapexApprovalRule,
-    RuleOperator,
-    RuleAction,
-    RuleSet
-)
+from .approval_threshold import ApprovalThreshold
 
 __all__ = [
     # AOP Project entities
@@ -45,13 +38,6 @@ __all__ = [
     "ProposalStatus",
     "ProposalCategory",
     
-    # CapEx Attachments
-    "CapExProposalAttachment",
-    "AttachmentType",
-    
-    # CapEx Rules
-    "CapexApprovalRule",
-    "RuleOperator",
-    "RuleAction",
-    "RuleSet",
+    # CapEx Approval
+    "ApprovalThreshold",
 ]

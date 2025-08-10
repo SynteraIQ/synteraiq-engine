@@ -35,8 +35,46 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):  # noqa: ARG001
     """Handle application startup and shutdown."""
     logger.info("Starting SynteraIQ API Gateway...")
+    
+    # Run database migrations on startup
+    await run_migrations()
+    
     yield
     logger.info("Shutting down SynteraIQ API Gateway...")
+
+
+async def run_migrations():
+    """Run database migrations on application startup."""
+    import subprocess
+    import os
+    
+    try:
+        logger.info("Running database migrations...")
+        
+        # Set database URL from environment or config
+        env = os.environ.copy()
+        if not env.get("DATABASE_URL"):
+            env["DATABASE_URL"] = str(settings.DATABASE_URL)
+        
+        # Run alembic upgrade
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            env=env,
+            capture_output=True,
+            text=True,
+            cwd=os.path.dirname(os.path.dirname(__file__))  # Project root
+        )
+        
+        if result.returncode == 0:
+            logger.info("Database migrations completed successfully")
+        else:
+            logger.error(f"Migration failed: {result.stderr}")
+            raise RuntimeError(f"Database migration failed: {result.stderr}")
+            
+    except Exception as e:
+        logger.error(f"Failed to run migrations: {e}")
+        # Don't crash the app - let it start without migrations for debugging
+        logger.warning("Continuing startup without migrations - check database manually")
 
 
 # Create FastAPI app

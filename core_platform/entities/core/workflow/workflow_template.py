@@ -221,7 +221,7 @@ class WorkflowTemplate(BaseEntity, VersionedEntityMixin):
         comment="Tags for categorization and search"
     )
     
-    metadata = Column(
+    meta_data = Column("metadata",
         JSONB, 
         default={}, 
         nullable=False,

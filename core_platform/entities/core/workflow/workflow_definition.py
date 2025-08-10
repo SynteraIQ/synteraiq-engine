@@ -192,7 +192,7 @@ class WorkflowDefinition(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, Ve
     )
     
     # ========== Metadata ==========
-    metadata = Column(
+    meta_data = Column("metadata",
         JSONB, 
         nullable=False, 
         default={},

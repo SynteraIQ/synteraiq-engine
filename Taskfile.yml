@@ -85,12 +85,18 @@ tasks:
         msg: "Docker Compose is not installed. Please install Docker Compose (V2) or docker-compose (V1)."
 
   # Database tasks
+  # 🚀 AUTO-MIGRATIONS: Database initialization and migrations now run automatically
+  #    on app startup (both development and production). Manual commands below are
+  #    for debugging/special cases only.
   db:init:
-    desc: "Initialize database with test data"
+    desc: "Initialize database (automatic on app startup - this is for manual use only)"
     dir: "."
     deps: ["services:up"]
     cmds:
       - |
+        echo "⚠️  Note: Database initialization happens automatically on app startup"
+        echo "This command is for manual initialization only"
+        echo ""
         echo "Waiting for PostgreSQL to be ready..."
         until docker compose exec -T postgres pg_isready -U postgres -d {{.PROJECT_NAME}}; do
           echo "Waiting for PostgreSQL..."
@@ -100,13 +106,12 @@ tasks:
         echo "Creating database if it doesn't exist..."
         docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} || echo "Database already exists"
       - |
-        if [ -f "scripts/db/init-db.sql" ]; then
-          echo "Running SQL initialization..."
-          docker compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/init-db.sql
-        fi
+        echo "Running Alembic migrations..."
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
+        ./venv/bin/alembic upgrade head
       - |
-        echo "Running API Gateway database initialization..."
-        ./venv/bin/python scripts/db/init_gateway_db.py || echo "Database already initialized"
+        echo "Adding seed data..."
+        ./venv/bin/python scripts/seed_data/quick_test_user.py || echo "Seed data already exists"
 
   db:reset:
     desc: "Reset database (drop and recreate)"
@@ -171,12 +176,38 @@ tasks:
       - docker compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
 
   db:migrate:
-    desc: "Run database migrations"
+    desc: "Run database migrations manually (automatic on app startup)"
     deps: [services:up]
     cmds:
       - |
-        echo "Running database migrations..."
-        DB_HOST=localhost DB_USER=postgres DB_PASSWORD=postgres DB_NAME={{.PROJECT_NAME}} ./venv/bin/python api/db/migrate.py
+        echo "⚠️  Note: Migrations run automatically on app startup"
+        echo "This command is for manual migration only"
+        echo ""
+        echo "Running Alembic migrations..."
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
+        ./venv/bin/alembic upgrade head
+
+  db:migration:new:
+    desc: "Create new database migration"
+    cmds:
+      - |
+        echo "Creating new migration..."
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
+        ./venv/bin/alembic revision --autogenerate -m "{{.CLI_ARGS}}"
+
+  db:migration:history:
+    desc: "Show migration history"
+    cmds:
+      - |
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
+        ./venv/bin/alembic history
+
+  db:migration:current:
+    desc: "Show current migration version"
+    cmds:
+      - |
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
+        ./venv/bin/alembic current
 
   # Seed data tasks
   db:seed:
@@ -289,11 +320,13 @@ tasks:
       - task: api:dev
 
   gateway:dev:
-    desc: "Start API Gateway development server"
+    desc: "Start API Gateway development server (migrations run automatically)"
     dir: "."
     cmds:
       - cmd: |
           echo "Starting API Gateway development server..."
+          echo "✨ Migrations will run automatically on startup"
+          echo ""
           echo "API: http://localhost:8000/api/v1"
           echo "Docs: http://localhost:8000/docs"
           echo "Health: http://localhost:8000/health"
@@ -302,6 +335,8 @@ tasks:
         platforms: [darwin, linux]
       - cmd: |
           echo "Starting API Gateway development server..."
+          echo "✨ Migrations will run automatically on startup"
+          echo.
           echo "API: http://localhost:8000/api/v1"
           echo "Docs: http://localhost:8000/docs"
           echo "Health: http://localhost:8000/health"
@@ -310,13 +345,17 @@ tasks:
         platforms: [windows]
 
   gateway:setup:
-    desc: "Setup API Gateway with test user"
+    desc: "Setup API Gateway with test user (database auto-initializes on startup)"
     cmds:
       - task: services:up
-      - task: db:test-user
       - |
-        echo "✅ API Gateway setup complete!"
-        echo "Run 'task dev' to start the server"
+        echo "✅ Services started!"
+        echo "Database will initialize automatically when you run 'task dev'"
+        echo ""
+        echo "Next steps:"
+        echo "1. Run 'task dev' to start the server"
+        echo "2. Database & migrations will run automatically"
+        echo "3. Use test@example.com / Test@123 to login"
 
   gateway:test:
     desc: "Test API Gateway authentication endpoints"
@@ -461,19 +500,22 @@ tasks:
         echo "🚀 Synteraiq Engine - Project Information"
         echo "========================================"
         echo ""
-        echo "📍 API Server: http://localhost:{{.API_PORT}}"
-        echo "📚 API Documentation: http://localhost:{{.API_PORT}}/docs"
-        echo "🏥 Health Check: http://localhost:{{.API_PORT}}/health"
+        echo "📍 API Server: http://localhost:8000 (Gateway)"
+        echo "📚 API Documentation: http://localhost:8000/docs"
+        echo "🏥 Health Check: http://localhost:8000/health"
         echo "🌐 Temporal Web UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
         echo ""
         echo "🗄️  Database: postgresql://postgres:postgres@localhost:{{.POSTGRES_PORT}}/{{.PROJECT_NAME}} (Docker)"
         echo "⚡ Temporal Server: localhost:{{.TEMPORAL_PORT}}"
+        echo "✨ Migrations: Automatic on app startup"
         echo ""
         echo "🔧 Common Commands:"
-        echo "   task dev           # Start development environment"
-        echo "   task services:up   # Start infrastructure services"
+        echo "   task dev           # Start development environment (auto-migrations)"
+        echo "   task services:up   # Start infrastructure services only"
         echo "   task test          # Run all tests"
         echo "   task clean         # Clean temporary files"
+        echo ""
+        echo "🔐 Test Account: test@example.com / Test@123"
         echo ""
 
   # Test tasks

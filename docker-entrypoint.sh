@@ -24,15 +24,24 @@ print_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
-# Run database migrations
+# Run database migrations with Alembic
 run_migrations() {
-    if [ "$RUN_MIGRATIONS" = "true" ]; then
-        print_status "Running database migrations..."
-        python -c "from apps.api.db.init_db import init_db; init_db()" || {
-            print_warning "Migration failed or not needed"
-        }
-        print_success "Database migrations completed"
-    fi
+    print_status "Running Alembic database migrations..."
+    
+    # Wait for database to be ready
+    print_status "Waiting for database to be ready..."
+    while ! pg_isready -h "${DB_HOST:-localhost}" -p "${DB_PORT:-5432}" -U "${DB_USER:-postgres}" 2>/dev/null; do
+        print_status "Database not ready, waiting..."
+        sleep 2
+    done
+    print_success "Database is ready"
+    
+    # Run migrations
+    alembic upgrade head || {
+        print_error "Database migrations failed"
+        exit 1
+    }
+    print_success "Database migrations completed successfully"
 }
 
 # Initialize test data
@@ -59,9 +68,11 @@ init_test_data() {
 main() {
     print_status "Starting SynteraIQ Engine container..."
 
-    # wait_for_db
-    # run_migrations
-    # init_test_data
+    # Always run migrations in production
+    run_migrations
+    
+    # Initialize test data only if requested
+    init_test_data
 
     print_success "Container initialization completed"
     print_status "Starting application: $@"

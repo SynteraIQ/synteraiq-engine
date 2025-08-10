@@ -18,7 +18,7 @@ class SoftDeleteMixin:
     Don't use for: Junction tables, audit logs, reference data
     """
     deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
-    deleted_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    deleted_by = Column(UUID(as_uuid=True), nullable=True, comment="User ID who deleted this record (no FK constraint)")
 
     def soft_delete(self, user_id: UUIDType = None):
         """Mark entity as deleted."""
@@ -101,11 +101,11 @@ class VersionedEntityMixin:
     
     # Publishing info
     published_at = Column(DateTime(timezone=True), nullable=True)
-    published_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    published_by = Column(UUID(as_uuid=True), nullable=True, comment="User ID who published this version (no FK constraint)")
     
     # Archival info
     archived_at = Column(DateTime(timezone=True), nullable=True)
-    archived_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    archived_by = Column(UUID(as_uuid=True), nullable=True, comment="User ID who archived this version (no FK constraint)")
     archived_reason = Column(String(500), nullable=True)
     
     @declared_attr

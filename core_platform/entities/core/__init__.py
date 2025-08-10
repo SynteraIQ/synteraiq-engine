@@ -20,14 +20,6 @@ from .mixins import (
 
 # Account and configurations
 from .account import Account, AccountType, AccountStatus
-# MVP configs only
-from .account_security_config import AccountSecurityConfig
-from .account_workflow_config import AccountWorkflowConfig
-
-# DEFER TO V2: Advanced configurations
-# from .account_ai_config import AccountAIConfig
-# from .account_compliance_config import AccountComplianceConfig
-# from .account_integration_config import AccountIntegrationConfig
 
 # Workspace
 from .workspace import Workspace, WorkspaceType
@@ -74,9 +66,6 @@ __all__ = [
     "Account",
     "AccountType",
     "AccountStatus",
-    # MVP configs only
-    "AccountSecurityConfig",
-    "AccountWorkflowConfig",
 
     # Workspace
     "Workspace",

@@ -230,7 +230,7 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     )
     
     # ========== Metadata ==========
-    metadata = Column(
+    meta_data = Column("metadata",
         JSONB, 
         default={}, 
         nullable=False,
@@ -461,7 +461,7 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     )
     
     # ========== Metadata ==========
-    metadata = Column(
+    meta_data = Column("metadata",
         JSONB, 
         default={}, 
         nullable=False,

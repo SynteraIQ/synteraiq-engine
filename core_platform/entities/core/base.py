@@ -49,16 +49,16 @@ class BaseEntity(Base):
         nullable=False,
     )
     
-    # Audit trail
+    # Audit trail (no FK constraints to avoid circular dependencies)
     created_by = Column(
         UUID(as_uuid=True), 
-        ForeignKey("users.id"), 
         nullable=True,  # Nullable for system-created entities
-        index=True
+        index=True,
+        comment="User ID who created this record (no FK constraint)"
     )
     updated_by = Column(
         UUID(as_uuid=True), 
-        ForeignKey("users.id"), 
         nullable=True,
-        index=True
+        index=True,
+        comment="User ID who updated this record (no FK constraint)"
     )

@@ -77,15 +77,29 @@ task reset         # Reset database
 task down          # Stop services
 ```
 
-### 7. Database Management (MVP Phase)
+### 7. Database Management (Proper Alembic Migrations)
 
-**IMPORTANT for MVP:**
-- `task setup:fresh` ALWAYS drops and recreates all tables
-- Uses `scripts/db/create_mvp_tables.sql` directly 
-- Creates 25+ tables including: accounts, users, workspaces, workflows, finance (AOP/CapEx)
-- **NO MIGRATIONS** - Fresh installation only
-- All entities use versioning (each change = new record)
-- Critical entities (CapexProposal, AOPProject) have version tracking built-in
+**✅ PROPER DATABASE MIGRATIONS:**
+- **Alembic** for all schema changes (industry standard)
+- `task db:init` runs migrations automatically
+- `task db:migration:new "description"` creates new migrations
+- All 15 MVP entities properly migrated
+- Version controlled schema changes
+- Rollback capability with `alembic downgrade`
+
+**Migration Commands:**
+```bash
+task db:init                    # Run all migrations
+task db:migration:new "change"  # Create new migration  
+task db:migration:history       # View migration history
+task db:migration:current       # Check current version
+```
+
+**✅ CONSISTENT AUTO-MIGRATIONS:**
+- **Development**: `task dev` runs migrations automatically before starting
+- **Production**: FastAPI lifespan + Docker entrypoint run migrations
+- **CI/CD**: Same migration logic across all environments
+- **Zero manual steps** - Developers never have to remember migrations
 
 **MVP Simplifications:**
 - **NO attachment persistence** - Attachments are transient during workflow only
