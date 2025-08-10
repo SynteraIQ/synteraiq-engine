@@ -429,7 +429,13 @@
           "name": "List CapEx Proposals",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
             "url": {
               "raw": "{{api_base}}/finance/capex/proposals?limit=10&offset=0",
               "host": ["{{api_base}}"],
@@ -475,11 +481,16 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
               }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n    \"title\": \"New Server Infrastructure\",\n    \"description\": \"Purchase of new servers for data center expansion\",\n    \"category\": \"INFRASTRUCTURE\",\n    \"budget\": 250000,\n    \"currency\": \"USD\",\n    \"justification\": \"Required for business growth and scalability\",\n    \"expected_start_date\": \"2024-03-01\",\n    \"expected_completion_date\": \"2024-06-30\",\n    \"department\": \"IT\",\n    \"priority\": \"HIGH\",\n    \"aop_project_id\": null\n}"
+              "raw": "{\n    \"name\": \"New Server Infrastructure\",\n    \"description\": \"Purchase of new servers for data center expansion\",\n    \"category\": \"unbudgeted\",\n    \"budget_requested\": 250000,\n    \"currency\": \"USD\",\n    \"justification\": \"Required for business growth and scalability\",\n    \"expected_start_date\": \"2024-03-01\",\n    \"expected_completion_date\": \"2024-06-30\",\n    \"department\": \"IT\",\n    \"priority\": \"HIGH\",\n    \"aop_project_id\": null\n}"
             },
             "url": {
               "raw": "{{api_base}}/finance/capex/proposals",
@@ -625,7 +636,13 @@
           "name": "List AOP Projects",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
             "url": {
               "raw": "{{api_base}}/finance/aop/projects?limit=10&offset=0",
               "host": ["{{api_base}}"],

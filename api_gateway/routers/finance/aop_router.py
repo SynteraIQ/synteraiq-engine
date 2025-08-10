@@ -91,6 +91,13 @@ async def get_account_id(
 # ============================================================================
 
 @router.post(
+    "",
+    response_model=AOPProjectResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create AOP Project",
+    description="Create a new AOP project with optional year allocations"
+)
+@router.post(
     "/",
     response_model=AOPProjectResponse,
     status_code=status.HTTP_201_CREATED,
@@ -183,6 +190,12 @@ async def get_project(
     return AOPProjectResponse.model_validate(project)
 
 
+@router.get(
+    "",
+    response_model=List[AOPProjectResponse],
+    summary="List AOP Projects",
+    description="List all projects for the account with optional filters"
+)
 @router.get(
     "/",
     response_model=List[AOPProjectResponse],

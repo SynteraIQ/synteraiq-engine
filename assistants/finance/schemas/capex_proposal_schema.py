@@ -267,15 +267,13 @@ class CapExProposalResponse(BaseModel):
     expected_completion_date: Optional[datetime]
     vendor_details: Dict[str, Any]
     
-    # Nested Attachments
-    attachment_records: List[CapExAttachmentResponse] = Field(
+    # Attachments (handled separately in workflow, not stored on entity)
+    attachments: List[CapExAttachmentResponse] = Field(
         default_factory=list,
-        description="List of all attachments"
+        description="List of attachments (managed via workflow)"
     )
     attachment_count: int = Field(0, description="Number of file attachments")
     has_attachments: bool = Field(False, description="Whether proposal has attachments")
-    primary_sow: Optional[CapExAttachmentResponse] = Field(None, description="Primary SOW attachment")
-    primary_estimate: Optional[CapExAttachmentResponse] = Field(None, description="Primary estimate attachment")
     
     # Workflow
     workflow_instance_id: Optional[str]
@@ -353,25 +351,11 @@ class CapExProposalResponse(BaseModel):
         if hasattr(entity, 'approver') and entity.approver:
             data['approver_name'] = entity.approver.display_name or f"{entity.approver.first_name} {entity.approver.last_name}"
         
-        # Add attachment information
-        if hasattr(entity, 'attachment_records') and entity.attachment_records:
-            data['attachment_records'] = [
-                CapExAttachmentResponse.from_entity(att) 
-                for att in entity.attachment_records
-            ]
-            data['attachment_count'] = len(entity.attachment_records)
-            data['has_attachments'] = True
-            
-            # Find primary attachments
-            for att in entity.attachment_records:
-                if att.file_type == AttachmentType.SOW and att.is_primary:
-                    data['primary_sow'] = CapExAttachmentResponse.from_entity(att)
-                elif att.file_type == AttachmentType.ESTIMATE and att.is_primary:
-                    data['primary_estimate'] = CapExAttachmentResponse.from_entity(att)
-        else:
-            data['attachment_records'] = []
-            data['attachment_count'] = 0
-            data['has_attachments'] = False
+        # Attachments are handled separately in workflow
+        # Not stored directly on the entity
+        data['attachments'] = []
+        data['attachment_count'] = 0
+        data['has_attachments'] = False
         
         return cls(**data)
 
@@ -471,14 +455,10 @@ class CapExProposalListItem(BaseModel):
         if hasattr(entity, 'submitter') and entity.submitter:
             data['submitter_name'] = entity.submitter.display_name or f"{entity.submitter.first_name} {entity.submitter.last_name}"
         
-        # Attachment summary
-        if hasattr(entity, 'attachment_records'):
-            data['attachment_count'] = len(entity.attachment_records)
-            for att in entity.attachment_records:
-                if att.file_type == AttachmentType.SOW:
-                    data['has_sow'] = True
-                elif att.file_type == AttachmentType.ESTIMATE:
-                    data['has_estimate'] = True
+        # Attachments handled separately
+        data['attachment_count'] = 0
+        data['has_sow'] = False
+        data['has_estimate'] = False
         
         return cls(**data)
 
