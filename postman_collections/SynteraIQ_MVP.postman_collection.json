@@ -185,7 +185,13 @@
           "name": "Get Current User",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
             "url": {
               "raw": "{{api_base}}/auth/me",
               "host": ["{{api_base}}"],
@@ -329,15 +335,25 @@
           "name": "List Workspaces",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
             "url": {
-              "raw": "{{api_base}}/core/workspaces?account_id={{account_id}}",
+              "raw": "{{api_base}}/core/workspaces?limit=10&offset=0",
               "host": ["{{api_base}}"],
               "path": ["core", "workspaces"],
               "query": [
                 {
-                  "key": "account_id",
-                  "value": "{{account_id}}"
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
                 }
               ]
             },
@@ -348,11 +364,17 @@
           "name": "Get Workspace",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
+              }
+            ],
             "url": {
               "raw": "{{api_base}}/core/workspaces/{{workspace_id}}",
               "host": ["{{api_base}}"],
-              "path": ["workspaces", "{{workspace_id}}"]
+              "path": ["core", "workspaces", "{{workspace_id}}"]
             },
             "description": "Get specific workspace details"
           }
@@ -379,11 +401,16 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{access_token}}",
+                "type": "text"
               }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n    \"name\": \"Finance Department\",\n    \"slug\": \"finance\",\n    \"type\": \"DEPARTMENT\",\n    \"description\": \"Finance workspace for CapEx management\"\n}"
+              "raw": "{\n    \"name\": \"Finance Department\",\n    \"slug\": \"finance\",\n    \"type\": \"department\",\n    \"description\": \"Finance workspace for CapEx management\"\n}"
             },
             "url": {
               "raw": "{{api_base}}/core/workspaces",

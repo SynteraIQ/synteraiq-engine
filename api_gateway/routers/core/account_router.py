@@ -257,6 +257,7 @@ class AccountCreateRequest(BaseModel):
     description: Optional[str] = Field(None, description="Account description")
 
 
+@router.post("", response_model=AccountResponse, status_code=201)
 @router.post("/", response_model=AccountResponse, status_code=201)
 async def create_account(
     request: AccountCreateRequest,
@@ -325,6 +326,7 @@ async def update_account(
     return AccountResponse.model_validate(account)
 
 
+@router.get("", response_model=List[AccountResponse])
 @router.get("/", response_model=List[AccountResponse])
 async def list_accounts(
     skip: int = Query(0, ge=0),
