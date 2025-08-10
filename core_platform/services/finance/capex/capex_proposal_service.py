@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Import workflow service for triggering approvals
 try:
-    from flow.workflow_service import WorkflowService
+    from flow.workflow_execution_engine import WorkflowService
     from flow.flows.finance.capex.proposal_workflow import get_capex_proposal_workflow
     WORKFLOW_ENABLED = True
 except ImportError:

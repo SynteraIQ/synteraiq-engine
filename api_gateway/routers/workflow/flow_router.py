@@ -7,7 +7,7 @@ This router provides endpoints for:
 - Querying workflow status
 - Monitoring workflow progress
 
-Integrates with flow/workflow_service.py for the new workflow engine.
+Integrates with flow/workflow_execution_engine.py for the new workflow engine.
 """
 from typing import Optional, List, Dict, Any
 from datetime import datetime
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.auth.dependencies import get_current_user_account
-from flow.workflow_service import get_workflow_service, WorkflowService
+from flow.workflow_execution_engine import get_workflow_service, WorkflowService
 import logging
 
 logger = logging.getLogger(__name__)

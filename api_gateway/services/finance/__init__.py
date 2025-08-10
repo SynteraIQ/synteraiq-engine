@@ -4,8 +4,6 @@ Finance Domain Services
 CapEx, AOP, and other finance-related services.
 """
 
-from .capex_workflow_service import CapExWorkflowService
+# CapExWorkflowService was removed - use flow.workflow_execution_engine instead
 
-__all__ = [
-    "CapExWorkflowService",
-]
+__all__ = []

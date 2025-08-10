@@ -12,7 +12,7 @@ from .core.workspace_service import WorkspaceService
 from .core.token_service import TokenService, decode_token, create_access_token
 
 # Finance services
-from .finance.capex_workflow_service import CapExWorkflowService
+# CapExWorkflowService was removed - use flow.workflow_execution_engine instead
 
 __all__ = [
     # Core
@@ -23,7 +23,4 @@ __all__ = [
     "TokenService",
     "decode_token",
     "create_access_token",
-    
-    # Finance
-    "CapExWorkflowService",
 ]

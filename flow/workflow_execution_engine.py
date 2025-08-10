@@ -1,11 +1,17 @@
 """
-Comprehensive Workflow Service for the Flow Engine.
+Workflow Execution Engine for the Flow System.
 
-This module provides a unified interface for:
-- Starting workflow runs with dynamic input
-- Managing step approvals
-- Tracking workflow status
-- Integrating Temporal, agents, notifications, and rules
+This is the RUNTIME EXECUTION engine that handles:
+- Starting and orchestrating workflow runs
+- Managing step executions and approvals
+- Tracking real-time workflow status
+- Integrating with Temporal, agents, notifications, and rules
+
+NOTE: This is different from core_platform/services/workflow/workflow_service.py
+which handles database CRUD operations. This engine handles the actual
+workflow EXECUTION and orchestration.
+
+Renamed from workflow_service.py to workflow_execution_engine.py to avoid confusion.
 """
 from typing import Dict, Any, Optional, List, Union
 from datetime import datetime, timezone, timedelta
@@ -29,11 +35,12 @@ from core_platform.entities.core.workflow import WorkflowRun as WorkflowRunEntit
 from core_platform.repositories.workflow import WorkflowRunRepository
 # Keep in-memory models for compatibility
 from flow.core.models import WorkflowRun, StepRun
-from flow.agents.approval import (
-    ApprovalAgent,
-    approval_state_manager,
-    ApprovalStatus
-)
+# Removed approval agent - approvals are handled through workflow steps
+# from flow.agents.approval import (
+#     ApprovalAgent,
+#     approval_state_manager,
+#     ApprovalStatus
+# )
 from flow.temporal.client import get_temporal_client
 from flow.temporal.workflows import ConductorWorkflow
 from flow.utils.monitoring import WorkflowMonitor, log_step_result
@@ -412,82 +419,74 @@ class WorkflowService:
                 - message: Status message
         """
         try:
-            # First check if this is an approval request ID
-            approval_request = await approval_state_manager.get_approval_request(step_id)
+            # TODO: Refactor to remove separate approval system
+            # For now, skip the approval_request lookup since we removed that module
+            approval_request = None  # await approval_state_manager.get_approval_request(step_id)
             
             if approval_request:
-                # Handle approval request
-                success = await approval_state_manager.update_approval_decision(
-                    request_id=step_id,
-                    approved=decision,
-                    decided_by=user_id,
-                    comment=comment
+                # This path won't execute since approval_request is None
+                run_id = approval_request.workflow_run_id
+                step_id_actual = approval_request.step_id
+                
+                if run_id in self._step_runs and step_id_actual in self._step_runs[run_id]:
+                    step_run = self._step_runs[run_id][step_id_actual]
+                    step_run.status = "approved" if decision else "rejected"
+                    step_run.completed_at = datetime.now(timezone.utc)
+                    step_run.outputs = {
+                        "approved": decision,
+                        "approved_by": user_id,
+                        "comment": comment,
+                        "approved_at": datetime.now(timezone.utc).isoformat()
+                    }
+                    
+                    # Log the result
+                    log_step_result({
+                        "step_id": step_id_actual,
+                        "status": step_run.status,
+                        "outputs": step_run.outputs
+                    })
+                    
+                    # Resume workflow if using Temporal
+                    if run_id in self._temporal_handles:
+                        # Signal Temporal workflow to continue
+                        handle = self._temporal_handles[run_id]
+                        await handle.signal(
+                            "approval_decision",
+                            {
+                                "step_id": step_id_actual,
+                                "approved": decision,
+                                "user_id": user_id
+                            }
+                        )
+                
+                # Send notification
+                await self._send_notification(
+                    channel="in-app",
+                    recipient=approval_request.context.get("user_id", "system"),
+                    subject=f"Step {'Approved' if decision else 'Rejected'}",
+                    message=f"Step {step_id_actual} has been {'approved' if decision else 'rejected'} by {user_id}",
+                    metadata={
+                        "run_id": run_id,
+                        "step_id": step_id_actual,
+                        "decision": decision
+                    }
                 )
                 
-                if success:
-                    # Find and update the corresponding step run
-                    run_id = approval_request.workflow_run_id
-                    step_id_actual = approval_request.step_id
-                    
-                    if run_id in self._step_runs and step_id_actual in self._step_runs[run_id]:
-                        step_run = self._step_runs[run_id][step_id_actual]
-                        step_run.status = "approved" if decision else "rejected"
-                        step_run.completed_at = datetime.now(timezone.utc)
-                        step_run.outputs = {
-                            "approved": decision,
-                            "approved_by": user_id,
-                            "comment": comment,
-                            "approved_at": datetime.now(timezone.utc).isoformat()
-                        }
-                        
-                        # Log the result
-                        log_step_result({
-                            "step_id": step_id_actual,
-                            "status": step_run.status,
-                            "outputs": step_run.outputs
-                        })
-                        
-                        # Resume workflow if using Temporal
-                        if run_id in self._temporal_handles:
-                            # Signal Temporal workflow to continue
-                            handle = self._temporal_handles[run_id]
-                            await handle.signal(
-                                "approval_decision",
-                                {
-                                    "step_id": step_id_actual,
-                                    "approved": decision,
-                                    "user_id": user_id
-                                }
-                            )
-                    
-                    # Send notification
-                    await self._send_notification(
-                        channel="in-app",
-                        recipient=approval_request.context.get("user_id", "system"),
-                        subject=f"Step {'Approved' if decision else 'Rejected'}",
-                        message=f"Step {step_id_actual} has been {'approved' if decision else 'rejected'} by {user_id}",
-                        metadata={
-                            "run_id": run_id,
-                            "step_id": step_id_actual,
-                            "decision": decision
-                        }
-                    )
-                    
-                    return {
-                        "success": True,
-                        "step_id": step_id_actual,
-                        "decision": decision,
-                        "message": f"Step {'approved' if decision else 'rejected'} successfully",
-                        "decided_by": user_id,
-                        "comment": comment
-                    }
-                else:
-                    return {
-                        "success": False,
-                        "step_id": step_id,
-                        "message": "Failed to update approval decision",
-                        "error": "Approval may have already been decided"
-                    }
+                return {
+                    "success": True,
+                    "step_id": step_id_actual,
+                    "decision": decision,
+                    "message": f"Step {'approved' if decision else 'rejected'} successfully",
+                    "decided_by": user_id,
+                    "comment": comment
+                }
+            else:
+                return {
+                    "success": False,
+                    "step_id": step_id,
+                    "message": "Failed to update approval decision",
+                    "error": "Approval may have already been decided"
+                }
             
             # If not an approval request, try to find step directly
             for run_id, steps in self._step_runs.items():
@@ -798,7 +797,8 @@ class WorkflowService:
     async def _get_approval_info(self, run_id: str, step_id: str) -> Optional[Dict[str, Any]]:
         """Get approval information for a step."""
         # Check approval state manager
-        approvals = await approval_state_manager.get_workflow_approvals(run_id)
+        # TODO: Refactor to get approvals from workflow steps
+        approvals = []  # await approval_state_manager.get_workflow_approvals(run_id)
         for approval in approvals:
             if approval.step_id == step_id:
                 return {
