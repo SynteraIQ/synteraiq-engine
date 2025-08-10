@@ -232,9 +232,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{api_base}}/accounts?limit=10&skip=0",
+              "raw": "{{api_base}}/core/accounts?limit=10&skip=0",
               "host": ["{{api_base}}"],
-              "path": ["accounts"],
+              "path": ["core", "accounts"],
               "query": [
                 {
                   "key": "limit",
@@ -255,9 +255,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{api_base}}/accounts/{{account_id}}",
+              "raw": "{{api_base}}/core/accounts/{{account_id}}",
               "host": ["{{api_base}}"],
-              "path": ["accounts", "{{account_id}}"]
+              "path": ["core", "accounts", "{{account_id}}"]
             },
             "description": "Get specific account details"
           }
@@ -288,12 +288,12 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n    \"name\": \"Acme Corporation\",\n    \"slug\": \"acme-corp\",\n    \"display_name\": \"Acme Corp\",\n    \"type\": \"BUSINESS\",\n    \"description\": \"Test account for MVP\",\n    \"country\": \"US\",\n    \"timezone\": \"America/New_York\",\n    \"currency\": \"USD\"\n}"
+              "raw": "{\n    \"name\": \"Acme Corporation\",\n    \"slug\": \"acme-corp\",\n    \"display_name\": \"Acme Corp\",\n    \"account_type\": \"business\",\n    \"description\": \"Test account for MVP\"\n}"
             },
             "url": {
-              "raw": "{{api_base}}/accounts",
+              "raw": "{{api_base}}/core/accounts",
               "host": ["{{api_base}}"],
-              "path": ["accounts"]
+              "path": ["core", "accounts"]
             },
             "description": "Create a new account"
           }
@@ -313,9 +313,9 @@
               "raw": "{\n    \"display_name\": \"Acme Corporation Inc.\",\n    \"description\": \"Updated description\"\n}"
             },
             "url": {
-              "raw": "{{api_base}}/accounts/{{account_id}}",
+              "raw": "{{api_base}}/core/accounts/{{account_id}}",
               "host": ["{{api_base}}"],
-              "path": ["accounts", "{{account_id}}"]
+              "path": ["core", "accounts", "{{account_id}}"]
             },
             "description": "Update account details"
           }
@@ -331,9 +331,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{api_base}}/workspaces?account_id={{account_id}}",
+              "raw": "{{api_base}}/core/workspaces?account_id={{account_id}}",
               "host": ["{{api_base}}"],
-              "path": ["workspaces"],
+              "path": ["core", "workspaces"],
               "query": [
                 {
                   "key": "account_id",
@@ -350,7 +350,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{api_base}}/workspaces/{{workspace_id}}",
+              "raw": "{{api_base}}/core/workspaces/{{workspace_id}}",
               "host": ["{{api_base}}"],
               "path": ["workspaces", "{{workspace_id}}"]
             },
@@ -386,9 +386,9 @@
               "raw": "{\n    \"name\": \"Finance Department\",\n    \"slug\": \"finance\",\n    \"type\": \"DEPARTMENT\",\n    \"description\": \"Finance workspace for CapEx management\"\n}"
             },
             "url": {
-              "raw": "{{api_base}}/workspaces",
+              "raw": "{{api_base}}/core/workspaces",
               "host": ["{{api_base}}"],
-              "path": ["workspaces"]
+              "path": ["core", "workspaces"]
             },
             "description": "Create a new workspace"
           }
@@ -741,9 +741,9 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{api_base}}/users?limit=10&skip=0",
+              "raw": "{{api_base}}/core/users?limit=10&skip=0",
               "host": ["{{api_base}}"],
-              "path": ["users"],
+              "path": ["core", "users"],
               "query": [
                 {
                   "key": "limit",
@@ -773,9 +773,9 @@
               "raw": "{\n    \"email\": \"john.doe@example.com\",\n    \"username\": \"johndoe\",\n    \"first_name\": \"John\",\n    \"last_name\": \"Doe\",\n    \"password\": \"SecurePass@123\",\n    \"role\": \"USER\"\n}"
             },
             "url": {
-              "raw": "{{api_base}}/users",
+              "raw": "{{api_base}}/core/users",
               "host": ["{{api_base}}"],
-              "path": ["users"]
+              "path": ["core", "users"]
             },
             "description": "Create a new user"
           }
@@ -786,7 +786,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{api_base}}/users/{{user_id}}",
+              "raw": "{{api_base}}/core/users/{{user_id}}",
               "host": ["{{api_base}}"],
               "path": ["users", "{{user_id}}"]
             },
@@ -808,7 +808,7 @@
               "raw": "{\n    \"first_name\": \"John\",\n    \"last_name\": \"Smith\",\n    \"display_name\": \"John Smith\"\n}"
             },
             "url": {
-              "raw": "{{api_base}}/users/{{user_id}}",
+              "raw": "{{api_base}}/core/users/{{user_id}}",
               "host": ["{{api_base}}"],
               "path": ["users", "{{user_id}}"]
             },

@@ -13,12 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from assistants.core.services.account_service import AccountService
-from assistants.core.schemas.account_schema import (
-    AccountCreateRequest,
-    AccountResponse,
-    AccountUpdateRequest,
-)
+from core_platform.services.account_service import AccountService
 from core_platform.db.async_session import get_async_db
 from core_platform.entities.core import (
     AccountStatus, AccountType, Account,
@@ -32,6 +27,25 @@ from sqlalchemy import select
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
+
+
+# Simple response model that matches Account entity
+class AccountResponse(BaseModel):
+    id: UUID
+    name: str
+    slug: str
+    display_name: str
+    type: AccountType
+    status: AccountStatus
+    description: Optional[str] = None
+    timezone: Optional[str] = None
+    currency: Optional[str] = None
+    country: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
 
 
 # ============================================================================
@@ -66,7 +80,7 @@ class ProvisionAccountRequest(BaseModel):
 
 class ProvisionAccountResponse(BaseModel):
     """Response after successful provisioning."""
-    account: AccountResponse
+    account: Dict[str, Any]  # Will contain account data
     admin_user: Dict[str, Any]
     workspaces: List[Dict[str, Any]]
     roles_created: List[str]
@@ -113,20 +127,20 @@ async def provision_account(
         async with db.begin():
             # 1. Create account with service (includes default workspaces)
             account_service = AccountService(db)
-            account_request = AccountCreateRequest(
+            meta_data = {
+                "provisioned_at": datetime.utcnow().isoformat(),
+                "industry": request.industry or "general",
+                "company_size": request.company_size or "medium"
+            }
+            account = await account_service.create_account(
                 name=request.name,
                 slug=request.slug,
                 display_name=request.display_name,
                 account_type=request.account_type,
                 description=f"{request.display_name} account",
-                meta_data={
-                    "provisioned_at": datetime.utcnow().isoformat(),
-                    "industry": request.industry or "general",
-                    "company_size": request.company_size or "medium"
-                }
+                meta_data=meta_data
             )
-            account_response = await account_service.create_account(account_request)
-            account_id = account_response.id
+            account_id = account.id
             
             # Update account with regional settings
             account = await db.get(Account, account_id)
@@ -205,7 +219,14 @@ async def provision_account(
             await db.commit()
             
             return ProvisionAccountResponse(
-                account=account_response,
+                account={
+                    "id": str(account.id),
+                    "name": account.name,
+                    "slug": account.slug,
+                    "display_name": account.display_name,
+                    "type": account.type.value,
+                    "status": account.status.value
+                },
                 admin_user={
                     "id": str(admin_user.id),
                     "email": admin_user.email,
@@ -227,6 +248,15 @@ async def provision_account(
         )
 
 
+class AccountCreateRequest(BaseModel):
+    """Account creation request."""
+    name: str = Field(..., description="Company legal name")
+    slug: str = Field(..., pattern="^[a-z0-9-]+$", description="URL-safe identifier")
+    display_name: str = Field(..., description="Display name for UI")
+    account_type: AccountType = Field(AccountType.BUSINESS, description="Account tier")
+    description: Optional[str] = Field(None, description="Account description")
+
+
 @router.post("/", response_model=AccountResponse, status_code=201)
 async def create_account(
     request: AccountCreateRequest,
@@ -242,7 +272,14 @@ async def create_account(
     - Feature flags
     - Compliance settings
     """
-    return await service.create_account(request)
+    account = await service.create_account(
+        name=request.name,
+        slug=request.slug,
+        display_name=request.display_name,
+        account_type=request.account_type,
+        description=request.description
+    )
+    return AccountResponse.model_validate(account)
 
 
 @router.get("/{account_id}", response_model=AccountResponse)
@@ -254,7 +291,17 @@ async def get_account(
     account = await service.get_account(account_id)
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    return AccountResponse.model_validate(account)
+
+
+class AccountUpdateRequest(BaseModel):
+    """Account update request."""
+    name: Optional[str] = None
+    display_name: Optional[str] = None
+    description: Optional[str] = None
+    timezone: Optional[str] = None
+    currency: Optional[str] = None
+    country: Optional[str] = None
 
 
 @router.patch("/{account_id}", response_model=AccountResponse)
@@ -264,10 +311,18 @@ async def update_account(
     service: AccountService = Depends(get_account_service),
 ) -> AccountResponse:
     """Update account details."""
-    account = await service.update_account(account_id, request)
+    account = await service.update_account(
+        account_id=account_id,
+        name=request.name,
+        display_name=request.display_name,
+        description=request.description,
+        timezone=request.timezone,
+        currency=request.currency,
+        country=request.country
+    )
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    return AccountResponse.model_validate(account)
 
 
 @router.get("/", response_model=List[AccountResponse])
@@ -285,7 +340,8 @@ async def list_accounts(
         limit: Maximum records to return (max 1000)
         status: Filter by account status
     """
-    return await service.list_accounts(skip=skip, limit=limit, status=status)
+    accounts = await service.list_accounts(skip=skip, limit=limit, status=status)
+    return [AccountResponse.model_validate(acc) for acc in accounts]
 
 
 @router.get("/search", response_model=List[AccountResponse])
@@ -301,7 +357,8 @@ async def search_accounts(
         q: Search query (searches in name and slug)
         limit: Maximum results to return
     """
-    return await service.search_accounts(q, limit=limit)
+    accounts = await service.search_accounts(q, limit=limit)
+    return [AccountResponse.model_validate(acc) for acc in accounts]
 
 
 @router.post("/{account_id}/deactivate", response_model=AccountResponse)
@@ -310,10 +367,14 @@ async def deactivate_account(
     service: AccountService = Depends(get_account_service),
 ) -> AccountResponse:
     """Deactivate an account."""
-    account = await service.deactivate_account(account_id)
+    account = await service.update_account_status(
+        account_id=account_id,
+        status=AccountStatus.INACTIVE,
+        reason="Deactivated via API"
+    )
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    return AccountResponse.model_validate(account)
 
 
 @router.post("/{account_id}/reactivate", response_model=AccountResponse)
@@ -322,10 +383,14 @@ async def reactivate_account(
     service: AccountService = Depends(get_account_service),
 ) -> AccountResponse:
     """Reactivate an account."""
-    account = await service.reactivate_account(account_id)
+    account = await service.update_account_status(
+        account_id=account_id,
+        status=AccountStatus.ACTIVE,
+        reason="Reactivated via API"
+    )
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    return AccountResponse.model_validate(account)
 
 
 @router.post("/{account_id}/seed-test-data", status_code=201)
