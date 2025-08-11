@@ -28,15 +28,7 @@ SYNC_DATABASE_URL = os.getenv(
 )
 
 # Normalize scheme and convert to async driver
-# Remove sslmode parameter if present (asyncpg doesn't support it)
-cleaned_url = SYNC_DATABASE_URL.replace("postgres://", "postgresql://")
-if "sslmode=" in cleaned_url:
-    import re
-    cleaned_url = re.sub(r'[?&]sslmode=[^&]*', '', cleaned_url)
-    cleaned_url = re.sub(r'\?&', '?', cleaned_url)  # Fix malformed query string
-    cleaned_url = cleaned_url.rstrip('?&')  # Remove trailing ? or &
-
-normalized_sync_url: URL = make_url(cleaned_url)
+normalized_sync_url: URL = make_url(SYNC_DATABASE_URL.replace("postgres://", "postgresql://"))
 ASYNC_DATABASE_URL: URL = normalized_sync_url.set(drivername="postgresql+asyncpg")
 
 # Create async engine with same configuration as sync engine
@@ -58,17 +50,15 @@ if os.getenv("DB_USE_NULLPOOL", "false").lower() == "true":
     engine_kwargs["poolclass"] = NullPool
 
 # SSL configuration
-# - Default: disable SSL for localhost, enable for remote connections
+# - Default: disable SSL for localhost
 # - Override via DB_SSL_MODE: disable | require
 connect_args: Dict[str, object] = {}
 ssl_mode = os.getenv("DB_SSL_MODE", "").lower()
-
 if is_local_connection and not ssl_mode:
     connect_args["ssl"] = False
 elif ssl_mode == "disable":
     connect_args["ssl"] = False
-elif ssl_mode == "require" or (not is_local_connection and not ssl_mode):
-    # Enable SSL for remote connections by default (staging/production)
+elif ssl_mode == "require":
     # Let asyncpg create a default SSL context when True
     connect_args["ssl"] = True
 
