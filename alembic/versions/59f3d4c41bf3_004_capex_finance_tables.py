@@ -128,34 +128,57 @@ def upgrade() -> None:
         sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('archived_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('archive_reason', sa.Text(), nullable=True),
-        sa.Column('project_code', sa.String(length=50), nullable=False),
+        sa.Column('department', sa.String(length=100), nullable=False),
+        sa.Column('project_no', sa.String(length=50), nullable=False),
         sa.Column('name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('fiscal_year', sa.Integer(), nullable=False),
-        sa.Column('department', sa.String(length=100), nullable=True),
-        sa.Column('owner_id', postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column('currency', sa.String(length=10), server_default='USD', nullable=False),
-        sa.Column('total_budget', sa.Numeric(precision=15, scale=2), nullable=False),
-        sa.Column('allocated_budget', sa.Numeric(precision=15, scale=2), server_default='0', nullable=False),
-        sa.Column('spent_budget', sa.Numeric(precision=15, scale=2), server_default='0', nullable=False),
-        sa.Column('start_date', sa.Date(), nullable=False),
-        sa.Column('end_date', sa.Date(), nullable=False),
-        sa.Column('status', sa.String(length=20), server_default='PLANNED', nullable=False),
-        sa.Column('budget_breakdown', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
-        sa.Column('milestones', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'[]'::jsonb"), nullable=False),
-        sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.Column('type', sa.String(length=100), server_default='', nullable=False),
+        sa.Column('nature', sa.String(length=100), server_default='', nullable=False),
+        sa.Column('priority', sa.String(length=50), server_default='MEDIUM', nullable=False),
+        sa.Column('category', sa.String(length=100), nullable=True),
+        sa.Column('io_wbs_issued', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('wbs_number', sa.String(length=100), nullable=True),
+        sa.Column('covered_in_mytp', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('status', sa.String(length=100), server_default='draft', nullable=False),
+        sa.Column('version', sa.Integer(), server_default='1', nullable=False),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['owner_id'], ['users.id'], ),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id')
     )
-    op.create_index('idx_aop_projects_fiscal_year', 'aop_projects', ['fiscal_year'], unique=False)
-    op.create_index('idx_aop_projects_workspace_code', 'aop_projects', ['workspace_id', 'project_code'], unique=False)
+    op.create_index('idx_aop_projects_workspace_code', 'aop_projects', ['workspace_id', 'project_no'], unique=False)
+    
+    # Create aop_project_years table
+    op.create_table('aop_project_years',
+        sa.Column('id', postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('project_id', postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column('fiscal_year', sa.Integer(), nullable=False),
+        sa.Column('budget_amount', sa.Numeric(precision=15, scale=2), server_default='0', nullable=False),
+        sa.Column('planned_amount', sa.Numeric(precision=15, scale=2), server_default='0', nullable=False),
+        sa.Column('actual_amount', sa.Numeric(precision=15, scale=2), server_default='0', nullable=False),
+        sa.Column('estimated_amount', sa.Numeric(precision=15, scale=2), server_default='0', nullable=False),
+        sa.Column('currency', sa.String(length=10), server_default='USD', nullable=False),
+        sa.Column('exchange_rate', sa.Numeric(precision=10, scale=4), server_default='1.0', nullable=False),
+        sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['project_id'], ['aop_projects.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('project_id', 'fiscal_year', name='uq_project_year')
+    )
+    op.create_index('ix_project_year_fiscal', 'aop_project_years', ['fiscal_year'], unique=False)
 
 
 def downgrade() -> None:
+    op.drop_index('ix_project_year_fiscal', table_name='aop_project_years')
+    op.drop_table('aop_project_years')
+    
     op.drop_index('idx_aop_projects_workspace_code', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_fiscal_year', table_name='aop_projects')
     op.drop_table('aop_projects')
     
     op.drop_index('idx_capex_approval_rules_account_priority', table_name='capex_approval_rules')
