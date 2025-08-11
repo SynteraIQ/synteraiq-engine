@@ -31,6 +31,7 @@ def upgrade() -> None:
         sa.Column('name', sa.String(length=255), nullable=False),
         sa.Column('slug', sa.String(length=100), nullable=False),
         sa.Column('display_name', sa.String(length=255), nullable=False),
+        sa.Column('description', sa.String(length=500), nullable=True),
         sa.Column('type', sa.String(length=50), server_default='BUSINESS', nullable=False),
         sa.Column('tax_id', sa.String(length=50), nullable=True),
         sa.Column('industry', sa.String(length=50), nullable=True),

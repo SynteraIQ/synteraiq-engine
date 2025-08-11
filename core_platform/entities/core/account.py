@@ -29,6 +29,7 @@ class Account(BaseEntity, SoftDeleteMixin):
     name = Column(String(255), nullable=False, index=True)           # Legal/system name
     slug = Column(String(100), unique=True, nullable=False, index=True)
     display_name = Column(String(255), nullable=False)               # Displayed in UI
+    description = Column(String(500), nullable=True)                  # Optional description
     type = Column(String(50), default=AccountType.BUSINESS.value, nullable=False)
 
     # ---------- Enterprise Metadata ----------
