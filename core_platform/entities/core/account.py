@@ -2,7 +2,6 @@ import enum
 from sqlalchemy import (
     JSON,
     Column,
-    Enum,
     Integer,
     String,
     Index,
@@ -39,7 +38,7 @@ class Account(BaseEntity, SoftDeleteMixin):
     name = Column(String(255), nullable=False, index=True)           # Legal/system name
     slug = Column(String(100), unique=True, nullable=False, index=True)
     display_name = Column(String(255), nullable=False)               # Displayed in UI
-    type = Column(Enum(AccountType), default=AccountType.BUSINESS, nullable=False)
+    type = Column(String(50), default=AccountType.BUSINESS.value, nullable=False)
 
     # ---------- Enterprise Metadata ----------
     tax_id = Column(String(50), nullable=True, unique=True)          # GST/EIN/VAT
@@ -52,7 +51,7 @@ class Account(BaseEntity, SoftDeleteMixin):
     primary_phone = Column(String(50), nullable=True)
 
     # ---------- Status ----------
-    status = Column(Enum(AccountStatus), default=AccountStatus.ACTIVE, nullable=False)
+    status = Column(String(50), default=AccountStatus.ACTIVE.value, nullable=False)
 
     # ---------- Regional Settings ----------
     country = Column(String(3), nullable=False, default="IND")       # ISO 3166-1 alpha-3

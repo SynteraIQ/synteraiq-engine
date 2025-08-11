@@ -8,12 +8,11 @@ import logging
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.finance import ProjectStatus
 from api_gateway.services.core.token_service import decode_token
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.schemas.finance.capex import (
@@ -36,13 +35,13 @@ async def get_current_user(
 ) -> dict:
     """
     Get current user from JWT token.
-    
+
     Args:
         credentials: Bearer token from Authorization header
-        
+
     Returns:
         Decoded JWT payload
-        
+
     Raises:
         HTTPException: If token is invalid or expired
     """
@@ -67,13 +66,13 @@ async def get_account_id(
 ) -> UUID:
     """
     Extract account ID from current user.
-    
+
     Args:
         current_user: Decoded JWT payload
-        
+
     Returns:
         Account UUID
-        
+
     Raises:
         HTTPException: If account_id not in token
     """
@@ -111,15 +110,15 @@ async def create_project(
 ):
     """
     Create a new AOP project with year allocations.
-    
+
     Args:
         request: Project and year data
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Created project with computed fields
-        
+
     Raises:
         400: If project number already exists
         401: If not authenticated
@@ -132,9 +131,9 @@ async def create_project(
             data=request.project,
             years=request.years
         )
-        
+
         return AOPProjectResponse.model_validate(project)
-        
+
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -161,18 +160,18 @@ async def get_project(
 ):
     """
     Get a project by ID with all year allocations.
-    
+
     Computed fields (balance, total_current_plan, fy25_actual_likely)
     are calculated dynamically.
-    
+
     Args:
         project_id: Project UUID
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Project with year data and computed fields
-        
+
     Raises:
         404: If project not found
         401: If not authenticated
@@ -180,13 +179,13 @@ async def get_project(
     """
     service = AOPProjectService(session)
     project = await service.get_project(project_id, account_id)
-    
+
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Project {project_id} not found"
         )
-    
+
     return AOPProjectResponse.model_validate(project)
 
 
@@ -204,7 +203,7 @@ async def get_project(
 )
 async def list_projects(
     dept_id: Optional[UUID] = Query(None, description="Filter by department"),
-    status: Optional[ProjectStatus] = Query(None, description="Filter by status"),
+    status: Optional[str] = Query(None, description="Filter by status"),
     min_budget: Optional[float] = Query(None, description="Minimum total budget"),
     max_budget: Optional[float] = Query(None, description="Maximum total budget"),
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
@@ -214,7 +213,7 @@ async def list_projects(
 ):
     """
     List projects for the account with optional filtering including budget range.
-    
+
     Args:
         dept_id: Optional department filter
         status: Optional status filter
@@ -224,16 +223,16 @@ async def list_projects(
         offset: Result offset (default 0)
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         List of projects with computed fields
-        
+
     Raises:
         401: If not authenticated
         403: If no account associated
     """
     from decimal import Decimal
-    
+
     service = AOPProjectService(session)
     projects = await service.list_projects(
         account_id=account_id,
@@ -244,7 +243,7 @@ async def list_projects(
         limit=limit,
         offset=offset
     )
-    
+
     return [AOPProjectResponse.model_validate(p) for p in projects]
 
 
@@ -262,19 +261,19 @@ async def update_project(
 ):
     """
     Update project and/or its year allocations.
-    
+
     Year allocations support bulk upsert - existing years are updated,
     new years are created.
-    
+
     Args:
         project_id: Project UUID
         request: Project and/or year update data
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Updated project with computed fields
-        
+
     Raises:
         404: If project not found
         401: If not authenticated
@@ -287,13 +286,13 @@ async def update_project(
         data=request.project,
         years=request.years
     )
-    
+
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Project {project_id} not found"
         )
-    
+
     return AOPProjectResponse.model_validate(project)
 
 
@@ -310,15 +309,15 @@ async def delete_project(
 ):
     """
     Soft delete a project and all its year allocations.
-    
+
     Args:
         project_id: Project UUID
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         204 No Content on success
-        
+
     Raises:
         404: If project not found
         401: If not authenticated
@@ -326,13 +325,13 @@ async def delete_project(
     """
     service = AOPProjectService(session)
     deleted = await service.delete_project(project_id, account_id)
-    
+
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Project {project_id} not found"
         )
-    
+
     return None
 
 
@@ -350,19 +349,19 @@ async def upload_project_data(
 ):
     """
     Upload/import new project data with automatic version increment.
-    
+
     This endpoint is used for bulk uploads where the version should be
     incremented to track the upload history.
-    
+
     Args:
         project_id: Project UUID
         request: Project and/or year update data
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Updated project with incremented version
-        
+
     Raises:
         404: If project not found
         401: If not authenticated
@@ -376,13 +375,13 @@ async def upload_project_data(
         years=request.years,
         increment_version=True  # Always increment version for uploads
     )
-    
+
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Project {project_id} not found"
         )
-    
+
     return AOPProjectResponse.model_validate(project)
 
 
@@ -394,22 +393,22 @@ async def upload_project_data(
 )
 async def update_project_status(
     project_id: UUID,
-    status: ProjectStatus,
+    status: str,
     account_id: UUID = Depends(get_account_id),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
     Update project approval status.
-    
+
     Args:
         project_id: Project UUID
         status: New status
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Updated project with new status
-        
+
     Raises:
         404: If project not found
         401: If not authenticated
@@ -421,13 +420,13 @@ async def update_project_status(
         account_id=account_id,
         status=status
     )
-    
+
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Project {project_id} not found"
         )
-    
+
     return AOPProjectResponse.model_validate(project)
 
 
@@ -445,21 +444,21 @@ async def bulk_create_projects(
 ):
     """
     Bulk create multiple AOP projects.
-    
+
     Args:
         projects_data: List of projects with year data
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         List of created projects
-        
+
     Raises:
         401: If not authenticated
         403: If no account associated
     """
     service = AOPProjectService(session)
-    
+
     # Convert to format expected by service
     data_list = [
         {
@@ -468,9 +467,9 @@ async def bulk_create_projects(
         }
         for item in projects_data
     ]
-    
+
     projects = await service.bulk_create_projects(account_id, data_list)
-    
+
     return [AOPProjectResponse.model_validate(p) for p in projects]
 
 
@@ -485,21 +484,21 @@ async def get_latest_version(
 ):
     """
     Get the latest version number used in the account.
-    
+
     Args:
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Latest version number
-        
+
     Raises:
         401: If not authenticated
         403: If no account associated
     """
     service = AOPProjectService(session)
     latest_version = await service.get_latest_version(account_id)
-    
+
     return {"latest_version": latest_version}
 
 
@@ -515,22 +514,22 @@ async def get_project_statistics(
 ):
     """
     Get project statistics for the account.
-    
+
     Args:
         dept_id: Optional department filter
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Statistics including total count and breakdown by status
-        
+
     Raises:
         401: If not authenticated
         403: If no account associated
     """
     service = AOPProjectService(session)
     stats = await service.get_project_statistics(account_id, dept_id)
-    
+
     return stats
 
 
@@ -554,7 +553,7 @@ async def upload_excel(
 ):
     """
     Upload AOP projects from Excel/CSV file.
-    
+
     Args:
         file: Excel/CSV file containing AOP projects
         fiscal_year: Optional fiscal year override
@@ -563,10 +562,10 @@ async def upload_excel(
         current_user: Current authenticated user
         account_id: Account UUID from token
         session: Database session
-        
+
     Returns:
         Upload result with created/updated/skipped counts
-        
+
     Raises:
         400: If file format is invalid
         401: If not authenticated
@@ -578,18 +577,18 @@ async def upload_excel(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No filename provided"
         )
-    
+
     filename = file.filename.lower()
     if not (filename.endswith('.xlsx') or filename.endswith('.xls') or filename.endswith('.csv')):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid file format. Please upload Excel (.xlsx, .xls) or CSV file"
         )
-    
+
     try:
         # Read file content
         content = await file.read()
-        
+
         if validate_only:
             # Just validate without saving
             logger.info(f"Validating upload for account {account_id}")
@@ -599,11 +598,11 @@ async def upload_excel(
                 "message": "Validation not yet implemented",
                 "validated": True
             }
-        
+
         # Process upload
         service = AOPUploadService(session)
         user_id = UUID(current_user.get("user_id", current_user.get("sub")))
-        
+
         result = await service.upload_aop(
             file=content,
             filename=file.filename,
@@ -611,15 +610,15 @@ async def upload_excel(
             user_id=user_id,
             version_note=version_note
         )
-        
+
         if not result.get('success'):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=result.get('error', 'Upload failed')
             )
-        
+
         return result
-        
+
     except HTTPException:
         raise
     except Exception as e:

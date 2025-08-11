@@ -3,7 +3,6 @@ from sqlalchemy import (
     Column,
     String,
     Text,
-    Enum,
     ForeignKey,
     UniqueConstraint,
 )
@@ -31,7 +30,7 @@ class Workspace(BaseEntity, StandardEntityMixin):
     name = Column(String(255), nullable=False, index=True)
     slug = Column(String(100), nullable=False, index=True)
     description = Column(Text, nullable=True)
-    type = Column(Enum(WorkspaceType), nullable=False, default=WorkspaceType.TEAM)
+    type = Column(String(50), nullable=False, default=WorkspaceType.TEAM.value)
     display_name_override = Column(String(100), nullable=True)  # e.g., "Business Unit"
 
     # Hierarchy

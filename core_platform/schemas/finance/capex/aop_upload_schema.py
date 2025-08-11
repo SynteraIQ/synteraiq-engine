@@ -12,9 +12,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field, ConfigDict
 from fastapi import UploadFile
 
-from core_platform.entities.finance import (
-    ProjectType, ProjectNature, ProjectPriority, ProjectStatus
-)
+from core_platform.entities.finance import ProjectPriority
 
 
 # ============================================================================
@@ -127,8 +125,8 @@ class AOPProjectDetailResponse(BaseModel):
     description: Optional[str] = None
     
     # Classification
-    type: ProjectType
-    nature: ProjectNature
+    type: str
+    nature: str
     priority: ProjectPriority
     category: Optional[str] = None
     
@@ -140,7 +138,7 @@ class AOPProjectDetailResponse(BaseModel):
     covered_in_mytp: bool = False
     
     # Status and versioning
-    status: ProjectStatus = ProjectStatus.DRAFT
+    status: str = "draft"
     version: int = 1
     
     # Timestamps

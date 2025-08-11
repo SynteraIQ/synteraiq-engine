@@ -13,14 +13,14 @@ Currency Handling:
 from typing import Dict, List, Optional, Any
 from uuid import UUID
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 
 from sqlalchemy import select, func, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.finance import (
-    AOPProject, AOPProjectYear, ProjectStatus, ProjectType, ProjectPriority
+    AOPProject, AOPProjectYear
 )
 from core_platform.schemas.finance.capex import (
     AOPDashboardMetrics, DepartmentMetrics
@@ -33,15 +33,15 @@ logger = logging.getLogger(__name__)
 class AOPDashboardService:
     """
     Service for generating AOP dashboard metrics.
-    
+
     All monetary calculations use amount_in_base field to ensure
     consistent aggregations across different currencies.
     """
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
         self.finance_config = get_finance_config_service(session)
-    
+
     async def get_dashboard_metrics(
         self,
         account_id: UUID,
@@ -49,14 +49,14 @@ class AOPDashboardService:
     ) -> AOPDashboardMetrics:
         """
         Get comprehensive dashboard metrics for AOP projects.
-        
+
         All monetary values are in account's base currency.
         Uses amount_in_base field for accurate multi-currency aggregations.
-        
+
         Args:
             account_id: Account UUID
             department: Optional department name filter
-            
+
         Returns:
             AOPDashboardMetrics with all statistics in base currency
         """
@@ -67,46 +67,46 @@ class AOPDashboardService:
                 AOPProject.deleted_at.is_(None)
             )
         )
-        
+
         if department:
             base_query = base_query.where(AOPProject.department == department)
-        
+
         # Get all projects
         result = await self.session.execute(base_query)
         projects = list(result.scalars().all())
-        
+
         # Calculate total budget
         total_budget = await self._calculate_total_budget(account_id, department)
-        
+
         # Get status breakdown
         projects_by_status = await self._get_projects_by_status(account_id, department)
-        
+
         # Get type breakdown
         projects_by_type = await self._get_projects_by_type(account_id, department)
-        
+
         # Get priority breakdown
         projects_by_priority = await self._get_projects_by_priority(account_id, department)
-        
+
         # Get department metrics
         by_department = await self._get_department_metrics(account_id)
-        
+
         # Get base currency for the account
         base_currency = await self.finance_config.get_base_currency(account_id)
         logger.info(f"Dashboard metrics using base currency: {base_currency}")
-        
+
         # Get budget metrics
         total_approved_budget = await self._calculate_approved_budget(account_id, department)
         total_pending_budget = await self._calculate_pending_budget(account_id, department)
-        
+
         # Get year-wise breakdown
         budget_by_year = await self._get_budget_by_year(account_id, department)
-        
+
         # Get currency breakdown (optional grouping)
         budget_by_currency = await self._get_budget_by_currency(account_id, department)
-        
+
         # Get recently updated count
         recently_updated = await self._get_recently_updated_count(account_id, department)
-        
+
         # Get latest version
         latest_version_query = select(func.max(AOPProject.version)).where(
             and_(
@@ -116,10 +116,10 @@ class AOPDashboardService:
         )
         if department:
             latest_version_query = latest_version_query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(latest_version_query)
         latest_version = result.scalar() or 1
-        
+
         return AOPDashboardMetrics(
             total_projects=len(projects),
             total_budget=total_budget,
@@ -136,7 +136,7 @@ class AOPDashboardService:
             base_currency=base_currency,
             currency_note=f"All monetary values are in {base_currency}"
         )
-    
+
     async def _calculate_total_budget(
         self,
         account_id: UUID,
@@ -162,13 +162,13 @@ class AOPDashboardService:
                 )
             )
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
         return result.scalar() or Decimal("0")
-    
+
     async def _calculate_approved_budget(
         self,
         account_id: UUID,
@@ -183,7 +183,7 @@ class AOPDashboardService:
                 func.sum(
                     # For approved amounts, scale by exchange rate if needed
                     case(
-                        (AOPProjectYear.amount_in_base.isnot(None), 
+                        (AOPProjectYear.amount_in_base.isnot(None),
                          AOPProjectYear.approved * (AOPProjectYear.amount_in_base / func.nullif(AOPProjectYear.amount_in_currency, 0))),
                         else_=AOPProjectYear.approved
                     )
@@ -193,19 +193,19 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.status == ProjectStatus.APPROVED,
+                    AOPProject.status == "approved",
                     AOPProject.deleted_at.is_(None),
                     AOPProjectYear.deleted_at.is_(None)
                 )
             )
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
         return result.scalar() or Decimal("0")
-    
+
     async def _calculate_pending_budget(
         self,
         account_id: UUID,
@@ -225,19 +225,19 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.status.in_([ProjectStatus.SUBMITTED, ProjectStatus.UNDER_REVIEW]),
+                    AOPProject.status.in_(["submitted", "under_review"]),
                     AOPProject.deleted_at.is_(None),
                     AOPProjectYear.deleted_at.is_(None)
                 )
             )
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
         return result.scalar() or Decimal("0")
-    
+
     async def _get_projects_by_status(
         self,
         account_id: UUID,
@@ -257,18 +257,18 @@ class AOPDashboardService:
             )
             .group_by(AOPProject.status)
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
-        
+
         status_counts = {}
         for status, count in result:
-            status_counts[status.value] = count
-        
+            status_counts[status] = count  # status is already a string
+
         return status_counts
-    
+
     async def _get_projects_by_type(
         self,
         account_id: UUID,
@@ -288,18 +288,18 @@ class AOPDashboardService:
             )
             .group_by(AOPProject.type)
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
-        
+
         type_counts = {}
         for project_type, count in result:
-            type_counts[project_type.value] = count
-        
+            type_counts[project_type] = count  # project_type is already a string
+
         return type_counts
-    
+
     async def _get_projects_by_priority(
         self,
         account_id: UUID,
@@ -319,18 +319,19 @@ class AOPDashboardService:
             )
             .group_by(AOPProject.priority)
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
-        
+
         priority_counts = {}
         for priority, count in result:
+            # Priority is still an enum, so we need .value
             priority_counts[priority.value] = count
-        
+
         return priority_counts
-    
+
     async def _get_department_metrics(
         self,
         account_id: UUID
@@ -344,19 +345,19 @@ class AOPDashboardService:
                 func.count(AOPProject.id).label('project_count'),
                 func.sum(
                     case(
-                        (AOPProject.status == ProjectStatus.DRAFT, 1),
+                        (AOPProject.status == "draft", 1),
                         else_=0
                     )
                 ).label('draft_count'),
                 func.sum(
                     case(
-                        (AOPProject.status == ProjectStatus.SUBMITTED, 1),
+                        (AOPProject.status == "submitted", 1),
                         else_=0
                     )
                 ).label('submitted_count'),
                 func.sum(
                     case(
-                        (AOPProject.status == ProjectStatus.APPROVED, 1),
+                        (AOPProject.status == "approved", 1),
                         else_=0
                     )
                 ).label('approved_count')
@@ -369,13 +370,13 @@ class AOPDashboardService:
             )
             .group_by(AOPProject.department)
         )
-        
+
         result = await self.session.execute(query)
-        
+
         dept_metrics = []
         for row in result:
             department_name = row[0]
-            
+
             # Get budget totals for this department
             budget_query = (
                 select(
@@ -384,13 +385,13 @@ class AOPDashboardService:
                 ).label('total_budget'),
                     func.sum(
                         case(
-                            (AOPProject.status == ProjectStatus.APPROVED, AOPProjectYear.approved),
+                            (AOPProject.status == "approved", AOPProjectYear.approved),
                             else_=0
                         )
                     ).label('approved_budget'),
                     func.sum(
                         case(
-                            (AOPProject.status.in_([ProjectStatus.SUBMITTED, ProjectStatus.UNDER_REVIEW]),
+                            (AOPProject.status.in_(["submitted", "under_review"]),
                              AOPProjectYear.planned),
                             else_=0
                         )
@@ -406,10 +407,10 @@ class AOPDashboardService:
                     )
                 )
             )
-            
+
             budget_result = await self.session.execute(budget_query)
             budget_row = budget_result.one()
-            
+
             # Since we're not joining with Workspace anymore, we need to adjust indices
             dept_metrics.append(DepartmentMetrics(
                 dept_id=None,  # We don't have dept_id anymore, it's optional in schema
@@ -422,9 +423,9 @@ class AOPDashboardService:
                 approved_budget=budget_row[1] or Decimal("0"),
                 pending_budget=budget_row[2] or Decimal("0")
             ))
-        
+
         return dept_metrics
-    
+
     async def _get_budget_by_year(
         self,
         account_id: UUID,
@@ -452,18 +453,18 @@ class AOPDashboardService:
             .group_by(AOPProjectYear.fiscal_year)
             .order_by(AOPProjectYear.fiscal_year)
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
-        
+
         budget_by_year = {}
         for year, budget in result:
             budget_by_year[year] = budget or Decimal("0")
-        
+
         return budget_by_year
-    
+
     async def _get_budget_by_currency(
         self,
         account_id: UUID,
@@ -493,12 +494,12 @@ class AOPDashboardService:
             )
             .group_by(AOPProjectYear.currency)
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
-        
+
         budget_by_currency = {}
         for row in result:
             currency = row[0] or "UNKNOWN"
@@ -508,9 +509,9 @@ class AOPDashboardService:
                 "total_in_base": float(row[3]) if row[3] else 0.0,
                 "avg_exchange_rate": float(row[4]) if row[4] else 1.0
             }
-        
+
         return budget_by_currency
-    
+
     async def _get_recently_updated_count(
         self,
         account_id: UUID,
@@ -518,8 +519,8 @@ class AOPDashboardService:
         days: int = 7
     ) -> int:
         """Get count of projects updated in last N days."""
-        cutoff_date = datetime.utcnow() - timedelta(days=days)
-        
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+
         query = (
             select(func.count(AOPProject.id))
             .where(
@@ -530,13 +531,13 @@ class AOPDashboardService:
                 )
             )
         )
-        
+
         if department:
             query = query.where(AOPProject.department == department)
-        
+
         result = await self.session.execute(query)
         return result.scalar() or 0
-    
+
     async def get_department_summary(
         self,
         account_id: UUID,
@@ -544,24 +545,24 @@ class AOPDashboardService:
     ) -> DepartmentMetrics:
         """
         Get detailed metrics for a specific department.
-        
+
         Args:
             account_id: Account UUID
             department: Department name
-            
+
         Returns:
             DepartmentMetrics for the specified department
         """
         if not department:
             raise ValueError("Department name is required")
-        
+
         # Get project counts
         count_query = (
             select(
                 func.count(AOPProject.id).label('total'),
-                func.sum(case((AOPProject.status == ProjectStatus.DRAFT, 1), else_=0)).label('draft'),
-                func.sum(case((AOPProject.status == ProjectStatus.SUBMITTED, 1), else_=0)).label('submitted'),
-                func.sum(case((AOPProject.status == ProjectStatus.APPROVED, 1), else_=0)).label('approved')
+                func.sum(case((AOPProject.status == "draft", 1), else_=0)).label('draft'),
+                func.sum(case((AOPProject.status == "submitted", 1), else_=0)).label('submitted'),
+                func.sum(case((AOPProject.status == "approved", 1), else_=0)).label('approved')
             )
             .where(
                 and_(
@@ -571,10 +572,10 @@ class AOPDashboardService:
                 )
             )
         )
-        
+
         count_result = await self.session.execute(count_query)
         counts = count_result.one()
-        
+
         # Get budget totals
         budget_query = (
             select(
@@ -583,13 +584,13 @@ class AOPDashboardService:
                 ).label('total'),
                 func.sum(
                     case(
-                        (AOPProject.status == ProjectStatus.APPROVED, AOPProjectYear.approved),
+                        (AOPProject.status == "approved", AOPProjectYear.approved),
                         else_=0
                     )
                 ).label('approved'),
                 func.sum(
                     case(
-                        (AOPProject.status.in_([ProjectStatus.SUBMITTED, ProjectStatus.UNDER_REVIEW]),
+                        (AOPProject.status.in_(["submitted", "under_review"]),
                          AOPProjectYear.planned),
                         else_=0
                     )
@@ -605,10 +606,10 @@ class AOPDashboardService:
                 )
             )
         )
-        
+
         budget_result = await self.session.execute(budget_query)
         budgets = budget_result.one()
-        
+
         return DepartmentMetrics(
             dept_id=None,  # No longer using workspace IDs
             dept_name=department,

@@ -10,10 +10,7 @@ This module contains all CapEx-related database entities including:
 from .aop_project import (
     AOPProject,
     AOPProjectYear,
-    ProjectType,
-    ProjectNature,
-    ProjectPriority,
-    ProjectStatus
+    ProjectPriority  # Only keeping ProjectPriority as enum
 )
 
 from .capex_proposal import (
@@ -29,10 +26,7 @@ __all__ = [
     # AOP Project entities
     "AOPProject",
     "AOPProjectYear",
-    "ProjectType",
-    "ProjectNature",
-    "ProjectPriority",
-    "ProjectStatus",
+    "ProjectPriority",  # Only keeping ProjectPriority as enum
     
     # CapEx Proposal entities
     "CapExProposal",

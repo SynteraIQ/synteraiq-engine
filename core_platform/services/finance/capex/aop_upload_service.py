@@ -20,7 +20,7 @@ from sqlalchemy import select, and_
 
 from core_platform.entities.finance import (
     AOPProject, AOPProjectYear,
-    ProjectType, ProjectNature, ProjectPriority, ProjectStatus
+    ProjectPriority
 )
 from core_platform.entities.core import Workspace
 from core_platform.repositories import (
@@ -676,11 +676,13 @@ class AOPUploadService:
             if value_lower in config['value_mapping']:
                 return config['value_mapping'][value_lower]
 
-        # Fall back to enum class mapping
+        # For free text fields, just return the value as-is
         if config['enum_class'] == 'ProjectType':
-            return self._map_enum_value(value, ProjectType, ProjectType.GROWTH)
+            # Accept any string value for type (free text from Excel)
+            return str(value).strip() if value else ""
         elif config['enum_class'] == 'ProjectNature':
-            return self._map_enum_value(value, ProjectNature, ProjectNature.NEW)
+            # Accept any string value for nature (free text from Excel)
+            return str(value).strip() if value else ""
         elif config['enum_class'] == 'ProjectPriority':
             return self._map_enum_value(value, ProjectPriority, ProjectPriority.MEDIUM)
 
@@ -836,7 +838,7 @@ class AOPUploadService:
                 wbs_number=data.get('wbs_number'),
                 io_wbs_issued=False,
                 covered_in_mytp=False,
-                status=ProjectStatus.DRAFT,
+                status=data.get('status', 'draft'),  # Accept status from Excel or default to 'draft'
                 version=version
             )
 

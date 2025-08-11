@@ -12,7 +12,7 @@ from sqlalchemy import select, and_, update, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.finance import AOPProject, AOPProjectYear, ProjectStatus
+from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.base import BaseRepository
 
 
@@ -110,7 +110,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         self,
         account_id: UUID,
         department: Optional[str] = None,
-        status: Optional[ProjectStatus] = None,
+        status: Optional[str] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
         limit: int = 100,
@@ -270,7 +270,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         self,
         account_id: UUID,
         dept_id: Optional[UUID] = None,
-        status: Optional[ProjectStatus] = None
+        status: Optional[str] = None
     ) -> int:
         """
         Count projects for an account.

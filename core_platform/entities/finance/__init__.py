@@ -8,10 +8,7 @@ Financial planning and budgeting entities organized by subdomain.
 from .capex import (
     AOPProject,
     AOPProjectYear,
-    ProjectType,
-    ProjectNature,
-    ProjectPriority,
-    ProjectStatus,
+    ProjectPriority,  # Only keeping ProjectPriority as enum
     CapExProposal,
     ProposalStatus,
     ProposalCategory,
@@ -23,10 +20,7 @@ __all__ = [
     # AOP Project entities
     "AOPProject",
     "AOPProjectYear", 
-    "ProjectType",
-    "ProjectNature",
-    "ProjectPriority",
-    "ProjectStatus",
+    "ProjectPriority",  # Only keeping ProjectPriority as enum
     
     # CapEx Proposal entities
     "CapExProposal",
