@@ -51,9 +51,26 @@ async def bootstrap_staging():
     if not DATABASE_URL:
         raise Exception('ASYNC_DATABASE_URL not configured')
     
-    # For Digital Ocean, we need SSL
-    if 'sslmode' not in DATABASE_URL:
-        DATABASE_URL += '&sslmode=require'
+    # For Digital Ocean, we need SSL but asyncpg handles it differently
+    # Remove sslmode parameter if it exists as asyncpg doesn't support it
+    import urllib.parse
+    parsed_url = urllib.parse.urlparse(DATABASE_URL)
+    query_params = urllib.parse.parse_qs(parsed_url.query)
+    
+    # Remove sslmode if present since asyncpg handles SSL differently
+    if 'sslmode' in query_params:
+        del query_params['sslmode']
+    
+    # Rebuild URL without sslmode
+    new_query = urllib.parse.urlencode(query_params, doseq=True)
+    DATABASE_URL = urllib.parse.urlunparse((
+        parsed_url.scheme,
+        parsed_url.netloc,
+        parsed_url.path,
+        parsed_url.params,
+        new_query,
+        parsed_url.fragment
+    ))
     
     engine = create_async_engine(DATABASE_URL, echo=True)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
