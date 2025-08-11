@@ -1,30 +1,20 @@
-import enum
 from sqlalchemy import (
     JSON,
     Column,
-    Enum,
     Integer,
     String,
     Index,
     ForeignKey
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 from .base import BaseEntity
 from .mixins import SoftDeleteMixin
-
-
-class AccountType(str, enum.Enum):
-    """Type of account"""
-    INDIVIDUAL = "individual"
-    BUSINESS = "business"
-    ENTERPRISE = "enterprise"
-
-
-class AccountStatus(str, enum.Enum):
-    """Account lifecycle status"""
-    ACTIVE = "active"
-    SUSPENDED = "suspended"
-    CANCELLED = "cancelled"
+from core_platform.entities.enums import (
+    AccountType,
+    AccountStatus,
+    Currency,
+    validate_enum
+)
 
 
 class Account(BaseEntity, SoftDeleteMixin):
@@ -39,7 +29,7 @@ class Account(BaseEntity, SoftDeleteMixin):
     name = Column(String(255), nullable=False, index=True)           # Legal/system name
     slug = Column(String(100), unique=True, nullable=False, index=True)
     display_name = Column(String(255), nullable=False)               # Displayed in UI
-    type = Column(Enum(AccountType), default=AccountType.BUSINESS, nullable=False)
+    type = Column(String(50), default=AccountType.BUSINESS.value, nullable=False)
 
     # ---------- Enterprise Metadata ----------
     tax_id = Column(String(50), nullable=True, unique=True)          # GST/EIN/VAT
@@ -52,11 +42,11 @@ class Account(BaseEntity, SoftDeleteMixin):
     primary_phone = Column(String(50), nullable=True)
 
     # ---------- Status ----------
-    status = Column(Enum(AccountStatus), default=AccountStatus.ACTIVE, nullable=False)
+    status = Column(String(50), default=AccountStatus.ACTIVE.value, nullable=False)
 
     # ---------- Regional Settings ----------
     country = Column(String(3), nullable=False, default="IND")       # ISO 3166-1 alpha-3
-    currency = Column(String(10), nullable=False, default="INR")     # ISO 4217
+    currency = Column(String(10), nullable=False, default=Currency.INR.value)     # ISO 4217
     timezone = Column(String(50), nullable=False, default="Asia/Kolkata")
     language = Column(String(10), nullable=False, default="en-IN")
 
@@ -75,3 +65,18 @@ class Account(BaseEntity, SoftDeleteMixin):
     users = relationship("User", back_populates="account", cascade="all, delete-orphan")
     workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")
     roles = relationship("Role", back_populates="account")
+    
+    @validates('type')
+    def validate_type(self, key, value):
+        """Validate account type"""
+        return validate_enum(AccountType, value)
+    
+    @validates('status')
+    def validate_status(self, key, value):
+        """Validate account status"""
+        return validate_enum(AccountStatus, value)
+    
+    @validates('currency')
+    def validate_currency(self, key, value):
+        """Validate currency"""
+        return validate_enum(Currency, value)

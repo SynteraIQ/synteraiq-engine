@@ -8,7 +8,7 @@ import enum
 from typing import Optional
 from decimal import Decimal
 from sqlalchemy import (
-    Column, String, Text, Enum, ForeignKey, 
+    Column, String, Text, ForeignKey, 
     Boolean, DECIMAL, Integer, UniqueConstraint, Index
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -18,22 +18,12 @@ from core_platform.entities.core.base import BaseEntity
 from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin
 
 
-class ProjectType(str, enum.Enum):
-    """Types of CapEx projects"""
-    GROWTH = "growth"
-    MAINTENANCE = "maintenance"
-    REPLACEMENT = "replacement"
-    REGULATORY = "regulatory"
-    STRATEGIC = "strategic"
-
-
-class ProjectNature(str, enum.Enum):
-    """Nature of the project"""
-    NEW = "new"
-    EXPANSION = "expansion"
-    UPGRADE = "upgrade"
-    REFURBISHMENT = "refurbishment"
-
+# Note: ProjectType, ProjectNature, and ProjectStatus are now free text fields
+# They accept any string value from Excel uploads without validation
+# Common values might include:
+# - Type: Any text describing the project type
+# - Nature: Any text describing the project nature
+# - Status: Any text describing the project status
 
 class ProjectPriority(str, enum.Enum):
     """Project priority levels"""
@@ -41,17 +31,6 @@ class ProjectPriority(str, enum.Enum):
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
-
-
-class ProjectStatus(str, enum.Enum):
-    """Project approval status"""
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    UNDER_REVIEW = "under_review"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    ON_HOLD = "on_hold"
-    COMPLETED = "completed"
 
 
 class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
@@ -82,10 +61,10 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
     
-    # Project Classification
-    type = Column(Enum(ProjectType), nullable=False, default=ProjectType.GROWTH)
-    nature = Column(Enum(ProjectNature), nullable=False, default=ProjectNature.NEW)
-    priority = Column(Enum(ProjectPriority), nullable=False, default=ProjectPriority.MEDIUM)
+    # Project Classification - Free text fields from Excel
+    type = Column(String(100), nullable=False, default="")  # Free text from Excel
+    nature = Column(String(100), nullable=False, default="")  # Free text from Excel
+    priority = Column(String(50), nullable=False, default=ProjectPriority.MEDIUM.value)
     category = Column(String(100), nullable=True)  # Custom category
     
     # WBS Information
@@ -95,8 +74,8 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
     # Planning Information
     covered_in_mytp = Column(Boolean, default=False, nullable=False)  # Multi-Year Technology Plan
     
-    # Status
-    status = Column(Enum(ProjectStatus), nullable=False, default=ProjectStatus.DRAFT)
+    # Status - Free text field from Excel
+    status = Column(String(100), nullable=False, default="draft")  # Free text, defaults to 'draft' for new projects
     
     # Version tracking for uploads (incremental versioning)
     version = Column(Integer, default=1, nullable=False)

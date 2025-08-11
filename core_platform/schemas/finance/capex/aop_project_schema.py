@@ -11,9 +11,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, ConfigDict, computed_field, model_validator
 
-from core_platform.entities.finance import (
-    ProjectType, ProjectNature, ProjectPriority, ProjectStatus
-)
+from core_platform.entities.finance import ProjectPriority
 
 
 # ============================================================================
@@ -153,14 +151,26 @@ class AOPProjectCreate(BaseModel):
     project_no: str = Field(..., max_length=50, description="Unique project number")
     name: str = Field(..., max_length=255, description="Project name")
     description: Optional[str] = Field(None, description="Project description")
-    type: ProjectType = Field(default=ProjectType.GROWTH, description="Project type")
-    nature: ProjectNature = Field(default=ProjectNature.NEW, description="Project nature")
+    type: str = Field(
+        default="", 
+        max_length=100,
+        description="Project type (free text from Excel)"
+    )
+    nature: str = Field(
+        default="", 
+        max_length=100,
+        description="Project nature (free text from Excel)"
+    )
     priority: ProjectPriority = Field(default=ProjectPriority.MEDIUM, description="Project priority")
     category: Optional[str] = Field(None, max_length=100, description="Custom category")
     io_wbs_issued: bool = Field(default=False, description="Whether IO/WBS has been issued")
     wbs_number: Optional[str] = Field(None, max_length=100, description="WBS number if issued")
     covered_in_mytp: bool = Field(default=False, description="Covered in Multi-Year Technology Plan")
-    status: ProjectStatus = Field(default=ProjectStatus.DRAFT, description="Project status")
+    status: str = Field(
+        default="draft", 
+        max_length=100,
+        description="Project status (free text from Excel, defaults to 'draft' for new projects)"
+    )
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -172,14 +182,14 @@ class AOPProjectUpdate(BaseModel):
     project_no: Optional[str] = Field(None, max_length=50)
     name: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
-    type: Optional[ProjectType] = None
-    nature: Optional[ProjectNature] = None
+    type: Optional[str] = Field(None, max_length=100)
+    nature: Optional[str] = Field(None, max_length=100)
     priority: Optional[ProjectPriority] = None
     category: Optional[str] = Field(None, max_length=100)
     io_wbs_issued: Optional[bool] = None
     wbs_number: Optional[str] = Field(None, max_length=100)
     covered_in_mytp: Optional[bool] = None
-    status: Optional[ProjectStatus] = None
+    status: Optional[str] = Field(None, max_length=100)
     
     model_config = ConfigDict(from_attributes=True)
 
@@ -194,14 +204,14 @@ class AOPProjectResponse(BaseModel):
     project_no: str
     name: str
     description: Optional[str]
-    type: ProjectType
-    nature: ProjectNature
+    type: str
+    nature: str
     priority: ProjectPriority
     category: Optional[str]
     io_wbs_issued: bool
     wbs_number: Optional[str]
     covered_in_mytp: bool
-    status: ProjectStatus
+    status: str
     version: int  # Version tracking for uploads
     created_at: datetime
     updated_at: datetime

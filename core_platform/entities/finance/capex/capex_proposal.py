@@ -12,7 +12,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import (
-    Column, String, Text, Enum, ForeignKey, 
+    Column, String, Text, ForeignKey, 
     DateTime, DECIMAL, JSON, Index, UniqueConstraint, Boolean
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -80,9 +80,9 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
     )
     
     category = Column(
-        Enum(ProposalCategory),
+        String(50),
         nullable=False,
-        default=ProposalCategory.BUDGETED,
+        default=ProposalCategory.BUDGETED.value,
         comment="Budgeted (linked to AOP) or Unbudgeted"
     )
     
@@ -121,9 +121,9 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
     
     # ========== Workflow Status ==========
     status = Column(
-        Enum(ProposalStatus),
+        String(50),
         nullable=False,
-        default=ProposalStatus.DRAFT,
+        default=ProposalStatus.DRAFT.value,
         comment="Current workflow status"
     )
     

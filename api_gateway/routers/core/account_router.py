@@ -35,8 +35,8 @@ class AccountResponse(BaseModel):
     name: str
     slug: str
     display_name: str
-    type: AccountType
-    status: AccountStatus
+    type: str  # String instead of enum
+    status: str  # String instead of enum
     description: Optional[str] = None
     timezone: Optional[str] = None
     currency: Optional[str] = None
@@ -58,7 +58,7 @@ class ProvisionAccountRequest(BaseModel):
     name: str = Field(..., description="Company legal name")
     slug: str = Field(..., pattern="^[a-z0-9-]+$", description="URL-safe identifier")
     display_name: str = Field(..., description="Display name for UI")
-    account_type: AccountType = Field(AccountType.BUSINESS, description="Account tier")
+    account_type: str = Field("BUSINESS", description="Account tier")
     
     # Regional settings
     country: str = Field("IND", description="ISO 3166-1 alpha-3 country code")
@@ -213,7 +213,7 @@ async def provision_account(
                     "id": str(ws.id),
                     "name": ws.name,
                     "slug": ws.slug,
-                    "type": ws.type.value
+                    "type": ws.type
                 })
             
             await db.commit()
@@ -224,8 +224,8 @@ async def provision_account(
                     "name": account.name,
                     "slug": account.slug,
                     "display_name": account.display_name,
-                    "type": account.type.value,
-                    "status": account.status.value
+                    "type": account.type,
+                    "status": account.status
                 },
                 admin_user={
                     "id": str(admin_user.id),
@@ -236,7 +236,7 @@ async def provision_account(
                 },
                 workspaces=workspaces,
                 roles_created=roles_created,
-                message=f"Successfully provisioned {request.account_type.value} account '{request.name}' with {len(workspaces)} workspaces"
+                message=f"Successfully provisioned {request.account_type} account '{request.name}' with {len(workspaces)} workspaces"
             )
             
     except Exception as e:
@@ -253,7 +253,7 @@ class AccountCreateRequest(BaseModel):
     name: str = Field(..., description="Company legal name")
     slug: str = Field(..., pattern="^[a-z0-9-]+$", description="URL-safe identifier")
     display_name: str = Field(..., description="Display name for UI")
-    account_type: AccountType = Field(AccountType.BUSINESS, description="Account tier")
+    account_type: str = Field("BUSINESS", description="Account tier")
     description: Optional[str] = Field(None, description="Account description")
 
 
@@ -576,7 +576,7 @@ async def seed_test_data(
                     )
                     db.add(proposal)
                     
-                    proposals.append({"no": proposal.proposal_no, "title": proposal.name, "status": proposal.status.value})
+                    proposals.append({"no": proposal.proposal_no, "title": proposal.name, "status": proposal.status})
                 
                 results["data_created"]["capex_proposals"] = proposals
             
@@ -700,7 +700,7 @@ async def load_workflow_templates(
                 # Load based on account type
                 templates_loaded = await template_loader.provision_default_templates(
                     account_id=account_id,
-                    account_type=account.type.value,
+                    account_type=account.type,
                     created_by=admin_user.id
                 )
             
@@ -712,7 +712,7 @@ async def load_workflow_templates(
             response = {
                 "account_id": str(account_id),
                 "account_slug": account.slug,
-                "account_type": account.type.value,
+                "account_type": account.type,
                 "total_templates_loaded": total_templates,
                 "templates_by_domain": {}
             }

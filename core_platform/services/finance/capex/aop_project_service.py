@@ -12,15 +12,14 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.finance import (
-    AOPProject, AOPProjectYear, ProjectStatus
+    AOPProject, AOPProjectYear
 )
 from core_platform.repositories import (
     AOPProjectRepository, AOPProjectYearRepository
 )
 from core_platform.schemas.finance.capex import (
     AOPProjectCreate, AOPProjectUpdate,
-    AOPProjectYearCreate, AOPProjectYearUpdate,
-    AOPProjectResponse
+    AOPProjectYearCreate, AOPProjectYearUpdate
 )
 from ..finance_config_service import get_finance_config_service
 
@@ -191,7 +190,7 @@ class AOPProjectService:
         self,
         account_id: UUID,
         dept_id: Optional[UUID] = None,
-        status: Optional[ProjectStatus] = None,
+        status: Optional[str] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
         limit: int = 100,
@@ -324,7 +323,7 @@ class AOPProjectService:
         self,
         project_id: UUID,
         account_id: UUID,
-        status: ProjectStatus
+        status: str
     ) -> Optional[AOPProject]:
         """
         Update project approval status.
@@ -364,13 +363,13 @@ class AOPProjectService:
         """
         total = await self.project_repo.count_by_account(account_id, dept_id)
         draft = await self.project_repo.count_by_account(
-            account_id, dept_id, ProjectStatus.DRAFT
+            account_id, dept_id, "draft"
         )
         submitted = await self.project_repo.count_by_account(
-            account_id, dept_id, ProjectStatus.SUBMITTED
+            account_id, dept_id, "submitted"
         )
         approved = await self.project_repo.count_by_account(
-            account_id, dept_id, ProjectStatus.APPROVED
+            account_id, dept_id, "approved"
         )
         
         return {
