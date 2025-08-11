@@ -2,7 +2,7 @@
 
 Revision ID: 17fac7b64786
 Revises: 98fae84ceda5
-Create Date: 2025-08-11 00:01:20.445889
+Create Date: 2025-01-11 00:01:20.445889
 
 """
 from typing import Sequence, Union
@@ -47,37 +47,57 @@ def upgrade() -> None:
     viewer_role_id = str(uuid4())
     workspace_id = str(uuid4())
     
+    # Create system permissions
+    permission_ids = {}
+    permissions = [
+        {"code": "admin", "name": "Administrator", "scope": "global"},
+        {"code": "workflow.create", "name": "Create Workflow", "scope": "workspace"},
+        {"code": "workflow.edit", "name": "Edit Workflow", "scope": "workspace"},
+        {"code": "workflow.delete", "name": "Delete Workflow", "scope": "workspace"},
+        {"code": "workflow.execute", "name": "Execute Workflow", "scope": "workspace"},
+        {"code": "capex.create", "name": "Create CapEx", "scope": "workspace"},
+        {"code": "capex.approve", "name": "Approve CapEx", "scope": "workspace"},
+        {"code": "capex.view", "name": "View CapEx", "scope": "workspace"},
+    ]
+    
+    for perm in permissions:
+        perm_id = str(uuid4())
+        permission_ids[perm["code"]] = perm_id
+        conn.execute(
+            text("""
+                INSERT INTO permissions (
+                    id, name, code, scope, created_at, updated_at
+                ) VALUES (
+                    :id, :name, :code, CAST(:scope AS permission_scope), NOW(), NOW()
+                )
+            """),
+            {
+                "id": perm_id,
+                "name": perm["name"],
+                "code": perm["code"],
+                "scope": perm["scope"]
+            }
+        )
+    print("  ✅ Created permissions")
+    
     now = datetime.now(timezone.utc)
     
     # Create Example Corporation account
     conn.execute(
         text("""
             INSERT INTO accounts (
-                id, name, slug, display_name, type, status,
-                country, currency, timezone, locale, language, fiscal_year_start,
-                created_at, updated_at, created_by, updated_by
+                id, name, slug, is_active, settings,
+                created_at, updated_at
             ) VALUES (
-                :id, :name, :slug, :display_name, :type, :status,
-                :country, :currency, :timezone, :locale, :language, :fiscal_year_start,
-                :now, :now, :created_by, :updated_by
+                :id, :name, :slug, true, '{}',
+                :now, :now
             )
         """),
         {
             "id": account_id,
             "name": "Example Corporation",
             "slug": "example-corp",
-            "display_name": "Example Corporation",
-            "type": "business",
-            "status": "active",
-            "country": "IND",
-            "currency": "INR",
-            "timezone": "Asia/Kolkata",
-            "locale": "en-IN",
-            "language": "en",
-            "fiscal_year_start": 4,
-            "now": now,
-            "created_by": test_user_id,
-            "updated_by": test_user_id
+            "now": now
         }
     )
     print("  ✅ Created Example Corporation account")
@@ -86,13 +106,13 @@ def upgrade() -> None:
     conn.execute(
         text("""
             INSERT INTO users (
-                id, account_id, email, username, first_name, last_name,
-                password_hash, status, is_email_verified,
-                created_at, updated_at, created_by, updated_by
+                id, account_id, email, username, full_name,
+                hashed_password, is_active, is_verified,
+                created_at, updated_at
             ) VALUES (
-                :id, :account_id, :email, :username, :first_name, :last_name,
-                :password_hash, :status, :is_email_verified,
-                :now, :now, :created_by, :updated_by
+                :id, :account_id, :email, :username, :full_name,
+                :hashed_password, true, true,
+                :now, :now
             )
         """),
         {
@@ -100,14 +120,9 @@ def upgrade() -> None:
             "account_id": account_id,
             "email": "test@example.com",
             "username": "testuser",
-            "first_name": "Test",
-            "last_name": "User",
-            "password_hash": pwd_context.hash("Test@123"),
-            "status": "active",
-            "is_email_verified": True,
-            "now": now,
-            "created_by": test_user_id,
-            "updated_by": test_user_id
+            "full_name": "Test User",
+            "hashed_password": pwd_context.hash("Test@123"),
+            "now": now
         }
     )
     print("  ✅ Created test user (test@example.com / Test@123)")
@@ -116,13 +131,13 @@ def upgrade() -> None:
     conn.execute(
         text("""
             INSERT INTO users (
-                id, account_id, email, username, first_name, last_name,
-                password_hash, status, is_email_verified,
-                created_at, updated_at, created_by, updated_by
+                id, account_id, email, username, full_name,
+                hashed_password, is_active, is_verified,
+                created_at, updated_at
             ) VALUES (
-                :id, :account_id, :email, :username, :first_name, :last_name,
-                :password_hash, :status, :is_email_verified,
-                :now, :now, :created_by, :updated_by
+                :id, :account_id, :email, :username, :full_name,
+                :hashed_password, true, true,
+                :now, :now
             )
         """),
         {
@@ -130,14 +145,9 @@ def upgrade() -> None:
             "account_id": account_id,
             "email": "admin@example.com",
             "username": "adminuser",
-            "first_name": "Admin",
-            "last_name": "User",
-            "password_hash": pwd_context.hash("Admin@123"),
-            "status": "active",
-            "is_email_verified": True,
-            "now": now,
-            "created_by": admin_user_id,
-            "updated_by": admin_user_id
+            "full_name": "Admin User",
+            "hashed_password": pwd_context.hash("Admin@123"),
+            "now": now
         }
     )
     print("  ✅ Created admin user (admin@example.com / Admin@123)")
@@ -148,25 +158,28 @@ def upgrade() -> None:
             "id": admin_role_id,
             "account_id": account_id,
             "name": "Administrator",
+            "code": "admin",
             "description": "Full system access",
             "scope": "account",
-            "permissions": ["*"]
+            "is_system": False
         },
         {
             "id": manager_role_id,
             "account_id": account_id,
             "name": "Manager",
+            "code": "manager",
             "description": "Manage workflows and approvals",
             "scope": "workspace",
-            "permissions": ["workflow:*", "approval:*", "capex:*"]
+            "is_system": False
         },
         {
             "id": viewer_role_id,
             "account_id": account_id,
             "name": "Viewer",
+            "code": "viewer",
             "description": "Read-only access",
             "scope": "workspace",
-            "permissions": ["read:*"]
+            "is_system": False
         }
     ]
     
@@ -174,68 +187,54 @@ def upgrade() -> None:
         conn.execute(
             text("""
                 INSERT INTO roles (
-                    id, account_id, name, description, scope, permissions,
-                    created_at, updated_at, created_by, updated_by
+                    id, account_id, name, code, description, scope, is_system,
+                    created_at, updated_at
                 ) VALUES (
-                    :id, :account_id, :name, :description, :scope, :permissions,
-                    :now, :now, :created_by, :updated_by
+                    :id, :account_id, :name, :code, :description, CAST(:scope AS role_scope), :is_system,
+                    :now, :now
                 )
             """),
             {
                 **role,
-                "permissions": sa.JSON.NULL if not role["permissions"] else role["permissions"],
-                "now": now,
-                "created_by": admin_user_id,
-                "updated_by": admin_user_id
+                "now": now
             }
         )
     print("  ✅ Created roles")
     
-    # Assign roles to users
-    user_roles = [
-        {
-            "id": str(uuid4()),
-            "user_id": admin_user_id,
-            "role_id": admin_role_id,
-            "account_id": account_id
-        },
-        {
-            "id": str(uuid4()),
-            "user_id": test_user_id,
-            "role_id": manager_role_id,
-            "account_id": account_id
-        }
+    # Assign permissions to roles
+    role_permissions = [
+        # Admin gets all permissions
+        (admin_role_id, permission_ids["admin"]),
+        # Manager gets workflow and capex permissions
+        (manager_role_id, permission_ids["workflow.create"]),
+        (manager_role_id, permission_ids["workflow.edit"]),
+        (manager_role_id, permission_ids["workflow.execute"]),
+        (manager_role_id, permission_ids["capex.create"]),
+        (manager_role_id, permission_ids["capex.approve"]),
+        (manager_role_id, permission_ids["capex.view"]),
+        # Viewer gets view permissions
+        (viewer_role_id, permission_ids["capex.view"]),
     ]
     
-    for user_role in user_roles:
+    for role_id, permission_id in role_permissions:
         conn.execute(
             text("""
-                INSERT INTO user_roles (
-                    id, user_id, role_id, account_id,
-                    created_at, updated_at, created_by, updated_by
-                ) VALUES (
-                    :id, :user_id, :role_id, :account_id,
-                    :now, :now, :created_by, :updated_by
-                )
+                INSERT INTO role_permissions (role_id, permission_id)
+                VALUES (:role_id, :permission_id)
             """),
-            {
-                **user_role,
-                "now": now,
-                "created_by": admin_user_id,
-                "updated_by": admin_user_id
-            }
+            {"role_id": role_id, "permission_id": permission_id}
         )
-    print("  ✅ Assigned roles to users")
+    print("  ✅ Assigned permissions to roles")
     
     # Create default workspace
     conn.execute(
         text("""
             INSERT INTO workspaces (
-                id, account_id, name, slug, type, description,
-                created_at, updated_at, created_by, updated_by
+                id, account_id, name, slug, description, is_active,
+                created_at, updated_at
             ) VALUES (
-                :id, :account_id, :name, :slug, :type, :description,
-                :now, :now, :created_by, :updated_by
+                :id, :account_id, :name, :slug, :description, true,
+                :now, :now
             )
         """),
         {
@@ -243,20 +242,41 @@ def upgrade() -> None:
             "account_id": account_id,
             "name": "Finance Department",
             "slug": "finance",
-            "type": "department",
             "description": "Finance and Accounting Department",
-            "now": now,
-            "created_by": admin_user_id,
-            "updated_by": admin_user_id
+            "now": now
         }
     )
     print("  ✅ Created default workspace")
     
+    # Assign roles to users
+    user_roles = [
+        {
+            "user_id": admin_user_id,
+            "role_id": admin_role_id,
+            "workspace_id": None  # Account-level role
+        },
+        {
+            "user_id": test_user_id,
+            "role_id": manager_role_id,
+            "workspace_id": workspace_id  # Workspace-level role
+        }
+    ]
+    
+    for user_role in user_roles:
+        conn.execute(
+            text("""
+                INSERT INTO user_roles (user_id, role_id, workspace_id)
+                VALUES (:user_id, :role_id, :workspace_id)
+            """),
+            user_role
+        )
+    print("  ✅ Assigned roles to users")
+    
     print("""
 🎉 MVP test data inserted successfully!
   Test credentials:
-    - test@example.com / Test@123
-    - admin@example.com / Admin@123
+    - test@example.com / Test@123 (Manager in Finance workspace)
+    - admin@example.com / Admin@123 (Administrator)
 """)
 
 def downgrade() -> None:
@@ -264,8 +284,10 @@ def downgrade() -> None:
     conn = op.get_bind()
     
     # Delete in reverse order due to foreign keys
-    conn.execute(text("DELETE FROM user_roles WHERE account_id IN (SELECT id FROM accounts WHERE slug = 'example-corp')"))
+    conn.execute(text("DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE account_id IN (SELECT id FROM accounts WHERE slug = 'example-corp'))"))
+    conn.execute(text("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE account_id IN (SELECT id FROM accounts WHERE slug = 'example-corp'))"))
     conn.execute(text("DELETE FROM workspaces WHERE account_id IN (SELECT id FROM accounts WHERE slug = 'example-corp')"))
     conn.execute(text("DELETE FROM roles WHERE account_id IN (SELECT id FROM accounts WHERE slug = 'example-corp')"))
     conn.execute(text("DELETE FROM users WHERE account_id IN (SELECT id FROM accounts WHERE slug = 'example-corp')"))
     conn.execute(text("DELETE FROM accounts WHERE slug = 'example-corp'"))
+    conn.execute(text("DELETE FROM permissions WHERE code LIKE 'workflow.%' OR code LIKE 'capex.%' OR code = 'admin'"))
