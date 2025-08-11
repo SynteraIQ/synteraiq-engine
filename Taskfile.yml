@@ -124,6 +124,46 @@ tasks:
         ./venv/bin/alembic upgrade head
         echo "✅ Database is ready!"
   
+  db:fresh:
+    desc: "⚠️  DANGER: Drop and recreate database with fresh schema (MVP clean start)"
+    dir: "."
+    cmds:
+      - |
+        echo "🗄️  Fresh Database Setup for MVP"
+        echo "================================"
+        echo ""
+        echo "⚠️  WARNING: This will completely DROP and RECREATE the database!"
+        echo "   Database: {{.PROJECT_NAME}}"
+        echo ""
+        read -p "Are you sure you want to continue? (yes/no): " -r
+        echo ""
+        if [[ ! $REPLY =~ ^[Yy]es$ ]]; then
+            echo "❌ Aborted. Database was not modified."
+            exit 1
+        fi
+      - task: down
+      - |
+        echo "2️⃣  Dropping existing database..."
+        docker compose exec -T postgres psql -U postgres -d postgres -c "DROP DATABASE IF EXISTS {{.PROJECT_NAME}};" || true
+      - |
+        echo "3️⃣  Creating fresh database..."
+        docker compose exec -T postgres psql -U postgres -d postgres -c "CREATE DATABASE {{.PROJECT_NAME}};"
+      - |
+        echo "4️⃣  Running Alembic migrations..."
+        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
+        ./venv/bin/alembic upgrade head
+      - |
+        echo ""
+        echo "✅ Fresh database setup complete!"
+        echo ""
+        echo "Next steps:"
+        echo "  1. Start the services: task dev"
+        echo "  2. The MVP test data will be automatically inserted"
+        echo ""
+        echo "Test account credentials:"
+        echo "  Email: test@example.com"
+        echo "  Password: Test@123"
+
   db:init:
     desc: "Initialize database (automatic on app startup - this is for manual use only)"
     dir: "."

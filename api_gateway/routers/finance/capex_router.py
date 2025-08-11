@@ -1489,6 +1489,203 @@ async def hold_proposal(
 
 
 # ============================================================================
+# Autofill Endpoint
+# ============================================================================
+
+@router.post(
+    "/autofill",
+    summary="Autofill CapEx Proposal",
+    description="Intelligently autofill CapEx proposal fields from uploaded documents"
+)
+async def autofill_proposal(
+    # Optional files for extraction
+    files: List[UploadFile] = File(default=[], description="Documents to extract data from"),
+    
+    # Optional context
+    context: str = Form(default="", description="Additional context or requirements"),
+    project_type: str = Form(default="general", description="Type of project: software, hardware, infrastructure, general"),
+    
+    # Target fields to fill
+    target_fields: str = Form(
+        default="name,description,justification,budget_requested,vendor_details,payback_roi",
+        description="Comma-separated list of fields to autofill"
+    ),
+    
+    # Dependencies
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Intelligently autofill CapEx proposal fields using AI agents.
+    
+    This endpoint analyzes uploaded documents (PDFs, images, etc.) and extracts
+    relevant information to populate CapEx proposal fields automatically.
+    
+    Supported document types:
+    - PDFs (quotes, estimates, SOWs)
+    - Images (screenshots, scanned documents)
+    - Text files (requirements, specifications)
+    
+    Extracted fields may include:
+    - Project name and description
+    - Business justification
+    - Budget and cost breakdown
+    - Vendor details
+    - ROI and payback period
+    - Timeline and milestones
+    
+    Args:
+        files: Optional documents to analyze
+        context: Additional context for better extraction
+        project_type: Type of project for context
+        target_fields: Specific fields to extract
+        
+    Returns:
+        Extracted data with confidence scores for each field
+    """
+    try:
+        from agents.common.autofill_agent import AutofillAgent
+        from agents.framework import AgentRequest
+        
+        # Parse target fields
+        fields_list = [f.strip() for f in target_fields.split(',')]
+        
+        # Process uploaded files
+        documents = []
+        if files:
+            for file in files:
+                if file.filename:
+                    content = await file.read()
+                    # Convert bytes to string for text processing
+                    # In production, use proper document parsing (PDF, OCR, etc.)
+                    text_content = content.decode('utf-8', errors='ignore') if content else ""
+                    
+                    documents.append({
+                        'name': file.filename,
+                        'type': file.content_type or 'text/plain',
+                        'content': text_content
+                    })
+        
+        # Combine all document content with context
+        combined_content = "\n\n".join([doc['content'] for doc in documents])
+        if context:
+            combined_content = f"{combined_content}\n\nAdditional Context: {context}"
+        
+        # Initialize autofill agent
+        autofill_agent = AutofillAgent()
+        await autofill_agent._setup()
+        
+        # Create agent request
+        agent_request = AgentRequest(
+            task_type="autofill_capex_form",
+            parameters={
+                "document_content": combined_content,
+                "form_fields": fields_list,
+                "user_context": f"Project Type: {project_type}",
+            },
+            context={
+                "account_id": str(account_id),
+                "user_id": str(user_id),
+                "project_type": project_type
+            }
+        )
+        
+        # Process with autofill agent
+        response = await autofill_agent.process(agent_request)
+        
+        # Extract result
+        if response.result:
+            filled_form = response.result.get('filled_form', {})
+            confidence_scores = response.result.get('confidence_scores', {})
+            validation = response.result.get('validation', {})
+            
+            # Map to CapEx proposal fields
+            proposal_data = {}
+            
+            # Direct field mappings
+            field_mapping = {
+                'project_name': 'name',
+                'project_description': 'description',
+                'business_justification': 'justification',
+                'total_cost': 'budget_requested',
+                'estimated_cost': 'budget_requested',
+                'roi_percentage': 'payback_roi',
+                'payback_period': 'payback_roi',
+                'department': 'department',
+                'priority': 'priority',
+                'fiscal_year': 'fiscal_year',
+                'vendor_details': 'vendor_details'
+            }
+            
+            for agent_field, proposal_field in field_mapping.items():
+                if agent_field in filled_form:
+                    value = filled_form[agent_field]
+                    
+                    # Special handling for certain fields
+                    if proposal_field == 'payback_roi' and agent_field in ['roi_percentage', 'payback_period']:
+                        roi_val = filled_form.get('roi_percentage', 'N/A')
+                        payback_val = filled_form.get('payback_period', 'N/A')
+                        value = f"ROI: {roi_val}%, Payback: {payback_val} years"
+                    elif proposal_field == 'budget_requested':
+                        # Ensure it's a number
+                        try:
+                            value = float(value) if value else 0
+                        except (ValueError, TypeError):
+                            value = 0
+                    
+                    proposal_data[proposal_field] = value
+            
+            # Add cost breakdown if available
+            if 'cost_breakdown' in filled_form:
+                proposal_data['cost_breakdown'] = filled_form['cost_breakdown']
+            
+            # Get base currency
+            from core_platform.services.finance import get_finance_config_service
+            finance_config = get_finance_config_service(session)
+            base_currency = await finance_config.get_base_currency(account_id)
+            
+            # Build response
+            return {
+                "success": True,
+                "message": "Successfully extracted proposal data",
+                "proposal_data": proposal_data,
+                "confidence_scores": confidence_scores,
+                "validation": validation,
+                "metadata": {
+                    "documents_processed": len(documents),
+                    "fields_extracted": len(proposal_data),
+                    "overall_confidence": response.confidence,
+                    "base_currency": base_currency,
+                    "processing_steps": response.result.get('processing_steps', [])
+                }
+            }
+            
+        else:
+            return {
+                "success": False,
+                "message": "Could not extract data from documents",
+                "proposal_data": {},
+                "confidence_scores": {},
+                "validation": {
+                    "is_valid": False,
+                    "missing_fields": fields_list
+                },
+                "metadata": {
+                    "documents_processed": len(documents),
+                    "fields_extracted": 0,
+                    "overall_confidence": 0
+                }
+            }
+            
+    except Exception as e:
+        logger.error(f"Error in autofill: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to autofill proposal: {str(e)}"
+        )
+
+# ============================================================================
 # Additional Analytics Endpoints
 # ============================================================================
 
