@@ -33,7 +33,14 @@ from core_platform.entities.finance import (
     AOPProject, AOPProjectYear,
     ProjectType, ProjectNature, ProjectPriority, ProjectStatus
 )
-from core_platform.auth import hash_password
+from passlib.context import CryptContext
+
+# Create password context for hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def hash_password(password: str) -> str:
+    """Hash a password using bcrypt."""
+    return pwd_context.hash(password)
 
 # Database URL
 DATABASE_URL = os.getenv(

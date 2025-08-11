@@ -30,7 +30,14 @@ from core_platform.entities.core import (
     Role, UserRole,
     Workspace, WorkspaceType
 )
-from core_platform.auth import hash_password
+from passlib.context import CryptContext
+
+# Create password context for hashing
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def hash_password(password: str) -> str:
+    """Hash a password using bcrypt."""
+    return pwd_context.hash(password)
 
 
 async def bootstrap_mvp():

@@ -479,16 +479,15 @@ async def get_test_token(
 
 @router.post("/test-token", response_model=TokenResponse)
 async def post_test_token(
-    request: LoginRequest,
     session: AsyncSession = Depends(get_async_session)
 ):
     """
     Generate a test JWT token for development/testing (POST method for compatibility).
     
     This endpoint is disabled in production environment.
-    Accepts email and password in request body but always uses test@example.com account.
+    Always uses test@example.com account regardless of any input.
     """
-    # For test endpoint, always use test@example.com regardless of input
+    # For test endpoint, always use test@example.com
     # This maintains compatibility with the Postman collection
     return await get_test_token("test@example.com", session)
 
