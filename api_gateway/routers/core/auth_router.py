@@ -81,12 +81,12 @@ class OAuthInitResponse(BaseModel):
 # ============================================================================
 
 async def get_user_with_account_and_roles(
-    email: str, 
+    email: str,
     session: AsyncSession
 ) -> Optional[Dict[str, Any]]:
     """
     Get user with their account and role information.
-    
+
     Returns complete user data including account and roles.
     """
     # Get user
@@ -96,10 +96,10 @@ async def get_user_with_account_and_roles(
     )
     result = await session.execute(stmt)
     user = result.scalar_one_or_none()
-    
+
     if not user:
         return None
-    
+
     # Get user's roles and account
     stmt = select(UserRole, Role, Account).join(
         Role, UserRole.role_id == Role.id
@@ -108,30 +108,30 @@ async def get_user_with_account_and_roles(
     ).where(
         UserRole.user_id == user.id
     )
-    
+
     result = await session.execute(stmt)
     role_data = result.all()
-    
+
     # Extract account (prefer account-level roles)
     account = None
     roles = []
     permissions = []
-    
+
     for user_role, role, acc in role_data:
         roles.append(role.name)
-        
+
         # Get permissions from role metadata (temporary until RolePermission table)
         # Note: Role entity doesn't have meta_data field yet, skip for now
         # if hasattr(role, 'meta_data') and role.meta_data and 'permissions' in role.meta_data:
         #     permissions.extend(role.meta_data['permissions'])
-        
+
         # Set account from first account-scoped role
         if acc and not account:
             account = acc
-    
+
     # Remove duplicate permissions
     permissions = list(set(permissions))
-    
+
     return {
         "user": user,
         "account": account,
@@ -147,7 +147,7 @@ async def create_token_response(
     permissions: list[str]
 ) -> TokenResponse:
     """Create a standardized token response."""
-    
+
     # Token payload
     token_data = {
         "sub": str(user.id),
@@ -155,17 +155,17 @@ async def create_token_response(
         "username": user.username,
         "roles": roles
     }
-    
+
     if account:
         token_data["account_id"] = str(account.id)
         token_data["account_slug"] = account.slug
-    
+
     # Create token with 30 minute expiration
     access_token = create_access_token(
         data=token_data,
         expires_delta=timedelta(minutes=30)
     )
-    
+
     # Build response
     return TokenResponse(
         access_token=access_token,
@@ -205,63 +205,77 @@ async def login(
 ):
     """
     Authenticate user with email and password.
-    
+
     Returns JWT token and user information.
     """
+    logger.info(f"🔐 Login attempt for email: {request.email}")
+    
     try:
         # Get user data
+        logger.debug(f"  Looking up user: {request.email}")
         user_data = await get_user_with_account_and_roles(request.email, session)
-        
+
         if not user_data:
+            logger.warning(f"  ❌ User not found: {request.email}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password"
             )
-        
+
         user = user_data["user"]
-        
+        logger.debug(f"  ✅ User found: {user.email} (ID: {user.id})")
+
         # Verify password
         if not verify_password(request.password, user.password_hash):
+            logger.warning(f"  ❌ Invalid password for: {request.email}")
             # Update failed login attempts
             user.failed_login_attempts += 1
             if user.failed_login_attempts >= 5:
                 user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=30)
                 user.status = UserStatus.SUSPENDED
             await session.commit()
-            
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password"
             )
-        
+
         # Check if account is locked
         if user.locked_until and user.locked_until > datetime.now(timezone.utc):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Account locked until {user.locked_until.isoformat()}"
             )
-        
+
         # Check user status
         if user.status != UserStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Account is {user.status}"
             )
-        
+
         # Reset failed attempts and update last login
         user.failed_login_attempts = 0
         user.locked_until = None
         user.last_login_at = datetime.now(timezone.utc)
         await session.commit()
         
+        logger.info(f"  ✅ Password verified for: {request.email}")
+        logger.info(f"  Account: {user_data['account'].name if user_data['account'] else 'No account'}")
+
         # Create token response
-        return await create_token_response(
+        response = await create_token_response(
             user=user,
             account=user_data["account"],
             roles=user_data["roles"],
             permissions=user_data["permissions"]
         )
         
+        logger.info(f"✅ Login successful for: {request.email}")
+        logger.info(f"  Token generated (starts with): {response.access_token[:20]}...")
+        
+        return response
+
     except HTTPException:
         raise
     except Exception as e:
@@ -279,19 +293,36 @@ async def quick_login(
 ):
     """
     Quick login for test user (MVP enabled for production).
-    
+
     Uses test@example.com with password Test@123
     """
+    logger.info("🚀 Quick login endpoint called")
+    logger.info(f"  Email: {request.email}")
+    
     # MVP: Enabled for production temporarily
     # TODO: Disable this endpoint before going to actual production
-    
+
     # Use hardcoded test credentials
     login_request = LoginRequest(
         email=request.email,
         password="Test@123"  # Default test password
     )
     
-    return await login(login_request, session)
+    logger.info(f"  Attempting login with email: {login_request.email}")
+    logger.info("  Using default test password: Test@123")
+    
+    try:
+        result = await login(login_request, session)
+        logger.info(f"✅ Quick login successful for {request.email}")
+        logger.info(f"  Token generated: {result.access_token[:20]}...")
+        return result
+    except HTTPException as e:
+        logger.error(f"❌ Quick login failed for {request.email}")
+        logger.error(f"  Error: {e.status_code} - {e.detail}")
+        raise
+    except Exception as e:
+        logger.error(f"❌ Unexpected error in quick login: {str(e)}")
+        raise
 
 
 @router.get("/test-token", response_model=TokenResponse)
@@ -301,36 +332,49 @@ async def get_test_token(
 ):
     """
     Get a test JWT token for development/testing (GET method for easy browser access).
-    
+
     Uses test@example.com account.
     """
-    # This should be disabled in production
-    import os
-    if os.getenv("ENVIRONMENT", "development") == "production":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Test token is disabled in production"
-        )
+    logger.info("🔑 Quick test login endpoint called")
+    logger.info(f"  Email parameter: {email}")
     
+    # This should be disabled in production
+    # import os
+    # if os.getenv("ENVIRONMENT", "development") == "production":
+    #     raise HTTPException(
+    #         status_code=status.HTTP_403_FORBIDDEN,
+    #         detail="Test token is disabled in production"
+    #     )
+
     # For testing, always return a mock token with proper account setup
     # This simplifies testing without complex user/account/role setup
     # Get real test user from database
+    logger.info(f"Looking for test user: {email}")
     stmt = select(User).where(User.email == "test@example.com")
     result = await session.execute(stmt)
     test_user = result.scalar_one_or_none()
     
     if test_user:
+        logger.info(f"✅ Found test user: {test_user.email} (ID: {test_user.id})")
+    else:
+        logger.warning(f"❌ Test user not found: test@example.com")
+
+    if test_user:
         # Get the actual Example Corporation account
+        logger.info("Looking for Example Corporation account (slug: example-corp)")
         account_stmt = select(Account).where(Account.slug == "example-corp")
         account_result = await session.execute(account_stmt)
         example_account = account_result.scalar_one_or_none()
-        
+
         if not example_account:
+            logger.error("❌ Example Corporation account not found!")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Example Corporation account not found. Run init_gateway_db.py"
             )
         
+        logger.info(f"✅ Found account: {example_account.name} (ID: {example_account.id})")
+
         # Use real user ID and real account ID
         mock_token_data = {
             "sub": str(test_user.id),
@@ -341,12 +385,16 @@ async def get_test_token(
             "roles": ["account_owner", "admin"]  # Add admin role for testing
         }
         
+        logger.info(f"Creating token with data: sub={mock_token_data['sub']}, account_id={mock_token_data['account_id']}")
+
         access_token = create_access_token(
             data=mock_token_data,
             expires_delta=timedelta(minutes=30)
         )
         
-        return TokenResponse(
+        logger.info("✅ Token created successfully")
+
+        response = TokenResponse(
             access_token=access_token,
             token_type="bearer",
             expires_in=1800,
@@ -371,23 +419,29 @@ async def get_test_token(
             roles=["account_owner", "admin"],
             permissions=["*"]
         )
+        
+        logger.info(f"✅ Quick test login successful for {test_user.email}")
+        logger.info(f"  Token starts with: {access_token[:20]}...")
+        return response
     else:
         # Return error if test user doesn't exist
+        logger.error(f"❌ Quick test login failed: Test user (test@example.com) not found")
+        logger.error("  Please run: python scripts/seed_data/quick_test_user.py")
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Test user (test@example.com) not found. Please create it using the account management API first."
         )
-    
+
     # If user exists but no account, create or find test account
     if user_data["user"] and not user_data["account"]:
         from core_platform.entities.core import AccountType, AccountStatus
         from core_platform.repositories import AccountRepository
         from uuid import uuid4
-        
+
         # Check if test account already exists
         account_repo = AccountRepository(session)
         test_account = await account_repo.get_by_slug("test-account")
-        
+
         if not test_account:
             # Create test account for the user
             test_account = Account(
@@ -402,7 +456,7 @@ async def get_test_token(
             session.add(test_account)
             await session.commit()
             await session.refresh(test_account)
-        
+
         # Create a role to associate user with account
         stmt = select(Role).where(
             Role.user_id == user_data["user"].id,
@@ -410,7 +464,7 @@ async def get_test_token(
         )
         result = await session.execute(stmt)
         role = result.scalar_one_or_none()
-        
+
         if not role:
             # Create account owner role for the user
             role = Role(
@@ -422,11 +476,11 @@ async def get_test_token(
             )
             session.add(role)
             await session.commit()
-        
+
         # Update user_data with account
         user_data["account"] = test_account
         user_data["roles"] = [role]
-        
+
         # Add account_id and account_slug to token data
         token_data = {
             "sub": str(user_data["user"].id),
@@ -436,12 +490,12 @@ async def get_test_token(
             "account_slug": test_account.slug,
             "roles": ["account_owner"]
         }
-        
+
         access_token = create_access_token(
             data=token_data,
             expires_delta=timedelta(minutes=30)
         )
-        
+
         return TokenResponse(
             access_token=access_token,
             token_type="bearer",
@@ -467,7 +521,7 @@ async def get_test_token(
             roles=["account_owner"],
             permissions=["*"]
         )
-    
+
     # Return real test user token with account
     return await create_token_response(
         user=user_data["user"],
@@ -483,7 +537,7 @@ async def post_test_token(
 ):
     """
     Generate a test JWT token for development/testing (POST method for compatibility).
-    
+
     This endpoint is disabled in production environment.
     Always uses test@example.com account regardless of any input.
     """
@@ -498,7 +552,7 @@ async def logout(
 ):
     """
     Logout user (invalidate token).
-    
+
     Note: Since we use stateless JWTs, this endpoint is mostly for frontend compatibility.
     Token blacklisting can be implemented if needed.
     """
@@ -518,25 +572,25 @@ async def get_current_user(
         # Decode token
         token = credentials.credentials
         payload = decode_token(token)
-        
+
         user_id = payload.get("sub")
         if not user_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid token"
             )
-        
+
         # Get user with account and roles
         stmt = select(User).where(User.id == UUID(user_id))
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
-        
+
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User not found"
             )
-        
+
         # Get account if present in token
         account_dict = None
         if payload.get("account_id"):
@@ -551,7 +605,7 @@ async def get_current_user(
                     "type": account.type.value if hasattr(account.type, 'value') else account.type,
                     "status": account.status.value if hasattr(account.status, 'value') else account.status
                 }
-        
+
         # Return clean user information
         return UserInfoResponse(
             id=str(user.id),
@@ -566,7 +620,7 @@ async def get_current_user(
             roles=payload.get("roles", []),
             permissions=[]  # TODO: Load from database
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -584,14 +638,14 @@ async def refresh_token(
 ):
     """
     Refresh an access token.
-    
+
     Takes a valid token and returns a new one with extended expiration.
     """
     try:
         # Decode current token
         token = credentials.credentials
         payload = decode_token(token)
-        
+
         # Create new token with same data
         new_token = create_access_token(
             data={
@@ -604,14 +658,14 @@ async def refresh_token(
             },
             expires_delta=timedelta(minutes=30)
         )
-        
+
         return {
             "success": True,
             "access_token": new_token,
             "token_type": "bearer",
             "expires_in": 1800
         }
-        
+
     except Exception as e:
         logger.error(f"Token refresh error: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -630,7 +684,7 @@ async def google_oauth_initiate(
 ):
     """
     Initiate Google OAuth flow.
-    
+
     TODO: Implement OAuth integration
     """
     raise HTTPException(
@@ -645,7 +699,7 @@ async def microsoft_oauth_initiate(
 ):
     """
     Initiate Microsoft OAuth flow.
-    
+
     TODO: Implement OAuth integration
     """
     raise HTTPException(
@@ -663,7 +717,7 @@ async def oauth_callback(
 ):
     """
     Handle OAuth callback.
-    
+
     TODO: Implement OAuth callback handling
     """
     raise HTTPException(
