@@ -89,6 +89,20 @@ repos:
   # Custom hooks
   - repo: local
     hooks:
+      - id: validate-migrations
+        name: Validate Entity-Migration Alignment
+        entry: ./venv/bin/python scripts/validate_migrations.py --validate
+        language: system
+        files: ^(alembic/versions/.*\.py|core_platform/entities/.*\.py)$
+        pass_filenames: false
+        stages: [commit]
+
+      - id: check-migration-syntax
+        name: Check Migration Syntax
+        entry: ./venv/bin/python -m py_compile
+        language: system
+        files: ^alembic/versions/.*\.py$
+        
       - id: validate-python-syntax
         name: Validate Python Syntax
         entry: ./venv/bin/python scripts/validate_syntax.py

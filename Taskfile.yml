@@ -106,3 +106,21 @@ tasks:
     cmds:
       - find . -type d -name "__pycache__" -delete 2>/dev/null || true
       - find . -type f -name "*.pyc" -delete 2>/dev/null || true
+
+  # Validation commands
+  validate:
+    desc: "Validate entity-migration alignment"
+    cmds:
+      - python scripts/validate_migrations.py --validate
+
+  validate:strict:
+    desc: "Validate with strict mode (exits on error)"
+    cmds:
+      - python scripts/validate_migrations.py --validate --strict
+
+  migration:check:
+    desc: "Check migration chain integrity"
+    cmds:
+      - ./venv/bin/alembic history
+      - echo "Current:" && ./venv/bin/alembic current
+      - echo "Target:" && ./venv/bin/alembic heads

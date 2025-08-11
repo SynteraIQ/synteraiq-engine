@@ -1,0 +1,73 @@
+name: Validate Migrations
+
+on:
+  push:
+    paths:
+      - 'alembic/versions/*.py'
+      - 'core_platform/entities/**/*.py'
+      - 'scripts/validate_migrations.py'
+  pull_request:
+    paths:
+      - 'alembic/versions/*.py'
+      - 'core_platform/entities/**/*.py'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: synteraiq_engine
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - uses: actions/checkout@v3
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      
+      - name: Run migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_engine
+        run: |
+          alembic upgrade head
+      
+      - name: Validate entity-migration alignment
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_engine
+        run: |
+          python scripts/validate_migrations.py --validate --strict
+      
+      - name: Check for migration conflicts
+        run: |
+          # Check if there are multiple heads (migration conflicts)
+          HEADS=$(alembic heads | wc -l)
+          if [ "$HEADS" -gt 1 ]; then
+            echo "❌ Multiple migration heads detected! Please resolve conflicts."
+            alembic heads
+            exit 1
+          fi
+      
+      - name: Test rollback
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_engine
+        run: |
+          # Test that all migrations can be rolled back
+          alembic downgrade base
+          alembic upgrade head
