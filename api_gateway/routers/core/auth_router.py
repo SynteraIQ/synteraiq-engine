@@ -186,8 +186,8 @@ async def create_token_response(
             "name": account.name,
             "slug": account.slug,
             "display_name": account.display_name,
-            "type": account.type.value,
-            "status": account.status.value
+            "type": account.type,  # Already a string
+            "status": account.status  # Already a string
         } if account else None,
         roles=roles,
         permissions=permissions
@@ -413,8 +413,8 @@ async def get_test_token(
                 "name": example_account.name,
                 "slug": example_account.slug,
                 "display_name": example_account.display_name,
-                "type": example_account.type.value,
-                "status": example_account.status.value
+                "type": example_account.type,
+                "status": example_account.status
             },
             roles=["account_owner", "admin"],
             permissions=["*"]
@@ -507,7 +507,7 @@ async def get_test_token(
                 "first_name": user_data["user"].first_name,
                 "last_name": user_data["user"].last_name,
                 "display_name": user_data["user"].display_name,
-                "status": user_data["user"].status.value,
+                "status": user_data["user"].status,
                 "email_verified": user_data["user"].email_verified
             },
             account={
@@ -515,8 +515,8 @@ async def get_test_token(
                 "name": test_account.name,
                 "slug": test_account.slug,
                 "display_name": test_account.display_name,
-                "type": test_account.type.value,
-                "status": test_account.status.value
+                "type": test_account.type,
+                "status": test_account.status
             },
             roles=["account_owner"],
             permissions=["*"]
@@ -602,8 +602,8 @@ async def get_current_user(
                     "name": account.name,
                     "slug": account.slug,
                     "display_name": account.display_name,
-                    "type": account.type.value if hasattr(account.type, 'value') else account.type,
-                    "status": account.status.value if hasattr(account.status, 'value') else account.status
+                    "type": account.type,
+                    "status": account.status
                 }
 
         # Return clean user information

@@ -19,18 +19,26 @@ from .mixins import (
 )
 
 # Account and configurations
-from .account import Account, AccountType, AccountStatus
+from .account import Account
 
 # Workspace
-from .workspace import Workspace, WorkspaceType
+from .workspace import Workspace
 # DEFER TO V2: Workspace advanced config
 # from .workspace_config import WorkspaceConfig
 
 # Users and RBAC
-from .user import User, UserStatus
+from .user import User
 from .role import Role
 from .permission import Permission
-from .user_role import UserRole, RoleScope
+from .user_role import UserRole
+
+# Import enums from centralized location
+from core_platform.entities.enums import (
+    AccountType, AccountStatus,
+    WorkspaceType,
+    UserStatus,
+    RoleScope
+)
 
 # Workflow entities and types
 from .workflow_types import (
