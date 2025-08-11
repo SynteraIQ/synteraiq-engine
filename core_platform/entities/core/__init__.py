@@ -42,8 +42,6 @@ from .workflow_types import (
     RunStatus,
     StepStatus,
     StepType,
-    AgentType,
-    ExecutionMode,
     ApprovalDecision
 )
 
@@ -90,7 +88,5 @@ __all__ = [
     "RunStatus",
     "StepStatus",
     "StepType",
-    "AgentType",
-    "ExecutionMode",
     "ApprovalDecision",
 ]

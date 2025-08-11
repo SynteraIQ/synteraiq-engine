@@ -106,12 +106,12 @@ def upgrade() -> None:
     conn.execute(
         text("""
             INSERT INTO users (
-                id, account_id, email, username, full_name,
-                hashed_password, is_active, is_verified,
+                id, account_id, email, username, first_name, last_name,
+                password_hash, status, email_verified,
                 created_at, updated_at
             ) VALUES (
-                :id, :account_id, :email, :username, :full_name,
-                :hashed_password, true, true,
+                :id, :account_id, :email, :username, :first_name, :last_name,
+                :password_hash, 'active', true,
                 :now, :now
             )
         """),
@@ -120,8 +120,9 @@ def upgrade() -> None:
             "account_id": account_id,
             "email": "test@example.com",
             "username": "testuser",
-            "full_name": "Test User",
-            "hashed_password": pwd_context.hash("Test@123"),
+            "first_name": "Test",
+            "last_name": "User",
+            "password_hash": pwd_context.hash("Test@123"),
             "now": now
         }
     )
@@ -131,12 +132,12 @@ def upgrade() -> None:
     conn.execute(
         text("""
             INSERT INTO users (
-                id, account_id, email, username, full_name,
-                hashed_password, is_active, is_verified,
+                id, account_id, email, username, first_name, last_name,
+                password_hash, status, email_verified,
                 created_at, updated_at
             ) VALUES (
-                :id, :account_id, :email, :username, :full_name,
-                :hashed_password, true, true,
+                :id, :account_id, :email, :username, :first_name, :last_name,
+                :password_hash, 'active', true,
                 :now, :now
             )
         """),
@@ -145,8 +146,9 @@ def upgrade() -> None:
             "account_id": account_id,
             "email": "admin@example.com",
             "username": "adminuser",
-            "full_name": "Admin User",
-            "hashed_password": pwd_context.hash("Admin@123"),
+            "first_name": "Admin",
+            "last_name": "User",
+            "password_hash": pwd_context.hash("Admin@123"),
             "now": now
         }
     )
@@ -251,24 +253,44 @@ def upgrade() -> None:
     # Assign roles to users
     user_roles = [
         {
+            "id": str(uuid4()),
             "user_id": admin_user_id,
             "role_id": admin_role_id,
-            "workspace_id": None  # Account-level role
+            "scope": "account",
+            "account_id": account_id,
+            "workspace_id": None,
+            "assigned_by": admin_user_id,
+            "granted_at": now,
+            "is_active": True
         },
         {
+            "id": str(uuid4()),
             "user_id": test_user_id,
             "role_id": manager_role_id,
-            "workspace_id": workspace_id  # Workspace-level role
+            "scope": "workspace",
+            "account_id": account_id,
+            "workspace_id": workspace_id,
+            "assigned_by": admin_user_id,
+            "granted_at": now,
+            "is_active": True
         }
     ]
     
     for user_role in user_roles:
         conn.execute(
             text("""
-                INSERT INTO user_roles (user_id, role_id, workspace_id)
-                VALUES (:user_id, :role_id, :workspace_id)
+                INSERT INTO user_roles (
+                    id, user_id, role_id, scope, account_id, workspace_id,
+                    assigned_by, granted_at, is_active,
+                    created_at, updated_at
+                )
+                VALUES (
+                    :id, :user_id, :role_id, :scope, :account_id, :workspace_id,
+                    :assigned_by, :granted_at, :is_active,
+                    :now, :now
+                )
             """),
-            user_role
+            {**user_role, "now": now}
         )
     print("  ✅ Assigned roles to users")
     

@@ -1,16 +1,9 @@
-import enum
-from sqlalchemy import Column, ForeignKey, DateTime, UniqueConstraint, CheckConstraint, String, Enum, Boolean
+from sqlalchemy import Column, ForeignKey, DateTime, UniqueConstraint, CheckConstraint, Boolean, String
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.core.base import BaseEntity
-
-
-class RoleScope(str, enum.Enum):
-    """Defines the scope level of a role assignment"""
-    GLOBAL = "global"      # Platform-wide (super admin)
-    ACCOUNT = "account"    # Account-wide
-    WORKSPACE = "workspace"  # Workspace-specific
+from core_platform.entities.enums import RoleScope, validate_enum
 
 
 class UserRole(BaseEntity):
@@ -55,3 +48,8 @@ class UserRole(BaseEntity):
     account = relationship("Account")
     workspace = relationship("Workspace")
     assigned_by_user = relationship("User", foreign_keys=[assigned_by])
+    
+    @validates('scope')
+    def validate_scope(self, key, value):
+        """Validate role scope"""
+        return validate_enum(RoleScope, value)

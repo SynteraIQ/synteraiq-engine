@@ -1,36 +1,16 @@
 import os
 import sys
+import logging
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
 from alembic import context
+from sqlalchemy import engine_from_config, pool
 
-# Add the project root to the Python path
+# --- Python path so imports resolve when Alembic runs from /alembic ---
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
-# Import our entities for autogenerate support
+# --- Import your Base + register all models for autogenerate ---
 from core_platform.entities.core.base import Base
-
-# this is the Alembic Config object, which provides
-# access to the values within the .ini file in use.
-config = context.config
-
-# Set the database URL from environment if not in config
-if not config.get_main_option("sqlalchemy.url"):
-    database_url = os.environ.get(
-        "DATABASE_URL", 
-        "postgresql://postgres:postgres@localhost:5432/synteraiq_engine"
-    )
-    config.set_main_option("sqlalchemy.url", database_url)
-
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
-
-# Import all entities to ensure they're registered with Base.metadata
 from core_platform.entities.core import (
     account, user, workspace, role, permission, user_role
 )
@@ -41,58 +21,87 @@ from core_platform.entities.finance.capex import (
     capex_proposal, aop_project, approval_threshold
 )
 
-# Set target metadata for autogenerate support
+# --- Alembic config object & logging ---
+config = context.config
+if not config.get_main_option("sqlalchemy.url"):
+    database_url = os.environ.get(
+        "DATABASE_URL",
+        "postgresql://postgres:postgres@localhost:5432/synteraiq_engine",
+    )
+    config.set_main_option("sqlalchemy.url", database_url)
+
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+logger = logging.getLogger("alembic.env")
+
+# --- Metadata for autogenerate ---
 target_metadata = Base.metadata
 
-# other values from the config, defined by the needs of env.py,
-# can be acquired:
-# my_important_option = config.get_main_option("my_important_option")
-# ... etc.
+# --- Schema settings (override via env if needed) ---
+DB_SCHEMA = os.environ.get("DB_SCHEMA", "public")
 
+def include_object(object, name, type_, reflected, compare_to):
+    """Skip objects Alembic shouldn't manage."""
+    # don't try to diff Alembic's own version table
+    if type_ == "table" and name == "alembic_version":
+        return False
+    return True
+
+def process_revision_directives(context_, revision, directives):
+    """Drop empty autogenerate revisions to keep history clean."""
+    if getattr(config.cmd_opts, "autogenerate", False):
+        script = directives[0]
+        if script.upgrade_ops.is_empty():
+            directives[:] = []
+            logger.info("No changes in schema detected; skipping empty migration.")
 
 def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode.
-
-    This configures the context with just a URL
-    and not an Engine, though an Engine is acceptable
-    here as well.  By skipping the Engine creation
-    we don't even need a DBAPI to be available.
-
-    Calls to context.execute() here emit the given string to the
-    script output.
-
-    """
+    """Run migrations in 'offline' mode (emit SQL to script)."""
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        compare_type=True,
+        compare_server_default=True,
+        include_schemas=False,               # using search_path; set True if you manage multiple schemas explicitly
+        version_table_schema=DB_SCHEMA,
+        include_object=include_object,
+        process_revision_directives=process_revision_directives,
     )
 
     with context.begin_transaction():
+        # In offline mode we usually don't SET search_path; the DBA can set it when running the script.
         context.run_migrations()
 
-
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode.
-
-    In this scenario we need to create an Engine
-    and associate a connection with the context.
-
-    """
+    """Run migrations in 'online' mode (apply to a live DB)."""
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        future=True,
     )
 
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        # Note: public schema is default, no need to set search_path
+        
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            compare_type=True,                 # detect ENUM/length/nullable changes, etc.
+            compare_server_default=True,       # detect default changes
+            include_schemas=False,             # True if you want to autogen across schemas
+            version_table_schema=DB_SCHEMA,
+            render_as_batch=False,             # set True only for SQLite
+            include_object=include_object,
+            process_revision_directives=process_revision_directives,
+        )
 
         with context.begin_transaction():
             context.run_migrations()
-
 
 if context.is_offline_mode():
     run_migrations_offline()

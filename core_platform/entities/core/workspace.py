@@ -1,4 +1,3 @@
-import enum
 from sqlalchemy import (
     Column,
     String,
@@ -7,16 +6,10 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 from .base import BaseEntity
 from .mixins import StandardEntityMixin
-
-
-class WorkspaceType(str, enum.Enum):
-    """Types of workspaces within an account"""
-    ORGANIZATION = "organization"
-    DEPARTMENT = "department"
-    TEAM = "team"
+from core_platform.entities.enums import WorkspaceType, validate_enum
 
 
 class Workspace(BaseEntity, StandardEntityMixin):
@@ -56,3 +49,8 @@ class Workspace(BaseEntity, StandardEntityMixin):
     #     uselist=False,
     #     cascade="all, delete-orphan"
     # )
+    
+    @validates('type')
+    def validate_type(self, key, value):
+        """Validate workspace type"""
+        return validate_enum(WorkspaceType, value)

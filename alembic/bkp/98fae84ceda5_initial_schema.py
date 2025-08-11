@@ -61,16 +61,27 @@ def upgrade() -> None:
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('email', sa.String(length=255), nullable=False),
-        sa.Column('username', sa.String(length=100), nullable=False),
-        sa.Column('hashed_password', sa.String(length=255), nullable=False),
-        sa.Column('full_name', sa.String(length=255), nullable=True),
-        sa.Column('is_active', sa.Boolean(), server_default=sa.text('true'), nullable=False),
-        sa.Column('is_verified', sa.Boolean(), server_default=sa.text('false'), nullable=False),
-        sa.Column('last_login', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('username', sa.String(length=100), nullable=True),
+        sa.Column('password_hash', sa.String(length=255), nullable=True),
+        sa.Column('first_name', sa.String(length=100), nullable=False),
+        sa.Column('last_name', sa.String(length=100), nullable=False),
+        sa.Column('display_name', sa.String(length=255), nullable=True),
+        sa.Column('avatar_url', sa.String(length=500), nullable=True),
+        sa.Column('status', sa.String(length=20), server_default='active', nullable=False),
+        sa.Column('email_verified', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('last_login_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('last_login_ip', sa.String(length=45), nullable=True),
+        sa.Column('failed_login_attempts', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('locked_until', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('preferences', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.Column('notification_settings', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.Column('sso_provider', sa.String(length=50), nullable=True),
+        sa.Column('sso_id', sa.String(length=255), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id')
     )
+    op.create_index('idx_users_status', 'users', ['status'], unique=False)
     op.create_index('idx_users_account_email', 'users', ['account_id', 'email'], unique=True)
     op.create_index('idx_users_account_username', 'users', ['account_id', 'username'], unique=True)
 
@@ -139,16 +150,43 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('role_id', 'permission_id')
     )
 
-    # Create user_roles junction table
+    # Create user_roles table (not a simple junction - has additional fields)
     op.create_table('user_roles',
+        sa.Column('id', postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('user_id', postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column('role_id', postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column('scope', sa.String(length=20), nullable=False),
+        sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('workspace_id', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('assigned_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('granted_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('granted_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('expires_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('is_active', sa.Boolean(), server_default=sa.text('true'), nullable=False),
+        sa.CheckConstraint(
+            """
+            (scope = 'global' AND account_id IS NULL AND workspace_id IS NULL) OR
+            (scope = 'account' AND account_id IS NOT NULL AND workspace_id IS NULL) OR
+            (scope = 'workspace' AND account_id IS NOT NULL AND workspace_id IS NOT NULL)
+            """,
+            name='ck_user_role_scope_validity'
+        ),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['assigned_by'], ['users.id'], ),
+        sa.ForeignKeyConstraint(['granted_by'], ['users.id'], ),
         sa.ForeignKeyConstraint(['role_id'], ['roles.id'], ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], ondelete='CASCADE'),
-        sa.PrimaryKeyConstraint('user_id', 'role_id')
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('user_id', 'role_id', 'account_id', 'workspace_id', name='uq_user_role_scope')
     )
+    op.create_index('idx_user_roles_user_id', 'user_roles', ['user_id'], unique=False)
+    op.create_index('idx_user_roles_role_id', 'user_roles', ['role_id'], unique=False)
+    op.create_index('idx_user_roles_account_id', 'user_roles', ['account_id'], unique=False)
 
     # Create workflow_templates table
     op.create_table('workflow_templates',

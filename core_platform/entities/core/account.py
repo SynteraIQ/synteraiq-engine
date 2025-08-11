@@ -1,4 +1,3 @@
-import enum
 from sqlalchemy import (
     JSON,
     Column,
@@ -7,23 +6,15 @@ from sqlalchemy import (
     Index,
     ForeignKey
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 from .base import BaseEntity
 from .mixins import SoftDeleteMixin
-
-
-class AccountType(str, enum.Enum):
-    """Type of account"""
-    INDIVIDUAL = "individual"
-    BUSINESS = "business"
-    ENTERPRISE = "enterprise"
-
-
-class AccountStatus(str, enum.Enum):
-    """Account lifecycle status"""
-    ACTIVE = "active"
-    SUSPENDED = "suspended"
-    CANCELLED = "cancelled"
+from core_platform.entities.enums import (
+    AccountType,
+    AccountStatus,
+    Currency,
+    validate_enum
+)
 
 
 class Account(BaseEntity, SoftDeleteMixin):
@@ -55,7 +46,7 @@ class Account(BaseEntity, SoftDeleteMixin):
 
     # ---------- Regional Settings ----------
     country = Column(String(3), nullable=False, default="IND")       # ISO 3166-1 alpha-3
-    currency = Column(String(10), nullable=False, default="INR")     # ISO 4217
+    currency = Column(String(10), nullable=False, default=Currency.INR.value)     # ISO 4217
     timezone = Column(String(50), nullable=False, default="Asia/Kolkata")
     language = Column(String(10), nullable=False, default="en-IN")
 
@@ -74,3 +65,18 @@ class Account(BaseEntity, SoftDeleteMixin):
     users = relationship("User", back_populates="account", cascade="all, delete-orphan")
     workspaces = relationship("Workspace", back_populates="account", cascade="all, delete-orphan")
     roles = relationship("Role", back_populates="account")
+    
+    @validates('type')
+    def validate_type(self, key, value):
+        """Validate account type"""
+        return validate_enum(AccountType, value)
+    
+    @validates('status')
+    def validate_status(self, key, value):
+        """Validate account status"""
+        return validate_enum(AccountStatus, value)
+    
+    @validates('currency')
+    def validate_currency(self, key, value):
+        """Validate currency"""
+        return validate_enum(Currency, value)

@@ -49,6 +49,8 @@ async def run_migrations():
     """Run database migrations on application startup."""
     import subprocess
     import os
+    import sys
+    from pathlib import Path
     
     try:
         logger.info("Running database migrations...")
@@ -58,17 +60,30 @@ async def run_migrations():
         if not env.get("DATABASE_URL"):
             env["DATABASE_URL"] = str(settings.DATABASE_URL)
         
+        # Find alembic executable - prefer venv, fallback to system
+        project_root = Path(__file__).parent.parent
+        venv_alembic = project_root / "venv" / "bin" / "alembic"
+        
+        if venv_alembic.exists():
+            alembic_cmd = str(venv_alembic)
+            logger.info(f"Using alembic from venv: {alembic_cmd}")
+        else:
+            alembic_cmd = "alembic"
+            logger.info("Using system alembic")
+        
         # Run alembic upgrade
         result = subprocess.run(
-            ["alembic", "upgrade", "head"],
+            [alembic_cmd, "upgrade", "head"],
             env=env,
             capture_output=True,
             text=True,
-            cwd=os.path.dirname(os.path.dirname(__file__))  # Project root
+            cwd=str(project_root)
         )
         
         if result.returncode == 0:
             logger.info("Database migrations completed successfully")
+            if result.stdout:
+                logger.info(f"Migration output: {result.stdout}")
         else:
             logger.error(f"Migration failed: {result.stderr}")
             raise RuntimeError(f"Database migration failed: {result.stderr}")

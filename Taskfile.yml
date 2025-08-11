@@ -1,693 +1,108 @@
 version: '3'
 
 env:
-  PYTHON_VERSION: 3.12
   PROJECT_NAME: synteraiq_engine
-  API_PORT: 5001
-  POSTGRES_PORT: 5432
-  TEMPORAL_PORT: 7233
-  TEMPORAL_WEB_PORT: 8233
+  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_engine
 
 tasks:
-  # Setup tasks
-  setup:
-    desc: "Complete project setup (first time) - cross-platform"
-    cmds:
-      - cmd: python3 scripts/setup_cross_platform.py
-        platforms: [darwin, linux]
-      - cmd: python scripts/setup_cross_platform.py
-        platforms: [windows]
-  
-  setup:fresh:
-    desc: "Fresh setup - removes all containers and data first (cross-platform)"
-    cmds:
-      - cmd: python3 scripts/setup_cross_platform.py --fresh --yes
-        platforms: [darwin, linux]
-        ignore_error: false
-      - cmd: python scripts/setup_cross_platform.py --fresh --yes
-        platforms: [windows]
-        ignore_error: false
-  
-  setup:safe:
-    desc: "Safe setup - checks and handles existing containers"
-    cmds:
-      - task: setup
-      - cmd: |
-          echo ""
-          echo "=========================================="
-          echo "Setup Complete!"
-          echo "=========================================="
-          echo ""
-          echo "To start the development server:"
-          echo "   task dev"
-          echo ""
-          echo "API Documentation:"
-          echo "   http://localhost:8000/docs"
-          echo ""
-          echo "Test Credentials:"
-          echo "   - test@example.com / Test@123"
-          echo "   - admin@demo.com / Admin@123"
-          echo ""
-          echo "=========================================="
-
-  quick-start:
-    desc: "Quick start for new developers (alias for setup)"
-    cmds:
-      - task: setup
-
-  setup:python:
-    desc: "Setup Python environment"
-    cmds:
-      - cmd: python3 -m venv venv
-        platforms: [darwin, linux]
-      - cmd: python -m venv venv
-        platforms: [windows]
-      - cmd: ./venv/bin/pip install --upgrade pip
-        platforms: [darwin, linux]
-      - cmd: venv\Scripts\pip.exe install --upgrade pip
-        platforms: [windows]
-      - cmd: ./venv/bin/pip install -r requirements.txt
-        platforms: [darwin, linux]
-      - cmd: venv\Scripts\pip.exe install -r requirements.txt
-        platforms: [windows]
-    status:
-      - test -d venv
-
-  setup:docker:
-    desc: "Check Docker availability"
-    cmds:
-      - docker --version
-      - docker compose version
-    preconditions:
-      - sh: which docker
-        msg: "Docker is not installed. Please install Docker first."
-      - sh: docker compose version >/dev/null 2>&1 || which docker-compose >/dev/null 2>&1
-        msg: "Docker Compose is not installed. Please install Docker Compose (V2) or docker-compose (V1)."
-
-  # Database tasks
-  # 🚀 AUTO-MIGRATIONS: Database initialization and migrations now run automatically
-  #    on app startup (both development and production). Manual commands below are
-  #    for debugging/special cases only.
-  
-  db:ensure-ready:
-    desc: "Ensure database exists and has tables (for fresh dev setup)"
+  # Main development commands
+  dev:
+    desc: "Start development server (auto-runs migrations)"
     deps: [services:up]
     cmds:
+      - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
       - |
-        echo "🔍 Checking database readiness..."
-        # Wait for PostgreSQL
+        echo "🚀 Starting API Gateway..."
+        echo "📚 Docs: http://localhost:8000/docs"
+        echo "🔐 Test: test@example.com / Test@123"
+        ./venv/bin/python run_api_gateway.py
+
+  setup:
+    desc: "Initial project setup"
+    cmds:
+      - python3 -m venv venv || true
+      - ./venv/bin/pip install --upgrade pip
+      - ./venv/bin/pip install -r requirements.txt
+      - task: services:up
+      - echo "✅ Setup complete! Run 'task dev' to start."
+
+  fresh:
+    desc: "Fresh start - removes all data"
+    cmds:
+      - task: down
+      - docker compose down -v
+      - task: services:up
+      - echo "✅ Fresh setup complete! Run 'task dev' to start."
+
+  # Docker services
+  services:up:
+    desc: "Start PostgreSQL and other services"
+    cmds:
+      - docker compose up -d
+      - |
         until docker compose exec -T postgres pg_isready -U postgres; do
           echo "Waiting for PostgreSQL..."
           sleep 2
         done
-      - |
-        # Create database if it doesn't exist
-        docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
-      - |
-        # Check if tables exist
-        TABLE_COUNT=$(docker compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public';" | tr -d ' ')
-        if [ "$TABLE_COUNT" -eq "0" ]; then
-          echo "📦 No tables found. Creating database schema..."
-          # Option 1: Use SQL script for quick setup
-          docker compose exec -T postgres psql -U postgres -d {{.PROJECT_NAME}} < scripts/db/create_mvp_tables.sql
-          echo "✅ Tables created via SQL script"
-          
-          # Mark as migrated so Alembic knows
-          ./venv/bin/alembic stamp head
-          echo "✅ Marked as migrated in Alembic"
-        else
-          echo "✅ Database has $TABLE_COUNT tables"
-        fi
-      - |
-        # Run any pending migrations
-        echo "🔄 Checking for pending migrations..."
-        ./venv/bin/alembic upgrade head
-        echo "✅ Database is ready!"
-  
-  db:fresh:
-    desc: "⚠️  DANGER: Drop and recreate database with fresh schema (MVP clean start)"
-    dir: "."
-    cmds:
-      - |
-        echo "🗄️  Fresh Database Setup for MVP"
-        echo "================================"
-        echo ""
-        echo "⚠️  WARNING: This will completely DROP and RECREATE the database!"
-        echo "   Database: {{.PROJECT_NAME}}"
-        echo ""
-        read -p "Are you sure you want to continue? (yes/no): " -r
-        echo ""
-        if [[ ! $REPLY =~ ^[Yy]es$ ]]; then
-            echo "❌ Aborted. Database was not modified."
-            exit 1
-        fi
-      - task: down
-      - |
-        echo "2️⃣  Dropping existing database..."
-        docker compose exec -T postgres psql -U postgres -d postgres -c "DROP DATABASE IF EXISTS {{.PROJECT_NAME}};" || true
-      - |
-        echo "3️⃣  Creating fresh database..."
-        docker compose exec -T postgres psql -U postgres -d postgres -c "CREATE DATABASE {{.PROJECT_NAME}};"
-      - |
-        echo "4️⃣  Running Alembic migrations..."
-        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
-        ./venv/bin/alembic upgrade head
-      - |
-        echo ""
-        echo "✅ Fresh database setup complete!"
-        echo ""
-        echo "Next steps:"
-        echo "  1. Start the services: task dev"
-        echo "  2. The MVP test data will be automatically inserted"
-        echo ""
-        echo "Test account credentials:"
-        echo "  Email: test@example.com"
-        echo "  Password: Test@123"
 
-  db:init:
-    desc: "Initialize database (automatic on app startup - this is for manual use only)"
-    dir: "."
-    deps: ["services:up"]
-    cmds:
-      - |
-        echo "⚠️  Note: Database initialization happens automatically on app startup"
-        echo "This command is for manual initialization only"
-        echo ""
-        echo "Waiting for PostgreSQL to be ready..."
-        until docker compose exec -T postgres pg_isready -U postgres -d {{.PROJECT_NAME}}; do
-          echo "Waiting for PostgreSQL..."
-          sleep 2
-        done
-      - |
-        echo "Creating database if it doesn't exist..."
-        docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} || echo "Database already exists"
-      - |
-        echo "Running Alembic migrations..."
-        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
-        ./venv/bin/alembic upgrade head
-      - |
-        echo "Adding seed data..."
-        ./venv/bin/python scripts/seed_data/quick_test_user.py || echo "Seed data already exists"
-
-  db:reset:
-    desc: "Reset database (drop and recreate)"
-    deps: [services:up]
-    cmds:
-      - |
-        echo "Dropping database..."
-        docker compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
-      - task: db:init
-      - task: db:test-user
-  
-  reset:
-    desc: "Complete reset - removes all containers, volumes, and starts fresh"
-    cmds:
-      - cmd: |
-          echo "Complete Backend Reset"
-          echo "========================"
-          echo "This will:"
-          echo "  - Stop all containers"
-          echo "  - Remove all volumes (data)"
-          echo "  - Start fresh with test@example.com"
-          echo ""
-          echo "Type 'yes' to continue or press Ctrl+C to cancel"
-      - cmd: docker compose down -v
-        ignore_error: true
-      - task: services:up
-      - task: db:ensure-ready
-      - cmd: |
-          echo ""
-          echo "✅ Reset complete!"
-          echo "  Test users created via migration:"
-          echo "    - test@example.com / Test@123"
-          echo "    - admin@example.com / Admin@123"
-  
-  reset:quick:
-    desc: "Quick reset - just database, keeps containers"
-    cmds:
-      - task: db:reset
-      - task: db:demo
-      - task: test:verify
-
-  db:demo:
-    desc: "Initialize database with comprehensive demo data"
-    dir: "."
-    deps: ["services:up"]
-    cmds:
-      - |
-        echo "Running comprehensive demo data initialization..."
-        ./venv/bin/python scripts/db/init_gateway_db.py
-
-  db:test-user:
-    desc: "Add quick test user to existing database"
-    dir: "."
-    deps: ["services:up"]
-    cmds:
-      - |
-        echo "Adding quick test user..."
-        ./venv/bin/python scripts/seed_data/quick_test_user.py || echo "Test user already exists"
-
-  db:shell:
-    desc: "Open PostgreSQL shell"
-    deps: [services:up]
-    cmds:
-      - docker compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
-
-  db:migrate:
-    desc: "Run database migrations manually (automatic on app startup)"
-    deps: [services:up]
-    cmds:
-      - |
-        echo "⚠️  Note: Migrations run automatically on app startup"
-        echo "This command is for manual migration only"
-        echo ""
-        echo "Running Alembic migrations..."
-        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
-        ./venv/bin/alembic upgrade head
-
-  db:migration:new:
-    desc: "Create new database migration"
-    cmds:
-      - |
-        echo "Creating new migration..."
-        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
-        ./venv/bin/alembic revision --autogenerate -m "{{.CLI_ARGS}}"
-
-  db:migration:history:
-    desc: "Show migration history"
-    cmds:
-      - |
-        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
-        ./venv/bin/alembic history
-
-  db:migration:current:
-    desc: "Show current migration version"
-    cmds:
-      - |
-        export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/{{.PROJECT_NAME}}"
-        ./venv/bin/alembic current
-
-  # Seed data tasks
-  db:seed:
-    desc: "Seed database with environment-specific data"
-    deps: [services:up]
-    vars:
-      ENV: '{{.ENV | default "development"}}'
-    cmds:
-      - |
-        echo "Seeding database for {{.ENV}} environment..."
-        ./venv/bin/python scripts/seed_data/seed_database.py --env {{.ENV}}
-
-  db:seed:dev:
-    desc: "Seed database with development data"
-    deps: [services:up]
-    cmds:
-      - task: db:seed
-        vars:
-          ENV: development
-
-  db:seed:staging:
-    desc: "Seed database with staging data"
-    deps: [services:up]
-    cmds:
-      - task: db:seed
-        vars:
-          ENV: staging
-
-  db:seed:production:
-    desc: "Seed database with production data (requires PLATFORM_ADMIN_PASSWORD env var)"
-    deps: [services:up]
-    cmds:
-      - |
-        echo "⚠️  Production seeding requires PLATFORM_ADMIN_PASSWORD environment variable"
-        echo "Are you sure you want to seed production? This action requires --force flag."
-        ./venv/bin/python scripts/seed_data/seed_database.py --env production --force
-
-  db:seed:check:
-    desc: "Check if database needs seeding"
-    deps: [services:up]
-    cmds:
-      - ./venv/bin/python scripts/seed_data/seed_database.py --check
-
-  db:seed:stats:
-    desc: "Show database statistics"
-    deps: [services:up]
-    cmds:
-      - ./venv/bin/python scripts/seed_data/seed_database.py --stats
-
-  db:seed:clear:
-    desc: "Clear all data and reseed database (DANGEROUS!)"
-    deps: [services:up]
-    vars:
-      ENV: '{{.ENV | default "development"}}'
-    cmds:
-      - |
-        echo "⚠️  WARNING: This will DELETE ALL DATA from the database!"
-        echo "Environment: {{.ENV}}"
-        read -p "Type '{{.ENV}}' to confirm: " confirm
-        if [ "$confirm" = "{{.ENV}}" ]; then
-          ./venv/bin/python scripts/seed_data/seed_database.py --env {{.ENV}} --clear
-        else
-          echo "Confirmation failed. Aborting."
-          exit 1
-        fi
-
-  db:test-user:
-    desc: "Create quick test user for login testing"
-    deps: [services:up]
-    cmds:
-      - |
-        echo "Creating quick test user..."
-        ./venv/bin/python scripts/seed_data/quick_test_user.py
-        echo ""
-        echo "✅ Test user ready for login:"
-        echo "📧 Email: test@example.com"
-        echo "🔑 Password: Test@123"
-
-
-  services:up:
-    desc: "Start all infrastructure services"
-    cmds:
-      - docker compose up -d
-  services:down:
-    desc: "Stop all infrastructure services"
+  down:
+    desc: "Stop all services"
     cmds:
       - docker compose down
 
-  services:logs:
+  # Database commands
+  db:shell:
+    desc: "PostgreSQL shell"
+    cmds:
+      - docker compose exec postgres psql -U postgres -d {{.PROJECT_NAME}}
+
+  db:reset:
+    desc: "Reset database (drop and recreate)"
+    cmds:
+      - docker compose exec -T postgres dropdb -U postgres --if-exists {{.PROJECT_NAME}}
+      - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}}
+      - ./venv/bin/alembic upgrade head
+
+  # Migration commands
+  migrate:
+    desc: "Run pending migrations"
+    cmds:
+      - ./venv/bin/alembic upgrade head
+
+  migration:new:
+    desc: "Create new migration"
+    cmds:
+      - ./venv/bin/alembic revision --autogenerate -m "{{.CLI_ARGS}}"
+
+  migration:history:
+    desc: "Show migration history"
+    cmds:
+      - ./venv/bin/alembic history
+
+  migration:current:
+    desc: "Show current migration"
+    cmds:
+      - ./venv/bin/alembic current
+
+  # Testing
+  test:
+    desc: "Run tests"
+    cmds:
+      - ./venv/bin/pytest tests/ -v
+
+  # Utilities
+  logs:
     desc: "Show service logs"
     cmds:
-      - docker compose logs -f {{.CLI_ARGS | default "postgres temporal temporal-web temporal-worker"}}
+      - docker compose logs -f {{.CLI_ARGS}}
 
-  services:status:
-    desc: "Show service status"
+  status:
+    desc: "Show service status"  
     cmds:
       - docker compose ps
 
-  # Development tasks
-  dev:
-    desc: "Start new API Gateway development environment"
-    deps: [services:up]
-    cmds:
-      # Ensure database is ready
-      - task: db:ensure-ready
-      # Note: Test data is now handled by Alembic migration (008952e6ddeb)
-      # The migration runs automatically when the API starts
-      - task: gateway:dev
-
-  dev:legacy:
-    desc: "Start legacy API development environment"
-    deps: [services:up]
-    cmds:
-      - task: api:dev
-
-  gateway:dev:
-    desc: "Start API Gateway development server (migrations run automatically)"
-    dir: "."
-    cmds:
-      - cmd: |
-          echo "Starting API Gateway development server..."
-          echo "✨ Migrations will run automatically on startup"
-          echo ""
-          echo "API: http://localhost:8000/api/v1"
-          echo "Docs: http://localhost:8000/docs"
-          echo "Health: http://localhost:8000/health"
-          echo "Test Login: test@example.com / Test@123"
-          ./venv/bin/python run_api_gateway.py
-        platforms: [darwin, linux]
-      - cmd: |
-          echo "Starting API Gateway development server..."
-          echo "✨ Migrations will run automatically on startup"
-          echo.
-          echo "API: http://localhost:8000/api/v1"
-          echo "Docs: http://localhost:8000/docs"
-          echo "Health: http://localhost:8000/health"
-          echo "Test Login: test@example.com / Test@123"
-          venv\Scripts\python.exe run_api_gateway.py
-        platforms: [windows]
-
-  gateway:setup:
-    desc: "Setup API Gateway with test user (database auto-initializes on startup)"
-    cmds:
-      - task: services:up
-      - |
-        echo "✅ Services started!"
-        echo "Database will initialize automatically when you run 'task dev'"
-        echo ""
-        echo "Next steps:"
-        echo "1. Run 'task dev' to start the server"
-        echo "2. Database & migrations will run automatically"
-        echo "3. Use test@example.com / Test@123 to login"
-
-  gateway:test:
-    desc: "Test API Gateway authentication endpoints"
-    cmds:
-      - |
-        echo "🧪 Testing API Gateway authentication..."
-        ./venv/bin/python test_new_auth.py
-
-  gateway:login:
-    desc: "Quick test login to get JWT token"
-    cmds:
-      - |
-        echo "🔐 Getting test token..."
-        curl -s http://localhost:8000/api/v1/auth/test-token | jq -r '.access_token' | head -c 50
-        echo "..."
-        echo ""
-        echo "Full response:"
-        curl -s http://localhost:8000/api/v1/auth/test-token | jq '.'
-
-  api:dev:
-    desc: "Start legacy FastAPI development server"
-    dir: "."
-    cmds:
-      - |
-        echo "🚀 Starting legacy FastAPI development server..."
-        echo "📍 API: http://localhost:{{.API_PORT}}"
-        echo "📚 Docs: http://localhost:{{.API_PORT}}/docs"
-        echo "🏥 Health: http://localhost:{{.API_PORT}}/health"
-        echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        ./venv/bin/python -m uvicorn api.main:app --reload --host 0.0.0.0 --port {{.API_PORT}} --log-level info
-    preconditions:
-      - sh: test -d venv
-        msg: "Virtual environment not found. Run 'task setup:python' first."
-      - sh: docker compose ps postgres | grep -q "Up"
-        msg: "PostgreSQL not running. Run 'task services:up' first."
-
-  worker:
-    desc: "Start Python Temporal worker"
-    dir: "."
-    cmds:
-      - |
-        echo "🔧 Starting Temporal Python worker..."
-        echo "🌐 Temporal UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        source venv/bin/activate && PYTHONPATH=. python -m flow.temporal.python.worker
-    preconditions:
-      - sh: docker compose ps temporal | grep -q "Up"
-        msg: "Temporal server not running. Run 'task services:up' first."
-
-  # Testing tasks
-  test:
-    desc: "Run all tests"
-    cmds:
-      - task: test:api
-      - task: test:auth
-      - task: test:capex
-
-  test:api:
-    desc: "Test API endpoints"
-    dir: "."
-    cmds:
-      - source venv/bin/activate && python tests/test_server.py
-
-  test:auth:
-    desc: "Test authentication"
-    dir: "."
-    cmds:
-      - source venv/bin/activate && python tests/test_auth.py
-
-  test:capex:
-    desc: "Test CapEx workflow"
-    dir: "."
-    cmds:
-      - source venv/bin/activate && python tests/test_capex_workflow.py
-
-  test:integration:
-    desc: "Run integration tests"
-    dir: "."
-    cmds:
-      - source venv/bin/activate && python tests/test_frontend_integration.py
-      - source venv/bin/activate && python tests/test_pagination_integration.py
-
-  # Utility tasks
   clean:
-    desc: "Clean up temporary files and caches"
+    desc: "Clean Python cache files"
     cmds:
       - find . -type d -name "__pycache__" -delete 2>/dev/null || true
       - find . -type f -name "*.pyc" -delete 2>/dev/null || true
-      - find . -type d -name ".pytest_cache" -delete 2>/dev/null || true
-      - rm -f *.log 2>/dev/null || true
-
-  clean:all:
-    desc: "Clean everything including Docker volumes"
-    cmds:
-      - task: services:down
-      - task: clean
-      - docker compose down -v
-      - docker system prune -f
-
-  docker:fix:
-    desc: "Fix common Docker issues"
-    cmds:
-      - |
-        echo "🔧 Fixing Docker issues..."
-        echo "1. Checking Docker daemon status..."
-        docker info >/dev/null 2>&1 || (echo "❌ Docker daemon not running. Please start Docker Desktop." && exit 1)
-        echo "✅ Docker daemon is running"
-
-        echo "2. Cleaning Docker contexts..."
-        rm -rf ~/.docker/contexts/meta 2>/dev/null || true
-
-        echo "3. Testing Docker Compose..."
-        docker compose version
-
-        echo "4. Cleaning up any stale containers..."
-        docker compose down 2>/dev/null || true
-
-        echo "✅ Docker troubleshooting complete!"
-
-  install:
-    desc: "Install system dependencies (requires sudo)"
-    cmds:
-      - |
-        echo "Installing system dependencies..."
-        if [[ "$OSTYPE" == "darwin"* ]]; then
-          # macOS with Homebrew
-          brew install python@{{.PYTHON_VERSION}} docker docker-compose
-        elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-          # Linux with apt
-          sudo apt-get update
-          sudo apt-get install -y python{{.PYTHON_VERSION}} python{{.PYTHON_VERSION}}-venv docker.io docker-compose
-        else
-          echo "Unsupported OS. Please install dependencies manually:"
-          echo "- Python {{.PYTHON_VERSION}}"
-          echo "- Docker & Docker Compose"
-        fi
-
-  # Information tasks
-  info:
-    desc: "Show project information and URLs"
-    cmds:
-      - |
-        echo "🚀 Synteraiq Engine - Project Information"
-        echo "========================================"
-        echo ""
-        echo "📍 API Server: http://localhost:8000 (Gateway)"
-        echo "📚 API Documentation: http://localhost:8000/docs"
-        echo "🏥 Health Check: http://localhost:8000/health"
-        echo "🌐 Temporal Web UI: http://localhost:{{.TEMPORAL_WEB_PORT}}"
-        echo ""
-        echo "🗄️  Database: postgresql://postgres:postgres@localhost:{{.POSTGRES_PORT}}/{{.PROJECT_NAME}} (Docker)"
-        echo "⚡ Temporal Server: localhost:{{.TEMPORAL_PORT}}"
-        echo "✨ Migrations: Automatic on app startup"
-        echo ""
-        echo "🔧 Common Commands:"
-        echo "   task dev           # Start development environment (auto-migrations)"
-        echo "   task services:up   # Start infrastructure services only"
-        echo "   task test          # Run all tests"
-        echo "   task clean         # Clean temporary files"
-        echo ""
-        echo "🔐 Test Account: test@example.com / Test@123"
-        echo ""
-
-  # Test tasks
-  test:verify:
-    desc: "Verify backend setup and test@example.com account"
-    cmds:
-      - |
-        echo "Verifying backend setup..."
-        # Just check if test user exists in database
-        ./venv/bin/python -c "
-        import asyncio
-        from sqlalchemy import select
-        from core_platform.db.async_session import AsyncSessionLocal
-        from core_platform.entities.core import User
-        
-        async def check():
-            async with AsyncSessionLocal() as session:
-                stmt = select(User).where(User.email == 'test@example.com')
-                result = await session.execute(stmt)
-                user = result.scalar_one_or_none()
-                if user:
-                    print('✅ Test user exists: test@example.com')
-                else:
-                    print('❌ Test user not found!')
-                    exit(1)
-        
-        asyncio.run(check())
-        "
-  
-  test:fresh:
-    desc: "Test with fresh backend (removes all data)"
-    cmds:
-      - |
-        echo "Starting fresh backend test..."
-        chmod +x scripts/test_backend_setup.sh
-        ./scripts/test_backend_setup.sh --fresh
-  
-  test:integration:
-    desc: "Run integration tests with Newman"
-    cmds:
-      - |
-        echo "Running integration tests..."
-        chmod +x scripts/run_integration_tests.sh
-        ./scripts/run_integration_tests.sh
-  
-  test:integration:fresh:
-    desc: "Run integration tests with fresh backend"
-    cmds:
-      - |
-        echo "Running integration tests with fresh backend..."
-        chmod +x scripts/run_integration_tests.sh
-        ./scripts/run_integration_tests.sh --fresh
-  
-  test:smoke:
-    desc: "Run smoke tests (quick essential tests)"
-    cmds:
-      - |
-        echo "Running smoke tests..."
-        chmod +x scripts/run_integration_tests.sh
-        ./scripts/run_integration_tests.sh --smoke
-  
-  test:capex:
-    desc: "Test CapEx endpoints specifically"
-    cmds:
-      - |
-        echo "Testing CapEx endpoints..."
-        python3 test_capex_endpoints.py
-
-  help:
-    desc: "Show available tasks"
-    cmds:
-      - task --list
-
-  # Shortcuts for common operations
-  up:
-    desc: "Start everything (alias for dev)"
-    cmds:
-      - task: dev
-
-  down:
-    desc: "Stop everything (alias for services:down)"
-    cmds:
-      - task: services:down
-
-  logs:
-    desc: "Show all service logs (alias for services:logs)"
-    cmds:
-      - task: services:logs
-
-  status:
-    desc: "Show service status (alias for services:status)"
-    cmds:
-      - task: services:status

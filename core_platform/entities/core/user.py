@@ -1,18 +1,10 @@
-import enum
 from sqlalchemy import Column, String, Boolean, DateTime, JSON, Index, Integer
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.core.base import BaseEntity
 from core_platform.entities.core.mixins import StandardEntityMixin
-
-
-class UserStatus(str, enum.Enum):
-    """User account status"""
-    ACTIVE = "active"
-    INACTIVE = "inactive"
-    SUSPENDED = "suspended"
-    PENDING = "pending"
+from core_platform.entities.enums import UserStatus, validate_enum
 
 
 class User(BaseEntity, StandardEntityMixin):
@@ -36,7 +28,7 @@ class User(BaseEntity, StandardEntityMixin):
     avatar_url = Column(String(500), nullable=True)
     
     # Status
-    status = Column(String(20), default=UserStatus.ACTIVE, nullable=False)
+    status = Column(String(20), default=UserStatus.ACTIVE.value, nullable=False)
     email_verified = Column(Boolean, default=False, nullable=False)
     
     # Authentication tracking
@@ -74,3 +66,8 @@ class User(BaseEntity, StandardEntityMixin):
         """Get all permissions for a user in a workspace"""
         # This would aggregate permissions from all roles
         pass
+    
+    @validates('status')
+    def validate_status(self, key, value):
+        """Validate status field"""
+        return validate_enum(UserStatus, value)
