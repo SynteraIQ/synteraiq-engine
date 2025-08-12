@@ -89,9 +89,9 @@ repos:
   # Custom hooks
   - repo: local
     hooks:
-      - id: validate-migrations
-        name: Validate Entity-Migration Alignment
-        entry: ./venv/bin/python scripts/validate_migrations.py --validate
+      - id: check-drift
+        name: Check Entity-Database Drift
+        entry: ./venv/bin/python scripts/db/check_alembic_drift.py --strict
         language: system
         files: ^(alembic/versions/.*\.py|core_platform/entities/.*\.py)$
         pass_filenames: false
@@ -102,7 +102,7 @@ repos:
         entry: ./venv/bin/python -m py_compile
         language: system
         files: ^alembic/versions/.*\.py$
-        
+
       - id: validate-python-syntax
         name: Validate Python Syntax
         entry: ./venv/bin/python scripts/validate_syntax.py

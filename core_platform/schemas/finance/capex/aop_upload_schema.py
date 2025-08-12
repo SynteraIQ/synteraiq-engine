@@ -9,7 +9,7 @@ from decimal import Decimal
 from uuid import UUID
 from datetime import datetime
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from fastapi import UploadFile
 
 from core_platform.entities.finance import ProjectPriority
@@ -129,6 +129,11 @@ class AOPProjectDetailResponse(BaseModel):
     nature: str
     priority: ProjectPriority
     category: Optional[str] = None
+    
+    # Add validator for priority enum
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
     
     # WBS Information
     io_wbs_issued: bool = False
@@ -348,6 +353,11 @@ class AOPProjectImportRow(BaseModel):
     nature: str  # Will convert to ProjectNature enum
     priority: str  # Will convert to ProjectPriority enum
     category: Optional[str] = None
+    
+    # Add validator for priority enum
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
     wbs_number: Optional[str] = None
     io_wbs_issued: Optional[bool] = False
     covered_in_mytp: Optional[bool] = False

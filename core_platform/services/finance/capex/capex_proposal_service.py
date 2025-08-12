@@ -349,9 +349,9 @@ class CapExProposalService:
             return None
         
         # Check if editable (only DRAFT status)
-        if proposal.status != ProposalStatus.DRAFT:
+        if proposal.status != ProposalStatus.DRAFT.value:
             raise ValueError(
-                f"Proposal cannot be edited in status {proposal.status.value}. "
+                f"Proposal cannot be edited in status {proposal.status}. "
                 f"Only DRAFT proposals can be edited."
             )
         
@@ -406,15 +406,16 @@ class CapExProposalService:
             raise ValueError(f"Proposal {proposal_id} not found")
         
         # Validate status transition
-        if proposal.status not in [ProposalStatus.DRAFT, ProposalStatus.REJECTED]:
+        valid_statuses = [ProposalStatus.DRAFT.value, ProposalStatus.REJECTED.value]
+        if proposal.status not in valid_statuses:
             raise ValueError(
-                f"Cannot submit proposal in status {proposal.status.value}. "
+                f"Cannot submit proposal in status {proposal.status}. "
                 f"Only DRAFT or REJECTED proposals can be submitted."
             )
         
-        # Update proposal
+        # Update proposal - set status to PENDING_APPROVAL when submitted
         update_data = {
-            'status': ProposalStatus.SUBMITTED,
+            'status': ProposalStatus.PENDING_APPROVAL.value,
             'submitted_by': user_id,
             'submitted_at': datetime.utcnow()
         }
@@ -520,7 +521,7 @@ class CapExProposalService:
                 # Update proposal with workflow IDs
                 update_data = {
                     'workflow_instance_id': workflow_instance_id,
-                    'status': ProposalStatus.PENDING_APPROVAL
+                    'status': ProposalStatus.PENDING_APPROVAL.value
                 }
                 
                 if workflow_definition_id:
@@ -563,9 +564,9 @@ class CapExProposalService:
             raise ValueError(f"Proposal {proposal_id} not found")
         
         # Validate status
-        if proposal.status != ProposalStatus.PENDING_APPROVAL:
+        if proposal.status != ProposalStatus.PENDING_APPROVAL.value:
             raise ValueError(
-                f"Cannot approve proposal in status {proposal.status.value}. "
+                f"Cannot approve proposal in status {proposal.status}. "
                 f"Only PENDING_APPROVAL proposals can be approved."
             )
         
@@ -573,7 +574,7 @@ class CapExProposalService:
         
         # Update proposal
         update_data = {
-            'status': ProposalStatus.APPROVED,
+            'status': ProposalStatus.APPROVED.value,
             'approved_by': user_id,
             'approved_at': datetime.utcnow(),
             'approval_notes': data.approval_notes
@@ -612,9 +613,10 @@ class CapExProposalService:
             raise ValueError(f"Proposal {proposal_id} not found")
         
         # Validate status
-        if proposal.status not in [ProposalStatus.PENDING_APPROVAL, ProposalStatus.ON_HOLD]:
+        valid_statuses = [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.ON_HOLD.value]
+        if proposal.status not in valid_statuses:
             raise ValueError(
-                f"Cannot reject proposal in status {proposal.status.value}. "
+                f"Cannot reject proposal in status {proposal.status}. "
                 f"Only PENDING_APPROVAL or ON_HOLD proposals can be rejected."
             )
         
@@ -622,7 +624,7 @@ class CapExProposalService:
         
         # Update proposal
         update_data = {
-            'status': ProposalStatus.REJECTED,
+            'status': ProposalStatus.REJECTED.value,
             'rejection_reason': data.rejection_reason,
             'workflow_state': proposal.workflow_state or {}
         }
@@ -662,9 +664,9 @@ class CapExProposalService:
             return False
         
         # Only allow deletion of draft proposals
-        if proposal.status != ProposalStatus.DRAFT:
+        if proposal.status != ProposalStatus.DRAFT.value:
             raise ValueError(
-                f"Cannot delete proposal in status {proposal.status.value}. "
+                f"Cannot delete proposal in status {proposal.status}. "
                 f"Only DRAFT proposals can be deleted."
             )
         
@@ -776,7 +778,7 @@ class CapExProposalService:
         # Calculate total requested from all proposals
         total_requested = sum(
             p.budget_base for p in all_proposals
-            if p.status != ProposalStatus.REJECTED
+            if p.status != ProposalStatus.REJECTED.value
         )
         
         # Check if within budget

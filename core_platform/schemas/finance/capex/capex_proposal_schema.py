@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 
 from core_platform.entities.finance import ProposalCategory, ProposalStatus, AttachmentType
+from core_platform.schemas.utils.validators import normalize_enum_validator
 
 
 # ============================================================================
@@ -87,6 +88,14 @@ class CapExProposalCreate(BaseModel):
     priority: str = Field("medium", description="Priority: low, medium, high, critical")
     expected_completion_date: Optional[datetime] = Field(None)
     vendor_details: Dict[str, Any] = Field(default_factory=dict)
+    
+    # Add validators for enum fields
+    _normalize_category = field_validator('category', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
     
     @field_validator('proposal_no')
     @classmethod
@@ -182,6 +191,14 @@ class CapExProposalUpdate(BaseModel):
     expected_completion_date: Optional[datetime] = None
     vendor_details: Optional[Dict[str, Any]] = None
     
+    # Add validators for enum fields
+    _normalize_category = field_validator('category', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    
     @model_validator(mode='after')
     def validate_updates(self):
         """Validate currency updates are consistent"""
@@ -235,6 +252,17 @@ class CapExProposalResponse(BaseModel):
     # Status
     status: ProposalStatus
     submitted_by: Optional[UUID]
+    
+    # Add validators for enum fields
+    _normalize_category = field_validator('category', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_status = field_validator('status', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
     submitter_name: Optional[str] = Field(None, description="Name of submitter")
     submitted_at: Optional[datetime]
     
@@ -385,6 +413,17 @@ class CapExProposalListItem(BaseModel):
     category: ProposalCategory
     status: ProposalStatus
     priority: str
+    
+    # Add validators for enum fields
+    _normalize_category = field_validator('category', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_status = field_validator('status', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
     
     # Department
     department_name: Optional[str] = None
@@ -627,6 +666,17 @@ class CapExProposalFilter(BaseModel):
     
     status: Optional[ProposalStatus] = None
     category: Optional[ProposalCategory] = None
+    
+    # Add validators for enum fields
+    _normalize_status = field_validator('status', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_category = field_validator('category', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
+    _normalize_priority = field_validator('priority', mode='before')(
+        lambda cls, v: v.lower() if isinstance(v, str) else v
+    )
     aop_project_id: Optional[UUID] = None
     priority: Optional[str] = None
     submitted_by: Optional[UUID] = None

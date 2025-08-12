@@ -304,8 +304,8 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
         
         # Define valid transitions
         valid_transitions = {
-            ProposalStatus.DRAFT: [ProposalStatus.SUBMITTED, ProposalStatus.CANCELLED],
-            ProposalStatus.SUBMITTED: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.DRAFT, ProposalStatus.CANCELLED],
+            ProposalStatus.DRAFT: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.CANCELLED],  # Can go directly to PENDING_APPROVAL when submitted
+            ProposalStatus.SUBMITTED: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.DRAFT, ProposalStatus.CANCELLED],  # Legacy support for SUBMITTED status
             ProposalStatus.PENDING_APPROVAL: [ProposalStatus.APPROVED, ProposalStatus.REJECTED, ProposalStatus.ON_HOLD],
             ProposalStatus.ON_HOLD: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.REJECTED, ProposalStatus.CANCELLED],
             ProposalStatus.APPROVED: [],  # Final state
@@ -407,7 +407,7 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
             'description': self.description,
             'justification': self.justification,
             'payback_roi': self.payback_roi,
-            'status': self.status.value if self.status else None,
+            'status': self.status if self.status else None,
             'submitted_by': str(self.submitted_by) if self.submitted_by else None,
             'submitted_at': self.submitted_at.isoformat() if self.submitted_at else None,
             'currency': self.currency,

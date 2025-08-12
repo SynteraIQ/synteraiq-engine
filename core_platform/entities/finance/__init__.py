@@ -13,7 +13,8 @@ from .capex import (
     ProposalStatus,
     ProposalCategory,
     AttachmentType,
-    ApprovalThreshold
+    ApprovalThreshold,
+    AOPUploadHistory
 )
 
 __all__ = [
@@ -29,5 +30,8 @@ __all__ = [
     "AttachmentType",
     
     # CapEx Approval
-    "ApprovalThreshold"
+    "ApprovalThreshold",
+    
+    # Upload History
+    "AOPUploadHistory"
 ]

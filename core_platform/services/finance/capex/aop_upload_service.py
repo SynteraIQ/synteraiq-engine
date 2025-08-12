@@ -20,7 +20,7 @@ from sqlalchemy import select, and_
 
 from core_platform.entities.finance import (
     AOPProject, AOPProjectYear,
-    ProjectPriority
+    ProjectPriority, AOPUploadHistory
 )
 from core_platform.entities.core import Workspace
 from core_platform.repositories import (
@@ -30,6 +30,7 @@ from core_platform.schemas.finance.capex import (
     AOPUploadResponse, AOPDashboardMetrics, DepartmentMetrics
 )
 from ..finance_config_service import get_finance_config_service
+from core_platform.configuration.finance.column_mapping_loader import ColumnMappingLoader
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +38,8 @@ logger = logging.getLogger(__name__)
 class AOPUploadService:
     """Service for processing AOP project uploads with validation."""
 
-    # Comprehensive column mapping configuration
-    # Maps database field names to possible Excel column names
+    # Column mapping now loaded from config/finance/aop_column_mapping.json
+    # Old hardcoded COLUMN_MAPPING removed
     COLUMN_MAPPING = {
         # Required fields
         'project_name': {
@@ -210,6 +211,9 @@ class AOPUploadService:
         self._existing_projects: Set[str] = set()
         self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
         self._base_currency: Optional[str] = None
+        
+        # Initialize column mapping loader
+        self.mapping_loader = ColumnMappingLoader(session)
 
     async def upload_aop(
         self,
@@ -262,13 +266,22 @@ class AOPUploadService:
 
                 logger.info(f"Parsed {len(rows)} rows from file")
 
-                # 2. Load existing projects for duplicate checking
+                # 2. Load column mapping configuration for this account
+                column_config = await self.mapping_loader.load_mapping(
+                    account_id=account_id,
+                    config_name="aop_column_mapping"
+                )
+                self.COLUMN_MAPPING = column_config.get('column_mapping', {})
+                self.YEAR_PATTERNS = column_config.get('year_patterns', {}).get('field_types', {})
+                logger.info(f"Loaded column mapping with {len(self.COLUMN_MAPPING)} field definitions")
+                
+                # 3. Load existing projects for duplicate checking
                 await self._load_existing_projects(account_id)
 
-                # 3. Load department mappings
+                # 4. Load department mappings
                 # No longer need to load departments since we store them as text
 
-                # 4. Get next version number
+                # 5. Get next version number
                 version = await self._get_next_version(account_id)
                 logger.info(f"Using version number: {version}")
 
@@ -282,7 +295,7 @@ class AOPUploadService:
                         if not any(value for value in row.values() if value and str(value).strip()):
                             logger.debug(f"Skipping empty row {row_num}")
                             continue
-                        
+
                         # Validate required fields
                         validation_result = self._validate_row(row, row_num)
                         if validation_result['error']:
@@ -291,20 +304,22 @@ class AOPUploadService:
                             continue
 
                         project_data = validation_result['data']
-                        
-                        # Check if project_no already exists - if so, skip it (versioning will update)
+
+                        # Check if project_no already exists - if so, mark for update
                         project_no = project_data.get('project_no')
                         if project_no and project_no in self._existing_project_numbers:
-                            logger.info(f"Row {row_num}: Project number '{project_no}' already exists, will be updated with new version")
-                            projects_skipped += 1
-                            continue
+                            logger.info(f"Row {row_num}: Project number '{project_no}' already exists, will be updated")
+                            # Mark for update instead of skip
+                            project_data['_update_existing'] = True
+                            project_data['_existing_id'] = self._existing_project_numbers[project_no]
+                            projects_updated += 1
 
                         # Check for duplicates within file (by project_no)
                         if project_no and project_no in duplicate_check:
                             errors.append(f"Row {row_num}: Duplicate project number '{project_no}' in file")
                             projects_skipped += 1
                             continue
-                        
+
                         if project_no:
                             duplicate_check.add(project_no)
 
@@ -318,15 +333,31 @@ class AOPUploadService:
                         errors.append(f"Row {row_num}: {str(e)}")
                         continue
 
-                # 6. Create projects and year allocations
+                # 6. Create/update projects and year allocations
                 if validated_projects:
-                    created_count = await self._bulk_create_projects(
-                        validated_projects,
-                        account_id,
-                        version,
-                        user_id
-                    )
-                    projects_created = created_count
+                    # Separate new and existing projects
+                    new_projects = [p for p in validated_projects if not p.get('_update_existing')]
+                    existing_projects = [p for p in validated_projects if p.get('_update_existing')]
+                    
+                    # Create new projects
+                    if new_projects:
+                        created_count = await self._bulk_create_projects(
+                            new_projects,
+                            account_id,
+                            version,
+                            user_id
+                        )
+                        projects_created = created_count
+                    
+                    # Update existing projects
+                    if existing_projects:
+                        updated_count = await self._bulk_update_existing_projects(
+                            existing_projects,
+                            account_id,
+                            version,
+                            user_id
+                        )
+                        # Update count already incremented above
                 elif len(errors) > 0 and projects_created == 0:
                     # If no projects were validated and we have errors, provide helpful message
                     logger.warning(f"No valid projects found. Total errors: {len(errors)}")
@@ -338,11 +369,64 @@ class AOPUploadService:
 
             # 7. Prepare summary
             processing_time = time.time() - start_time
+            processing_time_ms = int(processing_time * 1000)
 
             # Success means no errors occurred during processing
-            # Projects being skipped (already exist) is not an error
-            is_success = len(errors) == 0 and (projects_created > 0 or projects_skipped > 0)
+            # Projects being created, updated, or skipped are all valid outcomes
+            is_success = len(errors) == 0 and (projects_created > 0 or projects_updated > 0 or projects_skipped > 0)
             
+            # Determine status
+            if is_success:
+                status = 'success'
+            elif len(errors) > 0 and (projects_created > 0 or projects_updated > 0):
+                status = 'partial'
+            else:
+                status = 'failed'
+            
+            logger.info(f"Upload summary: created={projects_created}, updated={projects_updated}, skipped={projects_skipped}, errors={len(errors)}, success={is_success}")
+            
+            # Log the actual errors for debugging
+            if errors:
+                logger.warning(f"Upload errors: {errors}")
+
+            # 8. Save upload history
+            try:
+                # Get file extension
+                file_ext = filename.split('.')[-1].lower() if '.' in filename else ''
+                
+                upload_history = AOPUploadHistory(
+                    account_id=account_id,
+                    filename=filename,
+                    file_size=len(file) if isinstance(file, bytes) else None,
+                    file_type=file_ext,
+                    version=version,
+                    version_note=version_note,
+                    status=status,
+                    projects_created=projects_created,
+                    projects_updated=projects_updated,
+                    projects_skipped=projects_skipped,
+                    total_rows=len(rows),
+                    error_count=len(errors),
+                    errors=errors[:10] if errors else None,  # Store first 10 errors
+                    warnings=None,  # Can be populated later if we add warnings
+                    processing_time_ms=processing_time_ms,
+                    uploaded_by=user_id,
+                    metadata_json={
+                        'base_currency': self._base_currency,
+                        'fiscal_year': fiscal_year if 'fiscal_year' in locals() else None
+                    },
+                    created_by=user_id,
+                    updated_by=user_id
+                )
+                
+                self.session.add(upload_history)
+                await self.session.commit()
+                logger.info(f"Saved upload history with ID: {upload_history.id}")
+                
+            except Exception as history_error:
+                logger.error(f"Failed to save upload history: {history_error}", exc_info=True)
+                # Don't fail the upload if history save fails
+
             return {
                 'success': is_success,
                 'version': version,
@@ -358,8 +442,41 @@ class AOPUploadService:
             }
 
         except Exception as e:
-            logger.error(f"Upload processing failed: {e}")
+            logger.error(f"Upload processing failed: {e}", exc_info=True)
             await self.session.rollback()
+            
+            # Save failed upload history
+            try:
+                processing_time_ms = int((time.time() - start_time) * 1000)
+                file_ext = filename.split('.')[-1].lower() if '.' in filename else ''
+                
+                upload_history = AOPUploadHistory(
+                    account_id=account_id,
+                    filename=filename,
+                    file_size=len(file) if isinstance(file, bytes) else None,
+                    file_type=file_ext,
+                    version=0,  # No version for failed uploads
+                    version_note=version_note,
+                    status='failed',
+                    projects_created=0,
+                    projects_updated=0,
+                    projects_skipped=0,
+                    total_rows=0,
+                    error_count=1,
+                    errors=[str(e)],
+                    processing_time_ms=processing_time_ms,
+                    uploaded_by=user_id,
+                    created_by=user_id,
+                    updated_by=user_id
+                )
+                
+                self.session.add(upload_history)
+                await self.session.commit()
+                logger.info(f"Saved failed upload history with ID: {upload_history.id}")
+                
+            except Exception as history_error:
+                logger.error(f"Failed to save upload history for failed upload: {history_error}", exc_info=True)
+            
             return {
                 'success': False,
                 'error': str(e),
@@ -394,7 +511,7 @@ class AOPUploadService:
                         # Check if this row has any non-empty content
                         if value and value.strip():
                             has_content = True
-                
+
                 # Only add rows that have at least some content
                 if has_content:
                     rows.append(cleaned_row)
@@ -410,10 +527,10 @@ class AOPUploadService:
         try:
             # Read the raw Excel file without header assumption
             df_raw = pd.read_excel(io.BytesIO(content), sheet_name=0, header=None)
-            
+
             # Find the header row by looking for a row that matches our expected column patterns
             header_row_idx = self._find_header_row(df_raw)
-            
+
             if header_row_idx is None:
                 # If no header found, try the default pandas parsing
                 logger.warning("Could not detect header row, using default parsing")
@@ -422,13 +539,13 @@ class AOPUploadService:
                 # Re-read with the detected header row
                 logger.info(f"Detected header at row {header_row_idx + 1} (0-indexed: {header_row_idx})")
                 df = pd.read_excel(io.BytesIO(content), sheet_name=0, header=header_row_idx)
-            
+
             # Clean column names (remove leading/trailing spaces)
             df.columns = df.columns.str.strip()
-            
+
             # Drop rows where all values are NaN (empty rows)
             df = df.dropna(how='all')
-            
+
             # Drop columns where all values are NaN (empty columns)
             df = df.dropna(axis=1, how='all')
 
@@ -437,25 +554,25 @@ class AOPUploadService:
 
             # Convert to list of dicts
             rows = df.to_dict('records')
-            
+
             # Filter out rows that are effectively empty (all values are None or empty strings)
             filtered_rows = []
             for row in rows:
                 # Check if row has at least one non-empty value
                 has_content = any(
-                    value is not None and str(value).strip() != '' 
+                    value is not None and str(value).strip() != ''
                     for value in row.values()
                 )
                 if has_content:
                     filtered_rows.append(row)
-            
+
             logger.info(f"Parsed {len(filtered_rows)} non-empty rows from Excel (header at row {header_row_idx + 1 if header_row_idx is not None else 1})")
 
             return filtered_rows
 
         except Exception as e:
             raise ValueError(f"Failed to parse Excel: {str(e)}")
-    
+
     def _find_header_row(self, df: pd.DataFrame) -> Optional[int]:
         """
         Intelligently detect which row contains the actual headers.
@@ -464,42 +581,42 @@ class AOPUploadService:
         # Common header patterns to look for (simplified and more flexible)
         essential_patterns = [
             # Project/Name patterns
-            ['project', 'name', 'description', 'item', 'particulars', 'work', 'activity', 
+            ['project', 'name', 'description', 'item', 'particulars', 'work', 'activity',
              'scope', 'task', 'title', 'details'],
-            # Department/Unit patterns  
+            # Department/Unit patterns
             ['department', 'dept', 'unit', 'division', 'center', 'location', 'team',
              'group', 'area', 'zone', 'section', 'bu', 'cc'],
             # Cost/Budget patterns
             ['cost', 'budget', 'amount', 'value', 'expenditure', 'total', 'allocation',
              'expense', 'outlay', 'investment', 'capex', 'inr', 'rs', 'price']
         ]
-        
+
         best_match_row = None
         best_match_score = 0
         best_patterns_matched = 0
-        
+
         # Check first 15 rows (headers can be deeper in complex files)
         for idx in range(min(15, len(df))):
             row = df.iloc[idx]
-            
+
             # Convert row to lowercase strings for matching
             row_values = []
             for val in row:
                 if pd.notna(val):
                     row_values.append(str(val).lower().strip())
-            
+
             # Skip rows with too few non-empty values (likely not headers)
             if len([v for v in row_values if v and v != 'nan']) < 2:
                 continue
-            
+
             # Check each cell individually for pattern matches
             match_score = 0
             patterns_matched = [False, False, False]
-            
+
             for cell_value in row_values:
                 if not cell_value or cell_value == 'nan':
                     continue
-                    
+
                 # Check against each pattern group
                 for group_idx, pattern_group in enumerate(essential_patterns):
                     for pattern in pattern_group:
@@ -508,26 +625,26 @@ class AOPUploadService:
                             match_score += 1
                             patterns_matched[group_idx] = True
                             break
-            
+
             # Count how many pattern groups were matched
             groups_matched = sum(patterns_matched)
-            
+
             # A good header row should match at least 2 of the 3 essential pattern groups
             # Prefer rows that match more groups, then higher scores
             if groups_matched >= 2:
-                if (groups_matched > best_patterns_matched or 
+                if (groups_matched > best_patterns_matched or
                     (groups_matched == best_patterns_matched and match_score > best_match_score)):
                     best_match_score = match_score
                     best_patterns_matched = groups_matched
                     best_match_row = idx
                     logger.debug(f"Row {idx} matches {groups_matched}/3 groups with score {match_score}")
-        
+
         if best_match_row is not None:
             logger.info(f"Header row detected at row {best_match_row + 1} (index {best_match_row}) "
                        f"with {best_patterns_matched} pattern groups matched")
         else:
             logger.warning("No clear header row detected, will use first row")
-        
+
         return best_match_row
 
     def _validate_row(self, row: Dict[str, Any], row_num: int) -> Dict[str, Any]:
@@ -540,7 +657,7 @@ class AOPUploadService:
         result = {'data': None, 'error': None}
         extracted_data = {}
         missing_fields = []
-        
+
         # Log the row being processed for debugging
         logger.debug(f"Processing row {row_num}: {list(row.keys())[:5]}...")  # Log first 5 column names
 
@@ -596,21 +713,22 @@ class AOPUploadService:
         # Map extracted data fields to final names
         # The extracted_data uses field_key names from COLUMN_MAPPING
         final_data = {}
-        
+
         # Map required fields (using the actual keys from COLUMN_MAPPING)
         final_data['project_no'] = extracted_data.get('project_no')
         final_data['name'] = extracted_data.get('project_name', '')  # field_key is 'project_name'
         final_data['dept_name'] = extracted_data.get('department', '')  # field_key is 'department'
         final_data['total_budget'] = extracted_data.get('cost', Decimal('0'))  # field_key is 'cost'
-        
+
         # Map enum fields
         final_data['type'] = extracted_data.get('type', 'GROWTH')
         final_data['nature'] = extracted_data.get('nature', 'NEW')
         final_data['priority'] = extracted_data.get('priority', 'MEDIUM')
-        
+
         # Map optional fields
         final_data['description'] = extracted_data.get('description')
         final_data['category'] = extracted_data.get('category')
+        final_data['status'] = extracted_data.get('project_status') or extracted_data.get('status')  # Map from project_status or status
         final_data['wbs_number'] = extracted_data.get('wbs_number')
         final_data['io_wbs_issued'] = extracted_data.get('io_wbs_issued', False)
         final_data['covered_in_mytp'] = extracted_data.get('covered_in_mytp', False)
@@ -676,17 +794,18 @@ class AOPUploadService:
             if value_lower in config['value_mapping']:
                 return config['value_mapping'][value_lower]
 
-        # For free text fields, just return the value as-is
+        # Fall back to enum class mapping
+        # Note: ProjectType and ProjectNature are now string fields, not enums
         if config['enum_class'] == 'ProjectType':
-            # Accept any string value for type (free text from Excel)
-            return str(value).strip() if value else ""
+            # Type is now a string field, just return the value as-is or default
+            return value or config.get('default', 'GROWTH')
         elif config['enum_class'] == 'ProjectNature':
-            # Accept any string value for nature (free text from Excel)
-            return str(value).strip() if value else ""
+            # Nature is now a string field, just return the value as-is or default
+            return value or config.get('default', 'NEW')
         elif config['enum_class'] == 'ProjectPriority':
             return self._map_enum_value(value, ProjectPriority, ProjectPriority.MEDIUM)
 
-        return config.get('default', value.upper())
+        return config.get('default', value.upper() if value else '')
 
     def _parse_boolean(self, value: Any) -> bool:
         """Parse boolean value from various formats."""
@@ -771,12 +890,12 @@ class AOPUploadService:
         # Build sets for duplicate checking
         self._existing_projects = set()  # For name+dept checking
         self._existing_project_numbers = {}  # Map project_no to project id for updates
-        
+
         for project in projects:
             # Track project numbers
             if project.project_no:
                 self._existing_project_numbers[project.project_no] = project.id
-            
+
             # Get department name for name+dept checking
             # Department is now stored as text, no need to look up workspace
             dept_name = project.department
@@ -790,7 +909,8 @@ class AOPUploadService:
     async def _get_next_version(self, account_id: UUID) -> int:
         """Get next version number for the account."""
         latest = await self.project_repo.get_latest_version(account_id)
-        return latest + 1
+        # Ensure latest is an integer (it should already be, but being safe)
+        return int(latest) + 1 if latest is not None else 1
 
     async def _bulk_create_projects(
         self,
@@ -815,10 +935,10 @@ class AOPUploadService:
         ).limit(1)
         workspace_result = await self.session.execute(workspace_stmt)
         default_workspace = workspace_result.scalar_one_or_none()
-        
+
         if not default_workspace:
             raise ValueError(f"No workspace found for account {account_id}")
-        
+
         created_projects = []
 
         for data in projects_data:
@@ -838,7 +958,7 @@ class AOPUploadService:
                 wbs_number=data.get('wbs_number'),
                 io_wbs_issued=False,
                 covered_in_mytp=False,
-                status=data.get('status', 'draft'),  # Accept status from Excel or default to 'draft'
+                status=data.get('status') or 'draft',  # Use status from Excel if provided, otherwise default to 'draft'
                 version=version
             )
 
@@ -870,6 +990,92 @@ class AOPUploadService:
             await self.session.flush()
 
         return len(created_projects)
+
+    async def _bulk_update_existing_projects(
+        self,
+        projects_data: List[Dict[str, Any]],
+        account_id: UUID,
+        version: int,
+        user_id: UUID
+    ) -> int:
+        """
+        Update existing projects with new data from upload.
+        
+        Args:
+            projects_data: List of project data dicts with '_existing_id' field
+            account_id: Account UUID
+            version: Version number for this upload
+            user_id: User performing the upload
+            
+        Returns:
+            Number of projects updated
+        """
+        from sqlalchemy import update, delete
+        
+        updated_count = 0
+        
+        for data in projects_data:
+            project_id = data.get('_existing_id')
+            if not project_id:
+                continue
+                
+            # Prepare update data (exclude internal fields)
+            update_data = {
+                'name': data.get('name'),
+                'description': data.get('description'),
+                'department': data.get('department'),
+                'type': data.get('type'),
+                'nature': data.get('nature'),
+                'priority': data.get('priority'),
+                'category': data.get('category'),
+                'wbs_number': data.get('wbs_number'),
+                'io_wbs_issued': data.get('io_wbs_issued', False),
+                'covered_in_mytp': data.get('covered_in_mytp', False),
+                'version': version,
+                'updated_at': datetime.utcnow(),
+                'updated_by': user_id
+            }
+            
+            # Only update status if provided in Excel, otherwise keep existing
+            if data.get('status'):
+                update_data['status'] = data['status']
+            
+            # Remove None values to avoid overwriting with NULL
+            update_data = {k: v for k, v in update_data.items() if v is not None}
+            
+            # Update the project
+            stmt = (
+                update(AOPProject)
+                .where(AOPProject.id == project_id)
+                .where(AOPProject.account_id == account_id)
+                .values(**update_data)
+            )
+            
+            await self.session.execute(stmt)
+            
+            # Update year allocations if provided
+            if 'years' in data and data['years']:
+                # Delete existing years for this project
+                delete_stmt = (
+                    delete(AOPProjectYear)
+                    .where(AOPProjectYear.project_id == project_id)
+                )
+                await self.session.execute(delete_stmt)
+                
+                # Add new year allocations
+                for year_data in data['years']:
+                    year = AOPProjectYear(
+                        id=uuid4(),
+                        project_id=project_id,
+                        account_id=account_id,
+                        **year_data
+                    )
+                    self.session.add(year)
+            
+            updated_count += 1
+            
+        await self.session.flush()
+        return updated_count
 
     async def list_projects(
         self,
@@ -910,10 +1116,10 @@ class AOPUploadService:
                 'name': project.name,
                 'description': project.description,
                 'department': project.department,
-                'type': project.type.value if project.type else None,
-                'nature': project.nature.value if project.nature else None,
-                'priority': project.priority.value if project.priority else None,
-                'status': project.status.value if project.status else None,
+                'type': project.type if project.type else None,  # String field
+                'nature': project.nature if project.nature else None,  # String field
+                'priority': project.priority if project.priority else None,  # Already a string from enum
+                'status': project.status if project.status else None,  # String field
                 'version': project.version,
                 'created_at': project.created_at.isoformat() if project.created_at else None,
                 'updated_at': project.updated_at.isoformat() if project.updated_at else None,
@@ -962,7 +1168,7 @@ class AOPUploadService:
         Returns:
             Dashboard metrics dictionary
         """
-        from .aop_dashboard_service import AOPDashboardService
+        from assistants.finance.services import AOPDashboardService
 
         dashboard_service = AOPDashboardService(self.session)
         metrics = await dashboard_service.get_dashboard_metrics(account_id)

@@ -63,9 +63,9 @@ def upgrade() -> None:
     op.create_foreign_key('fk_workflow_runs_created_by', 'workflow_runs', 'users', ['created_by'], ['id'])
     op.create_foreign_key('fk_workflow_runs_updated_by', 'workflow_runs', 'users', ['updated_by'], ['id'])
     
-    # Add audit foreign keys for workflow_step_runs table
-    op.create_foreign_key('fk_workflow_step_runs_created_by', 'workflow_step_runs', 'users', ['created_by'], ['id'])
-    op.create_foreign_key('fk_workflow_step_runs_updated_by', 'workflow_step_runs', 'users', ['updated_by'], ['id'])
+    # Add audit foreign keys for step_runs table
+    op.create_foreign_key('fk_step_runs_created_by', 'step_runs', 'users', ['created_by'], ['id'])
+    op.create_foreign_key('fk_step_runs_updated_by', 'step_runs', 'users', ['updated_by'], ['id'])
     
     # Add audit foreign keys for capex_proposals table
     op.create_foreign_key('fk_capex_proposals_created_by', 'capex_proposals', 'users', ['created_by'], ['id'])
@@ -74,12 +74,7 @@ def upgrade() -> None:
     op.create_foreign_key('fk_capex_proposals_published_by', 'capex_proposals', 'users', ['published_by'], ['id'])
     op.create_foreign_key('fk_capex_proposals_archived_by', 'capex_proposals', 'users', ['archived_by'], ['id'])
     
-    # Add audit foreign keys for capex_approval_rules table
-    op.create_foreign_key('fk_capex_approval_rules_created_by', 'capex_approval_rules', 'users', ['created_by'], ['id'])
-    op.create_foreign_key('fk_capex_approval_rules_updated_by', 'capex_approval_rules', 'users', ['updated_by'], ['id'])
-    op.create_foreign_key('fk_capex_approval_rules_deleted_by', 'capex_approval_rules', 'users', ['deleted_by'], ['id'])
-    op.create_foreign_key('fk_capex_approval_rules_published_by', 'capex_approval_rules', 'users', ['published_by'], ['id'])
-    op.create_foreign_key('fk_capex_approval_rules_archived_by', 'capex_approval_rules', 'users', ['archived_by'], ['id'])
+    # capex_approval_rules table removed - no FKs needed
     
     # Add audit foreign keys for aop_projects table
     op.create_foreign_key('fk_aop_projects_created_by', 'aop_projects', 'users', ['created_by'], ['id'])
@@ -97,12 +92,7 @@ def downgrade() -> None:
     op.drop_constraint('fk_aop_projects_updated_by', 'aop_projects', type_='foreignkey')
     op.drop_constraint('fk_aop_projects_created_by', 'aop_projects', type_='foreignkey')
     
-    # Drop audit foreign keys for capex_approval_rules table
-    op.drop_constraint('fk_capex_approval_rules_archived_by', 'capex_approval_rules', type_='foreignkey')
-    op.drop_constraint('fk_capex_approval_rules_published_by', 'capex_approval_rules', type_='foreignkey')
-    op.drop_constraint('fk_capex_approval_rules_deleted_by', 'capex_approval_rules', type_='foreignkey')
-    op.drop_constraint('fk_capex_approval_rules_updated_by', 'capex_approval_rules', type_='foreignkey')
-    op.drop_constraint('fk_capex_approval_rules_created_by', 'capex_approval_rules', type_='foreignkey')
+    # capex_approval_rules table removed - no FKs to drop
     
     # Drop audit foreign keys for capex_proposals table
     op.drop_constraint('fk_capex_proposals_archived_by', 'capex_proposals', type_='foreignkey')
@@ -111,9 +101,9 @@ def downgrade() -> None:
     op.drop_constraint('fk_capex_proposals_updated_by', 'capex_proposals', type_='foreignkey')
     op.drop_constraint('fk_capex_proposals_created_by', 'capex_proposals', type_='foreignkey')
     
-    # Drop audit foreign keys for workflow_step_runs table
-    op.drop_constraint('fk_workflow_step_runs_updated_by', 'workflow_step_runs', type_='foreignkey')
-    op.drop_constraint('fk_workflow_step_runs_created_by', 'workflow_step_runs', type_='foreignkey')
+    # Drop audit foreign keys for step_runs table
+    op.drop_constraint('fk_step_runs_updated_by', 'step_runs', type_='foreignkey')
+    op.drop_constraint('fk_step_runs_created_by', 'step_runs', type_='foreignkey')
     
     # Drop audit foreign keys for workflow_runs table
     op.drop_constraint('fk_workflow_runs_updated_by', 'workflow_runs', type_='foreignkey')

@@ -9,7 +9,7 @@ from decimal import Decimal
 from uuid import UUID
 from datetime import datetime
 
-from pydantic import BaseModel, Field, ConfigDict, computed_field, model_validator
+from pydantic import BaseModel, Field, ConfigDict, computed_field, model_validator, field_validator
 
 from core_platform.entities.finance import ProjectPriority
 
@@ -172,6 +172,14 @@ class AOPProjectCreate(BaseModel):
         description="Project status (free text from Excel, defaults to 'draft' for new projects)"
     )
     
+    @field_validator('priority', mode='before')
+    @classmethod
+    def normalize_priority(cls, v):
+        """Normalize priority to lowercase to handle case differences"""
+        if isinstance(v, str):
+            return v.lower()
+        return v
+    
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -218,6 +226,14 @@ class AOPProjectResponse(BaseModel):
     
     # Nested year allocations
     years: List[AOPProjectYearResponse] = Field(default_factory=list)
+    
+    @field_validator('priority', mode='before')
+    @classmethod
+    def normalize_priority(cls, v):
+        """Normalize priority to lowercase to handle case differences"""
+        if isinstance(v, str):
+            return v.lower()
+        return v
     
     @computed_field
     @property

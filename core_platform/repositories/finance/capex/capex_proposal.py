@@ -357,8 +357,9 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         by_status = {}
         total_budget_by_status = {}
         for status, count, budget in status_result:
-            by_status[status.value] = count
-            total_budget_by_status[status.value] = float(budget or 0)
+            # Status is now a string field, not an enum
+            by_status[status] = count
+            total_budget_by_status[status] = float(budget or 0)
         
         # Count by category
         category_stmt = select(

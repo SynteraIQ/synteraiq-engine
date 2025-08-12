@@ -42,7 +42,7 @@ def upgrade() -> None:
                 created_at, updated_at
             ) VALUES (
                 :id, 'Example Corporation', :slug, 'Example Corporation', 'BUSINESS', 'ACTIVE',
-                'USA', 'USD', 'America/New_York', 'en-US',
+                'IND', 'INR', 'Asia/Kolkata', 'en-US',
                 'trial', 10, 50,
                 '{}', '{}', '{}',
                 NOW(), NOW()

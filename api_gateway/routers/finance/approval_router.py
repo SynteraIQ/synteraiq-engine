@@ -11,6 +11,7 @@ from uuid import UUID
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,10 +20,27 @@ from core_platform.entities.finance import ProposalStatus
 from api_gateway.services.core.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.workflow.approval_service import ApprovalService
+from core_platform.services.workflow.workflow_query_service import WorkflowQueryService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
 security = HTTPBearer()
+
+
+# ============================================================================
+# Request/Response Models
+# ============================================================================
+
+class ApprovalRequest(BaseModel):
+    """Request body for approval"""
+    comment: Optional[str] = None
+    approved_amount: Optional[float] = None
+
+
+class RejectionRequest(BaseModel):
+    """Request body for rejection"""
+    reason: str
+    comment: Optional[str] = None
 
 
 # ============================================================================
@@ -117,6 +135,7 @@ async def get_approval_requests(
     """
     try:
         capex_service = CapExProposalService(session)
+        workflow_query_service = WorkflowQueryService(session)
         
         # Get CapEx proposals that need approval (SUBMITTED, PENDING_APPROVAL, ON_HOLD)
         approval_statuses = [
@@ -150,14 +169,70 @@ async def get_approval_requests(
         approval_requests = []
         
         for proposal in all_proposals:
-            # Get workflow information if available
+            # Get real workflow information
             approval_workflow = None
             current_step = 1
             total_steps = 3
+            current_step_run_id = None
+            current_step_name = "Manager Review"
             
             if proposal.workflow_instance_id:
-                # In a real implementation, we'd get the actual workflow status
-                # For now, simulate based on proposal status
+                # Get the actual workflow run
+                workflow_run = await workflow_query_service.get_workflow_run(
+                    proposal.workflow_instance_id,
+                    account_id
+                )
+                
+                if workflow_run:
+                    # Get the current approval step
+                    current_approval_step = await workflow_query_service.get_current_approval_step(
+                        proposal.workflow_instance_id,
+                        account_id
+                    )
+                    
+                    if current_approval_step:
+                        current_step_run_id = str(current_approval_step.id)
+                        current_step_name = current_approval_step.step_name
+                    
+                    # Get all steps for display
+                    steps_display = await workflow_query_service.get_workflow_steps_display(
+                        proposal.workflow_instance_id,
+                        account_id
+                    )
+                    
+                    # Build workflow display data
+                    if steps_display:
+                        total_steps = len(steps_display)
+                        
+                        # Find current step number
+                        for idx, step in enumerate(steps_display, 1):
+                            if step['status'] in ['pending', 'running']:
+                                current_step = idx
+                                break
+                            elif step['status'] == 'completed':
+                                current_step = min(idx + 1, total_steps)
+                        
+                        approval_workflow = {
+                            "workflow_id": str(proposal.workflow_instance_id),
+                            "total_steps": total_steps,
+                            "current_step": current_step,
+                            "status": workflow_run.status,
+                            "auto_approved": False,
+                            "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
+                            "expected_completion": workflow_run.timeout_at.isoformat() if workflow_run.timeout_at else None,
+                            "completed_at": workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
+                            "steps": steps_display
+                        }
+                    else:
+                        # No steps yet, create default display
+                        # Fallback to simulated data based on proposal status
+                        pass
+                else:
+                    # No workflow run found, use fallback logic
+                    pass
+            
+            # Fallback if no real workflow data available
+            if not approval_workflow:
                 if proposal.status == ProposalStatus.SUBMITTED:
                     current_step = 1
                     workflow_status = "in_progress"
@@ -287,7 +362,7 @@ async def get_approval_requests(
                 "requester_name": "System User",  # Would come from user lookup
                 "requester_email": "user@example.com",  # Would come from user lookup
                 "amount": float(proposal.budget_base),
-                "status": proposal.status.value,
+                "status": proposal.status if isinstance(proposal.status, str) else proposal.status.value,
                 "created_at": proposal.created_at.isoformat(),
                 "updated_at": proposal.updated_at.isoformat(),
                 "description": proposal.description,
@@ -297,8 +372,8 @@ async def get_approval_requests(
                 "current_step": current_step,
                 "total_steps": total_steps,
                 "workflow_run_id": str(proposal.workflow_instance_id) if proposal.workflow_instance_id else None,
-                "step_run_id": f"STEP-{proposal.id}",
-                "step_name": steps[current_step-1]["name"] if approval_workflow and current_step <= len(steps) else "Manager Review",
+                "step_run_id": current_step_run_id or f"STEP-{proposal.id}",
+                "step_name": current_step_name,
                 "approval_workflow": approval_workflow
             }
             
@@ -314,6 +389,104 @@ async def get_approval_requests(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get approval requests"
+        )
+
+
+@router.post(
+    "/requests/{request_id}/approve",
+    summary="Approve Request",
+    description="Approve an approval request (proposal)"
+)
+async def approve_request(
+    request_id: str,
+    body: ApprovalRequest = ApprovalRequest(),
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Approve an approval request.
+    
+    This endpoint handles approval by proposal ID (request_id).
+    It finds the current workflow step and approves it.
+    
+    Args:
+        request_id: Proposal/Request ID
+        comment: Optional approval comment
+        session: Database session
+        account_id: Account UUID from token
+        user_id: User UUID from token
+        
+    Returns:
+        Success response
+    """
+    try:
+        # The request_id is the proposal ID
+        # We need to find the current step for this proposal
+        step_id = f"STEP-{request_id}"
+        
+        approval_service = ApprovalService(session)
+        result = await approval_service.approve_step(
+            step_id=step_id,
+            user_id=user_id,
+            comment=body.comment
+        )
+        return result
+        
+    except Exception as e:
+        logger.error(f"Error approving request {request_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to approve request"
+        )
+
+
+@router.post(
+    "/requests/{request_id}/reject",
+    summary="Reject Request",
+    description="Reject an approval request (proposal)"
+)
+async def reject_request(
+    request_id: str,
+    body: RejectionRequest,
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Reject an approval request.
+    
+    This endpoint handles rejection by proposal ID (request_id).
+    It finds the current workflow step and rejects it.
+    
+    Args:
+        request_id: Proposal/Request ID
+        reason: Rejection reason (required)
+        session: Database session
+        account_id: Account UUID from token
+        user_id: User UUID from token
+        
+    Returns:
+        Success response
+    """
+    try:
+        # The request_id is the proposal ID
+        # We need to find the current step for this proposal
+        step_id = f"STEP-{request_id}"
+        
+        approval_service = ApprovalService(session)
+        result = await approval_service.reject_step(
+            step_id=step_id,
+            user_id=user_id,
+            reason=body.reason
+        )
+        return result
+        
+    except Exception as e:
+        logger.error(f"Error rejecting request {request_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to reject request"
         )
 
 

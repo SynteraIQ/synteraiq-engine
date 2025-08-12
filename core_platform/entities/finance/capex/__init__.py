@@ -21,6 +21,7 @@ from .capex_proposal import (
 )
 
 from .approval_threshold import ApprovalThreshold
+from .aop_upload_history import AOPUploadHistory
 
 __all__ = [
     # AOP Project entities
@@ -36,4 +37,7 @@ __all__ = [
     
     # CapEx Approval
     "ApprovalThreshold",
+    
+    # Upload History
+    "AOPUploadHistory",
 ]

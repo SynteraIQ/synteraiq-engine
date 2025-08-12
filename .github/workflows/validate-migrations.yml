@@ -1,11 +1,11 @@
-name: Validate Migrations
+name: Check Entity-Database Drift
 
 on:
   push:
     paths:
       - 'alembic/versions/*.py'
       - 'core_platform/entities/**/*.py'
-      - 'scripts/validate_migrations.py'
+      - 'scripts/db/check_alembic_drift.py'
   pull_request:
     paths:
       - 'alembic/versions/*.py'
@@ -48,11 +48,11 @@ jobs:
         run: |
           alembic upgrade head
       
-      - name: Validate entity-migration alignment
+      - name: Check for entity-database drift
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_engine
         run: |
-          python scripts/validate_migrations.py --validate --strict
+          python scripts/db/check_alembic_drift.py --strict
       
       - name: Check for migration conflicts
         run: |

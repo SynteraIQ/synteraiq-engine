@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
 from core_platform.entities.core.workflow import WorkflowRun, StepRun
-from core_platform.entities.finance import CapExProposal
+from core_platform.entities.finance import CapExProposal, ProposalStatus
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
+from core_platform.services.workflow.workflow_query_service import WorkflowQueryService
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class ApprovalService:
         self.session = session
         self.workflow_run_repo = WorkflowRunRepository(session)
         self.step_run_repo = StepRunRepository(session)
+        self.workflow_query = WorkflowQueryService(session)
     
     async def get_approval_requests(
         self,
@@ -75,8 +77,97 @@ class ApprovalService:
         Returns:
             Updated approval information
         """
-        # This would integrate with the workflow execution engine
-        return {"success": True, "message": "Approved successfully"}
+        try:
+            # Parse step_id as UUID
+            if step_id.startswith("STEP-"):
+                # Legacy format, extract proposal ID
+                proposal_id = UUID(step_id.replace("STEP-", ""))
+                
+                # Get proposal to find workflow run
+                stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+                result = await self.session.execute(stmt)
+                proposal = result.scalar_one_or_none()
+                
+                if not proposal or not proposal.workflow_instance_id:
+                    return {"success": False, "message": "No active workflow found"}
+                
+                # Get current approval step
+                step_run = await self.workflow_query.get_current_approval_step(
+                    proposal.workflow_instance_id,
+                    proposal.account_id
+                )
+                
+                if not step_run:
+                    return {"success": False, "message": "No pending approval step found"}
+                
+                step_run_id = step_run.id
+                account_id = proposal.account_id
+            else:
+                # Real step run ID
+                step_run_id = UUID(step_id)
+                
+                # Get step run to get account ID
+                stmt = select(StepRun).where(StepRun.id == step_run_id)
+                result = await self.session.execute(stmt)
+                step_run = result.scalar_one_or_none()
+                
+                if not step_run:
+                    return {"success": False, "message": "Step not found"}
+                
+                account_id = step_run.account_id
+            
+            # Update step with approval decision
+            updated_step = await self.workflow_query.update_step_decision(
+                step_run_id=step_run_id,
+                account_id=account_id,
+                user_id=user_id,
+                decision="approved",
+                comment=comment
+            )
+            
+            if updated_step:
+                # Update proposal status if this was the final approval
+                workflow_run = updated_step.workflow_run
+                if workflow_run and workflow_run.target_type == "CapexProposal":
+                    # Check if all approval steps are complete
+                    all_steps = await self.workflow_query.get_step_runs_for_workflow(
+                        workflow_run.id,
+                        account_id
+                    )
+                    
+                    all_approvals_complete = all(
+                        step.status == "completed" 
+                        for step in all_steps 
+                        if step.step_type == "approval"
+                    )
+                    
+                    if all_approvals_complete:
+                        # Update proposal status to approved
+                        stmt = select(CapExProposal).where(
+                            CapExProposal.id == workflow_run.target_id
+                        )
+                        result = await self.session.execute(stmt)
+                        proposal = result.scalar_one_or_none()
+                        
+                        if proposal:
+                            proposal.status = ProposalStatus.APPROVED.value
+                            proposal.approved_by = user_id
+                            proposal.approved_at = datetime.utcnow()
+                            proposal.approval_notes = comment
+                            await self.session.commit()
+                
+                return {
+                    "success": True, 
+                    "message": "Approved successfully",
+                    "step_id": str(updated_step.id),
+                    "workflow_run_id": str(updated_step.workflow_run_id)
+                }
+            else:
+                return {"success": False, "message": "Failed to update step"}
+                
+        except Exception as e:
+            logger.error(f"Error approving step {step_id}: {e}")
+            return {"success": False, "message": str(e)}
     
     async def reject_step(
         self,
@@ -95,7 +186,84 @@ class ApprovalService:
         Returns:
             Updated approval information
         """
-        return {"success": True, "message": "Rejected successfully"}
+        try:
+            # Parse step_id as UUID
+            if step_id.startswith("STEP-"):
+                # Legacy format, extract proposal ID
+                proposal_id = UUID(step_id.replace("STEP-", ""))
+                
+                # Get proposal to find workflow run
+                stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+                result = await self.session.execute(stmt)
+                proposal = result.scalar_one_or_none()
+                
+                if not proposal or not proposal.workflow_instance_id:
+                    return {"success": False, "message": "No active workflow found"}
+                
+                # Get current approval step
+                step_run = await self.workflow_query.get_current_approval_step(
+                    proposal.workflow_instance_id,
+                    proposal.account_id
+                )
+                
+                if not step_run:
+                    return {"success": False, "message": "No pending approval step found"}
+                
+                step_run_id = step_run.id
+                account_id = proposal.account_id
+            else:
+                # Real step run ID
+                step_run_id = UUID(step_id)
+                
+                # Get step run to get account ID
+                stmt = select(StepRun).where(StepRun.id == step_run_id)
+                result = await self.session.execute(stmt)
+                step_run = result.scalar_one_or_none()
+                
+                if not step_run:
+                    return {"success": False, "message": "Step not found"}
+                
+                account_id = step_run.account_id
+            
+            # Update step with rejection decision
+            updated_step = await self.workflow_query.update_step_decision(
+                step_run_id=step_run_id,
+                account_id=account_id,
+                user_id=user_id,
+                decision="rejected",
+                comment=reason
+            )
+            
+            if updated_step:
+                # Update proposal status to rejected
+                workflow_run = updated_step.workflow_run
+                if workflow_run and workflow_run.target_type == "CapexProposal":
+                    stmt = select(CapExProposal).where(
+                        CapExProposal.id == workflow_run.target_id
+                    )
+                    result = await self.session.execute(stmt)
+                    proposal = result.scalar_one_or_none()
+                    
+                    if proposal:
+                        proposal.status = ProposalStatus.REJECTED.value
+                        proposal.rejection_reason = reason
+                        proposal.workflow_state = proposal.workflow_state or {}
+                        proposal.workflow_state['rejected_by'] = str(user_id)
+                        proposal.workflow_state['rejected_at'] = datetime.utcnow().isoformat()
+                        await self.session.commit()
+                
+                return {
+                    "success": True,
+                    "message": "Rejected successfully",
+                    "step_id": str(updated_step.id),
+                    "workflow_run_id": str(updated_step.workflow_run_id)
+                }
+            else:
+                return {"success": False, "message": "Failed to update step"}
+                
+        except Exception as e:
+            logger.error(f"Error rejecting step {step_id}: {e}")
+            return {"success": False, "message": str(e)}
     
     def _get_mock_approvals_with_workflows(self) -> List[Dict[str, Any]]:
         """

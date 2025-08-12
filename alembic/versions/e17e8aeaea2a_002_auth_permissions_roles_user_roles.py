@@ -26,16 +26,13 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('created_by', postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column('updated_by', postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),  # TenantScopedMixin
         sa.Column('name', sa.String(length=255), nullable=False),
-        sa.Column('code', sa.String(length=100), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('scope', sa.String(length=20), nullable=False),
-        sa.Column('resource', sa.String(length=100), nullable=True),
-        sa.Column('action', sa.String(length=100), nullable=True),
-        sa.PrimaryKeyConstraint('id'),
-        sa.UniqueConstraint('code')
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id')
     )
-    op.create_index('idx_permissions_code', 'permissions', ['code'], unique=False)
+    op.create_index('idx_permissions_account_id', 'permissions', ['account_id'], unique=False)
 
     # Create roles table
     op.create_table('roles',
@@ -59,14 +56,7 @@ def upgrade() -> None:
     )
     op.create_index('idx_roles_account_id', 'roles', ['account_id'], unique=False)
 
-    # Create role_permissions junction table
-    op.create_table('role_permissions',
-        sa.Column('role_id', postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column('permission_id', postgresql.UUID(as_uuid=True), nullable=False),
-        sa.ForeignKeyConstraint(['permission_id'], ['permissions.id'], ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['role_id'], ['roles.id'], ondelete='CASCADE'),
-        sa.PrimaryKeyConstraint('role_id', 'permission_id')
-    )
+    # Note: role_permissions junction table removed - permissions are stored in roles.permissions JSONB field
 
     # Create user_roles table
     op.create_table('user_roles',
@@ -111,10 +101,10 @@ def downgrade() -> None:
     op.drop_index('idx_user_roles_user_id', table_name='user_roles')
     op.drop_table('user_roles')
     
-    op.drop_table('role_permissions')
+    # role_permissions table removed
     
     op.drop_index('idx_roles_account_id', table_name='roles')
     op.drop_table('roles')
     
-    op.drop_index('idx_permissions_code', table_name='permissions')
+    op.drop_index('idx_permissions_account_id', table_name='permissions')
     op.drop_table('permissions')

@@ -8,8 +8,8 @@ help:
 	@echo "  make fresh-test      - Full fresh setup and validation"
 
 validate:
-	@echo "🔍 Validating entity-migration alignment..."
-	@python scripts/validate_migrations.py --validate
+	@echo "🔍 Checking for entity-database drift..."
+	@./venv/bin/python scripts/db/check_alembic_drift.py
 
 check-migrations:
 	@echo "🔗 Checking migration chain..."
@@ -38,11 +38,10 @@ fresh-test:
 	@echo "🚀 Running fresh setup test..."
 	@./test_fresh.sh
 	@echo ""
-	@echo "🔍 Validating entities..."
-	@python scripts/validate_migrations.py --validate
+	@echo "🔍 Checking for drift..."
+	@./venv/bin/python scripts/db/check_alembic_drift.py
 	@echo "✅ Fresh test complete!"
 
-generate-sql:
-	@echo "📝 Generating SQL from entities..."
-	@python scripts/validate_migrations.py --generate > migrations_from_entities.sql
-	@echo "✅ SQL generated in migrations_from_entities.sql"
+check-drift:
+	@echo "🔍 Checking entity-database drift..."
+	@./venv/bin/python scripts/db/check_alembic_drift.py --strict

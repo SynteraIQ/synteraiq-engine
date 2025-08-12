@@ -109,14 +109,14 @@ tasks:
 
   # Validation commands
   validate:
-    desc: "Validate entity-migration alignment"
+    desc: "Check for drift between entities and database"
     cmds:
-      - python scripts/validate_migrations.py --validate
+      - ./venv/bin/python scripts/db/check_alembic_drift.py
 
   validate:strict:
-    desc: "Validate with strict mode (exits on error)"
+    desc: "Check drift with strict mode (exits on error)"
     cmds:
-      - python scripts/validate_migrations.py --validate --strict
+      - ./venv/bin/python scripts/db/check_alembic_drift.py --strict
 
   migration:check:
     desc: "Check migration chain integrity"

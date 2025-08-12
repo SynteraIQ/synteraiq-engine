@@ -61,38 +61,27 @@ def upgrade() -> None:
     op.create_index('idx_workflow_runs_completed_at', 'workflow_runs', ['completed_at'], unique=False)
     op.create_index('idx_workflow_runs_context_gin', 'workflow_runs', ['context'], unique=False, postgresql_using='gin')
     
-    # Workflow step runs indexes
-    op.create_index('idx_workflow_step_runs_step_type', 'workflow_step_runs', ['step_type'], unique=False)
-    op.create_index('idx_workflow_step_runs_started_at', 'workflow_step_runs', ['started_at'], unique=False)
-    op.create_index('idx_workflow_step_runs_completed_at', 'workflow_step_runs', ['completed_at'], unique=False)
+    # Step runs indexes
+    op.create_index('idx_step_runs_step_type', 'step_runs', ['step_type'], unique=False)
+    op.create_index('idx_step_runs_start_time', 'step_runs', ['start_time'], unique=False)
+    op.create_index('idx_step_runs_end_time', 'step_runs', ['end_time'], unique=False)
     
     # CapEx proposals indexes
     op.create_index('idx_capex_proposals_category', 'capex_proposals', ['category'], unique=False)
-    op.create_index('idx_capex_proposals_department', 'capex_proposals', ['department'], unique=False)
-    op.create_index('idx_capex_proposals_requester_id', 'capex_proposals', ['requester_id'], unique=False)
+    # department field removed from capex_proposals
+    # requester_id field removed from capex_proposals
     op.create_index('idx_capex_proposals_submitted_at', 'capex_proposals', ['submitted_at'], unique=False)
     op.create_index('idx_capex_proposals_approved_at', 'capex_proposals', ['approved_at'], unique=False)
-    op.create_index('idx_capex_proposals_metadata_gin', 'capex_proposals', ['metadata'], unique=False, postgresql_using='gin')
-    op.create_index('idx_capex_proposals_is_current', 'capex_proposals', ['is_current'], unique=False)
+    op.create_index('idx_capex_proposals_workflow_state_gin', 'capex_proposals', ['workflow_state'], unique=False, postgresql_using='gin')
+    # idx_capex_proposals_is_current already created in migration 004
     op.create_index('idx_capex_proposals_account_status_category', 'capex_proposals', ['account_id', 'status', 'category'], unique=False)
     
-    # CapEx approval rules indexes
-    op.create_index('idx_capex_approval_rules_category', 'capex_approval_rules', ['category'], unique=False)
-    op.create_index('idx_capex_approval_rules_is_active', 'capex_approval_rules', ['is_active'], unique=False)
-    op.create_index('idx_capex_approval_rules_approval_levels_gin', 'capex_approval_rules', ['approval_levels'], unique=False, postgresql_using='gin')
-    op.create_index('idx_capex_approval_rules_conditions_gin', 'capex_approval_rules', ['conditions'], unique=False, postgresql_using='gin')
-    op.create_index('idx_capex_approval_rules_is_current', 'capex_approval_rules', ['is_current'], unique=False)
+    # CapEx approval rules removed - table doesn't exist in entities
     
     # AOP projects indexes
     op.create_index('idx_aop_projects_department', 'aop_projects', ['department'], unique=False)
-    op.create_index('idx_aop_projects_owner_id', 'aop_projects', ['owner_id'], unique=False)
-    op.create_index('idx_aop_projects_status', 'aop_projects', ['status'], unique=False)
-    op.create_index('idx_aop_projects_start_date', 'aop_projects', ['start_date'], unique=False)
-    op.create_index('idx_aop_projects_end_date', 'aop_projects', ['end_date'], unique=False)
-    op.create_index('idx_aop_projects_budget_breakdown_gin', 'aop_projects', ['budget_breakdown'], unique=False, postgresql_using='gin')
-    op.create_index('idx_aop_projects_milestones_gin', 'aop_projects', ['milestones'], unique=False, postgresql_using='gin')
-    op.create_index('idx_aop_projects_metadata_gin', 'aop_projects', ['metadata'], unique=False, postgresql_using='gin')
-    op.create_index('idx_aop_projects_is_current', 'aop_projects', ['is_current'], unique=False)
+    # idx_aop_projects_status and idx_aop_projects_is_current already created in migration 004
+    # Note: owner_id, start_date, end_date, budget_breakdown, milestones fields don't exist in current entity
     
     # Soft delete indexes (for efficient filtering)
     op.create_index('idx_accounts_deleted_at', 'accounts', ['deleted_at'], unique=False)
@@ -100,28 +89,28 @@ def upgrade() -> None:
     op.create_index('idx_workspaces_deleted_at', 'workspaces', ['deleted_at'], unique=False)
     op.create_index('idx_workflow_definitions_deleted_at', 'workflow_definitions', ['deleted_at'], unique=False)
     op.create_index('idx_capex_proposals_deleted_at', 'capex_proposals', ['deleted_at'], unique=False)
-    op.create_index('idx_capex_approval_rules_deleted_at', 'capex_approval_rules', ['deleted_at'], unique=False)
+    # capex_approval_rules indexes removed
     op.create_index('idx_aop_projects_deleted_at', 'aop_projects', ['deleted_at'], unique=False)
     
     # Versioning indexes
-    op.create_index('idx_workflow_templates_version', 'workflow_templates', ['version_major', 'version_minor', 'version_patch'], unique=False)
-    op.create_index('idx_workflow_definitions_version', 'workflow_definitions', ['version_major', 'version_minor', 'version_patch'], unique=False)
-    op.create_index('idx_capex_proposals_version', 'capex_proposals', ['version_major', 'version_minor', 'version_patch'], unique=False)
-    op.create_index('idx_capex_approval_rules_version', 'capex_approval_rules', ['version_major', 'version_minor', 'version_patch'], unique=False)
-    op.create_index('idx_aop_projects_version', 'aop_projects', ['version_major', 'version_minor', 'version_patch'], unique=False)
+    # Version indexes now use string version field instead of major/minor/patch
+    op.create_index('idx_workflow_templates_version', 'workflow_templates', ['version'], unique=False)
+    op.create_index('idx_workflow_definitions_version', 'workflow_definitions', ['version'], unique=False)
+    # idx_capex_proposals_version already created in migration 004
+    # capex_approval_rules and aop_projects version indexes removed
 
 
 def downgrade() -> None:
     # Drop versioning indexes
-    op.drop_index('idx_aop_projects_version', table_name='aop_projects')
-    op.drop_index('idx_capex_approval_rules_version', table_name='capex_approval_rules')
-    op.drop_index('idx_capex_proposals_version', table_name='capex_proposals')
+    # Drop version indexes
+    # capex_approval_rules removed
+    # idx_capex_proposals_version is in migration 004
     op.drop_index('idx_workflow_definitions_version', table_name='workflow_definitions')
     op.drop_index('idx_workflow_templates_version', table_name='workflow_templates')
     
     # Drop soft delete indexes
     op.drop_index('idx_aop_projects_deleted_at', table_name='aop_projects')
-    op.drop_index('idx_capex_approval_rules_deleted_at', table_name='capex_approval_rules')
+    # capex_approval_rules indexes removed
     op.drop_index('idx_capex_proposals_deleted_at', table_name='capex_proposals')
     op.drop_index('idx_workflow_definitions_deleted_at', table_name='workflow_definitions')
     op.drop_index('idx_workspaces_deleted_at', table_name='workspaces')
@@ -129,37 +118,26 @@ def downgrade() -> None:
     op.drop_index('idx_accounts_deleted_at', table_name='accounts')
     
     # Drop AOP projects indexes
-    op.drop_index('idx_aop_projects_is_current', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_metadata_gin', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_milestones_gin', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_budget_breakdown_gin', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_end_date', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_start_date', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_status', table_name='aop_projects')
-    op.drop_index('idx_aop_projects_owner_id', table_name='aop_projects')
     op.drop_index('idx_aop_projects_department', table_name='aop_projects')
+    # Other indexes are in migration 004 or don't exist
     
     # Drop CapEx approval rules indexes
-    op.drop_index('idx_capex_approval_rules_is_current', table_name='capex_approval_rules')
-    op.drop_index('idx_capex_approval_rules_conditions_gin', table_name='capex_approval_rules')
-    op.drop_index('idx_capex_approval_rules_approval_levels_gin', table_name='capex_approval_rules')
-    op.drop_index('idx_capex_approval_rules_is_active', table_name='capex_approval_rules')
-    op.drop_index('idx_capex_approval_rules_category', table_name='capex_approval_rules')
+    # capex_approval_rules indexes removed
     
     # Drop CapEx proposals indexes
     op.drop_index('idx_capex_proposals_account_status_category', table_name='capex_proposals')
-    op.drop_index('idx_capex_proposals_is_current', table_name='capex_proposals')
-    op.drop_index('idx_capex_proposals_metadata_gin', table_name='capex_proposals')
+    # idx_capex_proposals_is_current is in migration 004
+    op.drop_index('idx_capex_proposals_workflow_state_gin', table_name='capex_proposals')
     op.drop_index('idx_capex_proposals_approved_at', table_name='capex_proposals')
     op.drop_index('idx_capex_proposals_submitted_at', table_name='capex_proposals')
-    op.drop_index('idx_capex_proposals_requester_id', table_name='capex_proposals')
-    op.drop_index('idx_capex_proposals_department', table_name='capex_proposals')
+    # requester_id removed
+    # department field removed
     op.drop_index('idx_capex_proposals_category', table_name='capex_proposals')
     
-    # Drop workflow step runs indexes
-    op.drop_index('idx_workflow_step_runs_completed_at', table_name='workflow_step_runs')
-    op.drop_index('idx_workflow_step_runs_started_at', table_name='workflow_step_runs')
-    op.drop_index('idx_workflow_step_runs_step_type', table_name='workflow_step_runs')
+    # Drop step runs indexes
+    op.drop_index('idx_step_runs_end_time', table_name='step_runs')
+    op.drop_index('idx_step_runs_start_time', table_name='step_runs')
+    op.drop_index('idx_step_runs_step_type', table_name='step_runs')
     
     # Drop workflow runs indexes
     op.drop_index('idx_workflow_runs_context_gin', table_name='workflow_runs')

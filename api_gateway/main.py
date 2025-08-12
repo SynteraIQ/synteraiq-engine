@@ -26,6 +26,7 @@ from api_gateway.routers.workflow.flow_router import router as flow_router
 # from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
 from api_gateway.routers.finance.approval_router import router as finance_approval_router
 from api_gateway.routers.health_router import router as health_router
+from api_gateway.routers.analytics_router import router as analytics_router
 from core_platform.config import settings
 
 # Configure logging
@@ -311,7 +312,16 @@ app.include_router(
 # )
 app.include_router(
     finance_approval_router,
+    prefix=f"{settings.API_V1_STR}",
+)
+# Also include under /finance for backward compatibility
+app.include_router(
+    finance_approval_router,
     prefix=f"{settings.API_V1_STR}/finance",
+)
+app.include_router(
+    analytics_router,
+    prefix=f"{settings.API_V1_STR}",
 )
 
 
