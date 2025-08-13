@@ -20,7 +20,7 @@ class AutofillAgent(BaseAgent):
     def __init__(self):
         super().__init__(
             name="autofill_orchestrator",
-            agent_type=AgentType.DATA_TRANSFORMER,
+            agent_type=AgentType.INGEST,  # Primary role is data extraction/ingestion
             description="Orchestrates multiple agents to autofill CapEx forms",
         )
 

@@ -20,7 +20,7 @@ class CostEstimatorAgent(BaseAgent):
     def __init__(self):
         super().__init__(
             name="cost_estimator",
-            agent_type=AgentType.COST_EXTRACTOR,
+            agent_type=AgentType.INGEST,  # Data extraction from documents
             description="Extracts cost information and provides estimates from documents",
         )
 
