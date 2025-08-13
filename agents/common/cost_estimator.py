@@ -11,8 +11,8 @@ from agents.framework import (
     AgentResponse,
     AgentType,
     BaseAgent,
-    register,
 )
+from agents.registry import register
 
 
 @register("CostEstimator")
