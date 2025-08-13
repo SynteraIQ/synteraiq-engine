@@ -11,9 +11,11 @@ from agents.framework import (
     AgentResponse,
     AgentType,
     BaseAgent,
+    register,
 )
 
 
+@register("CostEstimator")
 class CostEstimatorAgent(BaseAgent):
     """Agent specialized in extracting and estimating costs"""
 

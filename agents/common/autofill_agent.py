@@ -11,9 +11,11 @@ from agents.framework import (
     AgentResponse,
     AgentType,
     BaseAgent,
+    register,
 )
 
 
+@register("AutoFill")
 class AutofillAgent(BaseAgent):
     """Main agent that orchestrates form autofilling using other specialized agents"""
 
