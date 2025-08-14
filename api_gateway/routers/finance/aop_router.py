@@ -611,12 +611,7 @@ async def upload_excel(
             version_note=version_note
         )
 
-        if not result.get('success'):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=result.get('error', 'Upload failed')
-            )
-
+       
         return result
 
     except HTTPException:
