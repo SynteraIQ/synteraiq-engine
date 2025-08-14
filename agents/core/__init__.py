@@ -1,16 +1,23 @@
 """
-Agent Core - Base classes for AI agents
+Core agent module - Re-exports base agent components
 """
 
-from .agent_types import AgentType
-from .base_agent import AgentCapability, AgentRequest, AgentResponse, BaseAgent, Priority
+from ..base.base_agent import (
+    BaseAgent,
+    AgentRequest,
+    AgentResponse,
+    AgentCapability,
+    Priority,
+    TTLCache,
+    CircuitBreaker
+)
 
 __all__ = [
-    # Base classes
     "BaseAgent",
-    "AgentType",
     "AgentRequest",
     "AgentResponse",
     "AgentCapability",
     "Priority",
+    "TTLCache",
+    "CircuitBreaker"
 ]

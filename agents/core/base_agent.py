@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, Mapping, Awaitable
 from enum import Enum
 
-from .agent_types import AgentType
+from ..agent_types import AgentType
 
 # Type aliases for middleware (defined after classes are declared)
 PreProcessor = Callable[["AgentRequest"], Union["AgentRequest", Awaitable["AgentRequest"]]]
@@ -322,6 +322,7 @@ class BaseAgent(ABC):
     def get_metrics(self) -> Dict[str, Any]:
         """Get performance metrics with percentiles"""
         import statistics
+        import math
         
         out = {}
         for k, v in self._metrics.items():
@@ -330,7 +331,11 @@ class BaseAgent(ABC):
                 out[k]['avg_time'] = v['total_time'] / v['count']
                 lat = sorted(v['latencies'])  # Sort for percentile calculation
                 out[k]['p50'] = statistics.median(lat)
-                out[k]['p95'] = lat[int(0.95 * len(lat)) - 1] if len(lat) > 1 else lat[0]
+                if len(lat) > 1:
+                    idx = max(0, min(len(lat) - 1, math.ceil(0.95 * len(lat)) - 1))
+                    out[k]['p95'] = lat[idx]
+                else:
+                    out[k]['p95'] = lat[0]
                 # Don't include raw latencies in output
                 del out[k]['latencies']
         return out
@@ -468,14 +473,30 @@ class BaseAgent(ABC):
         import random
         
         last_error = None
-        timeout_s = self.config.get("timeout_s", 60)
+        # Prefer capability-specific timeout when available
+        try:
+            cap_timeout = next(
+                (
+                    cap.timeout
+                    for cap in self.capabilities
+                    if cap.name.lower() == request.task_type.lower() and cap.timeout
+                ),
+                None,
+            )
+        except Exception:
+            cap_timeout = None
+        timeout_s = cap_timeout or self.config.get("timeout_s", 60)
         
         for attempt in range(self._max_retries):
             try:
                 if await self._circuit_breaker.is_open():
-                    return self.response(result=None, confidence=0,
+                    return self.response(
+                        result=None,
+                        confidence=0,
                         reasoning="Circuit breaker is open",
-                        error="Service temporarily unavailable")
+                        error="Service temporarily unavailable",
+                        metadata={"circuit_breaker": "open"},
+                    )
                 async with self._circuit_breaker:
                     # hard timeout per attempt
                     resp = await asyncio.wait_for(self.process(request), timeout=timeout_s)
@@ -521,7 +542,11 @@ class BaseAgent(ABC):
         """Process request through middleware pipeline"""
         # Pre-processing
         for p in self._pre_processors:
-            request = await self._run_mw(p, request)
+            try:
+                request = await self._run_mw(p, request)
+            except Exception as e:
+                # Do not fail the whole request due to a pre-processor
+                self.logger.warning("Pre-processor %s failed: %s", getattr(p, "__name__", str(p)), e)
         
         # Main processing with timing and retry
         async with self._timed():
@@ -529,7 +554,11 @@ class BaseAgent(ABC):
         
         # Post-processing
         for p in self._post_processors:
-            response = await self._run_mw(p, response)
+            try:
+                response = await self._run_mw(p, response)
+            except Exception as e:
+                # Do not fail the whole request due to a post-processor
+                self.logger.warning("Post-processor %s failed: %s", getattr(p, "__name__", str(p)), e)
         
         return response
     
@@ -644,9 +673,10 @@ class BaseAgent(ABC):
             self.logger.warning(f"Cannot handle task type: {request.task_type}")
             return False
         
-        # Find matching capability
+        # Find matching capability (case-insensitive)
+        task_lc = request.task_type.lower()
         capability = next(
-            (cap for cap in self.capabilities if cap.name == request.task_type),
+            (cap for cap in self.capabilities if cap.name.lower() == task_lc),
             None
         )
         
@@ -700,26 +730,28 @@ class BaseAgent(ABC):
         
         # Create structured logging context
         extra = {"req_id": req_id, "agent": self.name, "task": request.task_type}
-        self.logger = logging.LoggerAdapter(self.logger, extra)
-        
-        # Log start
-        self.logger.info("Start", extra=extra)
+        log = logging.LoggerAdapter(self.logger, extra)
+        log.info("Start")
         
         # OpenTelemetry tracing (if tracer injected)
         tracer = self.get_dependency("tracer")
         if tracer:
             with tracer.start_as_current_span(f"agent.{self.name}.{request.task_type}") as span:
-                span.set_attributes({
-                    "agent": self.name, 
+                for k, v in {
+                    "agent": self.name,
                     "task": request.task_type,
                     "req_id": req_id,
-                    "priority": request.priority.name if request.priority else "NORMAL"
-                })
-                return await self._execute_core(request, req_id, extra)
+                    "priority": request.priority.name if request.priority else "NORMAL",
+                }.items():
+                    try:
+                        span.set_attribute(k, v)
+                    except Exception:
+                        pass
+                return await self._execute_core(request, req_id, extra, log)
         else:
-            return await self._execute_core(request, req_id, extra)
+            return await self._execute_core(request, req_id, extra, log)
     
-    async def _execute_core(self, request: AgentRequest, req_id: str, extra: Dict[str, Any]) -> AgentResponse:
+    async def _execute_core(self, request: AgentRequest, req_id: str, extra: Dict[str, Any], log: logging.LoggerAdapter) -> AgentResponse:
         """Core execution logic (extracted for tracing wrapper)"""
         # Ensure agent is initialized
         if not self._initialized:
@@ -727,7 +759,7 @@ class BaseAgent(ABC):
         
         # Validate request
         if not await self.validate_request(request):
-            self.logger.warning("Validation failed", extra=extra)
+            log.warning("Validation failed")
             return self.response(
                 result=None,
                 confidence=0,
@@ -742,15 +774,15 @@ class BaseAgent(ABC):
             cached_response = await self._get_cached_response(request)
             if cached_response:
                 cached_response.request_id = req_id
-                self.logger.info("Cache hit", extra=extra)
+                log.info("Cache hit")
                 return cached_response
         elif self._cache_enabled:
-            self.logger.debug("Cache bypassed", extra=extra)
+            log.debug("Cache bypassed")
         
         try:
-            # Get capability for timeout
+            # Get capability for timeout (case-insensitive)
             capability = next(
-                (cap for cap in self.capabilities if cap.name == request.task_type),
+                (cap for cap in self.capabilities if cap.name.lower() == request.task_type.lower()),
                 None
             )
             
@@ -771,12 +803,12 @@ class BaseAgent(ABC):
                 await self._cache_response(request, response)
             
             # Log completion
-            self.logger.info("Done", extra={**extra, "ms": int(1000 * (getattr(self, "_last_duration", 0)))})
+            log.info("Done | ms=%d", int(1000 * (getattr(self, "_last_duration", 0))))
             
             return response
             
         except asyncio.TimeoutError:
-            self.logger.error("Timeout", extra={**extra, "ms": int(1000 * (getattr(self, "_last_duration", 0)))})
+            log.error("Timeout | ms=%d", int(1000 * (getattr(self, "_last_duration", 0))))
             self._metrics['overall']['errors'] += 1
             self._metrics[request.task_type]['errors'] += 1
             return self.response(
@@ -787,7 +819,7 @@ class BaseAgent(ABC):
                 request_id=req_id
             )
         except Exception as e:
-            self.logger.error(f"Failed: {e}", extra={**extra, "ms": int(1000 * (getattr(self, "_last_duration", 0)))})
+            log.error("Failed: %s | ms=%d", e, int(1000 * (getattr(self, "_last_duration", 0))))
             self._metrics['overall']['errors'] += 1
             self._metrics[request.task_type]['errors'] += 1
             return self.response(

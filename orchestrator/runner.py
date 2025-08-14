@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union, Protocol, runtime_checkable
 from dataclasses import dataclass, field
 import json
 import traceback
@@ -26,9 +26,35 @@ from .plan import (
     PlanValidationError,
 )
 
-# Type aliases
-ExecutionHook = Callable[[Step, Dict[str, Any]], None]
-AsyncExecutionHook = Callable[[Step, Dict[str, Any]], asyncio.Future]
+# Hook Protocols using runtime_checkable for proper type checking
+
+@runtime_checkable
+class StepHook(Protocol):
+    """Hook that receives a Step during execution"""
+    def __call__(self, step: Step, ctx: Dict[str, Any]) -> None: ...
+
+@runtime_checkable
+class PlanHook(Protocol):
+    """Hook that receives a Plan during execution"""
+    def __call__(self, plan: Plan, ctx: Dict[str, Any]) -> None: ...
+
+@runtime_checkable
+class AsyncStepHook(Protocol):
+    """Async hook that receives a Step during execution"""
+    async def __call__(self, step: Step, ctx: Dict[str, Any]) -> None: ...
+
+@runtime_checkable
+class AsyncPlanHook(Protocol):
+    """Async hook that receives a Plan during execution"""
+    async def __call__(self, plan: Plan, ctx: Dict[str, Any]) -> None: ...
+
+# Union types for flexibility
+ExecutionHook = Union[StepHook, PlanHook]
+AsyncExecutionHook = Union[AsyncStepHook, AsyncPlanHook]
+
+# Legacy type aliases for backward compatibility
+StepExecutionHook = Union[StepHook, AsyncStepHook]
+PlanExecutionHook = Union[PlanHook, AsyncPlanHook]
 ProgressCallback = Callable[[str, ExecutionResult], None]
 
 logger = logging.getLogger(__name__)
@@ -37,7 +63,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class RunnerConfig:
     """Configuration for PlanRunner"""
-    
+
     max_parallel: int = 10
     global_timeout: float = 3600.0  # 1 hour default
     enable_caching: bool = True
@@ -46,12 +72,12 @@ class RunnerConfig:
     retry_on_timeout: bool = True
     fail_fast: bool = False  # Stop on first failure
     dry_run: bool = False  # Simulate execution without running
-    
+
 
 @dataclass
 class ExecutionContext:
     """Context passed between steps during execution"""
-    
+
     plan_id: str
     run_id: str
     variables: Dict[str, Any] = field(default_factory=dict)
@@ -59,25 +85,25 @@ class ExecutionContext:
     cache: Dict[str, Any] = field(default_factory=dict)
     metadata: Dict[str, Any] = field(default_factory=dict)
     start_time: float = field(default_factory=time.time)
-    
+
     def get_step_output(self, step_id: str) -> Optional[Any]:
         """Get output from a previous step"""
         result = self.results.get(step_id)
         return result.output if result and result.is_success() else None
-    
+
     def set_variable(self, key: str, value: Any):
         """Set a context variable"""
         self.variables[key] = value
-    
+
     def get_variable(self, key: str, default: Any = None) -> Any:
         """Get a context variable"""
         return self.variables.get(key, default)
-    
+
     def evaluate_condition(self, condition: str) -> bool:
         """Evaluate a condition expression"""
         if not condition:
             return True
-        
+
         try:
             # Create safe evaluation context
             eval_context = {
@@ -87,7 +113,7 @@ class ExecutionContext:
                     step_id=step_id, status=ExecutionStatus.PENDING
                 )).is_success(),
             }
-            
+
             # Safe evaluation with restricted builtins
             return eval(condition, {"__builtins__": {}}, eval_context)
         except Exception as e:
@@ -97,32 +123,37 @@ class ExecutionContext:
 
 class StepExecutor:
     """Manages execution of individual steps"""
-    
+
     def __init__(self, executor_registry: Optional[Dict[str, Any]] = None):
         self.executor_registry = executor_registry or {}
         self._execution_times: Dict[str, List[float]] = defaultdict(list)
-    
+
     async def execute_step(
         self,
         step: Step,
         context: ExecutionContext,
-        hooks: Optional[Dict[str, List[ExecutionHook]]] = None,
+        hooks: Optional[Dict[str, List[StepExecutionHook]]] = None,
     ) -> ExecutionResult:
         """Execute a single step with retry logic"""
-        
+
         result = ExecutionResult(
             step_id=step.id,
             status=ExecutionStatus.PENDING,
             started_at=datetime.utcnow(),
         )
-        
+
         # Check condition
         if step.condition and not context.evaluate_condition(step.condition):
             result.status = ExecutionStatus.SKIPPED
             result.completed_at = datetime.utcnow()
-            logger.info(f"Step {step.id} skipped due to condition: {step.condition}")
+            logger.info("step.skipped", extra={
+                "run_id": context.run_id,
+                "plan_id": context.plan_id,
+                "step_id": step.id,
+                "condition": step.condition
+            })
             return result
-        
+
         # Execute pre-hooks
         if hooks and "before_step" in hooks:
             for hook in hooks["before_step"]:
@@ -132,18 +163,31 @@ class StepExecutor:
                     else:
                         hook(step, context.variables)
                 except Exception as e:
-                    logger.error(f"Pre-hook failed for step {step.id}: {e}")
-        
+                    logger.error("hook.error", extra={
+                        "hook_type": "before_step",
+                        "step_id": step.id,
+                        "error": str(e),
+                        "run_id": context.run_id
+                    })
+
+        # Log step start
+        logger.info("step.start", extra={
+            "run_id": context.run_id,
+            "plan_id": context.plan_id,
+            "step_id": step.id,
+            "kind": step.kind.value
+        })
+
         # Get retry policy
         retry_policy = step.retry_policy
         max_attempts = retry_policy.max_attempts if retry_policy else 1
-        
+
         last_error = None
         for attempt in range(1, max_attempts + 1):
             try:
                 result.attempts = attempt
                 result.status = ExecutionStatus.RUNNING
-                
+
                 # Execute with timeout
                 if step.timeout:
                     output = await asyncio.wait_for(
@@ -152,39 +196,54 @@ class StepExecutor:
                     )
                 else:
                     output = await self._execute_node(step, context)
-                
+
                 result.output = output
                 result.status = ExecutionStatus.SUCCESS
                 result.completed_at = datetime.utcnow()
-                
+
                 # Record execution time
                 self._execution_times[step.id].append(
                     (result.completed_at - result.started_at).total_seconds()
                 )
-                
+
                 break  # Success, exit retry loop
-                
+
             except asyncio.TimeoutError:
                 last_error = f"Step timed out after {step.timeout} seconds"
-                logger.warning(f"Step {step.id} timeout on attempt {attempt}")
-                
+                logger.warning("step.timeout", extra={
+                    "run_id": context.run_id,
+                    "step_id": step.id,
+                    "attempt": attempt,
+                    "timeout": step.timeout
+                })
+
             except Exception as e:
                 last_error = str(e)
-                logger.error(f"Step {step.id} failed on attempt {attempt}: {e}")
+                logger.error("step.error", extra={
+                    "run_id": context.run_id,
+                    "step_id": step.id,
+                    "attempt": attempt,
+                    "error": str(e)
+                })
                 logger.debug(traceback.format_exc())
-            
+
             # Handle retry
             if attempt < max_attempts:
                 if retry_policy:
                     delay = retry_policy.calculate_delay(attempt)
-                    logger.info(f"Retrying step {step.id} in {delay:.2f} seconds")
+                    logger.info("step.retry", extra={
+                        "run_id": context.run_id,
+                        "step_id": step.id,
+                        "attempt": attempt,
+                        "delay": delay
+                    })
                     await asyncio.sleep(delay)
                 result.status = ExecutionStatus.RETRY
             else:
                 result.status = ExecutionStatus.FAILED
                 result.error = last_error
                 result.completed_at = datetime.utcnow()
-        
+
         # Execute post-hooks
         if hooks and "after_step" in hooks:
             for hook in hooks["after_step"]:
@@ -194,35 +253,58 @@ class StepExecutor:
                     else:
                         hook(step, context.variables)
                 except Exception as e:
-                    logger.error(f"Post-hook failed for step {step.id}: {e}")
-        
+                    logger.error("hook.error", extra={
+                        "hook_type": "after_step",
+                        "step_id": step.id,
+                        "error": str(e),
+                        "run_id": context.run_id
+                    })
+
+        # Log step completion
+        if result.is_success():
+            logger.info("step.done", extra={
+                "run_id": context.run_id,
+                "plan_id": context.plan_id,
+                "step_id": step.id,
+                "status": result.status.value,
+                "attempts": result.attempts
+            })
+        else:
+            logger.info("step.fail", extra={
+                "run_id": context.run_id,
+                "plan_id": context.plan_id,
+                "step_id": step.id,
+                "status": result.status.value,
+                "error": result.error,
+                "attempts": result.attempts
+            })
+
         return result
-    
+
     async def _execute_node(self, step: Step, context: ExecutionContext) -> Any:
         """Execute node based on its kind"""
-        
+
         # Get executor for node kind
         executor = self.executor_registry.get(step.kind)
         if not executor:
             raise ValueError(f"No executor registered for kind: {step.kind}")
-        
-        # Convert ExecutionContext to dict for executor
-        context_dict = {
-            "plan_id": context.plan_id,
-            "run_id": context.run_id,
-            "correlation_id": context.run_id,  # Add correlation_id
-            "variables": context.variables,
-            "step_outputs": {k: v.output for k, v in context.results.items()},
-            "metadata": context.metadata,
-            "start_time": context.start_time,
+
+
+        # Enrich input with execution metadata (non-invasive for executors)
+        input_data = {
+            **(step.params or {}),
+            "__step_id": step.id,
+            "__step_name": step.name,
+            "__node_kind": step.kind.value,
+            "__run_id": context.run_id,
+            "__plan_id": context.plan_id,
         }
-        
-        # Execute with new interface: executor.execute(step, context)
+
+        # Executors expect: execute(input_data: Dict[str, Any], context: Any)
         if asyncio.iscoroutinefunction(executor.execute):
-            return await executor.execute(step, context_dict)
-        else:
-            return executor.execute(step, context_dict)
-    
+            return await executor.execute(input_data, context)
+        return executor.execute(input_data, context)
+
     def get_metrics(self) -> Dict[str, Any]:
         """Get execution metrics"""
         metrics = {}
@@ -239,7 +321,7 @@ class StepExecutor:
 
 class PlanRunner:
     """Main orchestration runner that executes plans"""
-    
+
     def __init__(
         self,
         config: Optional[RunnerConfig] = None,
@@ -247,25 +329,66 @@ class PlanRunner:
     ):
         self.config = config or RunnerConfig()
         self.step_executor = StepExecutor(executor_registry or {})
-        self._hooks: Dict[str, List[ExecutionHook]] = defaultdict(list)
+        # Properly typed hook storage
+        self._step_hooks: Dict[str, List[StepExecutionHook]] = defaultdict(list)
+        self._plan_hooks: Dict[str, List[PlanExecutionHook]] = defaultdict(list)
         self._progress_callbacks: List[ProgressCallback] = []
         self._result_cache: Dict[str, Dict[str, ExecutionResult]] = {}
-        
-        # Configure logging
+        self._step_cache: Dict[str, Any] = {}  # signature -> output for step caching
+
+        # Configure structured logging
+        self._log = logging.getLogger("orchestrator.runner")
+        self._log.setLevel(getattr(logging, self.config.log_level))
         logging.basicConfig(level=getattr(logging, self.config.log_level))
-        self.logger = logger
-    
-    def register_hook(self, event: str, hook: ExecutionHook):
-        """Register an execution hook"""
-        valid_events = {"before_step", "after_step", "before_plan", "after_plan"}
+        # Keep legacy logger for compatibility
+        self.logger = self._log
+
+    def register_hook(self, event: str, hook: Union[StepExecutionHook, PlanExecutionHook]):
+        """Register an execution hook with proper type checking"""
+        step_events = {"before_step", "after_step"}
+        plan_events = {"before_plan", "after_plan"}
+        valid_events = step_events | plan_events
+        
         if event not in valid_events:
             raise ValueError(f"Invalid event: {event}. Must be one of {valid_events}")
-        self._hooks[event].append(hook)
-    
+        
+        # Type check and store in appropriate collection
+        if event in step_events:
+            # Verify hook signature matches StepHook or AsyncStepHook
+            if not isinstance(hook, (StepHook, AsyncStepHook)):
+                # If not using Protocol, at least check it's callable
+                if not callable(hook):
+                    raise TypeError(f"Step hook must be callable")
+            self._step_hooks[event].append(hook)
+        else:  # plan_events
+            # Verify hook signature matches PlanHook or AsyncPlanHook
+            if not isinstance(hook, (PlanHook, AsyncPlanHook)):
+                # If not using Protocol, at least check it's callable
+                if not callable(hook):
+                    raise TypeError(f"Plan hook must be callable")
+            self._plan_hooks[event].append(hook)
+
     def register_progress_callback(self, callback: ProgressCallback):
         """Register a progress callback"""
         self._progress_callbacks.append(callback)
     
+    def _step_cache_key(self, plan: Plan, step: Step, context: ExecutionContext) -> str:
+        """Generate cache key for a step based on its inputs and dependencies"""
+        # Include dependencies' successful outputs to make cache content-aware
+        import hashlib, json
+        deps = {d: context.get_step_output(d) for d in (step.dependencies or [])}
+        payload = {
+            "plan": plan.id,
+            "step": step.id,
+            "kind": step.kind.value,
+            "params": step.params,
+            "deps": deps,
+        }
+        return hashlib.blake2b(
+            json.dumps(payload, sort_keys=True, default=str).encode(), 
+            digest_size=16
+        ).hexdigest()
+
     async def run(
         self,
         plan: Plan,
@@ -274,16 +397,16 @@ class PlanRunner:
     ) -> ExecutionContext:
         """
         Execute a plan asynchronously
-        
+
         Args:
             plan: The plan to execute
             initial_context: Initial variables for the context
             run_id: Optional run ID for tracking
-            
+
         Returns:
             ExecutionContext with results
         """
-        
+
         # Create execution context
         context = ExecutionContext(
             plan_id=plan.id,
@@ -291,19 +414,27 @@ class PlanRunner:
             variables=initial_context or {},
             metadata={"plan_name": plan.name},
         )
-        
-        self.logger.info(f"Starting plan execution: {plan.name} (run_id: {context.run_id})")
-        
+
+        self._log.info("plan.start", extra={
+            "run_id": context.run_id, 
+            "plan_id": plan.id, 
+            "plan_name": plan.name
+        })
+
         # Execute before_plan hooks
-        for hook in self._hooks.get("before_plan", []):
+        for hook in self._plan_hooks.get("before_plan", []):
             try:
                 if asyncio.iscoroutinefunction(hook):
                     await hook(plan, context.variables)
                 else:
                     hook(plan, context.variables)
             except Exception as e:
-                self.logger.error(f"Before-plan hook failed: {e}")
-        
+                self._log.error("hook.error", extra={
+                    "hook_type": "before_plan",
+                    "error": str(e),
+                    "run_id": context.run_id
+                })
+
         try:
             # Set global timeout if configured
             if plan.global_timeout or self.config.global_timeout:
@@ -314,9 +445,13 @@ class PlanRunner:
                 )
             else:
                 await self._execute_plan(plan, context)
-                
+
         except asyncio.TimeoutError:
-            self.logger.error(f"Plan execution timed out after {timeout} seconds")
+            self._log.error("plan.timeout", extra={
+                "run_id": context.run_id,
+                "plan_id": plan.id,
+                "timeout_seconds": timeout
+            })
             # Mark remaining steps as cancelled
             for step in plan.steps:
                 if step.id not in context.results:
@@ -326,31 +461,47 @@ class PlanRunner:
                         error="Plan timeout",
                     )
         except Exception as e:
-            self.logger.error(f"Plan execution failed: {e}")
+            self._log.error("plan.fail", extra={
+                "run_id": context.run_id,
+                "plan_id": plan.id,
+                "error": str(e)
+            })
             raise
         finally:
             # Execute after_plan hooks
-            for hook in self._hooks.get("after_plan", []):
+            for hook in self._plan_hooks.get("after_plan", []):
                 try:
                     if asyncio.iscoroutinefunction(hook):
                         await hook(plan, context.variables)
                     else:
                         hook(plan, context.variables)
                 except Exception as e:
-                    self.logger.error(f"After-plan hook failed: {e}")
-        
+                    self._log.error("hook.error", extra={
+                        "hook_type": "after_plan",
+                        "error": str(e),
+                        "run_id": context.run_id
+                    })
+
         # Cache results if enabled
         if self.config.enable_caching:
             self._result_cache[context.run_id] = context.results
-        
-        self.logger.info(f"Plan execution completed: {plan.name}")
+
+        self._log.info("plan.done", extra={
+            "run_id": context.run_id,
+            "plan_id": plan.id,
+            "plan_name": plan.name,
+            "total_steps": len(context.results)
+        })
         return context
-    
+
     async def _execute_plan(self, plan: Plan, context: ExecutionContext):
         """Execute the plan based on its execution mode"""
-        
+
         if self.config.dry_run:
-            self.logger.info("Dry run mode - simulating execution")
+            self._log.info("plan.dry_run", extra={
+                "run_id": context.run_id,
+                "plan_id": plan.id
+            })
             for step in plan.steps:
                 context.results[step.id] = ExecutionResult(
                     step_id=step.id,
@@ -358,20 +509,20 @@ class PlanRunner:
                     output={"dry_run": True},
                 )
             return
-        
+
         if plan.execution_mode == ExecutionMode.SEQUENTIAL:
             await self._execute_sequential(plan, context)
         elif plan.execution_mode == ExecutionMode.PARALLEL:
             await self._execute_parallel_all(plan, context)
         else:  # ADAPTIVE
             await self._execute_adaptive(plan, context)
-    
+
     async def _execute_sequential(self, plan: Plan, context: ExecutionContext):
         """Execute all steps sequentially"""
         for step in plan.steps:
             if self._should_stop(context):
                 break
-            
+
             # Check dependencies
             if not self._dependencies_met(step, context):
                 context.results[step.id] = ExecutionResult(
@@ -380,107 +531,222 @@ class PlanRunner:
                     error="Dependencies not met",
                 )
                 continue
-            
+
+            # Check cache BEFORE calling execute_step
+            cache_key = None
+            if self.config.enable_caching:
+                cache_key = self._step_cache_key(plan, step, context)
+                if cache_key in self._step_cache:
+                    cached = ExecutionResult(
+                        step_id=step.id,
+                        status=ExecutionStatus.SUCCESS,
+                        output=self._step_cache[cache_key],
+                        started_at=datetime.utcnow(),
+                        completed_at=datetime.utcnow(),
+                        metadata={"cached": True},
+                    )
+                    context.results[step.id] = cached
+                    self._notify_progress(step.id, cached)
+                    self._log.debug("cache.hit", extra={
+                        "run_id": context.run_id,
+                        "step_id": step.id,
+                        "cache_key": cache_key[:8]  # First 8 chars for brevity
+                    })
+                    continue
+
             # Execute step
-            result = await self.step_executor.execute_step(step, context, self._hooks)
+            result = await self.step_executor.execute_step(step, context, self._step_hooks)
             context.results[step.id] = result
-            
+
             # Notify progress
             self._notify_progress(step.id, result)
-            
+
+            # Store in cache AFTER successful execution
+            if self.config.enable_caching and cache_key and result.is_success():
+                self._step_cache[cache_key] = result.output
+                self._log.debug("cache.store", extra={
+                    "run_id": context.run_id,
+                    "step_id": step.id,
+                    "cache_key": cache_key[:8]
+                })
+
             # Handle failure
             if not result.is_success() and step.on_failure == "fail":
                 if self.config.fail_fast:
                     break
-    
+
     async def _execute_parallel_all(self, plan: Plan, context: ExecutionContext):
         """Execute all independent steps in parallel"""
         execution_order = plan.get_execution_order()
-        
+
         for batch in execution_order:
             if self._should_stop(context):
                 break
-            
+
             # Execute batch in parallel
             tasks = []
             for step in batch:
                 if self._dependencies_met(step, context):
+                    # Check cache first
+                    cache_key = None
+                    if self.config.enable_caching:
+                        cache_key = self._step_cache_key(plan, step, context)
+                        if cache_key in self._step_cache:
+                            cached = ExecutionResult(
+                                step_id=step.id,
+                                status=ExecutionStatus.SUCCESS,
+                                output=self._step_cache[cache_key],
+                                started_at=datetime.utcnow(),
+                                completed_at=datetime.utcnow(),
+                                metadata={"cached": True},
+                            )
+                            context.results[step.id] = cached
+                            self._notify_progress(step.id, cached)
+                            self._log.debug("cache.hit", extra={
+                        "run_id": context.run_id,
+                        "step_id": step.id,
+                        "cache_key": cache_key[:8]  # First 8 chars for brevity
+                    })
+                            continue
+                    
+                    # Create task with cache key stored
                     task = asyncio.create_task(
-                        self.step_executor.execute_step(step, context, self._hooks)
+                        self.step_executor.execute_step(step, context, self._step_hooks)
                     )
-                    tasks.append((step, task))
-            
+                    tasks.append((step, task, cache_key))
+
             # Wait for batch to complete
-            for step, task in tasks:
+            for step, task, cache_key in tasks:
                 result = await task
                 context.results[step.id] = result
                 self._notify_progress(step.id, result)
-                
+
+                # Store in cache on success
+                if self.config.enable_caching and cache_key and result.is_success():
+                    self._step_cache[cache_key] = result.output
+                    self._log.debug("cache.store", extra={
+                    "run_id": context.run_id,
+                    "step_id": step.id,
+                    "cache_key": cache_key[:8]
+                })
+
                 # Handle failure
                 if not result.is_success() and step.on_failure == "fail":
                     if self.config.fail_fast:
                         # Cancel remaining tasks
-                        for _, t in tasks:
+                        for s, t, _ in tasks:
                             if not t.done():
                                 t.cancel()
+                        # Mark anything not started yet as cancelled
+                        for pending_step in batch:
+                            if pending_step.id not in context.results:
+                                context.results[pending_step.id] = ExecutionResult(
+                                    step_id=pending_step.id,
+                                    status=ExecutionStatus.CANCELLED,
+                                    error="Cancelled due to fail_fast",
+                                )
                         break
-    
+
     async def _execute_adaptive(self, plan: Plan, context: ExecutionContext):
         """Execute with adaptive parallelization based on dependencies"""
         completed = set()
         running = {}
         pending = {step.id: step for step in plan.steps}
-        
+
         while pending or running:
             if self._should_stop(context):
                 break
-            
+
             # Start new tasks up to max_parallel limit
             ready_steps = [
                 step for step_id, step in pending.items()
                 if step.can_execute(completed)
             ]
-            
+
             for step in ready_steps[:self.config.max_parallel - len(running)]:
+                # Check cache first
+                cache_key = None
+                if self.config.enable_caching:
+                    cache_key = self._step_cache_key(plan, step, context)
+                    if cache_key in self._step_cache:
+                        cached = ExecutionResult(
+                            step_id=step.id,
+                            status=ExecutionStatus.SUCCESS,
+                            output=self._step_cache[cache_key],
+                            started_at=datetime.utcnow(),
+                            completed_at=datetime.utcnow(),
+                            metadata={"cached": True},
+                        )
+                        context.results[step.id] = cached
+                        completed.add(step.id)
+                        del pending[step.id]
+                        self._notify_progress(step.id, cached)
+                        self._log.debug("cache.hit", extra={
+                        "run_id": context.run_id,
+                        "step_id": step.id,
+                        "cache_key": cache_key[:8]  # First 8 chars for brevity
+                    })
+                        continue
+                
                 task = asyncio.create_task(
-                    self.step_executor.execute_step(step, context, self._hooks)
+                    self.step_executor.execute_step(step, context, self._step_hooks)
                 )
-                running[step.id] = (step, task)
+                running[step.id] = (step, task, cache_key)
                 del pending[step.id]
-                self.logger.debug(f"Started step: {step.id}")
-            
+                self._log.debug("step.queued", extra={
+                    "run_id": context.run_id,
+                    "step_id": step.id,
+                    "running_count": len(running)
+                })
+
             # Wait for at least one task to complete
             if running:
                 done, _ = await asyncio.wait(
-                    [task for _, task in running.values()],
+                    [task for _, (_, task, _) in running.items()],
                     return_when=asyncio.FIRST_COMPLETED
                 )
-                
+
                 # Process completed tasks
                 for task in done:
                     # Find corresponding step
-                    for step_id, (step, t) in list(running.items()):
+                    for step_id, (step, t, cache_key) in list(running.items()):
                         if t == task:
                             result = await task
                             context.results[step_id] = result
                             completed.add(step_id)
                             del running[step_id]
-                            
+
                             self._notify_progress(step_id, result)
-                            self.logger.debug(f"Completed step: {step_id}")
-                            
+                            self._log.debug("step.completed", extra={
+                                "run_id": context.run_id,
+                                "step_id": step_id,
+                                "status": result.status.value
+                            })
+
+                            # Store in cache on success
+                            if self.config.enable_caching and cache_key and result.is_success():
+                                self._step_cache[cache_key] = result.output
+                                self.logger.debug(f"Step {step_id} result cached")
+
                             # Handle failure
                             if not result.is_success() and step.on_failure == "fail":
                                 if self.config.fail_fast:
                                     # Cancel all running tasks
-                                    for _, (_, t) in running.items():
+                                    for _, (_, t, _) in running.items():
                                         t.cancel()
+                                    # Mark remaining pending as cancelled
+                                    for pending_id, pending_step in pending.items():
+                                        context.results[pending_id] = ExecutionResult(
+                                            step_id=pending_id,
+                                            status=ExecutionStatus.CANCELLED,
+                                            error="Cancelled due to fail_fast",
+                                        )
                                     return
-            
+
             # Small delay to prevent busy waiting
             if not ready_steps and running:
                 await asyncio.sleep(0.1)
-    
+
     def _dependencies_met(self, step: Step, context: ExecutionContext) -> bool:
         """Check if all dependencies are successfully completed"""
         for dep_id in step.dependencies:
@@ -488,41 +754,59 @@ class PlanRunner:
             if not result or not result.is_success():
                 return False
         return True
-    
+
     def _should_stop(self, context: ExecutionContext) -> bool:
         """Check if execution should stop"""
         if not self.config.fail_fast:
             return False
-        
+
         # Check for any critical failures
         for result in context.results.values():
             if result.status == ExecutionStatus.FAILED:
                 return True
-        
+
         return False
-    
+
     def _notify_progress(self, step_id: str, result: ExecutionResult):
         """Notify progress callbacks"""
         for callback in self._progress_callbacks:
             try:
                 callback(step_id, result)
             except Exception as e:
-                self.logger.error(f"Progress callback failed: {e}")
-    
+                self._log.error("callback.error", extra={
+                    "callback_type": "progress",
+                    "step_id": step_id,
+                    "error": str(e)
+                })
+
     def get_cached_results(self, run_id: str) -> Optional[Dict[str, ExecutionResult]]:
         """Get cached results for a run"""
         return self._result_cache.get(run_id)
-    
+
     def clear_cache(self):
-        """Clear result cache"""
+        """Clear all caches (results and steps)"""
         self._result_cache.clear()
+        self._step_cache.clear()
+        self._log.info("cache.cleared", extra={
+            "result_cache_size": len(self._result_cache),
+            "step_cache_size": len(self._step_cache)
+        })
     
+    def clear_step_cache(self):
+        """Clear only the step cache"""
+        self._step_cache.clear()
+        self._log.info("step_cache.cleared", extra={
+            "cache_size": len(self._step_cache)
+        })
+
     def get_metrics(self) -> Dict[str, Any]:
         """Get execution metrics"""
         return {
             "executor_metrics": self.step_executor.get_metrics(),
-            "cache_size": len(self._result_cache),
-            "hooks_registered": {k: len(v) for k, v in self._hooks.items()},
+            "result_cache_size": len(self._result_cache),
+            "step_cache_size": len(self._step_cache),
+            "step_hooks_registered": {k: len(v) for k, v in self._step_hooks.items()},
+            "plan_hooks_registered": {k: len(v) for k, v in self._plan_hooks.items()},
         }
 
 
@@ -531,7 +815,7 @@ if __name__ == "__main__":
     async def main():
         # Create a sample plan
         from .plan import Plan, Step, NodeKind, RetryPolicy
-        
+
         plan = Plan(
             name="Sample Pipeline",
             steps=[
@@ -558,25 +842,25 @@ if __name__ == "__main__":
                 ),
             ],
         )
-        
+
         # Create runner
         runner = PlanRunner(
             config=RunnerConfig(max_parallel=2),
         )
-        
+
         # Register hooks
         def progress_callback(step_id: str, result: ExecutionResult):
             print(f"Step {step_id}: {result.status.value}")
-        
+
         runner.register_progress_callback(progress_callback)
-        
+
         # Run plan
         context = await runner.run(plan, initial_context={"user": "test"})
-        
+
         # Print results
         print("\nExecution Results:")
         for step_id, result in context.results.items():
             print(f"  {step_id}: {result.status.value}")
-    
+
     # Run example
     asyncio.run(main())
