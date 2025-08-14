@@ -1,5 +1,8 @@
 """
-LLM Service - Core service for language model operations
+SynteraIQ LLM Framework
+
+Comprehensive LLM abstraction layer with intelligent routing, prompt management,
+memory system, and FinOps-specific features.
 """
 
 from .base import (
@@ -14,36 +17,125 @@ from .base import (
     InvalidRequestError,
     ProviderError,
 )
-from .client import LLMClient, TaskType
-from .config import get_llm_config, get_config_preset, get_model_for_task
-from .providers import ClaudeProvider, OpenAIProvider
 
-# Convenience function to create client
+from .client import (
+    LLMClient,
+    EnhancedLLMClient,
+    LLMExecutorRequest,
+    TaskType,
+)
+
+from .router import (
+    IntelligentRouter,
+    RoutingCriteria,
+    TaskType as RouterTaskType,
+    ProviderCapability,
+)
+
+from .prompts.templates import PromptTemplate
+from .prompts.chains import PromptChain
+from .prompts.optimization import ABTestManager
+
+from .memory.conversation_memory import (
+    ConversationMemory,
+    Message,
+    MessageRole,
+)
+from .memory.vector_memory import VectorMemory
+from .memory.context_manager import ContextManager
+
+from .metrics.cost_tracker import (
+    CostTracker,
+    UsageRecord,
+    MetricType,
+)
+from .metrics.performance import (
+    PerformanceMonitor,
+    LatencyTracker,
+)
+from .metrics.budget import (
+    BudgetManager,
+    BudgetAlert,
+    BudgetStatus,
+)
+
+from .parser.base import (
+    OutputParser,
+    OutputFormat,
+    ParseResult,
+)
+
+from .config import (
+    ModelConfig,
+    get_llm_config,
+)
+
+# Provider imports
+from .providers.claude import ClaudeProvider
+from .providers.openai import OpenAIProvider
+
+
+# Convenience function for quick setup
 def create_llm_client(
-    provider: str = None,
+    provider: str = "claude",
+    api_key: str = None,
+    enable_routing: bool = True,
+    enable_cache: bool = True,
+    budget_limit: float = None,
     preset: str = "production"
-) -> LLMClient:
+) -> EnhancedLLMClient:
     """
-    Create LLM client with configuration
+    Create an enhanced LLM client with sensible defaults
     
     Args:
-        provider: Provider name (claude/openai) or None for env default
+        provider: Primary provider ("claude" or "openai")
+        api_key: API key for provider (uses env var if not provided)
+        enable_routing: Enable intelligent routing
+        enable_cache: Enable response caching
+        budget_limit: Optional budget limit in USD
         preset: Config preset (production/development/quality)
         
     Returns:
-        Configured LLMClient instance
+        Configured EnhancedLLMClient instance
     """
-    if provider:
-        config = get_llm_config(provider=provider)
-    else:
-        config = get_config_preset(preset)
+    import os
     
-    return LLMClient(config)
+    # Get base config from preset
+    config = get_config_preset(preset)
+    config["cache_enabled"] = enable_cache
+    
+    # Setup primary provider
+    if provider == "claude":
+        config["claude_api_key"] = api_key or os.getenv("CLAUDE_API_KEY")
+    elif provider == "openai":
+        config["openai_api_key"] = api_key or os.getenv("OPENAI_API_KEY")
+    else:
+        raise ValueError(f"Unknown provider: {provider}")
+    
+    # Enable routing with both providers if keys available
+    if enable_routing:
+        claude_key = os.getenv("CLAUDE_API_KEY")
+        openai_key = os.getenv("OPENAI_API_KEY")
+        
+        if claude_key:
+            config["claude_api_key"] = config.get("claude_api_key") or claude_key
+        if openai_key:
+            config["openai_api_key"] = config.get("openai_api_key") or openai_key
+    
+    client = EnhancedLLMClient(config)
+    
+    # Set budget limit if provided
+    if budget_limit:
+        client.set_budget_limit("default", budget_limit)
+    
+    return client
 
 
 __all__ = [
     # Client
     "LLMClient",
+    "EnhancedLLMClient",
+    "LLMExecutorRequest",
     "TaskType",
     "create_llm_client",
     
@@ -57,14 +149,49 @@ __all__ = [
     "ModelCapability",
     "ModelSize",
     
-    # Providers
-    "ClaudeProvider",
-    "OpenAIProvider",
+    # Router
+    "IntelligentRouter",
+    "RoutingCriteria",
+    "RouterTaskType",
+    "ProviderCapability",
     
-    # Configuration
+    # Prompts
+    "PromptTemplate",
+    "PromptChain",
+    "ABTestManager",
+    
+    # Memory
+    "ConversationMemory",
+    "Message",
+    "MessageRole",
+    "VectorMemory",
+    "ContextManager",
+    
+    # Metrics
+    "CostTracker",
+    "UsageRecord",
+    "MetricType",
+    "PerformanceMonitor",
+    "LatencyTracker",
+    "BudgetManager",
+    "BudgetAlert",
+    "BudgetStatus",
+    
+    # Parser
+    "OutputParser",
+    "OutputFormat",
+    "ParseResult",
+    
+    # Config
+    "LLMConfig",
+    "ModelConfig",
     "get_llm_config",
     "get_config_preset",
     "get_model_for_task",
+    
+    # Providers
+    "ClaudeProvider",
+    "OpenAIProvider",
     
     # Errors
     "LLMError",

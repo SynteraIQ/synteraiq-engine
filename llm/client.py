@@ -1,10 +1,12 @@
 """
-Main LLM Client - Simple interface for LLM operations
+Enhanced LLM Client with Intelligent Routing and Advanced Features
 """
 
 import json
 import logging
+import time
 from typing import Dict, Any, Optional, List, Union, Tuple
+from dataclasses import dataclass
 from enum import Enum
 
 from .base import (
@@ -16,7 +18,11 @@ from .base import (
 )
 from .providers.claude import ClaudeProvider
 from .providers.openai import OpenAIProvider
-
+from .router import IntelligentRouter, RoutingCriteria, TaskType as RouterTaskType
+from .prompts import FinOpsPrompts, PromptChain, FinOpsChains
+from .memory import MemoryManager, MessageRole
+from .metrics import CostTracker, PerformanceMonitor
+from .parser import OutputParser, OutputFormat
 
 logger = logging.getLogger(__name__)
 
@@ -28,57 +34,422 @@ class TaskType(Enum):
     ANALYSIS = "analysis"          # Analyze and reason
     CLASSIFICATION = "classification"  # Classify/categorize
     SUMMARIZATION = "summarization"    # Summarize content
-    SIMPLE = "simple"              # Simple tasks (use cheap model)
+    VALIDATION = "validation"      # Validate data
+    REASONING = "reasoning"        # Multi-step reasoning
+    CONVERSATION = "conversation"  # Interactive conversation
 
 
-class LLMClient:
+@dataclass
+class LLMExecutorRequest:
+    """Request from orchestrator's LLMExecutor"""
+    task_type: str
+    prompt: Optional[str] = None
+    template_name: Optional[str] = None
+    template_vars: Optional[Dict[str, Any]] = None
+    context: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[str] = None
+    user_id: Optional[str] = None
+    output_format: Optional[OutputFormat] = None
+    schema: Optional[Dict[str, Any]] = None
+    max_cost: Optional[float] = None
+    max_latency_ms: Optional[int] = None
+    cache_enabled: bool = True
+
+
+class EnhancedLLMClient:
     """
-    Main client for LLM operations
-    Simple interface for MVP - single provider, no routing
+    Enhanced LLM Client with intelligent routing and advanced features
     """
     
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         """
-        Initialize LLM client
+        Initialize enhanced LLM client
         
         Args:
-            config: Configuration dictionary with:
-                - provider: "claude" or "openai" (default: "claude")
-                - api_key: API key for the provider
-                - default_model_size: ModelSize enum (default: MEDIUM)
-                - Other provider-specific config
+            config: Configuration dictionary
         """
         self.config = config or {}
-        self.provider: Optional[BaseLLMProvider] = None
-        self._setup_provider()
+        self.providers: Dict[str, BaseLLMProvider] = {}
+        self.router: Optional[IntelligentRouter] = None
+        self.memory_manager = MemoryManager()
+        self.cost_tracker = CostTracker()
+        self.performance_monitor = PerformanceMonitor()
+        self.output_parser = OutputParser()
+        self._cache: Dict[str, Any] = {}
+        self._setup_providers()
         
-    def _setup_provider(self):
-        """Setup the configured provider"""
-        provider_name = self.config.get("provider", "claude")
-        api_key = self.config.get("api_key")
-        
-        if not api_key:
-            # Try to get from environment
+    def _setup_providers(self):
+        """Setup configured providers"""
+        # Setup Claude if configured
+        claude_key = self.config.get("claude_api_key")
+        if not claude_key:
             import os
-            if provider_name == "claude":
-                api_key = os.getenv("CLAUDE_API_KEY")
-            elif provider_name == "openai":
-                api_key = os.getenv("OPENAI_API_KEY")
+            claude_key = os.getenv("CLAUDE_API_KEY")
         
-        if not api_key:
-            raise ValueError(f"No API key provided for {provider_name}")
+        if claude_key:
+            claude_config = self.config.get("claude_config", {})
+            self.providers["claude"] = ClaudeProvider(claude_key, claude_config)
+            logger.info("Initialized Claude provider")
         
-        # Create provider
-        provider_config = self.config.get(f"{provider_name}_config", {})
+        # Setup OpenAI if configured
+        openai_key = self.config.get("openai_api_key")
+        if not openai_key:
+            import os
+            openai_key = os.getenv("OPENAI_API_KEY")
         
-        if provider_name == "claude":
-            self.provider = ClaudeProvider(api_key, provider_config)
-        elif provider_name == "openai":
-            self.provider = OpenAIProvider(api_key, provider_config)
+        if openai_key:
+            openai_config = self.config.get("openai_config", {})
+            self.providers["openai"] = OpenAIProvider(openai_key, openai_config)
+            logger.info("Initialized OpenAI provider")
+        
+        # Setup router if multiple providers
+        if len(self.providers) > 1:
+            self.router = IntelligentRouter(self.providers)
+            logger.info("Initialized intelligent router")
+        elif not self.providers:
+            raise ValueError("No LLM providers configured")
+    
+    async def execute(self, request: LLMExecutorRequest) -> Dict[str, Any]:
+        """
+        Main entry point for orchestrator's LLMExecutor
+        
+        Args:
+            request: LLMExecutor request
+            
+        Returns:
+            Dictionary with results and metadata
+        """
+        start_time = time.time()
+        
+        try:
+            # Check cache if enabled
+            if request.cache_enabled:
+                cache_key = self._get_cache_key(request)
+                if cache_key in self._cache:
+                    logger.info(f"Cache hit for {request.task_type}")
+                    return self._cache[cache_key]
+            
+            # Build prompt from template if specified
+            if request.template_name:
+                prompt = self._build_from_template(
+                    request.template_name,
+                    request.template_vars or {}
+                )
+            else:
+                prompt = request.prompt
+            
+            if not prompt:
+                raise ValueError("No prompt or template provided")
+            
+            # Get or create conversation memory
+            memory = None
+            if request.conversation_id:
+                memory = self.memory_manager.get_or_create(request.conversation_id)
+            
+            # Route to appropriate provider and model
+            provider, model = self._route_request(request, prompt)
+            
+            # Add system prompt based on task type
+            system_prompt = self._get_system_prompt(request.task_type)
+            
+            # Build messages with memory context
+            messages = []
+            if memory:
+                messages = memory.get_context(system_prompt)
+                messages.append({"role": "user", "content": prompt})
+            else:
+                if system_prompt:
+                    messages.append({"role": "system", "content": system_prompt})
+                messages.append({"role": "user", "content": prompt})
+            
+            # Execute LLM request
+            llm_request = LLMRequest(
+                messages=[{"role": m["role"], "content": m["content"]} for m in messages],
+                model=model,
+                temperature=self._get_temperature(request.task_type),
+                max_tokens=self._get_max_tokens(request.task_type),
+            )
+            
+            response = await provider.complete(llm_request)
+            
+            # Parse output if format specified
+            parsed_result = None
+            if request.output_format:
+                parse_result = self.output_parser.parse(
+                    response.content,
+                    request.output_format,
+                    request.schema
+                )
+                if parse_result.success:
+                    parsed_result = parse_result.data
+            
+            # Track costs and performance
+            latency_ms = int((time.time() - start_time) * 1000)
+            
+            usage_record = self.cost_tracker.track(
+                model=model,
+                provider=provider.__class__.__name__.replace("Provider", "").lower(),
+                input_tokens=response.input_tokens or 0,
+                output_tokens=response.output_tokens or 0,
+                latency_ms=latency_ms,
+                task_type=request.task_type,
+                conversation_id=request.conversation_id,
+                user_id=request.user_id,
+                cached=False
+            )
+            
+            self.performance_monitor.record_latency(model, latency_ms)
+            
+            # Update conversation memory
+            if memory:
+                memory.add_message(MessageRole.ASSISTANT, response.content)
+            
+            # Build result
+            result = {
+                "success": True,
+                "content": response.content,
+                "parsed": parsed_result,
+                "model": model,
+                "provider": provider.__class__.__name__,
+                "tokens": {
+                    "input": response.input_tokens,
+                    "output": response.output_tokens,
+                    "total": (response.input_tokens or 0) + (response.output_tokens or 0)
+                },
+                "cost": usage_record.cost,
+                "latency_ms": latency_ms,
+                "cached": False
+            }
+            
+            # Cache result
+            if request.cache_enabled:
+                self._cache[cache_key] = result
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"LLM execution failed: {e}")
+            
+            # Track error
+            if request.user_id:
+                self.cost_tracker.track(
+                    model="unknown",
+                    provider="unknown",
+                    input_tokens=0,
+                    output_tokens=0,
+                    latency_ms=int((time.time() - start_time) * 1000),
+                    task_type=request.task_type,
+                    user_id=request.user_id,
+                    error=str(e)
+                )
+            
+            return {
+                "success": False,
+                "error": str(e),
+                "content": None,
+                "parsed": None
+            }
+    
+    def _route_request(
+        self,
+        request: LLMExecutorRequest,
+        prompt: str
+    ) -> Tuple[BaseLLMProvider, str]:
+        """Route request to optimal provider and model"""
+        if not self.router:
+            # Single provider, use default model selection
+            provider = next(iter(self.providers.values()))
+            model_size = self._select_model_size(request.task_type)
+            model = provider.get_model_for_size(model_size)
+            return provider, model
+        
+        # Convert task type to router task type
+        router_task_map = {
+            "extraction": RouterTaskType.EXTRACTION,
+            "analysis": RouterTaskType.ANALYSIS,
+            "generation": RouterTaskType.GENERATION,
+            "classification": RouterTaskType.CLASSIFICATION,
+            "summarization": RouterTaskType.SUMMARIZATION,
+            "validation": RouterTaskType.VALIDATION,
+            "conversation": RouterTaskType.CONVERSATION,
+            "reasoning": RouterTaskType.REASONING,
+        }
+        
+        router_task = router_task_map.get(
+            request.task_type.lower(),
+            RouterTaskType.GENERATION
+        )
+        
+        # Build routing criteria
+        criteria = RoutingCriteria(
+            task_type=router_task,
+            context_length=len(prompt),
+            required_accuracy=0.9 if "analysis" in request.task_type else 0.8,
+            max_latency_ms=request.max_latency_ms,
+            max_cost_usd=request.max_cost,
+            structured_output=request.output_format == OutputFormat.JSON
+        )
+        
+        return self.router.route(criteria)
+    
+    def _build_from_template(
+        self,
+        template_name: str,
+        variables: Dict[str, Any]
+    ) -> str:
+        """Build prompt from template"""
+        try:
+            template = FinOpsPrompts.get_template(template_name)
+            return template.format(**variables)
+        except Exception as e:
+            logger.error(f"Failed to build from template {template_name}: {e}")
+            raise
+    
+    def _get_system_prompt(self, task_type: str) -> Optional[str]:
+        """Get system prompt for task type"""
+        prompts = {
+            "extraction": FinOpsPrompts.SYSTEM_PROMPTS["data_extractor"],
+            "analysis": FinOpsPrompts.SYSTEM_PROMPTS["proposal_analyst"],
+            "generation": FinOpsPrompts.SYSTEM_PROMPTS["finance_expert"],
+            "validation": FinOpsPrompts.SYSTEM_PROMPTS["data_extractor"],
+        }
+        return prompts.get(task_type.lower())
+    
+    def _get_temperature(self, task_type: str) -> float:
+        """Get temperature for task type"""
+        temperatures = {
+            "extraction": 0.1,
+            "classification": 0.1,
+            "validation": 0.1,
+            "analysis": 0.3,
+            "summarization": 0.3,
+            "generation": 0.7,
+            "conversation": 0.7,
+            "reasoning": 0.5,
+        }
+        return temperatures.get(task_type.lower(), 0.5)
+    
+    def _get_max_tokens(self, task_type: str) -> int:
+        """Get max tokens for task type"""
+        max_tokens = {
+            "extraction": 200,
+            "classification": 50,
+            "validation": 200,
+            "summarization": 500,
+            "analysis": 1000,
+            "generation": 1000,
+            "conversation": 500,
+            "reasoning": 1500,
+        }
+        return max_tokens.get(task_type.lower(), 500)
+    
+    def _select_model_size(self, task_type: str) -> ModelSize:
+        """Select model size for task type"""
+        size_map = {
+            "extraction": ModelSize.SMALL,
+            "classification": ModelSize.SMALL,
+            "validation": ModelSize.SMALL,
+            "summarization": ModelSize.MEDIUM,
+            "generation": ModelSize.MEDIUM,
+            "analysis": ModelSize.LARGE,
+            "conversation": ModelSize.MEDIUM,
+            "reasoning": ModelSize.LARGE,
+        }
+        return size_map.get(task_type.lower(), ModelSize.MEDIUM)
+    
+    def _get_cache_key(self, request: LLMExecutorRequest) -> str:
+        """Generate cache key for request"""
+        import hashlib
+        
+        key_data = {
+            "task_type": request.task_type,
+            "prompt": request.prompt,
+            "template_name": request.template_name,
+            "template_vars": request.template_vars,
+            "output_format": request.output_format.value if request.output_format else None,
+        }
+        
+        key_str = json.dumps(key_data, sort_keys=True, default=str)
+        return hashlib.md5(key_str.encode()).hexdigest()
+    
+    async def execute_chain(
+        self,
+        chain_name: str,
+        initial_vars: Dict[str, Any],
+        user_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Execute a prompt chain
+        
+        Args:
+            chain_name: Name of the chain (e.g., "capex_approval")
+            initial_vars: Initial variables for the chain
+            user_id: Optional user ID for tracking
+            
+        Returns:
+            List of results from each step
+        """
+        # Get chain
+        if chain_name == "capex_approval":
+            chain = FinOpsChains.capex_approval_chain()
+        elif chain_name == "budget_planning":
+            chain = FinOpsChains.budget_planning_chain()
         else:
-            raise ValueError(f"Unknown provider: {provider_name}")
+            raise ValueError(f"Unknown chain: {chain_name}")
         
-        logger.info(f"Initialized LLM client with {provider_name} provider")
+        results = []
+        current_vars = initial_vars.copy()
+        
+        # Execute each step
+        for i, step in enumerate(chain.steps):
+            # Format prompt with current variables
+            prompt = chain.format_step(i, **current_vars)
+            
+            # Execute step
+            request = LLMExecutorRequest(
+                task_type=step.category.value,
+                prompt=prompt,
+                user_id=user_id,
+                output_format=OutputFormat.JSON if step.output_format == "json" else None
+            )
+            
+            result = await self.execute(request)
+            results.append(result)
+            
+            # Save result for next step
+            if result["success"]:
+                chain.save_step_result(i, result.get("parsed") or result["content"])
+                # Update variables with parsed result if available
+                if result.get("parsed") and isinstance(result["parsed"], dict):
+                    current_vars.update(result["parsed"])
+        
+        return results
+    
+    def get_metrics(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Get usage metrics"""
+        return {
+            "costs": self.cost_tracker.get_metrics(user_id=user_id),
+            "routing": self.router.get_routing_stats() if self.router else {},
+            "memory": self.memory_manager.get_stats(),
+            "cache_size": len(self._cache),
+        }
+    
+    def clear_cache(self):
+        """Clear response cache"""
+        self._cache.clear()
+    
+    def set_budget_limit(self, user_id: str, limit: float):
+        """Set budget limit for user"""
+        self.cost_tracker.set_budget_limit(user_id, limit)
+    
+    def export_conversation(self, conversation_id: str) -> Optional[str]:
+        """Export conversation as JSON"""
+        return self.memory_manager.export_conversation(conversation_id)
+
+
+# Backward compatibility - keep simple LLMClient
+class LLMClient(EnhancedLLMClient):
+    """Simple LLMClient for backward compatibility"""
     
     async def complete(
         self,
@@ -86,67 +457,24 @@ class LLMClient:
         model_size: Optional[ModelSize] = None,
         **kwargs
     ) -> LLMResponse:
-        """
-        Simple completion interface
+        """Simple completion interface for backward compatibility"""
+        request = LLMExecutorRequest(
+            task_type="generation",
+            prompt=prompt,
+            cache_enabled=kwargs.get("cache", True)
+        )
         
-        Args:
-            prompt: The prompt text
-            model_size: Model size to use (SMALL, MEDIUM, LARGE)
-            **kwargs: Additional parameters for LLMRequest
-            
-        Returns:
-            LLMResponse with generated content
-        """
-        if not self.provider:
-            raise LLMError("No provider configured")
+        result = await self.execute(request)
         
-        # Select model based on size
-        if model_size:
-            model = self.provider.get_model_for_size(model_size)
-            kwargs["model"] = model
-        
-        # Create request
-        request = LLMRequest(prompt=prompt, **kwargs)
-        
-        # Execute
-        return await self.provider.complete(request)
-    
-    async def chat(
-        self,
-        messages: List[Dict[str, str]],
-        model_size: Optional[ModelSize] = None,
-        **kwargs
-    ) -> LLMResponse:
-        """
-        Chat interface
-        
-        Args:
-            messages: List of message dicts with "role" and "content"
-            model_size: Model size to use
-            **kwargs: Additional parameters
-            
-        Returns:
-            LLMResponse with generated content
-        """
-        if not self.provider:
-            raise LLMError("No provider configured")
-        
-        # Convert to LLMMessage objects
-        from .base import LLMMessage
-        llm_messages = [
-            LLMMessage(role=msg["role"], content=msg["content"])
-            for msg in messages
-        ]
-        
-        # Select model
-        if model_size:
-            kwargs["model"] = self.provider.get_model_for_size(model_size)
-        
-        # Create request
-        request = LLMRequest(messages=llm_messages, **kwargs)
-        
-        # Execute
-        return await self.provider.complete(request)
+        # Convert to LLMResponse for compatibility
+        return LLMResponse(
+            content=result.get("content", ""),
+            input_tokens=result.get("tokens", {}).get("input"),
+            output_tokens=result.get("tokens", {}).get("output"),
+            model=result.get("model"),
+            cost=result.get("cost"),
+            metadata={"latency_ms": result.get("latency_ms")}
+        )
     
     async def extract(
         self,
@@ -155,248 +483,17 @@ class LLMClient:
         examples: Optional[List[Dict[str, str]]] = None,
         model_size: ModelSize = ModelSize.SMALL
     ) -> Tuple[Optional[str], float]:
-        """
-        Extract specific field from text
+        """Extract field for backward compatibility"""
+        prompt = f"Extract {field} from: {text}"
         
-        Args:
-            text: Text to extract from
-            field: Field name to extract
-            examples: Optional examples for few-shot learning
-            model_size: Model size (default: SMALL for cost)
-            
-        Returns:
-            Tuple of (extracted_value, confidence)
-        """
-        # Build extraction prompt
-        prompt = self._build_extraction_prompt(text, field, examples)
-        
-        # Use low temperature for extraction
-        response = await self.complete(
-            prompt,
-            model_size=model_size,
-            temperature=0.1,
-            max_tokens=100
+        request = LLMExecutorRequest(
+            task_type="extraction",
+            prompt=prompt,
+            output_format=OutputFormat.TEXT
         )
         
-        # Parse response
-        content = response.content.strip()
+        result = await self.execute(request)
         
-        # Check for NOT_FOUND
-        if "NOT_FOUND" in content or not content:
-            return None, 0.0
-        
-        # Clean and return
-        value = content.replace('"', '').strip()
-        
-        # Estimate confidence based on response
-        confidence = 0.85 if value else 0.0
-        
-        return value, confidence
-    
-    async def generate(
-        self,
-        task: str,
-        context: Dict[str, Any],
-        style: str = "professional",
-        model_size: ModelSize = ModelSize.MEDIUM
-    ) -> str:
-        """
-        Generate content based on task and context
-        
-        Args:
-            task: Generation task description
-            context: Context dictionary
-            style: Writing style
-            model_size: Model size (default: MEDIUM)
-            
-        Returns:
-            Generated content
-        """
-        # Build generation prompt
-        prompt = f"""Task: {task}
-Style: {style}
-
-Context:
-{json.dumps(context, indent=2)}
-
-Please generate the requested content following the specified style and context.
-
-Generated content:"""
-        
-        # Generate with medium temperature
-        response = await self.complete(
-            prompt,
-            model_size=model_size,
-            temperature=0.7,
-            max_tokens=500
-        )
-        
-        return response.content.strip()
-    
-    async def analyze(
-        self,
-        text: str,
-        analysis_type: str,
-        model_size: ModelSize = ModelSize.MEDIUM
-    ) -> Dict[str, Any]:
-        """
-        Analyze text for specific insights
-        
-        Args:
-            text: Text to analyze
-            analysis_type: Type of analysis (sentiment, risk, compliance, etc.)
-            model_size: Model size
-            
-        Returns:
-            Analysis results as dictionary
-        """
-        prompt = f"""Analyze the following text for {analysis_type}.
-Return your analysis in JSON format.
-
-Text:
-{text}
-
-Analysis (JSON):"""
-        
-        response = await self.complete(
-            prompt,
-            model_size=model_size,
-            temperature=0.3,
-            max_tokens=300
-        )
-        
-        # Try to parse JSON
-        try:
-            return json.loads(response.content)
-        except json.JSONDecodeError:
-            # Fallback to text response
-            return {"analysis": response.content, "type": analysis_type}
-    
-    async def classify(
-        self,
-        text: str,
-        categories: List[str],
-        model_size: ModelSize = ModelSize.SMALL
-    ) -> Tuple[str, float]:
-        """
-        Classify text into categories
-        
-        Args:
-            text: Text to classify
-            categories: List of possible categories
-            model_size: Model size
-            
-        Returns:
-            Tuple of (category, confidence)
-        """
-        categories_str = ", ".join(categories)
-        
-        prompt = f"""Classify the following text into one of these categories: {categories_str}
-
-Text:
-{text}
-
-Category (respond with only the category name):"""
-        
-        response = await self.complete(
-            prompt,
-            model_size=model_size,
-            temperature=0.1,
-            max_tokens=20
-        )
-        
-        category = response.content.strip()
-        
-        # Validate category
-        if category in categories:
-            return category, 0.9
-        
-        # Try to find closest match
-        category_lower = category.lower()
-        for cat in categories:
-            if cat.lower() in category_lower or category_lower in cat.lower():
-                return cat, 0.7
-        
-        return categories[0], 0.3  # Default with low confidence
-    
-    def _build_extraction_prompt(
-        self,
-        text: str,
-        field: str,
-        examples: Optional[List[Dict[str, str]]] = None
-    ) -> str:
-        """Build extraction prompt with optional examples"""
-        
-        prompt = f"""Extract the {field} from the following text.
-Return ONLY the extracted value, nothing else.
-If the {field} cannot be found, return "NOT_FOUND".
-"""
-        
-        # Add examples if provided
-        if examples:
-            prompt += "\nExamples:\n"
-            for ex in examples[:3]:  # Limit to 3 examples
-                prompt += f"Text: {ex.get('text', '')}\n"
-                prompt += f"{field}: {ex.get(field, 'NOT_FOUND')}\n\n"
-        
-        prompt += f"\nText:\n{text}\n\n{field}:"
-        
-        return prompt
-    
-    def select_model_for_task(self, task_type: TaskType) -> ModelSize:
-        """
-        Select appropriate model size for task type
-        
-        Args:
-            task_type: Type of task
-            
-        Returns:
-            Recommended model size
-        """
-        # Task to model size mapping
-        mapping = {
-            TaskType.EXTRACTION: ModelSize.SMALL,
-            TaskType.CLASSIFICATION: ModelSize.SMALL,
-            TaskType.SIMPLE: ModelSize.SMALL,
-            TaskType.SUMMARIZATION: ModelSize.MEDIUM,
-            TaskType.GENERATION: ModelSize.MEDIUM,
-            TaskType.ANALYSIS: ModelSize.LARGE,
-        }
-        
-        return mapping.get(task_type, ModelSize.MEDIUM)
-    
-    async def estimate_cost(self, text: str, task_type: TaskType) -> float:
-        """
-        Estimate cost for processing text
-        
-        Args:
-            text: Input text
-            task_type: Type of task
-            
-        Returns:
-            Estimated cost in USD
-        """
-        if not self.provider:
-            return 0.0
-        
-        # Estimate tokens
-        input_tokens = self.provider.estimate_tokens(text)
-        
-        # Estimate output based on task
-        output_estimates = {
-            TaskType.EXTRACTION: 50,
-            TaskType.CLASSIFICATION: 20,
-            TaskType.SIMPLE: 100,
-            TaskType.SUMMARIZATION: input_tokens // 4,
-            TaskType.GENERATION: 500,
-            TaskType.ANALYSIS: 300,
-        }
-        
-        output_tokens = output_estimates.get(task_type, 200)
-        
-        # Get model for task
-        model_size = self.select_model_for_task(task_type)
-        model = self.provider.get_model_for_size(model_size)
-        
-        # Calculate cost
-        return self.provider.estimate_cost(input_tokens, output_tokens, model)
+        if result["success"] and result["content"]:
+            return result["content"].strip(), 0.85
+        return None, 0.0

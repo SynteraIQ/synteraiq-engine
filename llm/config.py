@@ -3,6 +3,7 @@ LLM Configuration Management
 """
 
 import os
+from dataclasses import dataclass
 from typing import Dict, Any, Optional
 from pathlib import Path
 from dotenv import load_dotenv
@@ -11,6 +12,21 @@ from dotenv import load_dotenv
 env_path = Path(__file__).parent.parent / ".env"
 if env_path.exists():
     load_dotenv(env_path)
+
+
+@dataclass
+class ModelConfig:
+    """Model configuration for routing and pricing"""
+    provider: str = "claude"
+    api_key: Optional[str] = None
+    models: Dict[str, str] = None
+    pricing: Dict[str, Dict[str, float]] = None
+    
+    def __init__(self):
+        self.provider = os.getenv("LLM_PROVIDER", "claude")
+        self.api_key = os.getenv("CLAUDE_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY")
+        self.models = {}
+        self.pricing = {}
 
 
 def get_llm_config(
