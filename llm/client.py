@@ -54,6 +54,7 @@ class LLMExecutorRequest:
     max_cost: Optional[float] = None
     max_latency_ms: Optional[int] = None
     cache_enabled: bool = True
+    stream: bool = False  # Enable streaming responses
 
 
 class EnhancedLLMClient:
