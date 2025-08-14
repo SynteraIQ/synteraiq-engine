@@ -1546,7 +1546,7 @@ async def autofill_proposal(
     """
     try:
         from agents.common.autofill_agent import AutofillAgent
-        from agents.framework import AgentRequest
+        from agents.core import AgentRequest
         
         # Parse target fields
         fields_list = [f.strip() for f in target_fields.split(',')]

@@ -1,25 +1,27 @@
-# Agent Framework Documentation
+# Agent Core Documentation
 
 ## 🚀 Overview
 
-The Agent Framework provides a production-ready foundation for building AI agents with enterprise-grade features including caching, retry logic, circuit breakers, metrics, tracing, and more.
+The Agent Core module provides the foundational classes and types for building AI agents with enterprise-grade features including caching, retry logic, circuit breakers, metrics, tracing, and more.
 
 ## 📁 Structure
 
 ```
-agents/framework/
+agents/core/
 ├── __init__.py           # Package exports
 ├── base_agent.py         # 🔒 LOCKED - Core BaseAgent class
 ├── agent_types.py        # Agent type enumeration
 └── README.md            # This file
 ```
 
+**Note**: The orchestration functionality has moved to the more powerful `/orchestrator` module. This core module now focuses on agent definitions while `/orchestrator` handles execution.
+
 ## 🎯 Quick Start
 
 ### Basic Agent Implementation
 
 ```python
-from agents.framework import BaseAgent, AgentRequest, AgentResponse, AgentType, AgentCapability
+from agents.core import BaseAgent, AgentRequest, AgentResponse, AgentType, AgentCapability
 
 class MyCustomAgent(BaseAgent):
     def __init__(self):
@@ -451,7 +453,7 @@ config = {
 
 - **CostEstimatorAgent**: Example implementation for cost extraction
 - **AutoFillAgent**: Document field extraction agent
-- **AgentOrchestrator**: Manages multiple agents (coming soon)
+- **Orchestrator Module**: Advanced execution engine at `/orchestrator` (replaces old AgentOrchestrator)
 
 ## 📝 License
 

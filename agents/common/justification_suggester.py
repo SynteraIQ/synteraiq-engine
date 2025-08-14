@@ -4,7 +4,7 @@ Justification Suggester Agent - Suggests business justifications for finance pro
 
 from typing import Any, Dict, List
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,

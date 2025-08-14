@@ -5,7 +5,7 @@ Cost Estimator Agent - Extracts and estimates costs from documents
 import re
 from typing import Any, Dict, List
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,

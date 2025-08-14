@@ -3,8 +3,8 @@ Agent Registry - Central registration and discovery for all agents
 """
 
 from typing import Dict, Type, Optional, List
-from agents.framework.base_agent import BaseAgent
-from agents.framework.agent_types import AgentType
+from agents.core.base_agent import BaseAgent
+from agents.core.agent_types import AgentType
 
 # Global registry for all agents
 REGISTRY: Dict[str, Type[BaseAgent]] = {}
@@ -166,12 +166,16 @@ def register_all_agents():
     """
     Legacy function for backward compatibility
     Register all available agents with the orchestrator
-    """
-    from agents.framework import get_orchestrator
-    orchestrator = get_orchestrator()
     
-    # Create and register agent instances
-    for name in list_agents():
+    DEPRECATED: Use new /orchestrator module instead
+    """
+    # Legacy orchestrator has been removed
+    # Use new orchestrator.executors.AgentExecutor instead
+    logger.warning("register_all_agents is deprecated. Use new /orchestrator module")
+    return
+    
+    # Original code kept for reference:
+    # for name in list_agents():
         agent = get_agent(name)
         orchestrator.register_agent(agent)
     

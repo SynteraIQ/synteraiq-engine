@@ -4,7 +4,7 @@ Description Suggester Agent - Suggests detailed descriptions for finance proposa
 
 from typing import Any, Dict, List
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,

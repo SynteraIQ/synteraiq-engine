@@ -13,7 +13,8 @@ from agents.common import DescriptionSuggesterAgent as DescriptionAgent
 from agents.common import JustificationSuggesterAgent as JustificationAgent
 from agents.common import ProposalNumberSuggesterAgent as ProposalNumberAgent
 from agents.common import ROIEstimatorAgent
-from agents.framework import AgentRequest, get_orchestrator
+from agents.core import AgentRequest
+# Note: Old orchestrator removed - this class should be updated to use new /orchestrator module
 
 logger = logging.getLogger(__name__)
 

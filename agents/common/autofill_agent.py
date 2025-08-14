@@ -5,7 +5,7 @@ Autofill Agent - Main orchestrating agent that coordinates other agents to autof
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,
