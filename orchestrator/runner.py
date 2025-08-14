@@ -23,8 +23,10 @@ from .plan import (
     ExecutionStatus,
     ExecutionMode,
     NodeKind,
+    OnFailure,
     PlanValidationError,
 )
+from .observability import get_metrics_collector, StepMetrics, _safe_size
 
 # Hook Protocols using runtime_checkable for proper type checking
 
@@ -135,6 +137,16 @@ class StepExecutor:
         hooks: Optional[Dict[str, List[StepExecutionHook]]] = None,
     ) -> ExecutionResult:
         """Execute a single step with retry logic"""
+        
+        # Initialize metrics
+        mc = get_metrics_collector()
+        step_metrics = StepMetrics(
+            step_id=step.id,
+            step_name=step.name,
+            executor_type=step.kind.value,
+            start_time=time.time(),
+            input_size=_safe_size(step.params)
+        )
 
         result = ExecutionResult(
             step_id=step.id,
@@ -146,6 +158,11 @@ class StepExecutor:
         if step.condition and not context.evaluate_condition(step.condition):
             result.status = ExecutionStatus.SKIPPED
             result.completed_at = datetime.utcnow()
+            # Record skip metrics
+            step_metrics.status = "skipped"
+            step_metrics.end_time = time.time()
+            step_metrics.duration_ms = (step_metrics.end_time - step_metrics.start_time) * 1000
+            mc.record_step(context.run_id, step_metrics)
             logger.info("step.skipped", extra={
                 "run_id": context.run_id,
                 "plan_id": context.plan_id,
@@ -200,6 +217,20 @@ class StepExecutor:
                 result.output = output
                 result.status = ExecutionStatus.SUCCESS
                 result.completed_at = datetime.utcnow()
+                
+                # Fill metrics
+                step_metrics.retry_count = attempt - 1
+                step_metrics.status = "success"
+                step_metrics.end_time = time.time()
+                step_metrics.duration_ms = (step_metrics.end_time - step_metrics.start_time) * 1000
+                step_metrics.output_size = _safe_size(output)
+                # Lightweight cache detection
+                try:
+                    if isinstance(output, dict) and (output.get("cached") or output.get("metadata", {}).get("cached")):
+                        step_metrics.cache_hit = True
+                except Exception:
+                    pass
+                mc.record_step(context.run_id, step_metrics)
 
                 # Record execution time
                 self._execution_times[step.id].append(
@@ -243,6 +274,14 @@ class StepExecutor:
                 result.status = ExecutionStatus.FAILED
                 result.error = last_error
                 result.completed_at = datetime.utcnow()
+                
+                # Finalize failure metrics
+                step_metrics.retry_count = max(0, (result.attempts or 1) - 1)
+                step_metrics.status = "failed"
+                step_metrics.end_time = time.time()
+                step_metrics.duration_ms = (step_metrics.end_time - step_metrics.start_time) * 1000
+                step_metrics.error = last_error
+                mc.record_step(context.run_id, step_metrics)
 
         # Execute post-hooks
         if hooks and "after_step" in hooks:
@@ -414,6 +453,18 @@ class PlanRunner:
             variables=initial_context or {},
             metadata={"plan_name": plan.name},
         )
+        
+        # Start plan metrics
+        mc = get_metrics_collector()
+        mc.start_plan(
+            plan.id, 
+            plan.name, 
+            context.run_id, 
+            metadata={
+                "execution_mode": plan.execution_mode.value,
+                "requested_max_parallel": self.config.max_parallel
+            }
+        )
 
         self._log.info("plan.start", extra={
             "run_id": context.run_id, 
@@ -468,6 +519,12 @@ class PlanRunner:
             })
             raise
         finally:
+            # Complete plan metrics
+            if any(r.status in [ExecutionStatus.FAILED, ExecutionStatus.CANCELLED] for r in context.results.values()):
+                mc.complete_plan(context.run_id, status="failed")
+            else:
+                mc.complete_plan(context.run_id, status="completed")
+            
             # Execute after_plan hooks
             for hook in self._plan_hooks.get("after_plan", []):
                 try:
@@ -571,7 +628,7 @@ class PlanRunner:
                 })
 
             # Handle failure
-            if not result.is_success() and step.on_failure == "fail":
+            if not result.is_success() and step.on_failure == OnFailure.FAIL:
                 if self.config.fail_fast:
                     break
 
@@ -631,7 +688,7 @@ class PlanRunner:
                 })
 
                 # Handle failure
-                if not result.is_success() and step.on_failure == "fail":
+                if not result.is_success() and step.on_failure == OnFailure.FAIL:
                     if self.config.fail_fast:
                         # Cancel remaining tasks
                         for s, t, _ in tasks:
@@ -729,7 +786,7 @@ class PlanRunner:
                                 self.logger.debug(f"Step {step_id} result cached")
 
                             # Handle failure
-                            if not result.is_success() and step.on_failure == "fail":
+                            if not result.is_success() and step.on_failure == OnFailure.FAIL:
                                 if self.config.fail_fast:
                                     # Cancel all running tasks
                                     for _, (_, t, _) in running.items():

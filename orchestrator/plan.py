@@ -6,11 +6,12 @@ including steps, execution modes, and results.
 """
 
 import uuid
+import hashlib
+import json
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set
 from pydantic import BaseModel, Field, field_validator, model_validator
-import json
 
 
 class NodeKind(str, Enum):
@@ -41,6 +42,13 @@ class ExecutionMode(str, Enum):
     ADAPTIVE = "adaptive"      # Dynamically decide based on dependencies
 
 
+class OnFailure(str, Enum):
+    """Action to take when a step fails"""
+    FAIL = "fail"          # Stop execution and fail the plan
+    CONTINUE = "continue"  # Continue with next steps
+    SKIP = "skip"          # Skip dependent steps but continue others
+
+
 class RetryPolicy(BaseModel):
     """Retry configuration for step execution"""
     
@@ -52,9 +60,9 @@ class RetryPolicy(BaseModel):
     
     @field_validator("max_delay")
     @classmethod
-    def validate_max_delay(cls, v: float, values: Dict[str, Any]) -> float:
+    def validate_max_delay(cls, v: float, info) -> float:
         """Ensure max_delay is greater than initial_delay"""
-        initial = values.get("initial_delay", 1.0)
+        initial = info.data.get("initial_delay", 1.0) if hasattr(info, 'data') else 1.0
         if v < initial:
             raise ValueError(f"max_delay ({v}) must be >= initial_delay ({initial})")
         return v
@@ -85,26 +93,53 @@ class Step(BaseModel):
     retry_policy: Optional[RetryPolicy] = Field(default=None, description="Retry configuration")
     timeout: Optional[float] = Field(default=30.0, ge=0, description="Timeout in seconds")
     condition: Optional[str] = Field(default=None, description="Condition expression for step execution")
-    on_failure: Optional[str] = Field(default="fail", description="Action on failure: fail, continue, skip")
+    on_failure: OnFailure = Field(default=OnFailure.FAIL, description="Action on failure")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
     
     @field_validator("dependencies")
     @classmethod
-    def validate_dependencies(cls, v: List[str]) -> List[str]:
-        """Ensure no duplicate dependencies"""
+    def validate_dependencies(cls, v: List[str], info) -> List[str]:
+        """Ensure no duplicate or self dependencies"""
+        # Check for duplicates
         unique_deps = list(set(v))
         if len(unique_deps) != len(v):
             raise ValueError("Duplicate dependencies found")
+        
+        # Check for self-dependency
+        if 'id' in info.data:
+            step_id = info.data['id']
+            if step_id in unique_deps:
+                raise ValueError(f"Step cannot depend on itself: {step_id}")
+        
         return unique_deps
     
-    @field_validator("on_failure")
-    @classmethod
-    def validate_on_failure(cls, v: str) -> str:
-        """Validate on_failure action"""
-        valid_actions = {"fail", "continue", "skip"}
-        if v not in valid_actions:
-            raise ValueError(f"on_failure must be one of {valid_actions}")
-        return v
+    # on_failure validator removed - enum handles validation automatically
+    
+    @model_validator(mode="after")
+    def validate_composite_kinds(self) -> "Step":
+        """Validate that composite kinds (PARALLEL/SEQUENTIAL) have proper sub-steps"""
+        if self.kind in [NodeKind.PARALLEL, NodeKind.SEQUENTIAL]:
+            # Check if params contains sub-steps
+            sub_steps = self.params.get("steps", [])
+            if not sub_steps:
+                raise ValueError(
+                    f"Step with kind {self.kind.value} must have 'steps' in params"
+                )
+            
+            # Validate sub-steps are properly formed
+            if not isinstance(sub_steps, list):
+                raise ValueError(
+                    f"'steps' parameter for {self.kind.value} must be a list"
+                )
+            
+            # Optional: Add warning in metadata if executor might not support it
+            if "executor_support" not in self.metadata:
+                self.metadata["executor_support"] = {
+                    "warning": f"Ensure executor supports {self.kind.value} execution",
+                    "required_capability": f"handle_{self.kind.value.lower()}_steps"
+                }
+        
+        return self
     
     def __hash__(self) -> int:
         """Make Step hashable for use in sets"""
@@ -146,6 +181,10 @@ class Plan(BaseModel):
         # Check for circular dependencies
         if self._has_circular_dependencies():
             raise ValueError("Circular dependencies detected in plan")
+        
+        # Ensure max_parallel doesn't exceed step count
+        if self.max_parallel > len(self.steps):
+            self.max_parallel = len(self.steps)
         
         return self
     
@@ -223,13 +262,155 @@ class Plan(BaseModel):
         
         return result
     
+    def roots(self) -> List[Step]:
+        """Get steps with no dependencies (entry points)"""
+        return [s for s in self.steps if not s.dependencies]
+    
+    def leaves(self) -> List[Step]:
+        """Get steps that no other step depends on (exit points)"""
+        dependents = {dep for s in self.steps for dep in s.dependencies}
+        return [s for s in self.steps if s.id not in dependents]
+    
+    def steps_by_kind(self, kind: NodeKind) -> List[Step]:
+        """Get all steps of a specific kind"""
+        return [s for s in self.steps if s.kind == kind]
+    
+    def checksum(self) -> str:
+        """Generate stable checksum of plan topology and params for caching/versioning"""
+        # Sort to keep stable ordering
+        serialized = [
+            {
+                "id": s.id,
+                "name": s.name,
+                "kind": s.kind.value,
+                "deps": sorted(s.dependencies),
+                "params": s.params,
+                "on_failure": s.on_failure.value
+            }
+            for s in sorted(self.steps, key=lambda x: x.id)
+        ]
+        raw = json.dumps(serialized, separators=(",", ":"), sort_keys=True, default=str)
+        return hashlib.blake2b(raw.encode(), digest_size=16).hexdigest()
+    
+    def get_statistics(self) -> Dict[str, Any]:
+        """Get useful statistics about the plan"""
+        # Count steps by kind
+        kind_counts = {}
+        for kind in NodeKind:
+            count = len(self.steps_by_kind(kind))
+            if count > 0:
+                kind_counts[kind.value] = count
+        
+        # Calculate dependency statistics
+        dep_counts = [len(s.dependencies) for s in self.steps]
+        max_deps = max(dep_counts) if dep_counts else 0
+        avg_deps = sum(dep_counts) / len(dep_counts) if dep_counts else 0
+        
+        # Calculate parallelism potential
+        execution_order = self.get_execution_order()
+        max_parallelism = max(len(batch) for batch in execution_order) if execution_order else 0
+        
+        return {
+            "total_steps": len(self.steps),
+            "steps_by_kind": kind_counts,
+            "root_steps": len(self.roots()),
+            "leaf_steps": len(self.leaves()),
+            "execution_levels": len(execution_order),
+            "max_parallelism": max_parallelism,
+            "max_dependencies": max_deps,
+            "avg_dependencies": round(avg_deps, 2),
+            "has_retry_policies": sum(1 for s in self.steps if s.retry_policy is not None),
+            "has_conditions": sum(1 for s in self.steps if s.condition is not None),
+            "checksum": self.checksum()
+        }
+    
+    def validate_executability(self, available_executors: Optional[Set[str]] = None) -> Dict[str, Any]:
+        """Check if plan can be executed with available executors"""
+        issues = []
+        warnings = []
+        
+        # Check for composite steps that might need special executor support
+        composite_steps = [s for s in self.steps if s.kind in [NodeKind.PARALLEL, NodeKind.SEQUENTIAL]]
+        if composite_steps:
+            warnings.append(
+                f"Plan contains {len(composite_steps)} composite steps ({', '.join(s.kind.value for s in composite_steps)}). "
+                "Ensure executor supports these."
+            )
+        
+        # Check if specific executors are required and available
+        if available_executors is not None:
+            required_kinds = set(s.kind for s in self.steps)
+            for kind in required_kinds:
+                if kind.value not in available_executors:
+                    issues.append(f"No executor available for {kind.value} steps")
+        
+        # Check for very deep dependency chains
+        execution_order = self.get_execution_order()
+        if len(execution_order) > 10:
+            warnings.append(f"Deep execution chain ({len(execution_order)} levels) may impact performance")
+        
+        # Check for steps with extremely high dependency counts
+        for step in self.steps:
+            if len(step.dependencies) > 5:
+                warnings.append(f"Step '{step.name}' has {len(step.dependencies)} dependencies (complexity warning)")
+        
+        return {
+            "can_execute": len(issues) == 0,
+            "issues": issues,
+            "warnings": warnings,
+            "requires_kinds": list(set(s.kind.value for s in self.steps))
+        }
+    
+    def get_critical_path(self) -> List[Step]:
+        """Get the longest dependency chain (critical path) in the plan"""
+        if not self.steps:
+            return []
+        
+        # Build adjacency list
+        graph = {step.id: step.dependencies for step in self.steps}
+        
+        # Memoization for DFS
+        memo = {}
+        
+        def dfs(step_id: str) -> List[str]:
+            if step_id in memo:
+                return memo[step_id]
+            
+            step = self.get_step(step_id)
+            if not step or not step.dependencies:
+                path = [step_id]
+            else:
+                longest = []
+                for dep in step.dependencies:
+                    dep_path = dfs(dep)
+                    if len(dep_path) > len(longest):
+                        longest = dep_path
+                path = longest + [step_id]
+            
+            memo[step_id] = path
+            return path
+        
+        # Find longest path from any leaf
+        longest_path = []
+        for step in self.leaves():
+            path = dfs(step.id)
+            if len(path) > len(longest_path):
+                longest_path = path
+        
+        # Convert IDs to Step objects
+        return [self.get_step(sid) for sid in longest_path if self.get_step(sid)]
+    
     def to_mermaid(self) -> str:
-        """Generate Mermaid diagram representation of the plan"""
+        """Generate Mermaid diagram representation of the plan with proper escaping"""
+        def escape_mermaid(s: str) -> str:
+            """Escape special characters for Mermaid"""
+            return s.replace('"', '\\"').replace('\n', '\\n').replace('`', '\\`')
+        
         lines = ["graph TD"]
         
         for step in self.steps:
-            label = f"{step.name}\\n({step.kind.value})"
-            lines.append(f"    {step.id}[\"{label}\"]")
+            label = f"{escape_mermaid(step.name)}\\n({step.kind.value})"
+            lines.append(f'    {step.id}["{label}"]')
         
         for step in self.steps:
             for dep in step.dependencies:
