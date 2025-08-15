@@ -1,0 +1,570 @@
+{
+	"info": {
+		"_postman_id": "capex-autofill-001",
+		"name": "CapEx Autofill API",
+		"description": "Collection for testing CapEx Autofill with OpenAI integration",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. Authentication",
+			"item": [
+				{
+					"name": "Login",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"pm.test(\"Response has access token\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('access_token');",
+									"    ",
+									"    // Save token to environment",
+									"    pm.environment.set(\"access_token\", jsonData.access_token);",
+									"    pm.environment.set(\"user_id\", jsonData.user.id);",
+									"    pm.environment.set(\"account_id\", jsonData.account.id);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"email\": \"test@example.com\",\n    \"password\": \"Test@123\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/api/v1/auth/login",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"login"
+							]
+						},
+						"description": "Authenticate with test credentials"
+					},
+					"response": []
+				},
+				{
+					"name": "Get Test Token (Quick)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"pm.test(\"Response has access token\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('access_token');",
+									"    ",
+									"    // Save token to environment",
+									"    pm.environment.set(\"access_token\", jsonData.access_token);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/api/v1/auth/test-token?email=test@example.com",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"test-token"
+							],
+							"query": [
+								{
+									"key": "email",
+									"value": "test@example.com"
+								}
+							]
+						},
+						"description": "Quick test token generation (development only)"
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "2. CapEx Autofill",
+			"item": [
+				{
+					"name": "Autofill - Budgeted Proposal",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"pm.test(\"Response has required fields\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('proposal_number');",
+									"    pm.expect(jsonData).to.have.property('project_name');",
+									"    pm.expect(jsonData).to.have.property('estimated_cost');",
+									"    pm.expect(jsonData).to.have.property('confidence_scores');",
+									"});",
+									"",
+									"pm.test(\"Confidence scores are valid\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.overall_confidence).to.be.at.least(0);",
+									"    pm.expect(jsonData.overall_confidence).to.be.at.most(1);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "files",
+									"type": "file",
+									"src": "/path/to/your/document.pdf",
+									"description": "Upload one or more CapEx proposal documents (PDF, Word, Excel, or Text) - supports multiple files"
+								},
+								{
+									"key": "proposal_type",
+									"value": "budgeted",
+									"description": "Type of proposal: budgeted or unbudgeted",
+									"type": "text"
+								},
+								{
+									"key": "aop_id",
+									"value": "AOP-2025-IT-001",
+									"description": "AOP Project ID (required for budgeted proposals)",
+									"type": "text"
+								},
+								{
+									"key": "category",
+									"value": "infrastructure",
+									"description": "Project category: infrastructure, software, equipment, other",
+									"type": "text"
+								},
+								{
+									"key": "priority",
+									"value": "high",
+									"description": "Priority level: high, medium, low",
+									"type": "text"
+								},
+								{
+									"key": "additional_context",
+									"value": "Q2 2025 planning for data center expansion",
+									"description": "Optional context to help with extraction",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/api/v1/finance/capex/autofill",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"finance",
+								"capex",
+								"autofill"
+							]
+						},
+						"description": "Autofill a budgeted CapEx proposal from uploaded document"
+					},
+					"response": []
+				},
+				{
+					"name": "Autofill - Unbudgeted Proposal",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"pm.test(\"Response structure is valid\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('status');",
+									"    pm.expect(jsonData.status).to.equal('success');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "files",
+									"type": "file",
+									"src": "/path/to/your/document.pdf",
+									"description": "Upload one or more documents"
+								},
+								{
+									"key": "proposal_type",
+									"value": "unbudgeted",
+									"description": "Unbudgeted proposal",
+									"type": "text"
+								},
+								{
+									"key": "category",
+									"value": "software",
+									"type": "text"
+								},
+								{
+									"key": "priority",
+									"value": "medium",
+									"type": "text"
+								},
+								{
+									"key": "additional_context",
+									"value": "Emergency security software requirement",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/api/v1/finance/capex/autofill",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"finance",
+								"capex",
+								"autofill"
+							]
+						},
+						"description": "Autofill an unbudgeted CapEx proposal"
+					},
+					"response": []
+				},
+				{
+					"name": "Autofill - With Text File",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"exec": [
+									"// Create a sample text file content",
+									"const sampleContent = `",
+									"CAPITAL EXPENDITURE PROPOSAL",
+									"",
+									"Project: Cloud Infrastructure Migration",
+									"",
+									"Description:",
+									"Migrate on-premise infrastructure to cloud platform to improve scalability,",
+									"reduce maintenance costs, and enhance disaster recovery capabilities.",
+									"",
+									"Estimated Cost: $350,000",
+									"- Cloud Services Setup: $150,000",
+									"- Migration Services: $100,000",
+									"- Training & Support: $50,000",
+									"- Contingency: $50,000",
+									"",
+									"ROI: Expected 25% cost reduction annually",
+									"Payback Period: 24 months",
+									"",
+									"Timeline: Q3 2025 - Q1 2026",
+									"Vendor: AWS Professional Services",
+									"`;",
+									"",
+									"// Note: In actual use, upload a real file",
+									"console.log(\"Sample document content prepared\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "files",
+									"type": "file",
+									"src": "test_capex_proposal.txt",
+									"description": "Text file with CapEx proposal - can add multiple files"
+								},
+								{
+									"key": "proposal_type",
+									"value": "budgeted",
+									"type": "text"
+								},
+								{
+									"key": "aop_id",
+									"value": "AOP-2025-CLOUD-001",
+									"type": "text"
+								},
+								{
+									"key": "category",
+									"value": "infrastructure",
+									"type": "text"
+								},
+								{
+									"key": "priority",
+									"value": "high",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/api/v1/finance/capex/autofill",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"finance",
+								"capex",
+								"autofill"
+							]
+						},
+						"description": "Test autofill with a text file"
+					},
+					"response": []
+				},
+				{
+					"name": "Autofill - Multiple Files",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"pm.test(\"Response has required fields\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('proposal_number');",
+									"    pm.expect(jsonData).to.have.property('project_name');",
+									"    pm.expect(jsonData).to.have.property('confidence_scores');",
+									"});",
+									"",
+									"pm.test(\"Confidence scores are percentages\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.overall_confidence).to.be.at.least(0);",
+									"    pm.expect(jsonData.overall_confidence).to.be.at.most(100);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{access_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "files",
+									"type": "file",
+									"src": ["/path/to/main_proposal.pdf", "/path/to/financial_details.xlsx", "/path/to/risk_assessment.docx"],
+									"description": "Upload multiple files: main proposal, financial details, and risk assessment"
+								},
+								{
+									"key": "files",
+									"type": "file",
+									"src": "/path/to/second_document.pdf",
+									"description": "Additional supporting document",
+									"disabled": true
+								},
+								{
+									"key": "files",
+									"type": "file",
+									"src": "/path/to/third_document.pdf",
+									"description": "Another supporting document",
+									"disabled": true
+								},
+								{
+									"key": "proposal_type",
+									"value": "budgeted",
+									"type": "text"
+								},
+								{
+									"key": "aop_id",
+									"value": "AOP-2025-IT-001",
+									"type": "text"
+								},
+								{
+									"key": "category",
+									"value": "infrastructure",
+									"type": "text"
+								},
+								{
+									"key": "priority",
+									"value": "high",
+									"type": "text"
+								},
+								{
+									"key": "additional_context",
+									"value": "Processing multiple documents for comprehensive extraction",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/api/v1/finance/capex/autofill",
+							"host": [
+								"{{base_url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"finance",
+								"capex",
+								"autofill"
+							]
+						},
+						"description": "Test autofill with multiple documents. The API will intelligently merge information from all documents, selecting the highest confidence values for each field."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "3. Health Check",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{base_url}}/health",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"health"
+					]
+				},
+				"description": "Check if the API is running"
+			},
+			"response": []
+		}
+	],
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					""
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost:8000",
+			"type": "string"
+		},
+		{
+			"key": "access_token",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "user_id",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "account_id",
+			"value": "",
+			"type": "string"
+		}
+	]
+}

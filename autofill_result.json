@@ -1,0 +1,36 @@
+{
+  "proposal_number": "CAPEX-2025-XXX",
+  "project_name": "Data Center Infrastructure Upgrade",
+  "description": "The project involves replacing aging server equipment with modern, energy-efficient hardware, upgrading network switches to 100Gbps, and adding redundant UPS systems.",
+  "justification": "Current infrastructure is operating at 95% capacity with frequent performance bottlenecks, increased maintenance costs by 40% year-over-year, and risk of critical system failures due to aging equipment.",
+  "estimated_cost": 850000.0,
+  "currency": "USD",
+  "timeline": "Q2 2025 - Q4 2025",
+  "vendor": "Dell Technologies",
+  "confidence_scores": {
+    "proposal_number": 1.0,
+    "project_name": 1.0,
+    "description": 1.0,
+    "justification": 1.0,
+    "estimated_cost": 1.0,
+    "timeline": 1.0,
+    "vendor": 1.0,
+    "roi_percentage": 1.0,
+    "overall": 1.0
+  },
+  "cost_breakdown": {
+    "total": 850000.0
+  },
+  "roi_analysis": {
+    "percentage": 22,
+    "payback_months": 36
+  },
+  "risks": [
+    "Service disruption during migration",
+    "Integration complexity"
+  ],
+  "overall_confidence": 1.0,
+  "extraction_method": "ai_enhanced",
+  "processing_time_ms": 8668,
+  "status": "success"
+}

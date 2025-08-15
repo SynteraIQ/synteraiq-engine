@@ -14,7 +14,7 @@ from sqlalchemy import select
 from pydantic import BaseModel
 
 from core_platform.db.async_session import get_async_session
-from api_gateway.services.core.token_service import decode_token
+from core_platform.services.core.token_service import decode_token
 from core_platform.entities.core import User, UserRole, Role, Account
 
 
@@ -42,7 +42,7 @@ async def get_db_session() -> AsyncSession:
     Returns:
         AsyncSession instance
     """
-    async with get_async_session() as session:
+    async for session in get_async_session():
         yield session
 
 
