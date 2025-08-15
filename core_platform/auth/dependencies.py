@@ -8,8 +8,8 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.db.async_session import get_async_session
-from api_gateway.services.core.token_service import decode_token
+from core_platform.db.async_session import get_async_db as get_async_session
+from core_platform.services.core.token_service import decode_token
 import logging
 
 logger = logging.getLogger(__name__)

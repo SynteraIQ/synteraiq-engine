@@ -4,7 +4,7 @@ ROI Estimator Agent - Calculates Return on Investment for CapEx proposals
 
 from typing import Any, Dict
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,

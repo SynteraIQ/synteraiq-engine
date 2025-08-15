@@ -9,7 +9,7 @@ import csv
 import json
 from typing import List, Dict, Any, Optional, Set, Tuple
 from uuid import UUID, uuid4
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime
 import time
 import logging
@@ -752,16 +752,28 @@ class AOPUploadService:
     def _parse_amount(self, value: Any) -> Decimal:
         """Parse amount value to Decimal."""
         if value is None:
-            raise ValueError("Amount is None")
+            return Decimal('0')  # Default to 0 for None/NaN values
 
         # Convert to string and clean
         str_value = str(value).strip()
+        
+        # Handle empty strings
+        if not str_value or str_value.lower() in ['nan', 'null', 'none', '']:
+            return Decimal('0')
 
         # Remove currency symbols and formatting
         str_value = str_value.replace('$', '').replace(',', '').replace(' ', '')
         str_value = str_value.replace('₹', '').replace('Rs.', '').replace('Rs', '')
-
-        return Decimal(str_value)
+        
+        # Final check after cleaning
+        if not str_value:
+            return Decimal('0')
+        
+        try:
+            return Decimal(str_value)
+        except (ValueError, InvalidOperation):
+            logger.warning(f"Could not parse amount value: {value}, defaulting to 0")
+            return Decimal('0')
 
     def _map_enum_value(self, value: Optional[str], enum_class, default):
         """Map string value to enum."""
@@ -870,8 +882,20 @@ class AOPUploadService:
                 'currency': self._base_currency or 'USD',
                 'exchange_rate': Decimal('1.0'),
                 'planned': total_budget,
-                'approved': Decimal('0')
+                'approved': Decimal('0'),
+                'actuals_till_date': Decimal('0'),
+                'estimate': Decimal('0'),
+                'likely': Decimal('0')
             }
+        
+        # Ensure all years have required financial fields with defaults
+        for year_key, year_data in years.items():
+            # Set defaults for missing financial fields
+            year_data.setdefault('planned', Decimal('0'))
+            year_data.setdefault('approved', Decimal('0'))
+            year_data.setdefault('actuals_till_date', Decimal('0'))
+            year_data.setdefault('estimate', Decimal('0'))
+            year_data.setdefault('likely', Decimal('0'))
 
         return list(years.values())
 

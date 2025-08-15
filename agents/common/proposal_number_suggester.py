@@ -7,7 +7,7 @@ import random
 from datetime import datetime
 from typing import Any, Dict
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,

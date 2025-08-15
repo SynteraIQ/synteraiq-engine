@@ -5,22 +5,24 @@ Cost Estimator Agent - Extracts and estimates costs from documents
 import re
 from typing import Any, Dict, List
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,
     AgentType,
     BaseAgent,
 )
+from agents.registry import register
 
 
+@register("CostEstimator")
 class CostEstimatorAgent(BaseAgent):
     """Agent specialized in extracting and estimating costs"""
 
     def __init__(self):
         super().__init__(
             name="cost_estimator",
-            agent_type=AgentType.COST_EXTRACTOR,
+            agent_type=AgentType.INGEST,  # Data extraction from documents
             description="Extracts cost information and provides estimates from documents",
         )
 

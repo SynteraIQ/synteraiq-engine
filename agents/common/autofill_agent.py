@@ -5,22 +5,24 @@ Autofill Agent - Main orchestrating agent that coordinates other agents to autof
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from agents.framework import (
+from agents.core import (
     AgentCapability,
     AgentRequest,
     AgentResponse,
     AgentType,
     BaseAgent,
 )
+from agents.registry import register
 
 
+@register("AutoFill")
 class AutofillAgent(BaseAgent):
     """Main agent that orchestrates form autofilling using other specialized agents"""
 
     def __init__(self):
         super().__init__(
             name="autofill_orchestrator",
-            agent_type=AgentType.DATA_TRANSFORMER,
+            agent_type=AgentType.INGEST,  # Primary role is data extraction/ingestion
             description="Orchestrates multiple agents to autofill CapEx forms",
         )
 

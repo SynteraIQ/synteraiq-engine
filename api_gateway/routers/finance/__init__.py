@@ -1,19 +1,15 @@
 """
 Finance Routers
 
-API endpoints for finance domain:
-- aop_router: Annual Operating Plan functionality
-- capex_router: Capital Expenditure functionality
-- approval_router: Approval workflow functionality
+API endpoints for finance domain organized by module.
+CapEx module includes:
+- Proposals
+- AOP (Annual Operating Plan)
+- Autofill
+- Approvals
 """
 
-# Import routers from this directory
-from .aop_router import router as aop_router
-from .capex_router import router as capex_router
-from .approval_router import router as approval_router
+# All finance functionality is under the capex module
+# Individual routers are imported directly in main.py
 
-__all__ = [
-    "aop_router",
-    "capex_router",
-    "approval_router"
-]
+__all__ = []

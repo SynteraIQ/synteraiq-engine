@@ -13,20 +13,27 @@ from fastapi.responses import JSONResponse
 import time
 import json
 
-from api_gateway.routers.core import account_router
-from api_gateway.routers.core.auth_router import router as auth_router
-from api_gateway.routers.core.workspace_router import router as workspace_router
-from api_gateway.routers.core.user_router import router as user_router
-from api_gateway.routers.core.role_router import router as role_router
-from api_gateway.routers.finance.aop_router import router as aop_router
-from api_gateway.routers.finance.capex_router import router as capex_router
-from api_gateway.routers.workflow.flow_router import router as flow_router
+from api_gateway.routers.core.account import router as account_router
+from api_gateway.routers.core.auth import router as auth_router
+from api_gateway.routers.core.workspace import router as workspace_router
+from api_gateway.routers.core.user import router as user_router
+from api_gateway.routers.core.role import router as role_router
+
+# Finance routers - organized by module
+from api_gateway.routers.finance.capex.proposal import router as capex_proposal_router
+from api_gateway.routers.finance.capex.aop import router as capex_aop_router
+from api_gateway.routers.finance.capex.autofill import router as capex_autofill_router
+from api_gateway.routers.finance.capex.approval import router as capex_approval_router
+
+# Workflow routers
+from api_gateway.routers.workflow.flow import router as flow_router
 # TODO: Fix workflow entity imports
-# from api_gateway.routers.workflow.definition_router import router as workflow_definition_router
-# from api_gateway.routers.workflow.execution_router import router as workflow_execution_router
-from api_gateway.routers.finance.approval_router import router as finance_approval_router
-from api_gateway.routers.health_router import router as health_router
-from api_gateway.routers.analytics_router import router as analytics_router
+# from api_gateway.routers.workflow.definition import router as workflow_definition_router
+# from api_gateway.routers.workflow.execution import router as workflow_execution_router
+
+# Other routers
+from api_gateway.routers.health import router as health_router
+from api_gateway.routers.analytics import router as analytics_router
 from core_platform.config import settings
 
 # Configure logging
@@ -289,17 +296,33 @@ app.include_router(
     role_router,
     prefix=f"{settings.API_V1_STR}/core",
 )
+# Finance - CapEx routers (includes AOP as part of CapEx)
 app.include_router(
-    aop_router,
-    prefix=f"{settings.API_V1_STR}/finance",
+    capex_proposal_router,
+    prefix=f"{settings.API_V1_STR}/finance/capex",
+    tags=["CapEx Proposals"]
 )
 app.include_router(
-    capex_router,
-    prefix=f"{settings.API_V1_STR}/finance",
+    capex_aop_router,
+    prefix=f"{settings.API_V1_STR}/finance/capex",
+    tags=["CapEx AOP"]
 )
+app.include_router(
+    capex_autofill_router,
+    prefix=f"{settings.API_V1_STR}/finance/capex",
+    tags=["CapEx Autofill"]
+)
+app.include_router(
+    capex_approval_router,
+    prefix=f"{settings.API_V1_STR}/finance/capex",
+    tags=["CapEx Approvals"]
+)
+
+# Workflow routers
 app.include_router(
     flow_router,
-    prefix=f"{settings.API_V1_STR}",
+    prefix=f"{settings.API_V1_STR}/workflow",
+    tags=["Workflows"]
 )
 # TODO: Fix workflow entity imports
 # app.include_router(
@@ -310,15 +333,6 @@ app.include_router(
 #     workflow_execution_router,
 #     prefix=f"{settings.API_V1_STR}/workflow",
 # )
-app.include_router(
-    finance_approval_router,
-    prefix=f"{settings.API_V1_STR}",
-)
-# Also include under /finance for backward compatibility
-app.include_router(
-    finance_approval_router,
-    prefix=f"{settings.API_V1_STR}/finance",
-)
 app.include_router(
     analytics_router,
     prefix=f"{settings.API_V1_STR}",
