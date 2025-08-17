@@ -34,7 +34,7 @@ from core_platform.schemas.finance.capex import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/capex/proposals", tags=["CapEx Proposals"])
+router = APIRouter(prefix="/proposals", tags=["CapEx Proposals"])
 security = HTTPBearer()
 
 
