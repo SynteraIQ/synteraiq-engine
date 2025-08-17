@@ -96,13 +96,6 @@ async def get_account_id(
     summary="Create AOP Project",
     description="Create a new AOP project with optional year allocations"
 )
-@router.post(
-    "/projects/",
-    response_model=AOPProjectResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create AOP Project",
-    description="Create a new AOP project with optional year allocations"
-)
 async def create_project(
     request: AOPProjectWithYearsCreate,
     account_id: UUID = Depends(get_account_id),
@@ -191,12 +184,6 @@ async def get_project(
 
 @router.get(
     "/projects",
-    response_model=List[AOPProjectResponse],
-    summary="List AOP Projects",
-    description="List all projects for the account with optional filters"
-)
-@router.get(
-    "/projects/",
     response_model=List[AOPProjectResponse],
     summary="List AOP Projects",
     description="List all projects for the account with optional filters"

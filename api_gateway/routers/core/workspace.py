@@ -167,7 +167,6 @@ async def get_current_user_account(
 # ============================================================================
 
 @router.post("", response_model=WorkspaceResponse)
-@router.post("/", response_model=WorkspaceResponse)
 async def create_workspace(
     request: WorkspaceCreateRequest,
     session: AsyncSession = Depends(get_async_session),
@@ -208,7 +207,6 @@ async def create_workspace(
 
 
 @router.get("", response_model=WorkspaceListResponse)
-@router.get("/", response_model=WorkspaceListResponse)
 async def list_workspaces(
     workspace_type: Optional[WorkspaceType] = None,
     parent_id: Optional[UUID] = None,
