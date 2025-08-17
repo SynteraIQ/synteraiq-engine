@@ -501,14 +501,6 @@ async def create_proposal_with_attachments(
     description="Create a new CapEx proposal with multi-currency support. "
                 "Currency defaults to account base currency if not specified."
 )
-@router.post(
-    "/",
-    response_model=CapExProposalResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create CapEx Proposal",
-    description="Create a new CapEx proposal with multi-currency support. "
-                "Currency defaults to account base currency if not specified."
-)
 async def create_proposal(
     proposal: CapExProposalCreate,
     auto_submit: bool = Query(default=False, description="Auto-submit proposal and trigger workflow"),
@@ -1116,12 +1108,6 @@ async def delete_proposal(
 
 @router.get(
     "",
-    response_model=CapExProposalListResponse,
-    summary="List CapEx Proposals",
-    description="List CapEx proposals with optional filters. All monetary values are in base currency."
-)
-@router.get(
-    "/",
     response_model=CapExProposalListResponse,
     summary="List CapEx Proposals",
     description="List CapEx proposals with optional filters. All monetary values are in base currency."
