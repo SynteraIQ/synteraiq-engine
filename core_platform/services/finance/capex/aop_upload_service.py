@@ -252,10 +252,11 @@ class AOPUploadService:
 
                 # 0. Get account base currency
                 self._base_currency = await self.finance_config.get_base_currency(account_id)
-                logger.info(f"Using base currency: {self._base_currency} for account {account_id}")
+                logger.info(f"[AOP] Starting upload: file={filename}, account={account_id}, user={user_id}")
+                logger.info(f"[AOP] Base currency: {self._base_currency}")
 
                 # 1. Parse Excel/CSV
-                logger.info(f"Parsing file: {filename}")
+                logger.info(f"[AOP] Parsing file: {filename}, size={len(file)} bytes")
                 if filename.lower().endswith('.csv'):
                     rows = await self._parse_csv(file)
                 elif filename.lower().endswith(('.xlsx', '.xls')):
@@ -266,7 +267,7 @@ class AOPUploadService:
                 if not rows:
                     raise ValueError("No data found in uploaded file")
 
-                logger.info(f"Parsed {len(rows)} rows from file")
+                logger.info(f"[AOP] ✓ Parsed {len(rows)} rows from file")
 
                 # 2. Load column mapping configuration for this account
                 column_config = await self.mapping_loader.load_mapping(
@@ -974,11 +975,13 @@ class AOPUploadService:
         
         created_projects = []
 
-        for data in projects_data:
+        for idx, data in enumerate(projects_data, 1):
             dept_name = data.get('department', 'Unknown')
+            logger.info(f"[AOP] Processing project {idx}/{len(projects_data)}: {data.get('name', 'Unknown')}, dept={dept_name}")
             
             # Get or create department entity
             if dept_name not in department_cache:
+                logger.info(f"[AOP] Creating/finding department for: {dept_name}")
                 department = await dept_service.find_or_create_department(
                     account_id=account_id,
                     department_code=dept_name[:50],  # Use first 50 chars as code
@@ -986,11 +989,14 @@ class AOPUploadService:
                     check_workspace=True
                 )
                 department_cache[dept_name] = department
+                logger.info(f"[AOP] Department cached: {dept_name} -> id={department.id}")
             else:
                 department = department_cache[dept_name]
+                logger.info(f"[AOP] Using cached department: {dept_name}")
             
             # Use department's workspace if available, otherwise use default
             project_workspace_id = department.workspace_id if department.workspace_id else default_workspace.id
+            logger.info(f"[AOP] Project will use workspace: {project_workspace_id} (dept_workspace={department.workspace_id is not None})")
             
             # Create project entity
             project = AOPProject(

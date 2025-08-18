@@ -16,6 +16,8 @@ from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+import logging
+
 from core_platform.entities.finance.capex import (
     CapExAttachment,
     AttachmentType,
@@ -26,6 +28,8 @@ from api_gateway.contracts.finance.capex.proposal import (
     AttachmentUploadRequest,
     AttachmentResponse
 )
+
+logger = logging.getLogger(__name__)
 
 
 class AttachmentService(BaseService):
@@ -76,29 +80,38 @@ class AttachmentService(BaseService):
         Raises:
             ValueError: If file validation fails
         """
+        logger.info(f"[ATTACH] Starting upload: file={file_name}, proposal={proposal_id}, account={account_id}")
+        
         # Validate file
         file_extension = Path(file_name).suffix.lower()
         if file_extension not in self.ALLOWED_EXTENSIONS:
+            logger.error(f"[ATTACH] Invalid file type: {file_extension}")
             raise ValueError(f"File type {file_extension} not allowed")
         
         # Read file data
         file_content = file_data.read()
         file_size = len(file_content)
+        logger.info(f"[ATTACH] File size: {file_size} bytes, extension: {file_extension}")
         
         if file_size > self.MAX_FILE_SIZE:
+            logger.error(f"[ATTACH] File too large: {file_size} > {self.MAX_FILE_SIZE}")
             raise ValueError(f"File size exceeds maximum of {self.MAX_FILE_SIZE} bytes")
         
         if file_size == 0:
+            logger.error(f"[ATTACH] Empty file uploaded")
             raise ValueError("File is empty")
         
         # Calculate checksum
         checksum = hashlib.sha256(file_content).hexdigest()
+        logger.info(f"[ATTACH] Checksum: {checksum[:16]}...")
         
         # Determine MIME type
         mime_type = mimetypes.guess_type(file_name)[0] or 'application/octet-stream'
+        logger.info(f"[ATTACH] MIME type: {mime_type}")
         
         # Generate storage path
         storage_path = self._generate_storage_path(account_id, proposal_id, file_name)
+        logger.info(f"[ATTACH] Storage path: {storage_path}")
         
         # Save file to storage
         full_path = os.path.join(self.STORAGE_BASE_PATH, storage_path)
@@ -106,6 +119,7 @@ class AttachmentService(BaseService):
         
         with open(full_path, 'wb') as f:
             f.write(file_content)
+        logger.info(f"[ATTACH] ✓ File written to: {full_path}")
         
         # Create attachment record
         attachment = CapExAttachment(
@@ -130,6 +144,7 @@ class AttachmentService(BaseService):
         await self.session.commit()
         await self.session.refresh(attachment)
         
+        logger.info(f"[ATTACH] ✓ Attachment saved to DB: id={attachment.id}, type={request.attachment_type}")
         return self._to_response(attachment)
     
     async def get_attachment(

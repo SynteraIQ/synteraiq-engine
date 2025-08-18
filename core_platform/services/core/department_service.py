@@ -42,6 +42,7 @@ class DepartmentService(BaseService):
         """
         # Normalize department code
         dept_code = department_code.upper().strip()
+        logger.info(f"[DEPT] Finding or creating department: code={dept_code}, name={department_name}, account={account_id}")
         
         # First, try to find existing department
         stmt = select(Department).where(
@@ -55,8 +56,10 @@ class DepartmentService(BaseService):
         department = result.scalar_one_or_none()
         
         if department:
-            logger.info(f"Found existing department: {dept_code}")
+            logger.info(f"[DEPT] Found existing department: code={dept_code}, id={department.id}, name={department.name}")
             return department
+        
+        logger.info(f"[DEPT] Department not found, creating new: code={dept_code}, name={department_name or dept_code}")
         
         # Create new department
         department = Department(
@@ -69,15 +72,18 @@ class DepartmentService(BaseService):
         
         # Check if there's a workspace matching this department
         if check_workspace:
+            logger.info(f"[DEPT] Searching for matching workspace for department: {dept_code}")
             workspace = await self._find_matching_workspace(account_id, dept_code, department_name)
             if workspace:
                 department.workspace_id = workspace.id
-                logger.info(f"Linked department {dept_code} to workspace {workspace.name}")
+                logger.info(f"[DEPT] ✓ Linked department {dept_code} to workspace: id={workspace.id}, name={workspace.name}")
+            else:
+                logger.info(f"[DEPT] No matching workspace found for department: {dept_code}")
         
         self.session.add(department)
         await self.session.flush()
         
-        logger.info(f"Created new department: {dept_code}")
+        logger.info(f"[DEPT] ✓ Created new department: code={dept_code}, id={department.id}, workspace_linked={department.workspace_id is not None}")
         return department
     
     async def _find_matching_workspace(

@@ -103,38 +103,49 @@ class ChatContextService(BaseService):
         Returns:
             Response with agent selection, context, and suggested response
         """
+        logger.info(f"[CHAT] Processing query: user={user_id}, workspace={workspace_id}")
+        logger.info(f"[CHAT] Query: {query[:200]}{'...' if len(query) > 200 else ''}")
+        logger.info(f"[CHAT] Context hints: {context_hints}")
+        
         # 1. Get user and workspace context
         user_context = await self._get_user_context(user_id, workspace_id)
+        logger.info(f"[CHAT] User context gathered: account={user_context.get('account', {}).get('name', 'Unknown')}")
         
         # 2. Select best agent for the query
         agent_type = self.agent_registry.find_best_agent(query, context_hints or {})
         agent = self.agent_registry.get_agent(agent_type)
         
         if not agent:
+            logger.error(f"[CHAT] No suitable agent found for query: {query[:100]}")
             return {
                 "error": "No suitable agent found",
                 "query": query
             }
         
-        logger.info(f"Selected agent: {agent.name} for query: {query[:100]}...")
+        logger.info(f"[CHAT] ✓ Selected agent: {agent.name} ({agent_type.value}) for query")
         
         # 3. Gather context based on agent requirements
+        logger.info(f"[CHAT] Gathering context for agent: {agent.name}")
         agent_context = await self._gather_agent_context(
             agent,
             user_context,
             context_hints or {}
         )
+        logger.info(f"[CHAT] ✓ Context gathered from sources: {agent_context.get('sources', [])}")
         
         # 4. Get conversation history
         history = self.memory.get_history(str(agent_type))
+        logger.info(f"[CHAT] Conversation history: {len(history)} messages")
         
         # 5. Build complete prompt
+        logger.info(f"[CHAT] Building prompt with {len(agent_context.get('sources', []))} context sources")
         prompt = self._build_agent_prompt(
             agent,
             query,
             agent_context,
             history
         )
+        logger.info(f"[CHAT] ✓ Prompt built: {len(prompt)} characters")
         
         # 6. Store in conversation memory
         self.memory.add_message(
@@ -143,6 +154,7 @@ class ChatContextService(BaseService):
             query,
             {"context_hints": context_hints}
         )
+        logger.info(f"[CHAT] ✓ Query stored in {agent_type.value} conversation memory")
         
         # 7. Return structured response
         response = {
@@ -165,6 +177,7 @@ class ChatContextService(BaseService):
             }
         }
         
+        logger.info(f"[CHAT] ✓ Query processed successfully: agent={agent_type.value}, context_sources={len(agent_context.get('sources', []))}, actions={len(response['suggested_actions'])}")
         return response
     
     async def _get_user_context(self, user_id: UUID, workspace_id: UUID) -> Dict[str, Any]:

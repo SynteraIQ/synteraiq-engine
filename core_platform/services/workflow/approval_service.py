@@ -57,7 +57,9 @@ class ApprovalService:
         Returns:
             List of approval request dictionaries formatted for frontend
         """
+        logger.info(f"[APPROVAL] Getting approval requests: account={account_id}, user={user_id}, status={status}")
         # This method is now deprecated - use the new finance approval router instead
+        logger.info(f"[APPROVAL] Method deprecated - returning empty list")
         return []
     
     async def approve_step(
@@ -77,6 +79,9 @@ class ApprovalService:
         Returns:
             Updated approval information
         """
+        logger.info(f"[APPROVAL] Approving step: step_id={step_id}, user={user_id}")
+        logger.info(f"[APPROVAL] Comment: {comment[:100] if comment else 'None'}{'...' if comment and len(comment) > 100 else ''}")
+        
         try:
             # Parse step_id as UUID
             if step_id.startswith("STEP-"):

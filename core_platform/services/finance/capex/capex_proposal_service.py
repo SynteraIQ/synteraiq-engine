@@ -84,32 +84,38 @@ class CapExProposalService:
         Raises:
             ValueError: If validation fails
         """
+        logger.info(f"[PROPOSAL] Creating proposal: account={account_id}, user={user_id}, auto_submit={auto_submit}")
+        
         # Get account base currency
         base_currency = await self.finance_config.get_base_currency(account_id)
-        logger.info(f"Creating proposal with base currency {base_currency}")
+        logger.info(f"[PROPOSAL] Base currency determined: {base_currency}")
         
         # Default currency to base if not specified
         if not data.currency:
             data.currency = base_currency
             data.exchange_rate = Decimal("1.0")
-            logger.debug(f"Defaulting to base currency {base_currency}")
+            logger.info(f"[PROPOSAL] ✓ Defaulted currency to base: {base_currency}")
         
         # Check if using foreign currency
         is_foreign = data.currency != base_currency
         
         # Validate exchange rate for foreign currency
         if is_foreign:
+            logger.info(f"[PROPOSAL] Foreign currency detected: {data.currency} != {base_currency}")
             if not data.exchange_rate or data.exchange_rate <= 0:
+                logger.error(f"[PROPOSAL] Missing exchange rate for foreign currency: {data.currency}")
                 raise ValueError(
                     f"Exchange rate is required when using foreign currency {data.currency}. "
                     f"Account base currency is {base_currency}."
                 )
+            logger.info(f"[PROPOSAL] ✓ Exchange rate validated: {data.exchange_rate}")
         elif not data.exchange_rate:
             data.exchange_rate = Decimal("1.0")
         
         # Compute budget_base if not provided
         if not data.budget_base:
             data.budget_base = data.budget_requested * data.exchange_rate
+            logger.info(f"[PROPOSAL] ✓ Computed budget_base: {data.budget_requested} * {data.exchange_rate} = {data.budget_base}")
         
         # Handle workspace_id - auto-determine if not provided
         from core_platform.entities.core import Workspace
@@ -131,6 +137,7 @@ class CapExProposalService:
                 raise ValueError(f"Workspace {data.workspace_id} not found or doesn't belong to this account")
             
             workspace_id = data.workspace_id
+            logger.info(f"[PROPOSAL] ✓ Workspace validated: {workspace_id}")
         else:
             # Auto-determine workspace_id
             # Option 1: If budgeted, get workspace from AOP project
@@ -138,7 +145,7 @@ class CapExProposalService:
                 aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
                 if aop_project and aop_project.workspace_id:
                     workspace_id = aop_project.workspace_id
-                    logger.info(f"Using workspace {workspace_id} from AOP project")
+                    logger.info(f"[PROPOSAL] ✓ Using workspace from AOP project: {workspace_id}")
                 else:
                     # Fall back to default workspace
                     workspace_stmt = select(Workspace).where(
@@ -154,7 +161,7 @@ class CapExProposalService:
                         raise ValueError("No workspace found for this account")
                     
                     workspace_id = workspace.id
-                    logger.info(f"Using default workspace {workspace_id}")
+                    logger.info(f"[PROPOSAL] ✓ Using default workspace (fallback): {workspace_id}")
             else:
                 # Option 2: Use the account's default workspace
                 workspace_stmt = select(Workspace).where(
@@ -170,25 +177,29 @@ class CapExProposalService:
                     raise ValueError("No workspace found for this account")
                 
                 workspace_id = workspace.id
-                logger.info(f"Using default workspace {workspace_id}")
+                logger.info(f"[PROPOSAL] ✓ Using default workspace: {workspace_id}")
         
-        logger.info(f"Creating proposal in workspace {workspace_id}")
+        logger.info(f"[PROPOSAL] Final workspace determined: {workspace_id}")
         
         # Validate AOP project link if budgeted
         if data.category == ProposalCategory.BUDGETED:
+            logger.info(f"[PROPOSAL] Validating budgeted proposal requirements")
             if not data.aop_project_id:
+                logger.error(f"[PROPOSAL] Missing AOP project ID for budgeted proposal")
                 raise ValueError("AOP project ID is required for budgeted proposals")
             
             # Verify AOP project exists and belongs to account
             aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
             if not aop_project:
+                logger.error(f"[PROPOSAL] AOP project not found: {data.aop_project_id}")
                 raise ValueError(f"AOP project {data.aop_project_id} not found")
+            
+            logger.info(f"[PROPOSAL] ✓ AOP project validated: {aop_project.name} ({aop_project.project_no})")
             
             # Optional: Validate that AOP project is in the same workspace
             if aop_project.workspace_id != workspace_id:
                 logger.warning(
-                    f"CapEx proposal workspace {workspace_id} differs from "
-                    f"AOP project workspace {aop_project.workspace_id}"
+                    f"[PROPOSAL] Workspace mismatch: proposal={workspace_id}, AOP project={aop_project.workspace_id}"
                 )
         
         # Handle proposal number - use provided or generate
@@ -198,11 +209,11 @@ class CapExProposalService:
             if existing:
                 raise ValueError(f"Proposal number {data.proposal_no} already exists for this account")
             proposal_no = data.proposal_no
-            logger.info(f"Using provided proposal number: {proposal_no}")
+            logger.info(f"[PROPOSAL] ✓ Using provided proposal number: {proposal_no}")
         else:
             # Generate unique proposal number
             proposal_no = await self.proposal_repo.generate_proposal_no(account_id)
-            logger.info(f"Generated proposal number: {proposal_no}")
+            logger.info(f"[PROPOSAL] ✓ Generated proposal number: {proposal_no}")
         
         # Create entity with determined workspace_id
         proposal = CapExProposal(
@@ -216,14 +227,14 @@ class CapExProposalService:
         # Save to database
         proposal = await self.proposal_repo.create(proposal)
         
-        logger.info(f"Created proposal {proposal_no} for account {account_id}")
+        logger.info(f"[PROPOSAL] ✓ Proposal created in database: {proposal_no}, id={proposal.id}, budget={data.budget_requested} {data.currency}")
         
         # Reload with relationships
         proposal = await self.proposal_repo.find_by_id(proposal.id, account_id)
         
         # Auto-submit if requested (useful for testing and automated flows)
         if auto_submit:
-            logger.info(f"Auto-submitting proposal {proposal.proposal_no}")
+            logger.info(f"[PROPOSAL] Auto-submitting proposal: {proposal.proposal_no}")
             from core_platform.schemas.finance.capex import CapExProposalSubmit
             submit_data = CapExProposalSubmit(notes="Auto-submitted on creation")
             proposal = await self.submit_proposal(
@@ -232,6 +243,7 @@ class CapExProposalService:
                 user_id=user_id,
                 data=submit_data
             )
+            logger.info(f"[PROPOSAL] ✓ Auto-submission completed: {proposal.proposal_no}")
         
         return proposal
     
@@ -250,7 +262,13 @@ class CapExProposalService:
         Returns:
             CapExProposal if found, None otherwise
         """
-        return await self.proposal_repo.find_by_id(proposal_id, account_id)
+        logger.info(f"[PROPOSAL] Fetching proposal: id={proposal_id}, account={account_id}")
+        proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
+        if proposal:
+            logger.info(f"[PROPOSAL] ✓ Proposal found: {proposal.proposal_no}, status={proposal.status}")
+        else:
+            logger.warning(f"[PROPOSAL] Proposal not found: {proposal_id}")
+        return proposal
     
     async def get_proposal_by_number(
         self,
@@ -267,7 +285,13 @@ class CapExProposalService:
         Returns:
             CapExProposal if found, None otherwise
         """
-        return await self.proposal_repo.find_by_proposal_no(proposal_no, account_id)
+        logger.info(f"[PROPOSAL] Fetching proposal by number: {proposal_no}, account={account_id}")
+        proposal = await self.proposal_repo.find_by_proposal_no(proposal_no, account_id)
+        if proposal:
+            logger.info(f"[PROPOSAL] ✓ Proposal found: {proposal_no}, id={proposal.id}, status={proposal.status}")
+        else:
+            logger.warning(f"[PROPOSAL] Proposal not found: {proposal_no}")
+        return proposal
     
     async def list_proposals(
         self,
@@ -401,17 +425,25 @@ class CapExProposalService:
         Raises:
             ValueError: If proposal not found or invalid status
         """
+        logger.info(f"[PROPOSAL] Submitting proposal: id={proposal_id}, account={account_id}, user={user_id}")
+        
         proposal = await self.proposal_repo.find_by_id(proposal_id, account_id)
         if not proposal:
+            logger.error(f"[PROPOSAL] Proposal not found for submission: {proposal_id}")
             raise ValueError(f"Proposal {proposal_id} not found")
+        
+        logger.info(f"[PROPOSAL] Found proposal for submission: {proposal.proposal_no}, current_status={proposal.status}")
         
         # Validate status transition
         valid_statuses = [ProposalStatus.DRAFT.value, ProposalStatus.REJECTED.value]
         if proposal.status not in valid_statuses:
+            logger.error(f"[PROPOSAL] Invalid status for submission: {proposal.status}, valid={valid_statuses}")
             raise ValueError(
                 f"Cannot submit proposal in status {proposal.status}. "
                 f"Only DRAFT or REJECTED proposals can be submitted."
             )
+        
+        logger.info(f"[PROPOSAL] ✓ Status valid for submission: {proposal.status}")
         
         # Update proposal - set status to PENDING_APPROVAL when submitted
         update_data = {

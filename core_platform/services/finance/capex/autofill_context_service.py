@@ -53,6 +53,8 @@ class AutofillContextService(BaseService):
         Returns:
             Structured context dictionary for LLM
         """
+        logger.info(f"[AUTOFILL] Gathering context: aop={aop_project_id}, proposal={proposal_id}, attachments={len(attachment_ids) if attachment_ids else 0}")
+        
         context = {
             "user_context": user_context,
             "timestamp": datetime.utcnow().isoformat(),
@@ -61,35 +63,48 @@ class AutofillContextService(BaseService):
         
         # 1. Fetch AOP Project Context
         if aop_project_id:
+            logger.info(f"[AUTOFILL] Fetching AOP context: {aop_project_id}")
             aop_context = await self._get_aop_context(aop_project_id)
             if aop_context:
                 context["aop_project"] = aop_context
                 context["sources"].append("aop_project")
-                logger.info(f"Added AOP context for project {aop_project_id}")
+                budget_available = aop_context["budget_summary"]["total_available"]
+                logger.info(f"[AUTOFILL] ✓ AOP context added: {aop_context['name']}, budget_available=${budget_available:,.0f}")
+            else:
+                logger.warning(f"[AUTOFILL] AOP project not found: {aop_project_id}")
         
         # 2. Fetch Existing Proposal Context
         if proposal_id:
+            logger.info(f"[AUTOFILL] Fetching proposal context: {proposal_id}")
             proposal_context = await self._get_proposal_context(proposal_id)
             if proposal_context:
                 context["existing_proposal"] = proposal_context
                 context["sources"].append("existing_proposal")
-                logger.info(f"Added proposal context for {proposal_id}")
+                logger.info(f"[AUTOFILL] ✓ Proposal context added: {proposal_context['name']}, budget=${proposal_context['financial']['budget_requested']:,.0f}")
+            else:
+                logger.warning(f"[AUTOFILL] Proposal not found: {proposal_id}")
         
         # 3. Fetch Attachment Context
         if attachment_ids:
+            logger.info(f"[AUTOFILL] Fetching attachments context: {len(attachment_ids)} files")
             attachments_context = await self._get_attachments_context(attachment_ids)
             if attachments_context:
                 context["attachments"] = attachments_context
                 context["sources"].append("attachments")
-                logger.info(f"Added context from {len(attachment_ids)} attachments")
+                file_types = [a["file_type"] for a in attachments_context]
+                logger.info(f"[AUTOFILL] ✓ Attachments context added: {len(attachments_context)} files, types={set(file_types)}")
+            else:
+                logger.warning(f"[AUTOFILL] No attachments found from {len(attachment_ids)} IDs")
         
         # 4. Add Additional Instructions
         if additional_instructions:
             context["user_instructions"] = additional_instructions
             context["sources"].append("user_instructions")
+            logger.info(f"[AUTOFILL] ✓ User instructions added: {additional_instructions[:100]}{'...' if len(additional_instructions) > 100 else ''}")
         
         # 5. Generate Context Summary for LLM
         context["context_summary"] = self._generate_context_summary(context)
+        logger.info(f"[AUTOFILL] ✓ Context gathered from {len(context['sources'])} sources: {context['sources']}")
         
         return context
     
