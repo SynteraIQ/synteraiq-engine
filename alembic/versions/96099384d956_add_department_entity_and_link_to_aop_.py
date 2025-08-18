@@ -34,7 +34,7 @@ def upgrade() -> None:
         sa.Column('requires_approval', sa.Boolean(), nullable=False, server_default='true', comment='Whether dept requires approval workflow'),
         sa.Column('max_auto_approval_amount', sa.Integer(), nullable=True, comment='Max amount for auto-approval in base currency'),
         sa.Column('external_id', sa.String(length=100), nullable=True, comment='ID from external system (ERP, etc.)'),
-        sa.Column('metadata', sa.Text(), nullable=True, comment='JSON metadata for custom fields'),
+        sa.Column('custom_metadata', sa.Text(), nullable=True, comment='JSON metadata for custom fields'),
         sa.Column('account_id', postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('deleted_by', postgresql.UUID(as_uuid=True), nullable=True),

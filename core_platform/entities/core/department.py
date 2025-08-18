@@ -64,7 +64,7 @@ class Department(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     
     # Metadata
     external_id = Column(String(100), nullable=True, comment="ID from external system (ERP, etc.)")
-    metadata = Column(Text, nullable=True, comment="JSON metadata for custom fields")
+    custom_metadata = Column(Text, nullable=True, comment="JSON metadata for custom fields")
     
     # Relationships
     parent_department = relationship(
