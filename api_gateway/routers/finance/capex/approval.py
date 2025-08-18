@@ -103,11 +103,6 @@ async def get_user_id(
     summary="Get All Approval Requests", 
     description="Get all approval requests with workflow information"
 )
-@router.get(
-    "/",
-    summary="Get All Approval Requests",
-    description="Get all approval requests with workflow information"
-)
 async def get_approval_requests(
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum results"),

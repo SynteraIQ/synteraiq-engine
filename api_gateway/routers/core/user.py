@@ -237,7 +237,6 @@ async def require_admin(
 # ============================================================================
 
 @router.post("", response_model=UserResponse)
-@router.post("/", response_model=UserResponse)
 async def create_user(
     request: UserCreateRequest,
     session: AsyncSession = Depends(get_async_session),
@@ -278,7 +277,6 @@ async def create_user(
 
 
 @router.get("", response_model=UserListResponse)
-@router.get("/", response_model=UserListResponse)
 async def list_users(
     account_id: Optional[UUID] = None,
     workspace_id: Optional[UUID] = None,

@@ -258,7 +258,6 @@ class AccountCreateRequest(BaseModel):
 
 
 @router.post("", response_model=AccountResponse, status_code=201)
-@router.post("/", response_model=AccountResponse, status_code=201)
 async def create_account(
     request: AccountCreateRequest,
     service: AccountService = Depends(get_account_service),
@@ -327,7 +326,6 @@ async def update_account(
 
 
 @router.get("", response_model=List[AccountResponse])
-@router.get("/", response_model=List[AccountResponse])
 async def list_accounts(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
