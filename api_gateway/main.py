@@ -34,6 +34,7 @@ from api_gateway.routers.workflow.flow import router as flow_router
 # Other routers
 from api_gateway.routers.health import router as health_router
 from api_gateway.routers.analytics import router as analytics_router
+from api_gateway.routers.chat import router as chat_router
 from core_platform.config import settings
 
 # Configure logging
@@ -336,6 +337,13 @@ app.include_router(
 app.include_router(
     analytics_router,
     prefix=f"{settings.API_V1_STR}",
+)
+
+# Chat router
+app.include_router(
+    chat_router,
+    prefix=f"{settings.API_V1_STR}",
+    tags=["Chat"]
 )
 
 
