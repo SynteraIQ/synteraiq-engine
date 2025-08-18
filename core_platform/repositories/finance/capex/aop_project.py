@@ -109,10 +109,13 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     async def list_by_account(
         self,
         account_id: UUID,
+        dept_id: Optional[UUID] = None,
         department: Optional[str] = None,
         status: Optional[str] = None,
+        project_type: Optional[str] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
+        search: Optional[str] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[AOPProject]:
@@ -121,10 +124,13 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         
         Args:
             account_id: Account UUID
+            dept_id: Optional department UUID filter
             department: Optional department name filter
             status: Optional status filter
+            project_type: Optional project type filter
             min_budget: Optional minimum total budget filter
             max_budget: Optional maximum total budget filter
+            search: Optional search term for name/description
             limit: Maximum results
             offset: Result offset
             
@@ -138,11 +144,28 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             )
         ).options(selectinload(AOPProject.years))
         
-        if department:
+        # Department filtering (support both UUID and string)
+        if dept_id:
+            stmt = stmt.where(AOPProject.department_id == dept_id)
+        elif department:
             stmt = stmt.where(AOPProject.department == department)
         
         if status:
             stmt = stmt.where(AOPProject.status == status)
+        
+        if project_type:
+            stmt = stmt.where(AOPProject.type == project_type)
+        
+        # Search functionality
+        if search:
+            search_term = f"%{search}%"
+            stmt = stmt.where(
+                or_(
+                    AOPProject.name.ilike(search_term),
+                    AOPProject.description.ilike(search_term),
+                    AOPProject.project_no.ilike(search_term)
+                )
+            )
         
         # Budget filter requires joining with years and calculating sum
         if min_budget is not None or max_budget is not None:
@@ -173,6 +196,80 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+    
+    async def get_filter_metadata(self, account_id: UUID) -> Dict[str, Any]:
+        """
+        Get metadata for filtering projects including available departments and statuses.
+        
+        Args:
+            account_id: Account UUID
+            
+        Returns:
+            Dictionary with filter options
+        """
+        # Get distinct departments
+        dept_stmt = select(AOPProject.department).where(
+            and_(
+                AOPProject.account_id == account_id,
+                AOPProject.deleted_at.is_(None),
+                AOPProject.department.is_not(None)
+            )
+        ).distinct()
+        
+        dept_result = await self.session.execute(dept_stmt)
+        departments = [dept for dept in dept_result.scalars().all() if dept]
+        
+        # Get distinct statuses
+        status_stmt = select(AOPProject.status).where(
+            and_(
+                AOPProject.account_id == account_id,
+                AOPProject.deleted_at.is_(None),
+                AOPProject.status.is_not(None)
+            )
+        ).distinct()
+        
+        status_result = await self.session.execute(status_stmt)
+        statuses = [status for status in status_result.scalars().all() if status]
+        
+        # Get distinct project types
+        type_stmt = select(AOPProject.type).where(
+            and_(
+                AOPProject.account_id == account_id,
+                AOPProject.deleted_at.is_(None),
+                AOPProject.type.is_not(None)
+            )
+        ).distinct()
+        
+        type_result = await self.session.execute(type_stmt)
+        project_types = [ptype for ptype in type_result.scalars().all() if ptype]
+        
+        # Get budget range (min/max)
+        budget_stmt = select(
+            func.min(AOPProjectYear.planned).label('min_budget'),
+            func.max(AOPProjectYear.planned).label('max_budget')
+        ).select_from(
+            AOPProject.__table__.join(AOPProjectYear.__table__)
+        ).where(
+            and_(
+                AOPProject.account_id == account_id,
+                AOPProject.deleted_at.is_(None),
+                AOPProjectYear.deleted_at.is_(None),
+                AOPProjectYear.planned.is_not(None)
+            )
+        )
+        
+        budget_result = await self.session.execute(budget_stmt)
+        budget_row = budget_result.first()
+        
+        return {
+            "departments": sorted(departments),
+            "statuses": sorted(statuses),
+            "project_types": sorted(project_types),
+            "budget_range": {
+                "min": float(budget_row.min_budget) if budget_row and budget_row.min_budget else 0,
+                "max": float(budget_row.max_budget) if budget_row and budget_row.max_budget else 0
+            }
+        }
     
     async def get_latest_version(self, account_id: UUID) -> int:
         """

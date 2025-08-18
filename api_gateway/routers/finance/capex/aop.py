@@ -189,10 +189,13 @@ async def get_project(
     description="List all projects for the account with optional filters"
 )
 async def list_projects(
-    dept_id: Optional[UUID] = Query(None, description="Filter by department"),
+    dept_id: Optional[UUID] = Query(None, description="Filter by department ID"),
+    department: Optional[str] = Query(None, description="Filter by department name"),
     status: Optional[str] = Query(None, description="Filter by status"),
+    project_type: Optional[str] = Query(None, description="Filter by project type"),
     min_budget: Optional[float] = Query(None, description="Minimum total budget"),
     max_budget: Optional[float] = Query(None, description="Maximum total budget"),
+    search: Optional[str] = Query(None, description="Search in project name or description"),
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
     offset: int = Query(0, ge=0, description="Result offset"),
     account_id: UUID = Depends(get_account_id),
@@ -202,10 +205,13 @@ async def list_projects(
     List projects for the account with optional filtering including budget range.
 
     Args:
-        dept_id: Optional department filter
+        dept_id: Optional department UUID filter
+        department: Optional department name filter
         status: Optional status filter
+        project_type: Optional project type filter
         min_budget: Optional minimum total budget filter
         max_budget: Optional maximum total budget filter
+        search: Optional search term for name/description
         limit: Maximum results (default 100)
         offset: Result offset (default 0)
         account_id: Account UUID from token
@@ -224,9 +230,12 @@ async def list_projects(
     projects = await service.list_projects(
         account_id=account_id,
         dept_id=dept_id,
+        department=department,
         status=status,
+        project_type=project_type,
         min_budget=Decimal(str(min_budget)) if min_budget is not None else None,
         max_budget=Decimal(str(max_budget)) if max_budget is not None else None,
+        search=search,
         limit=limit,
         offset=offset
     )
@@ -518,6 +527,35 @@ async def get_project_statistics(
     stats = await service.get_project_statistics(account_id, dept_id)
 
     return stats
+
+
+@router.get(
+    "/metadata/filters",
+    summary="Get Filter Options",
+    description="Get available filter options for projects list (departments, statuses, etc.)"
+)
+async def get_filter_metadata(
+    account_id: UUID = Depends(get_account_id),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Get metadata for filtering projects including available departments and statuses.
+
+    Args:
+        account_id: Account UUID from token
+        session: Database session
+
+    Returns:
+        Filter metadata with available options
+
+    Raises:
+        401: If not authenticated
+        403: If no account associated
+    """
+    service = AOPProjectService(session)
+    metadata = await service.get_filter_metadata(account_id)
+
+    return metadata
 
 
 # ============================================================================

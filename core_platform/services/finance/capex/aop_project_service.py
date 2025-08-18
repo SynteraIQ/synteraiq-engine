@@ -190,9 +190,12 @@ class AOPProjectService:
         self,
         account_id: UUID,
         dept_id: Optional[UUID] = None,
+        department: Optional[str] = None,
         status: Optional[str] = None,
+        project_type: Optional[str] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
+        search: Optional[str] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[AOPProject]:
@@ -201,10 +204,13 @@ class AOPProjectService:
         
         Args:
             account_id: Account UUID
-            dept_id: Optional department filter
+            dept_id: Optional department UUID filter
+            department: Optional department name filter
             status: Optional status filter
+            project_type: Optional project type filter
             min_budget: Optional minimum total budget
             max_budget: Optional maximum total budget
+            search: Optional search term for name/description
             limit: Maximum results
             offset: Result offset
             
@@ -212,8 +218,29 @@ class AOPProjectService:
             List of AOPProject entities
         """
         return await self.project_repo.list_by_account(
-            account_id, dept_id, status, min_budget, max_budget, limit, offset
+            account_id=account_id,
+            dept_id=dept_id,
+            department=department,
+            status=status,
+            project_type=project_type,
+            min_budget=min_budget,
+            max_budget=max_budget,
+            search=search,
+            limit=limit,
+            offset=offset
         )
+    
+    async def get_filter_metadata(self, account_id: UUID) -> Dict[str, Any]:
+        """
+        Get metadata for filtering projects including available departments and statuses.
+        
+        Args:
+            account_id: Account UUID
+            
+        Returns:
+            Dictionary with filter options
+        """
+        return await self.project_repo.get_filter_metadata(account_id)
     
     async def update_project(
         self,
