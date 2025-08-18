@@ -20,17 +20,32 @@ from core_platform.entities.finance import ProposalCategory, ProposalStatus, Att
 from core_platform.services.core.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance import get_finance_config_service
+
+# Import contracts instead of schemas
+from api_gateway.contracts.finance.capex.proposal import (
+    CreateProposalRequest,
+    UpdateProposalRequest,
+    ProposalListRequest,
+    ProposalSubmitRequest,
+    ProposalApprovalRequest,
+    ProposalResponse,
+    ProposalListResponse,
+    DashboardMetricsResponse,
+    ProposalListItemResponse,
+    ErrorResponse,
+    ValidationErrorResponse
+)
+
+# Import mapper for contract-to-schema conversion
+from api_gateway.contracts.mappers.proposal_mapper import ProposalContractMapper
+
+# Still need internal schemas for service layer
 from core_platform.schemas.finance.capex import (
     CapExProposalCreate,
     CapExProposalUpdate,
-    CapExProposalResponse,
-    CapExProposalListItem,
-    CapExProposalListResponse,
-    CapExProposalDashboardMetrics,
     CapExProposalSubmit,
     CapExProposalApprove,
-    CapExProposalReject,
-    CapExProposalFilter
+    CapExProposalReject
 )
 
 logger = logging.getLogger(__name__)
@@ -124,12 +139,87 @@ async def get_user_id(
 
 
 # ============================================================================
-# Dashboard and Static Endpoints (before dynamic routes)
+# List Endpoint (NEW - was missing)
+# ============================================================================
+
+@router.get(
+    "/",
+    response_model=ProposalListResponse,
+    summary="List Proposals",
+    description="List proposals with pagination and filters"
+)
+async def list_proposals(
+    # Query parameters
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    priority: Optional[str] = Query(None, description="Filter by priority"),
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
+    aop_project_id: Optional[UUID] = Query(None, description="Filter by AOP project"),
+    min_budget: Optional[Decimal] = Query(None, description="Minimum budget"),
+    max_budget: Optional[Decimal] = Query(None, description="Maximum budget"),
+    sort_by: str = Query("created_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order: asc or desc"),
+    # Dependencies
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id)
+):
+    """List proposals with optional filters and pagination."""
+    try:
+        # Get base currency
+        config_service = get_finance_config_service(session)
+        config = await config_service.get_or_create_config(account_id)
+        base_currency = config.base_currency
+        
+        # Initialize service
+        service = CapExProposalService(session)
+        
+        # Build filters
+        filters = {
+            "account_id": account_id,
+            "status": status,
+            "category": category,
+            "priority": priority,
+            "workspace_id": workspace_id,
+            "aop_project_id": aop_project_id,
+            "min_budget": min_budget,
+            "max_budget": max_budget
+        }
+        filters = {k: v for k, v in filters.items() if v is not None}
+        
+        # Get paginated results
+        result = await service.list_proposals(
+            filters=filters,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            sort_order=sort_order
+        )
+        
+        # Map to contract response
+        return ProposalContractMapper.schema_list_to_response(
+            items=result["items"],
+            total=result["total"],
+            page=page,
+            page_size=page_size,
+            base_currency=base_currency
+        )
+        
+    except Exception as e:
+        logger.error(f"Error listing proposals: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(e)
+        )
+
+# ============================================================================
+# Dashboard and Static Endpoints
 # ============================================================================
 
 @router.get(
     "/dashboard",
-    response_model=CapExProposalDashboardMetrics,
+    response_model=DashboardMetricsResponse,
     summary="Dashboard Summary",
     description="Get dashboard summary with counts by status. All monetary values in base currency."
 )
@@ -149,68 +239,25 @@ async def get_dashboard_metrics(
     Returns:
         Dashboard metrics with counts and totals
     """
+    # Get base currency from config
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(account_id)
+    base_currency = config.base_currency
+    
+    # Get dashboard metrics
     service = CapExProposalService(session)
+    metrics_data = await service.get_dashboard_metrics(account_id)
     
-    # Get statistics
-    stats = await service.get_proposal_statistics(account_id)
-    
-    # Get base currency
-    finance_config = get_finance_config_service(session)
-    base_currency = await finance_config.get_base_currency(account_id)
-    
-    # Build metrics response
-    metrics = CapExProposalDashboardMetrics(
-        base_currency=base_currency,
-        currency_note=f"All monetary values are in {base_currency}",
-        total_proposals=stats.get('total_proposals', 0),
-        by_status=stats.get('by_status', {}),
-        by_category=stats.get('by_category', {}),
-        total_budget_requested=Decimal(str(stats.get('total_budget_requested', 0))),
-        budget_by_status={
-            k: Decimal(str(v)) 
-            for k, v in stats.get('total_budget_by_status', {}).items()
-        },
-        budget_by_category={
-            k: Decimal(str(v)) 
-            for k, v in stats.get('total_budget_by_category', {}).items()
-        }
+    # Map to contract response using mapper
+    return ProposalContractMapper.dashboard_schema_to_response(
+        metrics_data,
+        base_currency
     )
-    
-    # Set specific counts
-    for status_name, count in metrics.by_status.items():
-        if status_name == ProposalStatus.DRAFT.value:
-            metrics.draft_count = count
-        elif status_name == ProposalStatus.SUBMITTED.value:
-            metrics.submitted_count = count
-        elif status_name == ProposalStatus.PENDING_APPROVAL.value:
-            metrics.pending_approval_count = count
-        elif status_name == ProposalStatus.APPROVED.value:
-            metrics.approved_count = count
-        elif status_name == ProposalStatus.REJECTED.value:
-            metrics.rejected_count = count
-        elif status_name == ProposalStatus.ON_HOLD.value:
-            metrics.on_hold_count = count
-        elif status_name == ProposalStatus.CANCELLED.value:
-            metrics.cancelled_count = count
-    
-    # Set category counts
-    metrics.budgeted_count = metrics.by_category.get(ProposalCategory.BUDGETED.value, 0)
-    metrics.unbudgeted_count = metrics.by_category.get(ProposalCategory.UNBUDGETED.value, 0)
-    
-    # Calculate totals by status
-    metrics.total_budget_approved = metrics.budget_by_status.get(
-        ProposalStatus.APPROVED.value, Decimal("0")
-    )
-    metrics.total_budget_pending = metrics.budget_by_status.get(
-        ProposalStatus.PENDING_APPROVAL.value, Decimal("0")
-    )
-    
-    return metrics
 
 
 @router.get(
     "/pending-approvals",
-    response_model=List[CapExProposalListItem],
+    response_model=List[ProposalListItemResponse],
     summary="Get Pending Approvals",
     description="Get proposals pending approval for current user"
 )
@@ -249,7 +296,7 @@ async def get_pending_approvals(
 
 @router.post(
     "/with-attachments",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create Proposal with Attachments",
     description="Create a new CapEx proposal with attachments in a single request"
@@ -495,7 +542,7 @@ async def create_proposal_with_attachments(
 
 @router.post(
     "",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create CapEx Proposal",
     description="Create a new CapEx proposal with multi-currency support. "
@@ -672,7 +719,7 @@ async def get_proposal_workflow_definition(
 
 @router.get(
     "/{proposal_id}",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Get CapEx Proposal",
     description="Get a specific CapEx proposal by ID"
 )
@@ -715,7 +762,7 @@ async def get_proposal(
 
 @router.get(
     "/by-number/{proposal_no}",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Get Proposal by Number",
     description="Get a specific CapEx proposal by proposal number"
 )
@@ -756,7 +803,7 @@ async def get_proposal_by_number(
 
 @router.patch(
     "/{proposal_id}/with-attachments",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Update Proposal with Attachments",
     description="Update a CapEx proposal and manage attachments in a single request"
 )
@@ -977,7 +1024,7 @@ async def update_proposal_with_attachments(
 
 @router.patch(
     "/{proposal_id}",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Update CapEx Proposal",
     description="Update a CapEx proposal. Only DRAFT proposals can be updated."
 )
@@ -1108,7 +1155,7 @@ async def delete_proposal(
 
 @router.get(
     "",
-    response_model=CapExProposalListResponse,
+    response_model=ProposalListResponse,
     summary="List CapEx Proposals",
     description="List CapEx proposals with optional filters. All monetary values are in base currency."
 )
@@ -1209,7 +1256,7 @@ async def list_proposals(
 
 @router.post(
     "/{proposal_id}/submit",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Submit Proposal for Approval",
     description="Submit a proposal for approval workflow. Locks the proposal and triggers workflow."
 )
@@ -1269,7 +1316,7 @@ async def submit_proposal(
 
 @router.post(
     "/{proposal_id}/approve",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Approve Proposal",
     description="Approve a proposal that is pending approval"
 )
@@ -1329,7 +1376,7 @@ async def approve_proposal(
 
 @router.post(
     "/{proposal_id}/reject",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Reject Proposal",
     description="Reject a proposal that is pending approval or on hold"
 )
@@ -1389,7 +1436,7 @@ async def reject_proposal(
 
 @router.post(
     "/{proposal_id}/hold",
-    response_model=CapExProposalResponse,
+    response_model=ProposalResponse,
     summary="Put Proposal on Hold",
     description="Put a proposal on hold"
 )
@@ -1678,7 +1725,7 @@ async def autofill_proposal(
 
 @router.get(
     "/by-aop/{aop_project_id}",
-    response_model=List[CapExProposalListItem],
+    response_model=List[ProposalListItemResponse],
     summary="Get Proposals by AOP Project",
     description="Get all proposals linked to a specific AOP project"
 )

@@ -1,24 +1,40 @@
 # api_gateway/contracts/finance/capex/proposal.py
 """
 CapEx Proposal Contracts
+
+API contracts for CapEx proposal management with multi-currency support.
+All monetary values in responses are in account's base currency unless specified.
 """
 
-from pydantic import Field, validator
-from typing import Optional, List
+from pydantic import Field, field_validator, model_validator
+from typing import Optional, List, Dict, Any
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
-from api_gateway.contracts.base import BaseContract
+from api_gateway.contracts.base import BaseContract, TimestampedContract
 from api_gateway.contracts.enums import Status, Priority, ApprovalAction, Currency
 
 
+# ============================================================================
+# Request Contracts
+# ============================================================================
+
 class CreateProposalRequest(BaseContract):
-    """Creating a new CapEx proposal"""
+    """Contract for creating a new CapEx proposal"""
     
-    project_name: str = Field(
+    # Basic Information
+    proposal_no: Optional[str] = Field(
+        None,
+        max_length=50,
+        description="Unique proposal number (auto-generated if not provided)",
+        example="CPX-2024-01-AB123"
+    )
+    
+    name: str = Field(
         ..., 
         min_length=3, 
-        max_length=200,
+        max_length=255,
         description="Name of the project",
         example="Data Center Expansion Phase 2"
     )
@@ -37,53 +53,126 @@ class CreateProposalRequest(BaseContract):
         description="Business justification for the investment"
     )
     
-    estimated_cost: float = Field(
-        ..., 
-        gt=0,
-        description="Total estimated cost",
-        example=500000.00
+    payback_roi: Optional[str] = Field(
+        None,
+        max_length=1000,
+        description="Payback period and ROI details"
     )
     
-    currency: Currency = Field(
-        Currency.USD,
-        description="Currency for the proposal"
+    # Category and Linking
+    category: str = Field(
+        "budgeted",
+        description="Category: budgeted or unbudgeted",
+        example="budgeted"
     )
     
-    department: str = Field(
-        ...,
-        description="Department submitting the proposal",
-        example="Information Technology"
-    )
-    
-    priority: Priority = Field(
-        Priority.MEDIUM,
-        description="Proposal priority"
-    )
-    
-    aop_id: Optional[UUID] = Field(
+    aop_project_id: Optional[UUID] = Field(
         None,
         description="Linked AOP project ID for budgeted proposals"
     )
     
-    @validator('estimated_cost')
-    def validate_cost_limit(cls, v):
-        """Validate cost is within acceptable limits"""
-        if v > 10000000:  # $10M limit
-            raise ValueError('Estimated cost exceeds maximum limit of $10M')
+    workspace_id: Optional[UUID] = Field(
+        None,
+        description="Workspace ID (auto-determined if not provided)"
+    )
+    
+    # Multi-Currency Budget
+    currency: Optional[str] = Field(
+        None,
+        max_length=3,
+        description="Currency code (defaults to account base currency)",
+        example="USD"
+    )
+    
+    budget_requested: Decimal = Field(
+        ..., 
+        gt=0,
+        description="Total estimated cost in specified currency",
+        example=500000.00
+    )
+    
+    exchange_rate: Optional[Decimal] = Field(
+        None,
+        gt=0,
+        description="Exchange rate to base currency (required for foreign currency)"
+    )
+    
+    # Cost Breakdown
+    cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
+        None,
+        description='Cost breakdown by type and year, e.g. {"capex": {"FY26": 50000}}'
+    )
+    
+    # Additional Fields
+    priority: str = Field(
+        "medium",
+        description="Priority: low, medium, high, critical",
+        example="high"
+    )
+    
+    expected_completion_date: Optional[datetime] = Field(
+        None,
+        description="Expected project completion date"
+    )
+    
+    vendor_details: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Vendor information and details"
+    )
+    
+    @field_validator('proposal_no')
+    @classmethod
+    def validate_proposal_no(cls, v: Optional[str]) -> Optional[str]:
+        """Validate proposal number format if provided"""
+        if v is not None:
+            import re
+            pattern = r'^[A-Z]{2,4}-\d{4}-\d{2}-[A-Z0-9]{3,10}$'
+            if not re.match(pattern, v):
+                raise ValueError(
+                    "Invalid proposal number format. Expected: CPX-YYYY-MM-XXXXX"
+                )
         return v
     
+    @model_validator(mode='after')
+    def validate_category_and_aop(self):
+        """Validate AOP linking requirements"""
+        if self.category == "budgeted" and not self.aop_project_id:
+            raise ValueError("AOP project ID is required for budgeted proposals")
+        
+        if self.category == "unbudgeted" and self.aop_project_id:
+            raise ValueError("AOP project ID should not be set for unbudgeted proposals")
+        
+        return self
+    
     class Config:
-        title = "Create Proposal Request Contract"
+        title = "Create Proposal Request"
         description = "Contract for creating new CapEx proposals"
+        schema_extra = {
+            "example": {
+                "name": "Data Center Expansion Phase 2",
+                "description": "Expand data center capacity to support growing demand",
+                "justification": "Current capacity at 85%, need to expand before reaching limit",
+                "category": "budgeted",
+                "aop_project_id": "550e8400-e29b-41d4-a716-446655440000",
+                "currency": "USD",
+                "budget_requested": 500000.00,
+                "priority": "high",
+                "cost_breakdown": {
+                    "capex": {"FY26": 400000},
+                    "opex": {"FY26": 100000}
+                }
+            }
+        }
 
 
 class UpdateProposalRequest(BaseContract):
-    """Updating an existing proposal"""
+    """Contract for updating an existing proposal"""
     
-    project_name: Optional[str] = Field(
+    # All fields optional for partial updates
+    name: Optional[str] = Field(
         None, 
         min_length=3, 
-        max_length=200,
+        max_length=255,
         description="Updated project name"
     )
     
@@ -101,38 +190,175 @@ class UpdateProposalRequest(BaseContract):
         description="Updated justification"
     )
     
-    estimated_cost: Optional[float] = Field(
+    payback_roi: Optional[str] = Field(
+        None,
+        max_length=1000,
+        description="Updated ROI details"
+    )
+    
+    # Category and Linking
+    category: Optional[str] = Field(
+        None,
+        description="Updated category"
+    )
+    
+    aop_project_id: Optional[UUID] = Field(
+        None,
+        description="Updated AOP link"
+    )
+    
+    # Budget Updates
+    currency: Optional[str] = Field(
+        None,
+        max_length=3,
+        description="Updated currency"
+    )
+    
+    budget_requested: Optional[Decimal] = Field(
         None, 
         gt=0,
         description="Updated cost estimate"
     )
     
-    status: Optional[Status] = Field(
+    exchange_rate: Optional[Decimal] = Field(
         None,
-        description="Updated status"
+        gt=0,
+        description="Updated exchange rate"
     )
     
-    priority: Optional[Priority] = Field(
+    cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
+        None,
+        description="Updated cost breakdown"
+    )
+    
+    # Additional Fields
+    priority: Optional[str] = Field(
         None,
         description="Updated priority"
     )
     
+    expected_completion_date: Optional[datetime] = Field(
+        None,
+        description="Updated completion date"
+    )
+    
+    vendor_details: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Updated vendor details"
+    )
+    
     class Config:
-        title = "Update Proposal Request Contract"
+        title = "Update Proposal Request"
         description = "Contract for updating existing proposals"
 
 
-class ProposalApprovalRequest(BaseContract):
-    """Approval actions on proposals"""
+class ProposalListRequest(BaseContract):
+    """Contract for listing proposals with filters"""
     
-    proposal_id: UUID = Field(
-        ...,
-        description="ID of the proposal to act on"
+    # Pagination
+    page: int = Field(
+        1,
+        ge=1,
+        description="Page number"
     )
     
-    action: ApprovalAction = Field(
+    page_size: int = Field(
+        20,
+        ge=1,
+        le=100,
+        description="Items per page"
+    )
+    
+    # Filters
+    status: Optional[str] = Field(
+        None,
+        description="Filter by status"
+    )
+    
+    category: Optional[str] = Field(
+        None,
+        description="Filter by category (budgeted/unbudgeted)"
+    )
+    
+    priority: Optional[str] = Field(
+        None,
+        description="Filter by priority"
+    )
+    
+    workspace_id: Optional[UUID] = Field(
+        None,
+        description="Filter by workspace"
+    )
+    
+    aop_project_id: Optional[UUID] = Field(
+        None,
+        description="Filter by AOP project"
+    )
+    
+    # Date filters
+    created_after: Optional[datetime] = Field(
+        None,
+        description="Filter proposals created after this date"
+    )
+    
+    created_before: Optional[datetime] = Field(
+        None,
+        description="Filter proposals created before this date"
+    )
+    
+    # Budget filters (in base currency)
+    min_budget: Optional[Decimal] = Field(
+        None,
+        description="Minimum budget amount"
+    )
+    
+    max_budget: Optional[Decimal] = Field(
+        None,
+        description="Maximum budget amount"
+    )
+    
+    # Sorting
+    sort_by: str = Field(
+        "created_at",
+        description="Sort field: created_at, updated_at, budget_base, priority"
+    )
+    
+    sort_order: str = Field(
+        "desc",
+        description="Sort order: asc or desc"
+    )
+    
+    class Config:
+        title = "Proposal List Request"
+        description = "Contract for listing proposals with filters"
+
+
+class ProposalSubmitRequest(BaseContract):
+    """Contract for submitting a proposal for approval"""
+    
+    comments: Optional[str] = Field(
+        None,
+        max_length=1000,
+        description="Submission comments"
+    )
+    
+    urgent: bool = Field(
+        False,
+        description="Mark as urgent approval needed"
+    )
+    
+    class Config:
+        title = "Proposal Submit Request"
+        description = "Contract for submitting proposals for approval"
+
+
+class ProposalApprovalRequest(BaseContract):
+    """Contract for approval actions on proposals"""
+    
+    action: str = Field(
         ...,
-        description="Approval action to take"
+        description="Action: approve, reject, hold",
+        example="approve"
     )
     
     comments: str = Field(
@@ -147,116 +373,326 @@ class ProposalApprovalRequest(BaseContract):
         description="Optional conditions for approval"
     )
     
+    escalate_to: Optional[UUID] = Field(
+        None,
+        description="User ID to escalate to (if action is escalate)"
+    )
+    
     class Config:
-        title = "Proposal Approval Request Contract"
+        title = "Proposal Approval Request"
         description = "Contract for approval actions"
 
 
-class ProposalResponse(BaseContract):
-    """Proposal response data"""
+class AttachmentUploadRequest(BaseContract):
+    """Contract for uploading attachments"""
     
+    file_name: str = Field(
+        ...,
+        description="Original file name"
+    )
+    
+    file_type: str = Field(
+        ...,
+        description="MIME type of the file"
+    )
+    
+    file_size: int = Field(
+        ...,
+        gt=0,
+        description="File size in bytes"
+    )
+    
+    description: Optional[str] = Field(
+        None,
+        max_length=500,
+        description="File description"
+    )
+    
+    class Config:
+        title = "Attachment Upload Request"
+        description = "Contract for uploading attachments to proposals"
+
+
+# ============================================================================
+# Response Contracts
+# ============================================================================
+
+class ProposalResponse(TimestampedContract):
+    """Contract for proposal response data"""
+    
+    # Core Fields
     id: UUID = Field(
         ...,
         description="Unique proposal identifier"
     )
     
-    proposal_number: str = Field(
+    proposal_no: str = Field(
         ...,
         description="Human-readable proposal number",
-        example="CAPEX-2025-001"
+        example="CPX-2024-01-AB123"
     )
     
-    project_name: str = Field(
+    # Basic Information
+    name: str = Field(
         ...,
         description="Project name"
     )
     
-    description: str = Field(
-        ...,
+    description: Optional[str] = Field(
+        None,
         description="Project description"
     )
     
-    justification: str = Field(
-        ...,
+    justification: Optional[str] = Field(
+        None,
         description="Business justification"
     )
     
-    estimated_cost: float = Field(
-        ...,
-        description="Total estimated cost"
-    )
-    
-    currency: str = Field(
-        ...,
-        description="Currency code"
-    )
-    
-    roi_percentage: Optional[float] = Field(
+    payback_roi: Optional[str] = Field(
         None,
-        description="Expected ROI percentage"
+        description="ROI details"
     )
     
-    payback_months: Optional[int] = Field(
-        None,
-        description="Payback period in months"
-    )
-    
-    department: str = Field(
+    # Category and Status
+    category: str = Field(
         ...,
-        description="Department"
+        description="Category: budgeted or unbudgeted"
     )
     
-    status: Status = Field(
+    status: str = Field(
         ...,
         description="Current proposal status"
     )
     
-    priority: Priority = Field(
+    priority: str = Field(
         ...,
         description="Proposal priority"
     )
     
-    # Metadata
-    created_at: datetime = Field(
+    # Workspace and Department
+    workspace_id: UUID = Field(
         ...,
-        description="Creation timestamp"
+        description="Workspace ID"
     )
     
-    updated_at: datetime = Field(
-        ...,
-        description="Last update timestamp"
-    )
-    
-    created_by: str = Field(
-        ...,
-        description="Creator's name or ID"
-    )
-    
-    # Approval chain
-    current_approver: Optional[str] = Field(
+    workspace_name: Optional[str] = Field(
         None,
-        description="Current approver in the chain"
+        description="Workspace/Department name"
     )
     
-    approval_level: int = Field(
-        0,
-        description="Current approval level"
+    # AOP Linking
+    aop_project_id: Optional[UUID] = Field(
+        None,
+        description="Linked AOP project ID"
     )
     
-    total_levels: int = Field(
+    aop_project_name: Optional[str] = Field(
+        None,
+        description="Linked AOP project name"
+    )
+    
+    is_budgeted: bool = Field(
+        ...,
+        description="Whether proposal is linked to AOP"
+    )
+    
+    # Multi-Currency Budget
+    currency: str = Field(
+        ...,
+        description="Original request currency"
+    )
+    
+    budget_requested: Decimal = Field(
+        ...,
+        description="Amount in original currency"
+    )
+    
+    exchange_rate: Decimal = Field(
+        ...,
+        description="Exchange rate to base currency"
+    )
+    
+    budget_base: Decimal = Field(
+        ...,
+        description="Amount in BASE CURRENCY"
+    )
+    
+    base_currency: str = Field(
+        ...,
+        description="Account's base currency"
+    )
+    
+    # Cost Breakdown (in base currency)
+    cost_breakdown: Dict[str, Dict[str, float]] = Field(
+        default_factory=dict,
+        description="Cost breakdown in BASE CURRENCY"
+    )
+    
+    total_capex: Decimal = Field(
+        ...,
+        description="Total CapEx in BASE CURRENCY"
+    )
+    
+    total_opex: Decimal = Field(
+        ...,
+        description="Total OpEx in BASE CURRENCY"
+    )
+    
+    total_cost: Decimal = Field(
+        ...,
+        description="Total cost in BASE CURRENCY"
+    )
+    
+    # Submission and Approval
+    submitted_by: Optional[UUID] = Field(
+        None,
+        description="Submitter user ID"
+    )
+    
+    submitter_name: Optional[str] = Field(
+        None,
+        description="Submitter name"
+    )
+    
+    submitted_at: Optional[datetime] = Field(
+        None,
+        description="Submission timestamp"
+    )
+    
+    approved_by: Optional[UUID] = Field(
+        None,
+        description="Approver user ID"
+    )
+    
+    approver_name: Optional[str] = Field(
+        None,
+        description="Approver name"
+    )
+    
+    approved_at: Optional[datetime] = Field(
+        None,
+        description="Approval timestamp"
+    )
+    
+    approval_notes: Optional[str] = Field(
+        None,
+        description="Approval notes"
+    )
+    
+    rejection_reason: Optional[str] = Field(
+        None,
+        description="Rejection reason if rejected"
+    )
+    
+    # Additional Information
+    expected_completion_date: Optional[datetime] = Field(
+        None,
+        description="Expected completion date"
+    )
+    
+    vendor_details: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Vendor information"
+    )
+    
+    # Attachments
+    attachment_count: int = Field(
         0,
-        description="Total approval levels required"
+        description="Number of attachments"
+    )
+    
+    has_attachments: bool = Field(
+        False,
+        description="Whether proposal has attachments"
+    )
+    
+    # Workflow
+    workflow_instance_id: Optional[str] = Field(
+        None,
+        description="Workflow instance ID"
+    )
+    
+    workflow_state: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Current workflow state"
+    )
+    
+    # Computed Flags
+    is_approved: bool = Field(
+        ...,
+        description="Whether proposal is approved"
+    )
+    
+    is_editable: bool = Field(
+        ...,
+        description="Whether proposal can be edited"
     )
     
     class Config:
-        title = "Proposal Response Contract"
-        description = "Contract for proposal response data"
+        title = "Proposal Response"
+        description = "Complete proposal data response"
+
+
+class ProposalListItemResponse(BaseContract):
+    """Contract for proposal list item (lightweight)"""
+    
+    # Core Fields
+    id: UUID
+    proposal_no: str
+    name: str
+    
+    # Category and Status
+    category: str
+    status: str
+    priority: str
+    
+    # Department
+    workspace_name: Optional[str] = None
+    
+    # AOP Link
+    aop_project_id: Optional[UUID] = None
+    aop_project_name: Optional[str] = None
+    is_budgeted: bool
+    
+    # Budget (in base currency)
+    budget_base: Decimal = Field(
+        ...,
+        description="Budget in BASE CURRENCY"
+    )
+    
+    base_currency: str = Field(
+        ...,
+        description="Account's base currency"
+    )
+    
+    original_currency: str = Field(
+        ...,
+        description="Original request currency"
+    )
+    
+    # Totals (in base currency)
+    total_cost: Decimal = Field(
+        ...,
+        description="Total cost in BASE CURRENCY"
+    )
+    
+    # Submission
+    submitter_name: Optional[str] = None
+    submitted_at: Optional[datetime] = None
+    
+    # Timestamps
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        title = "Proposal List Item"
+        description = "Lightweight proposal for list views"
 
 
 class ProposalListResponse(BaseContract):
-    """Paginated proposal list"""
+    """Contract for paginated proposal list"""
     
-    proposals: List[ProposalResponse] = Field(
+    items: List[ProposalListItemResponse] = Field(
         ...,
         description="List of proposals"
     )
@@ -267,13 +703,18 @@ class ProposalListResponse(BaseContract):
     )
     
     page: int = Field(
-        1,
+        ...,
         description="Current page number"
     )
     
     page_size: int = Field(
-        20,
+        ...,
         description="Items per page"
+    )
+    
+    total_pages: int = Field(
+        ...,
+        description="Total number of pages"
     )
     
     has_next: bool = Field(
@@ -287,5 +728,202 @@ class ProposalListResponse(BaseContract):
     )
     
     class Config:
-        title = "Proposal List Response Contract"
-        description = "Contract for paginated proposal lists"
+        title = "Proposal List Response"
+        description = "Paginated list of proposals"
+
+
+class DashboardMetricsResponse(BaseContract):
+    """Contract for dashboard metrics"""
+    
+    # Currency Info
+    base_currency: str = Field(
+        ...,
+        description="Account's base currency for all totals"
+    )
+    
+    # Counts by Status
+    total_proposals: int = Field(
+        ...,
+        description="Total number of proposals"
+    )
+    
+    draft_count: int = Field(
+        0,
+        description="Number of draft proposals"
+    )
+    
+    pending_approval_count: int = Field(
+        0,
+        description="Number pending approval"
+    )
+    
+    approved_count: int = Field(
+        0,
+        description="Number approved"
+    )
+    
+    rejected_count: int = Field(
+        0,
+        description="Number rejected"
+    )
+    
+    on_hold_count: int = Field(
+        0,
+        description="Number on hold"
+    )
+    
+    # Budget Totals (in base currency)
+    total_budget_requested: Decimal = Field(
+        ...,
+        description="Total budget requested in BASE CURRENCY"
+    )
+    
+    total_budget_approved: Decimal = Field(
+        ...,
+        description="Total budget approved in BASE CURRENCY"
+    )
+    
+    total_budget_pending: Decimal = Field(
+        ...,
+        description="Total budget pending approval in BASE CURRENCY"
+    )
+    
+    # Category Breakdown
+    budgeted_count: int = Field(
+        0,
+        description="Number of budgeted proposals"
+    )
+    
+    unbudgeted_count: int = Field(
+        0,
+        description="Number of unbudgeted proposals"
+    )
+    
+    # Recent Activity
+    recent_submissions: int = Field(
+        0,
+        description="Proposals submitted in last 7 days"
+    )
+    
+    recent_approvals: int = Field(
+        0,
+        description="Proposals approved in last 7 days"
+    )
+    
+    # Approval Metrics
+    average_approval_days: Optional[float] = Field(
+        None,
+        description="Average days to approval"
+    )
+    
+    approval_rate: Optional[float] = Field(
+        None,
+        description="Approval rate percentage"
+    )
+    
+    class Config:
+        title = "Dashboard Metrics"
+        description = "Dashboard summary metrics"
+
+
+class AttachmentResponse(BaseContract):
+    """Contract for attachment response"""
+    
+    id: UUID = Field(
+        ...,
+        description="Attachment ID"
+    )
+    
+    proposal_id: UUID = Field(
+        ...,
+        description="Parent proposal ID"
+    )
+    
+    file_name: str = Field(
+        ...,
+        description="Original file name"
+    )
+    
+    file_type: str = Field(
+        ...,
+        description="MIME type"
+    )
+    
+    file_size: int = Field(
+        ...,
+        description="File size in bytes"
+    )
+    
+    description: Optional[str] = Field(
+        None,
+        description="File description"
+    )
+    
+    uploaded_by: UUID = Field(
+        ...,
+        description="Uploader user ID"
+    )
+    
+    uploader_name: str = Field(
+        ...,
+        description="Uploader name"
+    )
+    
+    uploaded_at: datetime = Field(
+        ...,
+        description="Upload timestamp"
+    )
+    
+    download_url: Optional[str] = Field(
+        None,
+        description="Presigned download URL"
+    )
+    
+    class Config:
+        title = "Attachment Response"
+        description = "Attachment details"
+
+
+# ============================================================================
+# Error Response Contracts
+# ============================================================================
+
+class ErrorResponse(BaseContract):
+    """Standard error response"""
+    
+    detail: str = Field(
+        ...,
+        description="Error message"
+    )
+    
+    code: Optional[str] = Field(
+        None,
+        description="Error code"
+    )
+    
+    field: Optional[str] = Field(
+        None,
+        description="Field that caused the error"
+    )
+    
+    class Config:
+        title = "Error Response"
+        description = "Standard error response format"
+
+
+class ValidationErrorResponse(BaseContract):
+    """Validation error response"""
+    
+    detail: str = Field(
+        "Validation failed",
+        description="Error message"
+    )
+    
+    errors: List[Dict[str, Any]] = Field(
+        ...,
+        description="List of validation errors"
+    )
+    
+    class Config:
+        title = "Validation Error"
+        description = "Validation error details"
