@@ -23,9 +23,11 @@ from core_platform.entities.finance import (
     ProjectPriority, AOPUploadHistory
 )
 from core_platform.entities.core import Workspace
+from core_platform.entities.core.department import Department
 from core_platform.repositories import (
     AOPProjectRepository, AOPProjectYearRepository, WorkspaceRepository
 )
+from core_platform.services.core.department_service import DepartmentService
 from core_platform.schemas.finance.capex import (
     AOPUploadResponse, AOPDashboardMetrics, DepartmentMetrics
 )
@@ -945,6 +947,7 @@ class AOPUploadService:
     ) -> int:
         """
         Bulk create projects with year allocations.
+        Now handles department entity creation/lookup.
 
         Returns:
             Number of projects created
@@ -963,15 +966,39 @@ class AOPUploadService:
         if not default_workspace:
             raise ValueError(f"No workspace found for account {account_id}")
 
+        # Initialize department service
+        dept_service = DepartmentService(self.session)
+        
+        # Cache for departments to avoid repeated lookups
+        department_cache = {}
+        
         created_projects = []
 
         for data in projects_data:
+            dept_name = data.get('department', 'Unknown')
+            
+            # Get or create department entity
+            if dept_name not in department_cache:
+                department = await dept_service.find_or_create_department(
+                    account_id=account_id,
+                    department_code=dept_name[:50],  # Use first 50 chars as code
+                    department_name=dept_name,
+                    check_workspace=True
+                )
+                department_cache[dept_name] = department
+            else:
+                department = department_cache[dept_name]
+            
+            # Use department's workspace if available, otherwise use default
+            project_workspace_id = department.workspace_id if department.workspace_id else default_workspace.id
+            
             # Create project entity
             project = AOPProject(
                 id=uuid4(),
                 account_id=account_id,
-                workspace_id=default_workspace.id,  # Use default workspace
-                department=data.get('department', 'Unknown'),
+                workspace_id=project_workspace_id,  # Use department workspace or default
+                department=dept_name,  # Keep department name for backward compatibility
+                department_id=department.id,  # Link to department entity
                 project_no=data['project_no'],
                 name=data['name'],
                 description=data.get('description'),
@@ -1043,11 +1070,26 @@ class AOPUploadService:
             if not project_id:
                 continue
                 
+            # Handle department update if department name changed
+            dept_name = data.get('department')
+            department_id = None
+            if dept_name:
+                # Get or create department entity
+                dept_service = DepartmentService(self.session)
+                department = await dept_service.find_or_create_department(
+                    account_id=account_id,
+                    department_code=dept_name[:50],
+                    department_name=dept_name,
+                    check_workspace=True
+                )
+                department_id = department.id
+            
             # Prepare update data (exclude internal fields)
             update_data = {
                 'name': data.get('name'),
                 'description': data.get('description'),
-                'department': data.get('department'),
+                'department': dept_name,  # Update department name
+                'department_id': department_id,  # Update department link
                 'type': data.get('type'),
                 'nature': data.get('nature'),
                 'priority': data.get('priority'),

@@ -55,8 +55,16 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
     # workspace_id from WorkspaceScopedMixin for organizational hierarchy
     # department field stores the department name as text for display/reporting
     
+    # Department Association
+    department = Column(String(100), nullable=False)  # Department name as text (kept for backward compatibility)
+    department_id = Column(
+        UUID(as_uuid=True), 
+        ForeignKey('departments.id', ondelete='SET NULL'),
+        nullable=True,
+        comment="Link to Department entity"
+    )
+    
     # Project Identification
-    department = Column(String(100), nullable=False)  # Department name as text
     project_no = Column(String(50), nullable=False)  # Unique project number
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
@@ -92,6 +100,12 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
         "CapExProposal",
         back_populates="aop_project",
         cascade="all, delete-orphan"
+    )
+    
+    department_entity = relationship(
+        "Department",
+        foreign_keys=[department_id],
+        backref="aop_projects"
     )
 
 
