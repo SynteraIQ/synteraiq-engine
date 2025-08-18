@@ -1,0 +1,758 @@
+{
+  "info": {
+    "name": "CapEx Complete Flow",
+    "description": "End-to-end CapEx management flow: AOP Upload → Projects → Proposals with Attachments → Autofill → Approval",
+    "version": "1.0.0",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000/api/v1",
+      "type": "string"
+    },
+    {
+      "key": "access_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "account_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "workspace_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "aop_project_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "proposal_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "attachment_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Setup & Authentication",
+      "item": [
+        {
+          "name": "Login with Test User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "pm.collectionVariables.set('access_token', response.access_token);",
+                  "pm.collectionVariables.set('account_id', response.user.account_id);",
+                  "pm.collectionVariables.set('workspace_id', response.user.workspace_id);",
+                  "",
+                  "pm.test('Login successful', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(response).to.have.property('access_token');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"email\": \"test@example.com\",\n    \"password\": \"Test@123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Get Current User",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/auth/me",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "me"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. AOP Management",
+      "item": [
+        {
+          "name": "Create AOP Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "pm.collectionVariables.set('aop_project_id', response.id);",
+                  "",
+                  "pm.test('AOP project created', () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(response).to.have.property('id');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"project\": {\n        \"project_no\": \"AOP-2025-001\",\n        \"name\": \"Data Center Infrastructure Upgrade\",\n        \"description\": \"Comprehensive upgrade of primary data center infrastructure including servers, storage, and networking equipment\",\n        \"department\": \"Information Technology\",\n        \"type\": \"GROWTH\",\n        \"nature\": \"INFRASTRUCTURE\",\n        \"priority\": \"high\",\n        \"category\": \"IT Infrastructure\",\n        \"io_wbs_issued\": false,\n        \"covered_in_mytp\": true,\n        \"status\": \"approved\"\n    },\n    \"years\": [\n        {\n            \"fiscal_year\": 2025,\n            \"currency\": \"USD\",\n            \"planned\": 1500000,\n            \"approved\": 1500000,\n            \"actuals_till_date\": 0,\n            \"estimate\": 1500000,\n            \"likely\": 1500000\n        },\n        {\n            \"fiscal_year\": 2026,\n            \"currency\": \"USD\",\n            \"planned\": 500000,\n            \"approved\": 500000,\n            \"actuals_till_date\": 0,\n            \"estimate\": 500000,\n            \"likely\": 500000\n        }\n    ]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/aop/projects",
+              "host": ["{{base_url}}"],
+              "path": ["aop", "projects"]
+            }
+          }
+        },
+        {
+          "name": "List AOP Projects",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/aop/projects?page=1&page_size=20&status=approved",
+              "host": ["{{base_url}}"],
+              "path": ["aop", "projects"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "approved"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get AOP Project Details",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/aop/projects/{{aop_project_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["aop", "projects", "{{aop_project_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Upload AOP Excel",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "aop_template.xlsx"
+                },
+                {
+                  "key": "fiscal_year",
+                  "value": "2025",
+                  "type": "text"
+                },
+                {
+                  "key": "validate_only",
+                  "value": "false",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/aop/upload",
+              "host": ["{{base_url}}"],
+              "path": ["aop", "upload"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Proposal Management",
+      "item": [
+        {
+          "name": "Create CapEx Proposal",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "pm.collectionVariables.set('proposal_id', response.id);",
+                  "",
+                  "pm.test('Proposal created', () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(response).to.have.property('id');",
+                  "    pm.expect(response).to.have.property('proposal_no');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"Server Room Expansion Phase 1\",\n    \"description\": \"Expand server room capacity by 50% to accommodate new infrastructure requirements for Q2 2025\",\n    \"justification\": \"Current server room is at 85% capacity. With planned growth, we need additional space and cooling capacity to support business operations\",\n    \"payback_roi\": \"Expected ROI of 25% over 3 years with reduced downtime and improved performance\",\n    \"instructions\": \"Priority implementation required before Q2 2025. Coordinate with facilities team for construction. Ensure minimal disruption to existing operations.\",\n    \"category\": \"budgeted\",\n    \"aop_project_id\": \"{{aop_project_id}}\",\n    \"currency\": \"USD\",\n    \"budget_requested\": 750000,\n    \"cost_breakdown\": {\n        \"capex\": {\n            \"FY25\": 500000,\n            \"FY26\": 250000\n        },\n        \"opex\": {\n            \"FY25\": 50000,\n            \"FY26\": 30000\n        }\n    },\n    \"priority\": \"high\",\n    \"expected_completion_date\": \"2025-06-30T00:00:00Z\",\n    \"vendor_details\": {\n        \"primary_vendor\": \"Dell Technologies\",\n        \"secondary_vendors\": [\"Cisco\", \"VMware\"],\n        \"quotes_received\": true\n    }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["proposals"]
+            }
+          }
+        },
+        {
+          "name": "Update Proposal",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"description\": \"Updated: Expand server room capacity by 60% to accommodate new infrastructure requirements\",\n    \"instructions\": \"Updated instructions: Coordinate with security team for access control systems. Include redundant power supply.\",\n    \"budget_requested\": 800000\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Get Proposal Details",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}"]
+            }
+          }
+        },
+        {
+          "name": "List Proposals",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals?page=1&page_size=20&status=draft&category=budgeted",
+              "host": ["{{base_url}}"],
+              "path": ["proposals"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                },
+                {
+                  "key": "status",
+                  "value": "draft"
+                },
+                {
+                  "key": "category",
+                  "value": "budgeted"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Attachments",
+      "item": [
+        {
+          "name": "Upload Attachment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "pm.collectionVariables.set('attachment_id', response.id);",
+                  "",
+                  "pm.test('Attachment uploaded', () => {",
+                  "    pm.response.to.have.status(201);",
+                  "    pm.expect(response).to.have.property('id');",
+                  "    pm.expect(response).to.have.property('download_url');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "vendor_quote.pdf"
+                },
+                {
+                  "key": "attachment_type",
+                  "value": "quotation",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Primary vendor quotation for server equipment",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}/attachments",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}", "attachments"]
+            }
+          }
+        },
+        {
+          "name": "List Proposal Attachments",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}/attachments",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}", "attachments"]
+            }
+          }
+        },
+        {
+          "name": "Download Attachment",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals/attachments/{{attachment_id}}/download",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "attachments", "{{attachment_id}}", "download"]
+            }
+          }
+        },
+        {
+          "name": "Delete Attachment",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/proposals/attachments/{{attachment_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "attachments", "{{attachment_id}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Autofill",
+      "item": [
+        {
+          "name": "Get File Limits",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/autofill/v2/file-limits",
+              "host": ["{{base_url}}"],
+              "path": ["autofill", "v2", "file-limits"]
+            }
+          }
+        },
+        {
+          "name": "Autofill from Documents (Original)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": ["proposal_doc.pdf", "budget_spreadsheet.xlsx"]
+                },
+                {
+                  "key": "proposal_type",
+                  "value": "budgeted",
+                  "type": "text"
+                },
+                {
+                  "key": "aop_id",
+                  "value": "{{aop_project_id}}",
+                  "type": "text"
+                },
+                {
+                  "key": "category",
+                  "value": "infrastructure",
+                  "type": "text"
+                },
+                {
+                  "key": "priority",
+                  "value": "high",
+                  "type": "text"
+                },
+                {
+                  "key": "additional_context",
+                  "value": "Focus on server infrastructure components",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/autofill",
+              "host": ["{{base_url}}"],
+              "path": ["autofill"]
+            }
+          }
+        },
+        {
+          "name": "Autofill with Attachment Storage",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const response = pm.response.json();",
+                  "",
+                  "pm.test('Autofill with storage successful', () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(response).to.have.property('project_name');",
+                  "    pm.expect(response).to.have.property('overall_confidence');",
+                  "});",
+                  "",
+                  "if (response.metadata && response.metadata.source_attachments) {",
+                  "    pm.collectionVariables.set('stored_attachment_ids', response.metadata.source_attachments);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": ["vendor_quote.pdf", "technical_spec.docx", "budget.xlsx"],
+                  "description": "Multiple files up to 10MB each, 50MB total"
+                },
+                {
+                  "key": "proposal_type",
+                  "value": "budgeted",
+                  "type": "text"
+                },
+                {
+                  "key": "aop_id",
+                  "value": "{{aop_project_id}}",
+                  "type": "text"
+                },
+                {
+                  "key": "category",
+                  "value": "infrastructure",
+                  "type": "text"
+                },
+                {
+                  "key": "priority",
+                  "value": "high",
+                  "type": "text"
+                },
+                {
+                  "key": "additional_context",
+                  "value": "Extract vendor details, timeline, and cost breakdown",
+                  "type": "text"
+                },
+                {
+                  "key": "proposal_id",
+                  "value": "{{proposal_id}}",
+                  "type": "text",
+                  "description": "Optional: Link to existing proposal"
+                },
+                {
+                  "key": "store_attachments",
+                  "value": "true",
+                  "type": "text",
+                  "description": "Store files as attachments"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/autofill/v2/process",
+              "host": ["{{base_url}}"],
+              "path": ["autofill", "v2", "process"]
+            }
+          }
+        },
+        {
+          "name": "Reprocess from Stored Attachments",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "additional_context",
+                  "value": "Focus on ROI and payback period calculation",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/autofill/v2/reprocess/{{proposal_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["autofill", "v2", "reprocess", "{{proposal_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Create Proposal from Autofill",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"name\": \"{{autofill.project_name}}\",\n    \"description\": \"{{autofill.description}}\",\n    \"justification\": \"{{autofill.justification}}\",\n    \"category\": \"budgeted\",\n    \"aop_project_id\": \"{{aop_project_id}}\",\n    \"currency\": \"{{autofill.currency}}\",\n    \"budget_requested\": {{autofill.estimated_cost}},\n    \"instructions\": \"Generated from autofill with {{autofill.overall_confidence}}% confidence\",\n    \"vendor_details\": {\n        \"primary_vendor\": \"{{autofill.vendor}}\"\n    },\n    \"priority\": \"high\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals",
+              "host": ["{{base_url}}"],
+              "path": ["proposals"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Workflow",
+      "item": [
+        {
+          "name": "Submit Proposal for Approval",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"comments\": \"Submitting for approval. All documentation attached.\",\n    \"urgent\": false\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}/submit",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}", "submit"]
+            }
+          }
+        },
+        {
+          "name": "Approve Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"action\": \"approve\",\n    \"comments\": \"Approved. Proceed with implementation as per instructions.\",\n    \"conditions\": [\"Monthly progress reports required\", \"Stay within approved budget\"]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}/approval",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}", "approval"]
+            }
+          }
+        },
+        {
+          "name": "Reject Proposal",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"action\": \"reject\",\n    \"comments\": \"Budget constraints. Please revise and resubmit for next fiscal year.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}/approval",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}", "approval"]
+            }
+          }
+        },
+        {
+          "name": "Get Workflow Status",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}/workflow",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}", "workflow"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Dashboard & Reporting",
+      "item": [
+        {
+          "name": "Get Proposal Dashboard Metrics",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals/dashboard",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "dashboard"]
+            }
+          }
+        },
+        {
+          "name": "Get AOP Dashboard Metrics",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/aop/dashboard",
+              "host": ["{{base_url}}"],
+              "path": ["aop", "dashboard"]
+            }
+          }
+        },
+        {
+          "name": "Export Proposals",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/proposals/export?format=excel&status=approved&fiscal_year=2025",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "export"],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "excel"
+                },
+                {
+                  "key": "status",
+                  "value": "approved"
+                },
+                {
+                  "key": "fiscal_year",
+                  "value": "2025"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Cleanup",
+      "item": [
+        {
+          "name": "Delete Test Proposal",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/proposals/{{proposal_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["proposals", "{{proposal_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/auth/logout",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "logout"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

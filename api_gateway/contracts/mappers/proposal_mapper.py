@@ -56,6 +56,7 @@ class ProposalContractMapper:
             description=contract.description,
             justification=contract.justification,
             payback_roi=contract.payback_roi,
+            instructions=contract.instructions,
             workspace_id=contract.workspace_id,
             category=category,
             aop_project_id=contract.aop_project_id,
@@ -90,6 +91,8 @@ class ProposalContractMapper:
             update_data['justification'] = contract.justification
         if contract.payback_roi is not None:
             update_data['payback_roi'] = contract.payback_roi
+        if contract.instructions is not None:
+            update_data['instructions'] = contract.instructions
         
         if contract.category is not None:
             update_data['category'] = ProposalCategory.BUDGETED if contract.category == "budgeted" else ProposalCategory.UNBUDGETED
@@ -133,6 +136,7 @@ class ProposalContractMapper:
             description=schema.description,
             justification=schema.justification,
             payback_roi=schema.payback_roi,
+            instructions=schema.instructions if hasattr(schema, 'instructions') else None,
             category=schema.category.value if hasattr(schema.category, 'value') else str(schema.category),
             status=schema.status.value if hasattr(schema.status, 'value') else str(schema.status),
             priority=schema.priority,
@@ -160,8 +164,9 @@ class ProposalContractMapper:
             rejection_reason=schema.rejection_reason,
             expected_completion_date=schema.expected_completion_date,
             vendor_details=schema.vendor_details,
-            attachment_count=schema.attachment_count,
-            has_attachments=schema.has_attachments,
+            attachment_count=schema.attachment_count if hasattr(schema, 'attachment_count') else 0,
+            has_attachments=schema.has_attachments if hasattr(schema, 'has_attachments') else False,
+            attachments=schema.attachments if hasattr(schema, 'attachments') else [],
             workflow_instance_id=schema.workflow_instance_id,
             workflow_state=schema.workflow_state,
             is_approved=schema.is_approved,

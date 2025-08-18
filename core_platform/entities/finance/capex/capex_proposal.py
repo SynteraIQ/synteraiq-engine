@@ -39,16 +39,6 @@ class ProposalStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-class AttachmentType(str, enum.Enum):
-    """Type of attachment for CapEx proposals"""
-    SUPPORTING = "supporting"      # Supporting documentation
-    QUOTATION = "quotation"        # Vendor quotation
-    INVOICE = "invoice"            # Invoice document
-    TECHNICAL = "technical"        # Technical specifications
-    APPROVAL = "approval"          # Approval documents
-    OTHER = "other"                # Other documents
-
-
 class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
     Capital Expenditure Proposal Entity with Versioning
@@ -117,6 +107,13 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
         Text,
         nullable=True,
         comment="Payback period and ROI details"
+    )
+    
+    # ========== Instructions ==========
+    instructions = Column(
+        Text,
+        nullable=True,
+        comment="Implementation instructions and notes for approval"
     )
     
     # ========== Workflow Status ==========
@@ -277,8 +274,13 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
         foreign_keys=[approved_by]
     )
     
-    # Attachments are transient during workflow - not persisted in MVP
-    # Will use external storage (S3/Azure) with presigned URLs when needed
+    # Attachments relationship
+    attachments = relationship(
+        "CapExAttachment",
+        back_populates="proposal",
+        cascade="all, delete-orphan",
+        order_by="CapExAttachment.uploaded_at"
+    )
     
     # ========== Validations ==========
     @validates('budget_requested')
@@ -407,6 +409,7 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
             'description': self.description,
             'justification': self.justification,
             'payback_roi': self.payback_roi,
+            'instructions': self.instructions,
             'status': self.status if self.status else None,
             'submitted_by': str(self.submitted_by) if self.submitted_by else None,
             'submitted_at': self.submitted_at.isoformat() if self.submitted_at else None,
@@ -422,6 +425,8 @@ class CapExProposal(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDel
             'is_budgeted': self.is_budgeted,
             'is_approved': self.is_approved,
             'is_editable': self.is_editable,
+            'attachment_count': len(self.attachments) if hasattr(self, 'attachments') else 0,
+            'has_attachments': len(self.attachments) > 0 if hasattr(self, 'attachments') else False,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None
         }

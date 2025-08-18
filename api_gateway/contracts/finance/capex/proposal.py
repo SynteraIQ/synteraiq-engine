@@ -59,6 +59,12 @@ class CreateProposalRequest(BaseContract):
         description="Payback period and ROI details"
     )
     
+    instructions: Optional[str] = Field(
+        None,
+        max_length=5000,
+        description="Implementation instructions and notes for approval"
+    )
+    
     # Category and Linking
     category: str = Field(
         "budgeted",
@@ -194,6 +200,12 @@ class UpdateProposalRequest(BaseContract):
         None,
         max_length=1000,
         description="Updated ROI details"
+    )
+    
+    instructions: Optional[str] = Field(
+        None,
+        max_length=5000,
+        description="Updated instructions and notes"
     )
     
     # Category and Linking
@@ -386,20 +398,9 @@ class ProposalApprovalRequest(BaseContract):
 class AttachmentUploadRequest(BaseContract):
     """Contract for uploading attachments"""
     
-    file_name: str = Field(
-        ...,
-        description="Original file name"
-    )
-    
-    file_type: str = Field(
-        ...,
-        description="MIME type of the file"
-    )
-    
-    file_size: int = Field(
-        ...,
-        gt=0,
-        description="File size in bytes"
+    attachment_type: str = Field(
+        "supporting",
+        description="Type of attachment (quotation, invoice, technical_spec, etc.)"
     )
     
     description: Optional[str] = Field(
@@ -451,6 +452,11 @@ class ProposalResponse(TimestampedContract):
     payback_roi: Optional[str] = Field(
         None,
         description="ROI details"
+    )
+    
+    instructions: Optional[str] = Field(
+        None,
+        description="Implementation instructions and notes"
     )
     
     # Category and Status
@@ -604,6 +610,11 @@ class ProposalResponse(TimestampedContract):
     has_attachments: bool = Field(
         False,
         description="Whether proposal has attachments"
+    )
+    
+    attachments: List["AttachmentResponse"] = Field(
+        default_factory=list,
+        description="List of attachments"
     )
     
     # Workflow
@@ -844,7 +855,12 @@ class AttachmentResponse(BaseContract):
         description="Original file name"
     )
     
-    file_type: str = Field(
+    file_extension: str = Field(
+        ...,
+        description="File extension"
+    )
+    
+    mime_type: str = Field(
         ...,
         description="MIME type"
     )
@@ -854,9 +870,19 @@ class AttachmentResponse(BaseContract):
         description="File size in bytes"
     )
     
+    attachment_type: str = Field(
+        ...,
+        description="Type of attachment (quotation, invoice, technical_spec, etc.)"
+    )
+    
     description: Optional[str] = Field(
         None,
         description="File description"
+    )
+    
+    status: str = Field(
+        ...,
+        description="Attachment status (uploaded, available, failed, etc.)"
     )
     
     uploaded_by: UUID = Field(
@@ -877,6 +903,16 @@ class AttachmentResponse(BaseContract):
     download_url: Optional[str] = Field(
         None,
         description="Presigned download URL"
+    )
+    
+    is_image: bool = Field(
+        False,
+        description="Whether file is an image"
+    )
+    
+    is_document: bool = Field(
+        False,
+        description="Whether file is a document"
     )
     
     class Config:
