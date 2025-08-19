@@ -1,63 +1,104 @@
+# alembic/env.py
+from __future__ import annotations
 import os
 import sys
-import logging
-from logging.config import fileConfig
+from pathlib import Path
+from typing import Sequence, Union
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import Connection
+from sqlalchemy import text
 
-# --- Python path so imports resolve when Alembic runs from /alembic ---
-sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+# -----------------------------------------------------------------------------
+# Ensure project root on sys.path
+# -----------------------------------------------------------------------------
+THIS_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = THIS_DIR.parent  # adjust if your structure differs
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-# --- Import your Base + register all models for autogenerate ---
-from core_platform.entities.core.base import Base
+# -----------------------------------------------------------------------------
+# Import your Base metadata
+# -----------------------------------------------------------------------------
+# Base is defined in your core base module as `Base = declarative_base()`
+try:
+    from core_platform.entities.core.base import Base  # <-- your declarative base
+except Exception as exc:
+    raise RuntimeError("Failed to import Base from core_platform.entities.core.base") from exc
 
-# Import all entity classes so they register with SQLAlchemy metadata
-from core_platform.entities.core import (
-    Account, User, Workspace, Department, Role, Permission, UserRole,
-    WorkflowDefinition, WorkflowRun, StepRun
-)
-from core_platform.entities.finance.capex import (
-    CapExProposal, AOPProject, AOPProjectYear, ApprovalThreshold
-)
-
-# --- Alembic config object & logging ---
-config = context.config
-if not config.get_main_option("sqlalchemy.url"):
-    database_url = os.environ.get(
-        "DATABASE_URL",
-        "postgresql://postgres:postgres@localhost:5432/synteraiq_engine",
-    )
-    config.set_main_option("sqlalchemy.url", database_url)
-
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
-
-logger = logging.getLogger("alembic.env")
-
-# --- Metadata for autogenerate ---
 target_metadata = Base.metadata
 
-# --- Schema settings (override via env if needed) ---
-DB_SCHEMA = os.environ.get("DB_SCHEMA", "public")
+# -----------------------------------------------------------------------------
+# Best-effort model imports (safe if modules don't exist yet)
+# You can grow this list as you add modules. Missing imports are ignored.
+# -----------------------------------------------------------------------------
+AUTO_IMPORT_MODULES = [
+    # identity / core
+    "core_platform.entities.account",
+    "core_platform.entities.workspace",
+    "core_platform.entities.user",
+    "core_platform.entities.role",
+    # rbac
+    "core_platform.entities.permission",
+    "core_platform.entities.role_permission",
+    "core_platform.entities.account_membership",
+    "core_platform.entities.workspace_membership",
+    # domain
+    "core_platform.entities.department",
+    "core_platform.entities.aop_project",
+    "core_platform.entities.dop_rule",
+    "core_platform.entities.proposal",
+    "core_platform.entities.proposal_attachment",
+    "core_platform.entities.approvals",
+    "core_platform.entities.reallocation",
+    "core_platform.entities.iowbs",
+    "core_platform.entities.notifications",
+]
 
-def include_object(object, name, type_, reflected, compare_to):
-    """Skip objects Alembic shouldn't manage."""
-    # don't try to diff Alembic's own version table
-    if type_ == "table" and name == "alembic_version":
-        return False
-    return True
+ENV_EXTRA_IMPORTS = os.getenv("ALEMBIC_AUTO_IMPORTS")
+if ENV_EXTRA_IMPORTS:
+    AUTO_IMPORT_MODULES.extend([m.strip() for m in ENV_EXTRA_IMPORTS.split(",") if m.strip()])
 
-def process_revision_directives(context_, revision, directives):
-    """Drop empty autogenerate revisions to keep history clean."""
-    if getattr(config.cmd_opts, "autogenerate", False):
+def _import_models():
+    for mod in AUTO_IMPORT_MODULES:
+        try:
+            __import__(mod)
+        except Exception:
+            # It's OK if some modules don't exist yet while you iterate entity-by-entity
+            pass
+
+_import_models()
+
+# -----------------------------------------------------------------------------
+# Alembic Config
+# -----------------------------------------------------------------------------
+config = context.config
+
+# If DATABASE_URL is present, override the ini value
+db_url = os.getenv("DATABASE_URL")
+if db_url:
+    config.set_main_option("sqlalchemy.url", db_url)
+
+# -----------------------------------------------------------------------------
+# Helpers: skip empty autogenerates, and (optionally) filter objects
+# -----------------------------------------------------------------------------
+def process_revision_directives(context, revision, directives):
+    """Drop empty autogenerate revisions."""
+    if getattr(context.config.cmd_opts, "autogenerate", False):
         script = directives[0]
         if script.upgrade_ops.is_empty():
             directives[:] = []
-            logger.info("No changes in schema detected; skipping empty migration.")
 
+def include_object(object, name, type_, reflected, compare_to):
+    # Example: skip Alembic's version table if you keep it custom; otherwise just return True
+    return True
+
+# -----------------------------------------------------------------------------
+# Offline & Online migration runners
+# -----------------------------------------------------------------------------
 def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode (emit SQL to script)."""
+    """Run migrations without a DB connection (emit SQL)."""
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=url,
@@ -66,38 +107,35 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
         compare_server_default=True,
-        include_schemas=False,               # using search_path; set True if you manage multiple schemas explicitly
-        version_table_schema=DB_SCHEMA,
-        include_object=include_object,
         process_revision_directives=process_revision_directives,
+        include_object=include_object,
+        render_as_batch=False,  # set True only if you need SQLite batch mode
     )
 
     with context.begin_transaction():
-        # In offline mode we usually don't SET search_path; the DBA can set it when running the script.
         context.run_migrations()
 
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode (apply to a live DB)."""
+    """Run migrations with a live DB connection."""
     connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
+        config.get_section(config.config_ini_section) or {},
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
         future=True,
     )
 
     with connectable.connect() as connection:
-        # Note: public schema is default, no need to set search_path
-        
+        # Ensure the target schema is available if you use custom schemas; for public schema it's fine.
+        # connection.execute(text("SET search_path TO public"))
+
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            compare_type=True,                 # detect ENUM/length/nullable changes, etc.
-            compare_server_default=True,       # detect default changes
-            include_schemas=False,             # True if you want to autogen across schemas
-            version_table_schema=DB_SCHEMA,
-            render_as_batch=False,             # set True only for SQLite
-            include_object=include_object,
+            compare_type=True,
+            compare_server_default=True,
             process_revision_directives=process_revision_directives,
+            include_object=include_object,
+            render_as_batch=False,
         )
 
         with context.begin_transaction():
