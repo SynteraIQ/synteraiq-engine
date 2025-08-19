@@ -5,13 +5,12 @@ Annual Operating Plan (AOP) project entities for CapEx planning.
 """
 
 import enum
-from typing import Optional
 from decimal import Decimal
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    Boolean, DECIMAL, Integer, UniqueConstraint, Index, DateTime
+    Boolean, DECIMAL, Integer, UniqueConstraint, Index
 )
-from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
@@ -42,6 +41,7 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     __tablename__ = "aop_projects"
     __table_args__ = (
+        UniqueConstraint("account_id", "workspace_id", "project_no", name="uq_aop_project_tenant_workspace_no"),
         Index("ix_aop_project_status", "status"),
         Index("ix_aop_projects_project_no", "project_no"),
     )

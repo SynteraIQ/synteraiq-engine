@@ -78,6 +78,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['department_id'], ['departments.id'], ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id']),
         sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('account_id', 'workspace_id', 'project_no', name='uq_aop_project_tenant_workspace_no'),
         sa.Index('ix_aop_project_status', 'status'),
         sa.Index('ix_aop_projects_account_workspace', 'account_id', 'workspace_id'),
         sa.Index('ix_aop_projects_project_no', 'project_no')
