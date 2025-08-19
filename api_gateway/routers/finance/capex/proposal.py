@@ -31,10 +31,7 @@ from api_gateway.contracts.mappers.proposal_mapper import ProposalContractMapper
 # Internal schemas for service layer
 from core_platform.schemas.finance.capex import (
     CapExProposalCreate,
-    CapExProposalUpdate,
-    CapExProposalSubmit,
-    CapExProposalApprove,
-    CapExProposalReject
+    CapExProposalUpdate
 )
 
 logger = logging.getLogger(__name__)
@@ -132,13 +129,15 @@ async def create_proposal(
     """Create a new proposal."""
     service = CapExProposalService(session)
     
-    # Convert contract to schema and add account/user info
+    # Convert contract to schema
     create_schema = ProposalContractMapper.create_request_to_schema(request)
-    create_schema.account_id = current_user.account_id
-    create_schema.created_by = current_user.id
     
-    # Create proposal
-    proposal = await service.create_proposal(create_schema)
+    # Create proposal with account and user context
+    proposal = await service.create_proposal(
+        account_id=current_user.account_id,
+        user_id=current_user.id,
+        data=create_schema
+    )
     
     # Need to get base currency for response
     from core_platform.services.finance import get_finance_config_service
@@ -168,10 +167,14 @@ async def update_proposal(
     
     # Convert contract to schema
     update_schema = ProposalContractMapper.update_request_to_schema(request)
-    update_schema.updated_by = current_user.id
     
-    # Update proposal
-    proposal = await service.update_proposal(proposal_id, update_schema)
+    # Update proposal with account and user context
+    proposal = await service.update_proposal(
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        user_id=current_user.id,
+        data=update_schema
+    )
     
     # Need to get base currency for response
     from core_platform.services.finance import get_finance_config_service
@@ -198,8 +201,12 @@ async def delete_proposal(
             detail="Proposal not found"
         )
     
-    # Delete proposal
-    await service.delete_proposal(proposal_id, current_user.id)
+    # Delete proposal with account context
+    await service.delete_proposal(
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        user_id=current_user.id
+    )
 
 
 @router.post("/{proposal_id}/submit", response_model=ProposalResponse)
@@ -219,13 +226,12 @@ async def submit_proposal(
             detail="Proposal not found"
         )
     
-    # Submit proposal
-    submit_schema = CapExProposalSubmit(
+    # Submit proposal with account and user context
+    proposal = await service.submit_proposal(
         proposal_id=proposal_id,
-        submitted_by=current_user.id
+        account_id=current_user.account_id,
+        user_id=current_user.id
     )
-    
-    proposal = await service.submit_proposal(submit_schema)
     
     # Need to get base currency for response
     from core_platform.services.finance import get_finance_config_service
@@ -253,14 +259,13 @@ async def approve_proposal(
             detail="Proposal not found"
         )
     
-    # Approve proposal
-    approve_schema = CapExProposalApprove(
+    # Approve proposal with account and user context
+    proposal = await service.approve_proposal(
         proposal_id=proposal_id,
-        approved_by=current_user.id,
+        account_id=current_user.account_id,
+        user_id=current_user.id,
         comments=comments
     )
-    
-    proposal = await service.approve_proposal(approve_schema)
     
     # Need to get base currency for response
     from core_platform.services.finance import get_finance_config_service
@@ -288,14 +293,13 @@ async def reject_proposal(
             detail="Proposal not found"
         )
     
-    # Reject proposal
-    reject_schema = CapExProposalReject(
+    # Reject proposal with account and user context
+    proposal = await service.reject_proposal(
         proposal_id=proposal_id,
-        rejected_by=current_user.id,
+        account_id=current_user.account_id,
+        user_id=current_user.id,
         reason=reason
     )
-    
-    proposal = await service.reject_proposal(reject_schema)
     
     # Need to get base currency for response
     from core_platform.services.finance import get_finance_config_service
