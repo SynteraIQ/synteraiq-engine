@@ -74,7 +74,12 @@ async def list_proposals(
         page_size=page_size
     )
     
-    return ProposalContractMapper.to_list_response(result)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_list_to_response(result, config.base_currency)
 
 
 @router.get("/dashboard", response_model=DashboardMetricsResponse)
@@ -86,7 +91,12 @@ async def get_dashboard_metrics(
     """Get dashboard metrics for proposals."""
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, workspace_id)
-    return ProposalContractMapper.to_dashboard_response(metrics)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.dashboard_schema_to_response(metrics, config.base_currency)
 
 
 @router.get("/{proposal_id}", response_model=ProposalResponse)
@@ -105,7 +115,12 @@ async def get_proposal(
             detail="Proposal not found"
         )
     
-    return ProposalContractMapper.to_response(proposal)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_to_response(proposal, config.base_currency)
 
 
 @router.post("/", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
@@ -117,13 +132,20 @@ async def create_proposal(
     """Create a new proposal."""
     service = CapExProposalService(session)
     
-    # Convert contract to schema
-    create_schema = ProposalContractMapper.to_create_schema(request, current_user.account_id, current_user.id)
+    # Convert contract to schema and add account/user info
+    create_schema = ProposalContractMapper.create_request_to_schema(request)
+    create_schema.account_id = current_user.account_id
+    create_schema.created_by = current_user.id
     
     # Create proposal
     proposal = await service.create_proposal(create_schema)
     
-    return ProposalContractMapper.to_response(proposal)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_to_response(proposal, config.base_currency)
 
 
 @router.put("/{proposal_id}", response_model=ProposalResponse)
@@ -145,12 +167,18 @@ async def update_proposal(
         )
     
     # Convert contract to schema
-    update_schema = ProposalContractMapper.to_update_schema(request, current_user.id)
+    update_schema = ProposalContractMapper.update_request_to_schema(request)
+    update_schema.updated_by = current_user.id
     
     # Update proposal
     proposal = await service.update_proposal(proposal_id, update_schema)
     
-    return ProposalContractMapper.to_response(proposal)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_to_response(proposal, config.base_currency)
 
 
 @router.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -199,7 +227,12 @@ async def submit_proposal(
     
     proposal = await service.submit_proposal(submit_schema)
     
-    return ProposalContractMapper.to_response(proposal)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_to_response(proposal, config.base_currency)
 
 
 @router.post("/{proposal_id}/approve", response_model=ProposalResponse)
@@ -229,7 +262,12 @@ async def approve_proposal(
     
     proposal = await service.approve_proposal(approve_schema)
     
-    return ProposalContractMapper.to_response(proposal)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_to_response(proposal, config.base_currency)
 
 
 @router.post("/{proposal_id}/reject", response_model=ProposalResponse)
@@ -259,4 +297,9 @@ async def reject_proposal(
     
     proposal = await service.reject_proposal(reject_schema)
     
-    return ProposalContractMapper.to_response(proposal)
+    # Need to get base currency for response
+    from core_platform.services.finance import get_finance_config_service
+    config_service = get_finance_config_service(session)
+    config = await config_service.get_or_create_config(current_user.account_id)
+    
+    return ProposalContractMapper.schema_to_response(proposal, config.base_currency)
