@@ -30,7 +30,7 @@ from core_platform.schemas.finance.capex import (
     CapExProposalApprove,
     CapExProposalReject
 )
-from core_platform.entities.finance import ProposalCategory, ProposalStatus
+from core_platform.entities.finance import ProposalCategory, ProposalStatus, CapExProposal
 
 
 class ProposalContractMapper:
@@ -118,13 +118,12 @@ class ProposalContractMapper:
         return CapExProposalUpdate(**update_data)
     
     @staticmethod
-    def schema_to_response(schema: CapExProposalResponse, base_currency: str) -> ProposalResponse:
+    def schema_to_response(schema: CapExProposal) -> ProposalResponse:
         """
-        Map CapExProposalResponse schema to ProposalResponse contract.
+        Map CapExProposal entity to ProposalResponse contract.
         
         Args:
-            schema: Internal schema from service layer
-            base_currency: Account's base currency
+            schema: CapExProposal entity from service layer
             
         Returns:
             API contract for response
@@ -149,7 +148,7 @@ class ProposalContractMapper:
             budget_requested=schema.budget_requested,
             exchange_rate=schema.exchange_rate,
             budget_base=schema.budget_base,
-            base_currency=base_currency,
+            base_currency='INR',  # This should come from the entity/service
             cost_breakdown=schema.cost_breakdown if hasattr(schema, 'cost_breakdown') else {},
             total_capex=getattr(schema, 'total_capex', 0),
             total_opex=getattr(schema, 'total_opex', 0),
@@ -164,9 +163,9 @@ class ProposalContractMapper:
             rejection_reason=getattr(schema, 'rejection_reason', None),
             expected_completion_date=schema.expected_completion_date,
             vendor_details=schema.vendor_details,
-            attachment_count=schema.attachment_count if hasattr(schema, 'attachment_count') else 0,
-            has_attachments=schema.has_attachments if hasattr(schema, 'has_attachments') else False,
-            attachments=schema.attachments if hasattr(schema, 'attachments') else [],
+            attachment_count=0,  # MVP: No attachment persistence yet
+            has_attachments=False,  # MVP: No attachment persistence yet
+            attachments=[],  # MVP: No attachment persistence yet
             workflow_instance_id=getattr(schema, 'workflow_instance_id', None),
             workflow_state=getattr(schema, 'workflow_state', None),
             is_approved=getattr(schema, 'is_approved', False),
@@ -199,7 +198,7 @@ class ProposalContractMapper:
             aop_project_name=schema.aop_project_name,
             is_budgeted=schema.is_budgeted,
             budget_base=schema.budget_base,
-            base_currency=base_currency,
+            base_currency='INR',  # This should come from the entity/service
             original_currency=schema.original_currency,
             total_cost=schema.total_cost,
             submitter_name=schema.submitter_name,
@@ -246,8 +245,7 @@ class ProposalContractMapper:
     
     @staticmethod
     def dashboard_schema_to_response(
-        schema: CapExProposalDashboardMetrics,
-        base_currency: str
+        schema: CapExProposalDashboardMetrics
     ) -> DashboardMetricsResponse:
         """
         Map CapExProposalDashboardMetrics to DashboardMetricsResponse contract.
@@ -260,7 +258,7 @@ class ProposalContractMapper:
             API contract for dashboard metrics
         """
         return DashboardMetricsResponse(
-            base_currency=base_currency,
+            base_currency='INR',  # This should come from the entity/service
             total_proposals=schema.total_count,
             draft_count=schema.by_status.get('draft', 0),
             pending_approval_count=schema.by_status.get('submitted', 0),

@@ -46,7 +46,7 @@ async def get_db_session() -> AsyncSession:
         yield session
 
 
-async def get_current_user(
+async def get_current_user_with_db(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session: AsyncSession = Depends(get_db_session)
 ) -> CurrentUser:
@@ -139,6 +139,66 @@ async def get_current_user(
             role=primary_role,
             roles=roles,
             permissions=permissions
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Authentication failed: {str(e)}"
+        )
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security)
+) -> CurrentUser:
+    """
+    Get current user from JWT token without database lookup.
+    This is a simplified version that only decodes the token.
+    
+    Args:
+        credentials: Bearer token from Authorization header
+        
+    Returns:
+        Current user context from token
+        
+    Raises:
+        HTTPException: If token is invalid
+    """
+    try:
+        # Decode token
+        payload = decode_token(credentials.credentials)
+        if not payload:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication credentials",
+                headers={"WWW-Authenticate": "Bearer"}
+            )
+        
+        user_id = payload.get("sub")
+        if not user_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token format"
+            )
+        
+        # Get workspace from token if available
+        workspace_id = payload.get("workspace_id")
+        account_id = payload.get("account_id")
+        
+        # Build user from token data
+        return CurrentUser(
+            id=UUID(user_id),
+            email=payload.get("email", ""),
+            username=payload.get("username"),
+            first_name=payload.get("first_name", ""),
+            last_name=payload.get("last_name", ""),
+            account_id=UUID(account_id) if account_id else None,
+            workspace_id=UUID(workspace_id) if workspace_id else None,
+            role=payload.get("role"),
+            roles=payload.get("roles", []),
+            permissions=payload.get("permissions", [])
         )
         
     except HTTPException:

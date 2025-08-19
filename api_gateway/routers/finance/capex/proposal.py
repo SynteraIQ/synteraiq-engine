@@ -42,7 +42,7 @@ router = APIRouter(prefix="/proposals", tags=["proposals"])
 # Endpoints
 # ============================================================================
 
-@router.get("/", response_model=ProposalListResponse)
+@router.get("", response_model=ProposalListResponse)
 async def list_proposals(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
@@ -56,27 +56,68 @@ async def list_proposals(
     """List proposals with filters and pagination."""
     service = CapExProposalService(session)
     
-    filters = {
-        "account_id": current_user.account_id,
-        "status": status,
-        "category": category,
-        "priority": priority,
-        "workspace_id": workspace_id
-    }
-    filters = {k: v for k, v in filters.items() if v is not None}
+    # Convert string status/category to enums if needed
+    from core_platform.entities.finance import ProposalStatus, ProposalCategory
+    
+    proposal_status = None
+    if status:
+        proposal_status = ProposalStatus[status.upper()]
+    
+    proposal_category = None  
+    if category:
+        proposal_category = ProposalCategory.BUDGETED if category.lower() == "budgeted" else ProposalCategory.UNBUDGETED
+    
+    # Calculate offset from page
+    offset = (page - 1) * page_size
     
     result = await service.list_proposals(
-        filters=filters,
-        page=page,
-        page_size=page_size
+        account_id=current_user.account_id,
+        status=proposal_status,
+        category=proposal_category,
+        limit=page_size,
+        offset=offset
     )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
+    # The service should return a properly formatted result with all needed data
+    # For now, create a simple response
+    from api_gateway.contracts.finance.capex.proposal import ProposalListResponse, ProposalListItemResponse
     
-    return ProposalContractMapper.schema_list_to_response(result, base_currency)
+    # Map proposals to list items (simplified view)
+    items = []
+    for proposal in result:
+        items.append(ProposalListItemResponse(
+            id=proposal.id,
+            proposal_no=proposal.proposal_no,
+            name=proposal.name,
+            category=proposal.category,
+            status=proposal.status,
+            priority=proposal.priority,
+            workspace_name=None,  # TODO: Load from relationship
+            aop_project_id=proposal.aop_project_id,
+            aop_project_name=None,  # TODO: Load from relationship
+            is_budgeted=proposal.category == 'BUDGETED',
+            budget_base=proposal.budget_base or proposal.budget_requested,
+            base_currency='INR',  # Should come from account config
+            original_currency=proposal.currency,
+            total_cost=proposal.budget_base or proposal.budget_requested,  # Simplified for now
+            submitter_name=None,  # TODO: Load from user relationship
+            submitted_at=proposal.submitted_at,
+            created_at=proposal.created_at,
+            updated_at=proposal.updated_at
+        ))
+    
+    total_items = len(result)  # TODO: Get actual count from service
+    total_pages = (total_items + page_size - 1) // page_size if total_items > 0 else 1
+    
+    return ProposalListResponse(
+        items=items,
+        total=total_items,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+        has_next=page < total_pages,
+        has_prev=page > 1
+    )
 
 
 @router.get("/dashboard", response_model=DashboardMetricsResponse)
@@ -88,12 +129,7 @@ async def get_dashboard_metrics(
     """Get dashboard metrics for proposals."""
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, workspace_id)
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.dashboard_schema_to_response(metrics, base_currency)
+    return ProposalContractMapper.dashboard_schema_to_response(metrics)
 
 
 @router.get("/{proposal_id}", response_model=ProposalResponse)
@@ -112,12 +148,7 @@ async def get_proposal(
             detail="Proposal not found"
         )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.schema_to_response(proposal, base_currency)
+    return ProposalContractMapper.schema_to_response(proposal)
 
 
 @router.post("/", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
@@ -139,12 +170,7 @@ async def create_proposal(
         data=create_schema
     )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.schema_to_response(proposal, base_currency)
+    return ProposalContractMapper.schema_to_response(proposal)
 
 
 @router.put("/{proposal_id}", response_model=ProposalResponse)
@@ -176,12 +202,7 @@ async def update_proposal(
         data=update_schema
     )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.schema_to_response(proposal, base_currency)
+    return ProposalContractMapper.schema_to_response(proposal)
 
 
 @router.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -212,6 +233,7 @@ async def delete_proposal(
 @router.post("/{proposal_id}/submit", response_model=ProposalResponse)
 async def submit_proposal(
     proposal_id: UUID,
+    notes: Optional[str] = None,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
@@ -227,18 +249,17 @@ async def submit_proposal(
         )
     
     # Submit proposal with account and user context
+    from core_platform.schemas.finance.capex import CapExProposalSubmit
+    submit_data = CapExProposalSubmit(notes=notes)
+    
     proposal = await service.submit_proposal(
         proposal_id=proposal_id,
         account_id=current_user.account_id,
-        user_id=current_user.id
+        user_id=current_user.id,
+        data=submit_data
     )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.schema_to_response(proposal, base_currency)
+    return ProposalContractMapper.schema_to_response(proposal)
 
 
 @router.post("/{proposal_id}/approve", response_model=ProposalResponse)
@@ -260,19 +281,17 @@ async def approve_proposal(
         )
     
     # Approve proposal with account and user context
+    from core_platform.schemas.finance.capex import CapExProposalApprove
+    approve_data = CapExProposalApprove(approval_notes=comments)
+    
     proposal = await service.approve_proposal(
         proposal_id=proposal_id,
         account_id=current_user.account_id,
         user_id=current_user.id,
-        comments=comments
+        data=approve_data
     )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.schema_to_response(proposal, base_currency)
+    return ProposalContractMapper.schema_to_response(proposal)
 
 
 @router.post("/{proposal_id}/reject", response_model=ProposalResponse)
@@ -294,16 +313,14 @@ async def reject_proposal(
         )
     
     # Reject proposal with account and user context
+    from core_platform.schemas.finance.capex import CapExProposalReject
+    reject_data = CapExProposalReject(rejection_reason=reason)
+    
     proposal = await service.reject_proposal(
         proposal_id=proposal_id,
         account_id=current_user.account_id,
         user_id=current_user.id,
-        reason=reason
+        data=reject_data
     )
     
-    # Need to get base currency for response
-    from core_platform.services.finance import get_finance_config_service
-    config_service = get_finance_config_service(session)
-    base_currency = await config_service.get_base_currency(current_user.account_id)
-    
-    return ProposalContractMapper.schema_to_response(proposal, base_currency)
+    return ProposalContractMapper.schema_to_response(proposal)

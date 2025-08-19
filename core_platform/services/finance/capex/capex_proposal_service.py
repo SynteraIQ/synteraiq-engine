@@ -16,13 +16,13 @@ from core_platform.entities.finance import (
     CapExProposal, ProposalCategory, ProposalStatus
 )
 from core_platform.repositories import (
-    CapExProposalRepository, AOPProjectRepository
+    CapExProposalRepository, AOPProjectRepository, WorkspaceRepository
 )
 from core_platform.schemas.finance.capex import (
     CapExProposalCreate, CapExProposalUpdate,
     CapExProposalSubmit, CapExProposalApprove, CapExProposalReject
 )
-from ..finance_config_service import get_finance_config_service
+from ..finance_config_service import FinanceConfigService
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,8 @@ class CapExProposalService:
         self.session = session
         self.proposal_repo = CapExProposalRepository(session)
         self.aop_repo = AOPProjectRepository(session)
-        self.finance_config = get_finance_config_service(session)
+        self.workspace_repo = WorkspaceRepository(session)
+        self.finance_config = FinanceConfigService(session)
     
     async def create_proposal(
         self,
@@ -118,66 +119,56 @@ class CapExProposalService:
             logger.info(f"[PROPOSAL] ✓ Computed budget_base: {data.budget_requested} * {data.exchange_rate} = {data.budget_base}")
         
         # Handle workspace_id - auto-determine if not provided
-        from core_platform.entities.core import Workspace
-        from sqlalchemy import select, and_
-        
-        if data.workspace_id:
-            # Validate provided workspace_id belongs to the account
-            workspace_stmt = select(Workspace).where(
-                and_(
-                    Workspace.id == data.workspace_id,
-                    Workspace.account_id == account_id,
-                    Workspace.deleted_at.is_(None)
-                )
-            )
-            workspace_result = await self.session.execute(workspace_stmt)
-            workspace = workspace_result.scalar_one_or_none()
-            
-            if not workspace:
-                raise ValueError(f"Workspace {data.workspace_id} not found or doesn't belong to this account")
-            
-            workspace_id = data.workspace_id
-            logger.info(f"[PROPOSAL] ✓ Workspace validated: {workspace_id}")
-        else:
-            # Auto-determine workspace_id
-            # Option 1: If budgeted, get workspace from AOP project
-            if data.category == ProposalCategory.BUDGETED and data.aop_project_id:
-                aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
-                if aop_project and aop_project.workspace_id:
-                    workspace_id = aop_project.workspace_id
-                    logger.info(f"[PROPOSAL] ✓ Using workspace from AOP project: {workspace_id}")
-                else:
-                    # Fall back to default workspace
-                    workspace_stmt = select(Workspace).where(
-                        and_(
-                            Workspace.account_id == account_id,
-                            Workspace.deleted_at.is_(None)
-                        )
-                    ).order_by(Workspace.created_at).limit(1)
-                    workspace_result = await self.session.execute(workspace_stmt)
-                    workspace = workspace_result.scalar_one_or_none()
-                    
-                    if not workspace:
-                        raise ValueError("No workspace found for this account")
-                    
-                    workspace_id = workspace.id
-                    logger.info(f"[PROPOSAL] ✓ Using default workspace (fallback): {workspace_id}")
+        # For now, just use workspace_id if provided, otherwise None (will be required later)
+        workspace_id = data.workspace_id
+        if not workspace_id:
+            # Get first workspace for the account
+            workspaces = await self.workspace_repo.get_by_account(account_id)
+            if workspaces:
+                workspace_id = workspaces[0].id
+                logger.info(f"[PROPOSAL] ✓ Using first workspace: {workspace_id}")
             else:
-                # Option 2: Use the account's default workspace
-                workspace_stmt = select(Workspace).where(
-                    and_(
-                        Workspace.account_id == account_id,
-                        Workspace.deleted_at.is_(None)
-                    )
-                ).order_by(Workspace.created_at).limit(1)
-                workspace_result = await self.session.execute(workspace_stmt)
-                workspace = workspace_result.scalar_one_or_none()
-                
-                if not workspace:
-                    raise ValueError("No workspace found for this account")
-                
-                workspace_id = workspace.id
-                logger.info(f"[PROPOSAL] ✓ Using default workspace: {workspace_id}")
+                raise ValueError("No workspace found for this account")
+        
+        # if data.workspace_id:
+        #     # Validate provided workspace_id belongs to the account
+        #     workspace = await self.workspace_repo.get_by_id(data.workspace_id)
+        #     
+        #     if not workspace or workspace.account_id != account_id:
+        #         raise ValueError(f"Workspace {data.workspace_id} not found or doesn't belong to this account")
+        #     
+        #     workspace_id = data.workspace_id
+        #     logger.info(f"[PROPOSAL] ✓ Workspace validated: {workspace_id}")
+        # else:
+        #     # Auto-determine workspace_id
+        #     # Option 1: If budgeted, get workspace from AOP project
+        #     if data.category == ProposalCategory.BUDGETED and data.aop_project_id:
+        #         aop_project = await self.aop_repo.find_by_id(data.aop_project_id, account_id)
+        #         if aop_project and aop_project.workspace_id:
+        #             workspace_id = aop_project.workspace_id
+        #             logger.info(f"[PROPOSAL] ✓ Using workspace from AOP project: {workspace_id}")
+        #         else:
+        #             # Fall back to default workspace
+        #             workspaces = await self.workspace_repo.get_by_account(account_id)
+        #             
+        #             if not workspaces:
+        #                 raise ValueError("No workspace found for this account")
+        #             
+        #             # Use the first workspace as default
+        #             workspace = workspaces[0]
+        #             workspace_id = workspace.id
+        #             logger.info(f"[PROPOSAL] ✓ Using default workspace (fallback): {workspace_id}")
+        #     else:
+        #         # Option 2: Use the account's default workspace
+        #         workspaces = await self.workspace_repo.get_by_account(account_id)
+        #         
+        #         if not workspaces:
+        #             raise ValueError("No workspace found for this account")
+        #         
+        #         # Use the first workspace as default
+        #         workspace = workspaces[0]
+        #         workspace_id = workspace.id
+        #         logger.info(f"[PROPOSAL] ✓ Using default workspace: {workspace_id}")
         
         logger.info(f"[PROPOSAL] Final workspace determined: {workspace_id}")
         

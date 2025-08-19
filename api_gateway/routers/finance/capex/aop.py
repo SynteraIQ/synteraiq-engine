@@ -13,7 +13,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from core_platform.services.core.token_service import decode_token
+from api_gateway.dependencies import get_current_user as get_current_user_from_deps, CurrentUser
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.schemas.finance.capex import (
     AOPProjectResponse,
@@ -30,59 +30,8 @@ security = HTTPBearer()
 # Dependencies
 # ============================================================================
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
-) -> dict:
-    """
-    Get current user from JWT token.
-
-    Args:
-        credentials: Bearer token from Authorization header
-
-    Returns:
-        Decoded JWT payload
-
-    Raises:
-        HTTPException: If token is invalid or expired
-    """
-    try:
-        payload = decode_token(credentials.credentials)
-        if not payload:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials"
-            )
-        return payload
-    except Exception as e:
-        logger.error(f"Token validation error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials"
-        )
-
-
-async def get_account_id(
-    current_user: dict = Depends(get_current_user)
-) -> UUID:
-    """
-    Extract account ID from current user.
-
-    Args:
-        current_user: Decoded JWT payload
-
-    Returns:
-        Account UUID
-
-    Raises:
-        HTTPException: If account_id not in token
-    """
-    account_id = current_user.get("account_id")
-    if not account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No account associated with user"
-        )
-    return UUID(account_id)
+# Use the common get_current_user from dependencies
+get_current_user = get_current_user_from_deps
 
 
 # ============================================================================
@@ -98,7 +47,7 @@ async def get_account_id(
 )
 async def create_project(
     request: AOPProjectWithYearsCreate,
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -120,7 +69,7 @@ async def create_project(
     try:
         service = AOPProjectService(session)
         project = await service.create_project(
-            account_id=account_id,
+            account_id=current_user.account_id,
             data=request.project,
             years=request.years
         )
@@ -148,7 +97,7 @@ async def create_project(
 )
 async def get_project(
     project_id: UUID,
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -171,7 +120,7 @@ async def get_project(
         403: If no account associated
     """
     service = AOPProjectService(session)
-    project = await service.get_project(project_id, account_id)
+    project = await service.get_project(project_id, current_user.account_id)
 
     if not project:
         raise HTTPException(
@@ -198,7 +147,7 @@ async def list_projects(
     search: Optional[str] = Query(None, description="Search in project name or description"),
     limit: int = Query(100, ge=1, le=500, description="Maximum results"),
     offset: int = Query(0, ge=0, description="Result offset"),
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -228,7 +177,7 @@ async def list_projects(
 
     service = AOPProjectService(session)
     projects = await service.list_projects(
-        account_id=account_id,
+        account_id=current_user.account_id,
         dept_id=dept_id,
         department=department,
         status=status,
@@ -252,7 +201,7 @@ async def list_projects(
 async def update_project(
     project_id: UUID,
     request: AOPProjectWithYearsUpdate,
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -278,7 +227,7 @@ async def update_project(
     service = AOPProjectService(session)
     project = await service.update_project(
         project_id=project_id,
-        account_id=account_id,
+        account_id=current_user.account_id,
         data=request.project,
         years=request.years
     )
@@ -300,7 +249,7 @@ async def update_project(
 )
 async def delete_project(
     project_id: UUID,
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -320,7 +269,7 @@ async def delete_project(
         403: If no account associated
     """
     service = AOPProjectService(session)
-    deleted = await service.delete_project(project_id, account_id)
+    deleted = await service.delete_project(project_id, current_user.account_id)
 
     if not deleted:
         raise HTTPException(
@@ -340,7 +289,7 @@ async def delete_project(
 async def upload_project_data(
     project_id: UUID,
     request: AOPProjectWithYearsUpdate,
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -366,7 +315,7 @@ async def upload_project_data(
     service = AOPProjectService(session)
     project = await service.update_project(
         project_id=project_id,
-        account_id=account_id,
+        account_id=current_user.account_id,
         data=request.project,
         years=request.years,
         increment_version=True  # Always increment version for uploads
@@ -390,7 +339,7 @@ async def upload_project_data(
 async def update_project_status(
     project_id: UUID,
     status: str,
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -413,7 +362,7 @@ async def update_project_status(
     service = AOPProjectService(session)
     project = await service.update_project_status(
         project_id=project_id,
-        account_id=account_id,
+        account_id=current_user.account_id,
         status=status
     )
 
@@ -435,7 +384,7 @@ async def update_project_status(
 )
 async def bulk_create_projects(
     projects_data: List[AOPProjectWithYearsCreate],
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -464,7 +413,7 @@ async def bulk_create_projects(
         for item in projects_data
     ]
 
-    projects = await service.bulk_create_projects(account_id, data_list)
+    projects = await service.bulk_create_projects(current_user.account_id, data_list)
 
     return [AOPProjectResponse.model_validate(p) for p in projects]
 
@@ -475,7 +424,7 @@ async def bulk_create_projects(
     description="Get the highest version number for projects in the account"
 )
 async def get_latest_version(
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -493,7 +442,7 @@ async def get_latest_version(
         403: If no account associated
     """
     service = AOPProjectService(session)
-    latest_version = await service.get_latest_version(account_id)
+    latest_version = await service.get_latest_version(current_user.account_id)
 
     return {"latest_version": latest_version}
 
@@ -505,7 +454,7 @@ async def get_latest_version(
 )
 async def get_project_statistics(
     dept_id: Optional[UUID] = Query(None, description="Filter by department"),
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -524,7 +473,7 @@ async def get_project_statistics(
         403: If no account associated
     """
     service = AOPProjectService(session)
-    stats = await service.get_project_statistics(account_id, dept_id)
+    stats = await service.get_project_statistics(current_user.account_id, dept_id)
 
     return stats
 
@@ -535,7 +484,7 @@ async def get_project_statistics(
     description="Get available filter options for projects list (departments, statuses, etc.)"
 )
 async def get_filter_metadata(
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -553,7 +502,7 @@ async def get_filter_metadata(
         403: If no account associated
     """
     service = AOPProjectService(session)
-    metadata = await service.get_filter_metadata(account_id)
+    metadata = await service.get_filter_metadata(current_user.account_id)
 
     return metadata
 
@@ -572,8 +521,7 @@ async def upload_excel(
     fiscal_year: Optional[int] = Form(None),
     validate_only: bool = Form(False),
     version_note: Optional[str] = Form(None),
-    current_user: dict = Depends(get_current_user),
-    account_id: UUID = Depends(get_account_id),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -616,7 +564,7 @@ async def upload_excel(
 
         if validate_only:
             # Just validate without saving
-            logger.info(f"Validating upload for account {account_id}")
+            logger.info(f"Validating upload for account {current_user.account_id}")
             # TODO: Implement validation-only mode
             return {
                 "success": True,
@@ -626,13 +574,12 @@ async def upload_excel(
 
         # Process upload
         service = AOPUploadService(session)
-        user_id = UUID(current_user.get("user_id", current_user.get("sub")))
 
         result = await service.upload_aop(
             file=content,
             filename=file.filename,
-            account_id=account_id,
-            user_id=user_id,
+            account_id=current_user.account_id,
+            user_id=current_user.id,
             version_note=version_note
         )
 
