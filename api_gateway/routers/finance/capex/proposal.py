@@ -54,21 +54,21 @@ async def list_proposals(
 ):
     """List proposals with filters and pagination."""
     service = CapExProposalService(session)
-    
+
     # Convert string status/category to enums if needed
     from core_platform.entities.finance import ProposalStatus, ProposalCategory
-    
+
     proposal_status = None
     if status:
         proposal_status = ProposalStatus[status.upper()]
-    
-    proposal_category = None  
+
+    proposal_category = None
     if category:
         proposal_category = ProposalCategory.BUDGETED if category.lower() == "budgeted" else ProposalCategory.UNBUDGETED
-    
+
     # Calculate offset from page
     offset = (page - 1) * page_size
-    
+
     result = await service.list_proposals(
         account_id=current_user.account_id,
         status=proposal_status,
@@ -76,11 +76,11 @@ async def list_proposals(
         limit=page_size,
         offset=offset
     )
-    
+
     # The service should return a properly formatted result with all needed data
     # For now, create a simple response
     from api_gateway.contracts.finance.capex.proposal import ProposalListResponse, ProposalListItemResponse
-    
+
     # Map proposals to list items (simplified view)
     items = []
     for proposal in result:
@@ -101,13 +101,14 @@ async def list_proposals(
             total_cost=proposal.budget_base or proposal.budget_requested,  # Simplified for now
             submitter_name=None,  # TODO: Load from user relationship
             submitted_at=proposal.submitted_at,
+            workflow_instance_id=getattr(proposal, 'workflow_instance_id', None),  # Include workflow ID
             created_at=proposal.created_at,
             updated_at=proposal.updated_at
         ))
-    
+
     total_items = len(result)  # TODO: Get actual count from service
     total_pages = (total_items + page_size - 1) // page_size if total_items > 0 else 1
-    
+
     return ProposalListResponse(
         items=items,
         total=total_items,
@@ -138,35 +139,44 @@ async def get_proposal(
     """Get a specific proposal by ID."""
     service = CapExProposalService(session)
     proposal = await service.get_proposal(proposal_id, current_user.account_id)
-    
+
     if not proposal:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
-    
+
     return ProposalContractMapper.schema_to_response(proposal)
 
-@router.post("/", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
     request: CreateProposalRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Create a new proposal."""
-    service = CapExProposalService(session)
-    
-    # Convert contract to schema
-    create_schema = ProposalContractMapper.create_request_to_schema(request)
-    
-    # Create proposal with account and user context
-    proposal = await service.create_proposal(
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        data=create_schema
-    )
-    
-    return ProposalContractMapper.schema_to_response(proposal)
+    try:
+        # Log the incoming request
+        logger.info(f"Creating proposal - Raw request: {request.model_dump()}")
+        logger.info(f"User: {current_user.email}, Account: {current_user.account_id}")
+        
+        service = CapExProposalService(session)
+
+        # Convert contract to schema
+        create_schema = ProposalContractMapper.create_request_to_schema(request)
+        logger.info(f"Converted to schema: {create_schema.model_dump()}")
+
+        # Create proposal with account and user context
+        proposal = await service.create_proposal(
+            account_id=current_user.account_id,
+            user_id=current_user.id,
+            data=create_schema
+        )
+
+        return ProposalContractMapper.schema_to_response(proposal)
+    except Exception as e:
+        logger.error(f"Error creating proposal: {str(e)}", exc_info=True)
+        raise
 
 @router.put("/{proposal_id}", response_model=ProposalResponse)
 async def update_proposal(
@@ -177,7 +187,7 @@ async def update_proposal(
 ):
     """Update an existing proposal."""
     service = CapExProposalService(session)
-    
+
     # Check proposal exists and belongs to account
     existing = await service.get_proposal(proposal_id, current_user.account_id)
     if not existing:
@@ -185,10 +195,10 @@ async def update_proposal(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
-    
+
     # Convert contract to schema
     update_schema = ProposalContractMapper.update_request_to_schema(request)
-    
+
     # Update proposal with account and user context
     proposal = await service.update_proposal(
         proposal_id=proposal_id,
@@ -196,7 +206,7 @@ async def update_proposal(
         user_id=current_user.id,
         data=update_schema
     )
-    
+
     return ProposalContractMapper.schema_to_response(proposal)
 
 @router.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -207,7 +217,7 @@ async def delete_proposal(
 ):
     """Delete a proposal."""
     service = CapExProposalService(session)
-    
+
     # Check proposal exists and belongs to account
     existing = await service.get_proposal(proposal_id, current_user.account_id)
     if not existing:
@@ -215,7 +225,7 @@ async def delete_proposal(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
-    
+
     # Delete proposal with account context
     await service.delete_proposal(
         proposal_id=proposal_id,
@@ -232,7 +242,7 @@ async def submit_proposal(
 ):
     """Submit a proposal for approval."""
     service = CapExProposalService(session)
-    
+
     # Check proposal exists and belongs to account
     existing = await service.get_proposal(proposal_id, current_user.account_id)
     if not existing:
@@ -240,18 +250,18 @@ async def submit_proposal(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
-    
+
     # Submit proposal with account and user context
     from core_platform.schemas.finance.capex import CapExProposalSubmit
     submit_data = CapExProposalSubmit(notes=notes)
-    
+
     proposal = await service.submit_proposal(
         proposal_id=proposal_id,
         account_id=current_user.account_id,
         user_id=current_user.id,
         data=submit_data
     )
-    
+
     return ProposalContractMapper.schema_to_response(proposal)
 
 @router.post("/{proposal_id}/approve", response_model=ProposalResponse)
@@ -263,7 +273,7 @@ async def approve_proposal(
 ):
     """Approve a proposal."""
     service = CapExProposalService(session)
-    
+
     # Check proposal exists and belongs to account
     existing = await service.get_proposal(proposal_id, current_user.account_id)
     if not existing:
@@ -271,18 +281,18 @@ async def approve_proposal(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
-    
+
     # Approve proposal with account and user context
     from core_platform.schemas.finance.capex import CapExProposalApprove
     approve_data = CapExProposalApprove(approval_notes=comments)
-    
+
     proposal = await service.approve_proposal(
         proposal_id=proposal_id,
         account_id=current_user.account_id,
         user_id=current_user.id,
         data=approve_data
     )
-    
+
     return ProposalContractMapper.schema_to_response(proposal)
 
 @router.post("/{proposal_id}/reject", response_model=ProposalResponse)
@@ -294,7 +304,7 @@ async def reject_proposal(
 ):
     """Reject a proposal."""
     service = CapExProposalService(session)
-    
+
     # Check proposal exists and belongs to account
     existing = await service.get_proposal(proposal_id, current_user.account_id)
     if not existing:
@@ -302,16 +312,16 @@ async def reject_proposal(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
-    
+
     # Reject proposal with account and user context
     from core_platform.schemas.finance.capex import CapExProposalReject
     reject_data = CapExProposalReject(rejection_reason=reason)
-    
+
     proposal = await service.reject_proposal(
         proposal_id=proposal_id,
         account_id=current_user.account_id,
         user_id=current_user.id,
         data=reject_data
     )
-    
+
     return ProposalContractMapper.schema_to_response(proposal)

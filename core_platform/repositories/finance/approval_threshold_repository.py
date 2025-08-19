@@ -19,7 +19,7 @@ class ApprovalThresholdRepository(BaseRepository[ApprovalThreshold]):
     """Repository for ApprovalThreshold entities."""
     
     def __init__(self, session: AsyncSession):
-        super().__init__(ApprovalThreshold, session)
+        super().__init__(session, ApprovalThreshold)
     
     async def get_thresholds_for_workspace(
         self, 

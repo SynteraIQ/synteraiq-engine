@@ -24,9 +24,9 @@ from api_gateway.routers.finance.capex import capex_router
 
 # Workflow routers
 from api_gateway.routers.workflow.flow import router as flow_router
-# TODO: Fix workflow entity imports
 # from api_gateway.routers.workflow.definition import router as workflow_definition_router
 # from api_gateway.routers.workflow.execution import router as workflow_execution_router
+from api_gateway.routers.workflow.status import router as workflow_status_router
 
 # Other routers
 from api_gateway.routers.health import router as health_router
@@ -183,6 +183,18 @@ async def log_requests(request: Request, call_next):
 
 
 # Exception handlers
+from fastapi.exceptions import RequestValidationError
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Handle validation errors with detailed logging."""
+    logger.error(f"Validation error for {request.url.path}: {exc.errors()}")
+    logger.error(f"Request body: {exc.body if hasattr(exc, 'body') else 'N/A'}")
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors()},
+    )
+
 @app.exception_handler(404)
 async def not_found_handler(request: Request, exc):  # noqa: ARG001
     """Handle 404 errors."""
@@ -307,7 +319,6 @@ app.include_router(
     prefix=f"{settings.API_V1_STR}/workflow",
     tags=["Workflows"]
 )
-# TODO: Fix workflow entity imports
 # app.include_router(
 #     workflow_definition_router,
 #     prefix=f"{settings.API_V1_STR}/workflow",
@@ -316,6 +327,9 @@ app.include_router(
 #     workflow_execution_router,
 #     prefix=f"{settings.API_V1_STR}/workflow",
 # )
+app.include_router(
+    workflow_status_router,
+)
 app.include_router(
     analytics_router,
     prefix=f"{settings.API_V1_STR}",

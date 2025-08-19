@@ -50,6 +50,23 @@ class ProposalContractMapper:
         # Convert category string to enum
         category = ProposalCategory.BUDGETED if contract.category == "budgeted" else ProposalCategory.UNBUDGETED
         
+        # Handle cost_breakdown - can be string or dict
+        cost_breakdown = None  # Default to None for MVP
+        if contract.cost_breakdown:
+            if isinstance(contract.cost_breakdown, str):
+                # If it's a string, try to parse as JSON
+                try:
+                    import json
+                    parsed = json.loads(contract.cost_breakdown)
+                    # Validate it has the expected structure
+                    if isinstance(parsed, dict):
+                        cost_breakdown = parsed
+                except (json.JSONDecodeError, ValueError):
+                    # If not valid JSON, leave as None for MVP
+                    cost_breakdown = None
+            elif isinstance(contract.cost_breakdown, dict):
+                cost_breakdown = contract.cost_breakdown
+        
         return CapExProposalCreate(
             proposal_no=contract.proposal_no,
             name=contract.name,
@@ -63,7 +80,7 @@ class ProposalContractMapper:
             currency=contract.currency,
             budget_requested=contract.budget_requested,
             exchange_rate=contract.exchange_rate,
-            cost_breakdown=contract.cost_breakdown or {},
+            cost_breakdown=cost_breakdown or None,  # Pass None if empty
             priority=contract.priority,
             expected_completion_date=contract.expected_completion_date,
             vendor_details=contract.vendor_details or {}

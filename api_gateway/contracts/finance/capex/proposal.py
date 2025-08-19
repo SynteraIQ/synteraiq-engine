@@ -48,7 +48,7 @@ class CreateProposalRequest(BaseContract):
     
     justification: str = Field(
         ..., 
-        min_length=20, 
+        min_length=10,  # Reduced from 20 for MVP
         max_length=5000,
         description="Business justification for the investment"
     )
@@ -103,10 +103,10 @@ class CreateProposalRequest(BaseContract):
         description="Exchange rate to base currency (required for foreign currency)"
     )
     
-    # Cost Breakdown
-    cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
+    # Cost Breakdown - can be string or dict
+    cost_breakdown: Optional[Any] = Field(
         None,
-        description='Cost breakdown by type and year, e.g. {"capex": {"FY26": 50000}}'
+        description='Cost breakdown by type and year, can be string or dict'
     )
     
     # Additional Fields
@@ -130,24 +130,40 @@ class CreateProposalRequest(BaseContract):
     @classmethod
     def validate_proposal_no(cls, v: Optional[str]) -> Optional[str]:
         """Validate proposal number format if provided"""
-        if v is not None:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"Validating proposal_no: {v}")
+        
+        if v is not None and v.strip():  # Only validate if not empty
             import re
-            pattern = r'^[A-Z]{2,4}-\d{4}-\d{2}-[A-Z0-9]{3,10}$'
+            # More flexible pattern: allows various formats
+            # Examples: CPX-2024-01-001, CAPEX-2025-XXX, etc
+            pattern = r'^[A-Z0-9\-]+$'
             if not re.match(pattern, v):
+                logger.error(f"Invalid proposal_no format: {v}")
                 raise ValueError(
-                    "Invalid proposal number format. Expected: CPX-YYYY-MM-XXXXX"
+                    "Invalid proposal number format. Use uppercase letters, numbers, and hyphens only."
                 )
-        return v
+        result = v if v and v.strip() else None
+        logger.info(f"proposal_no validation result: {result}")
+        return result
     
     @model_validator(mode='after')
     def validate_category_and_aop(self):
         """Validate AOP linking requirements"""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"Validating category_and_aop - category: {self.category}, aop_project_id: {self.aop_project_id}")
+        
         if self.category == "budgeted" and not self.aop_project_id:
+            logger.error("AOP project ID is required for budgeted proposals")
             raise ValueError("AOP project ID is required for budgeted proposals")
         
         if self.category == "unbudgeted" and self.aop_project_id:
+            logger.error("AOP project ID should not be set for unbudgeted proposals")
             raise ValueError("AOP project ID should not be set for unbudgeted proposals")
         
+        logger.info("category_and_aop validation passed")
         return self
     
     class Config:
@@ -191,7 +207,7 @@ class UpdateProposalRequest(BaseContract):
     
     justification: Optional[str] = Field(
         None, 
-        min_length=20, 
+        min_length=10,  # Reduced from 20 for MVP
         max_length=5000,
         description="Updated justification"
     )
@@ -529,8 +545,8 @@ class ProposalResponse(TimestampedContract):
     )
     
     # Cost Breakdown (in base currency)
-    cost_breakdown: Dict[str, Dict[str, float]] = Field(
-        default_factory=dict,
+    cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
+        None,  # Make optional for MVP
         description="Cost breakdown in BASE CURRENCY"
     )
     
@@ -690,6 +706,9 @@ class ProposalListItemResponse(BaseContract):
     # Submission
     submitter_name: Optional[str] = None
     submitted_at: Optional[datetime] = None
+    
+    # Workflow
+    workflow_instance_id: Optional[str] = None
     
     # Timestamps
     created_at: datetime

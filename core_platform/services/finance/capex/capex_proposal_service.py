@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # Import workflow service for triggering approvals
 try:
     from flow.workflow_execution_engine import WorkflowService
-    WORKFLOW_ENABLED = True
+    WORKFLOW_ENABLED = True  # Re-enabled workflow
 except ImportError:
     logger.warning("Workflow service not available - workflows will not be triggered")
     WORKFLOW_ENABLED = False
@@ -444,6 +444,20 @@ class CapExProposalService:
             submission_data['workflow_state'] = proposal.workflow_state or {}
             submission_data['workflow_state']['submission_notes'] = data.notes
         
+        # Check if proposal has workspace_id
+        if not proposal.workspace_id:
+            logger.warning(f"Proposal {proposal.proposal_no} has no workspace_id, using default")
+            # Get default workspace for the account
+            from core_platform.services.workspace_service import WorkspaceService
+            workspace_service = WorkspaceService(self.session)
+            default_workspace = await workspace_service.get_default_workspace(account_id)
+            if default_workspace:
+                proposal.workspace_id = default_workspace.id
+                await self.session.commit()
+                logger.info(f"Set workspace_id to {default_workspace.id} for proposal {proposal.proposal_no}")
+            else:
+                logger.error(f"No default workspace found for account {account_id}")
+        
         # Step 1: Create WorkflowDefinition in DRAFT status first
         workflow_instance_id = None
         workflow_definition_id = None
@@ -483,6 +497,7 @@ class CapExProposalService:
                 # Prepare workflow context
                 context = {
                     'account_id': str(account_id),
+                    'workspace_id': str(proposal.workspace_id),
                     'user_id': str(user_id),
                     'proposal_id': str(proposal_id),
                     'proposal_no': proposal.proposal_no,
@@ -546,8 +561,8 @@ class CapExProposalService:
                 workflow_input = {
                     'name': workflow_def.name,
                     'description': workflow_def.description,
-                    'version': workflow_def.version,
-                    'step_groups': step_groups_data,
+                    'step_groups': step_groups_data,  # Keep original structure
+                    'steps': step_groups_data,  # Also include for entity compatibility
                     'metadata': workflow_def.metadata
                 }
                 
@@ -565,6 +580,10 @@ class CapExProposalService:
                 
             except Exception as e:
                 logger.error(f"❌ Failed to start workflow for proposal {proposal.proposal_no}: {e}")
+                logger.error(f"Full error traceback:", exc_info=True)
+                # Check if it's a workspace issue
+                if "workspace" in str(e).lower():
+                    logger.error(f"Workspace issue detected. Proposal workspace_id: {proposal.workspace_id}")
                 workflow_success = False
         else:
             logger.info(f"⚠️ Workflow disabled - proposal {proposal.proposal_no} submitted without workflow")

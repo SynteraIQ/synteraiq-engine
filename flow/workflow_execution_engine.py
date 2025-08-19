@@ -158,14 +158,14 @@ class WorkflowService:
                 
                 # Create a WorkflowDefinition record if it doesn't exist
                 from core_platform.entities.core.workflow import WorkflowDefinition as WorkflowDefinitionEntity
-                from core_platform.entities.core.workflow import WorkflowTemplate as WorkflowTemplateEntity
+                # WorkflowTemplate removed for MVP - not needed
                 definition_id = uuid4()
                 
-                # Check if a definition with this name and version already exists
+                # Check if a definition with this name already exists
+                # Note: version field removed in MVP
                 stmt = select(WorkflowDefinitionEntity.id).where(
                     and_(
                         WorkflowDefinitionEntity.name == workflow_def.name,
-                        WorkflowDefinitionEntity.version == workflow_def.version,
                         WorkflowDefinitionEntity.account_id == UUID(account_id) if account_id else None
                     )
                 ).limit(1)
@@ -189,10 +189,10 @@ class WorkflowService:
                         workspace_id=workspace_id,
                         name=workflow_def.name,
                         description=workflow_def.description or f"Auto-created definition for {workflow_def.name}",
-                        domain="finance" if context.get('proposal_id') else "general",
-                        version=workflow_def.version,
-                        status="draft",  # Start in DRAFT status - only activate when workflow starts successfully
-                        definition={
+                        category="finance" if context.get('proposal_id') else "general",  # Use category instead of domain
+                        trigger="manual",  # Required field - set to manual for MVP
+                        status="DRAFT",  # Use uppercase to match entity default
+                        steps={  # Use 'steps' instead of 'definition'
                             "name": workflow_def.name,
                             "description": workflow_def.description,
                             "version": workflow_def.version,
@@ -225,38 +225,14 @@ class WorkflowService:
                 workflow_run_entity = WorkflowRunEntity(
                     id=UUID(run_id),
                     account_id=UUID(account_id) if account_id else None,
-                    workspace_id=workspace_id,
+                    workspace_id=UUID(workspace_id) if workspace_id else None,
                     workflow_definition_id=definition_id,  # Reference to simplified definition
-                    definition_version=workflow_def.version,
-                    initiated_by=UUID(context['user_id']) if context.get('user_id') else None,
-                    definition_snapshot={
-                        "name": workflow_def.name,
-                        "description": workflow_def.description,
-                        "version": workflow_def.version,
-                        "step_groups": [
-                            {
-                                "id": group.id,
-                                "name": group.name,
-                                "execution_type": group.execution_type,
-                                "steps": [
-                                    {
-                                        "id": step.id,
-                                        "name": step.name,
-                                        "type": step.type,
-                                        "agent_type": step.agent_type,
-                                        "inputs": step.inputs
-                                    } for step in group.steps
-                                ]
-                            } for group in workflow_def.step_groups
-                        ] if workflow_def.step_groups else [],
-                        "metadata": workflow_def.metadata
-                    },
-                    target_type="CapExProposal" if context.get('proposal_id') else "Generic",
-                    target_id=UUID(context['proposal_id']) if context.get('proposal_id') else UUID(run_id),
-                    domain="finance" if context.get('proposal_id') else "general",
+                    entity_type="CapExProposal" if context.get('proposal_id') else "Generic",
+                    entity_id=UUID(context['proposal_id']) if context.get('proposal_id') else UUID(run_id),
+                    triggered_by=UUID(context['user_id']) if context.get('user_id') else None,
                     context=context,
                     status="PENDING",
-                    started_at=datetime.utcnow(),  # Use timezone-naive datetime
+                    started_at=datetime.utcnow(),
                     created_by=UUID(context['user_id']) if context.get('user_id') else None,
                     updated_by=UUID(context['user_id']) if context.get('user_id') else None
                 )
@@ -287,17 +263,13 @@ class WorkflowService:
                     step_run_entity = StepRunEntity(
                         id=uuid4(),
                         account_id=UUID(account_id) if account_id else None,
-                        workspace_id=workspace_id,
+                        workspace_id=UUID(workspace_id) if workspace_id else None,
                         workflow_run_id=UUID(run_id),
-                        group_id="default",  # Default group for MVP
-                        step_id=step.id,
                         step_name=step.name,
                         step_type=step.type,
-                        agent_type=step.agent_type if hasattr(step, 'agent_type') else "system",
-                        agent_engine="local",  # Local execution for MVP
-                        agent_config={},
                         status="PENDING",
-                        inputs=step.inputs,
+                        step_config=step.inputs if hasattr(step, 'inputs') else {},
+                        step_order=idx,
                         created_by=UUID(context['user_id']) if context.get('user_id') else None,
                         updated_by=UUID(context['user_id']) if context.get('user_id') else None
                     )

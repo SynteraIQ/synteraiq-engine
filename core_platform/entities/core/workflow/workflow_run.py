@@ -12,10 +12,10 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin
 
 
-class WorkflowRun(BaseEntity, TenantScopedMixin):
+class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     Simplified workflow execution instance for MVP.
     
@@ -105,7 +105,7 @@ class WorkflowRun(BaseEntity, TenantScopedMixin):
         return f"<WorkflowRun {self.id} ({self.status})>"
 
 
-class StepRun(BaseEntity, TenantScopedMixin):
+class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     Simplified step execution for MVP.
     

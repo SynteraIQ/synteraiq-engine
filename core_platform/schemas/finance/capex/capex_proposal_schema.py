@@ -79,8 +79,8 @@ class CapExProposalCreate(BaseModel):
     )
     
     # Cost Breakdown (in base currency)
-    cost_breakdown: Dict[str, Dict[str, float]] = Field(
-        default_factory=dict,
+    cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
+        default=None,  # Make it optional for MVP
         description='Cost breakdown by type and year IN BASE CURRENCY, e.g. {"capex": {"FY26": 50000}}'
     )
     
@@ -101,15 +101,16 @@ class CapExProposalCreate(BaseModel):
     @classmethod
     def validate_proposal_no(cls, v: Optional[str]) -> Optional[str]:
         """Validate proposal number format if provided."""
-        if v is not None:
+        if v is not None and v.strip():  # Only validate if not empty
             import re
-            # Format: CPX-YYYY-MM-XXXXX or similar prefix-based format
-            pattern = r'^[A-Z]{2,4}-\d{4}-\d{2}-[A-Z0-9]{3,10}$'
+            # More flexible pattern: allows various formats
+            # Examples: CPX-2024-01-001, CAPEX-2025-XXX, etc
+            pattern = r'^[A-Z0-9\-]+$'
             if not re.match(pattern, v):
                 raise ValueError(
-                    f"Invalid proposal number format. Expected format: CPX-YYYY-MM-XXXXX (e.g., CPX-2024-01-AB123)"
+                    "Invalid proposal number format. Use uppercase letters, numbers, and hyphens only."
                 )
-        return v
+        return v if v and v.strip() else None  # Return None for empty strings
     
     @model_validator(mode='after')
     def validate_currency_and_aop(self):
