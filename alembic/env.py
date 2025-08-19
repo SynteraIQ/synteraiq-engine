@@ -35,25 +35,25 @@ target_metadata = Base.metadata
 # -----------------------------------------------------------------------------
 AUTO_IMPORT_MODULES = [
     # identity / core
-    "core_platform.entities.account",
-    "core_platform.entities.workspace",
-    "core_platform.entities.user",
-    "core_platform.entities.role",
+    "core_platform.entities.core.account",
+    #"core_platform.entities.workspace",
+    #"core_platform.entities.user",
+    #"core_platform.entities.role",
     # rbac
-    "core_platform.entities.permission",
-    "core_platform.entities.role_permission",
-    "core_platform.entities.account_membership",
-    "core_platform.entities.workspace_membership",
-    # domain
-    "core_platform.entities.department",
-    "core_platform.entities.aop_project",
-    "core_platform.entities.dop_rule",
-    "core_platform.entities.proposal",
-    "core_platform.entities.proposal_attachment",
-    "core_platform.entities.approvals",
-    "core_platform.entities.reallocation",
-    "core_platform.entities.iowbs",
-    "core_platform.entities.notifications",
+    # "core_platform.entities.permission",
+    # "core_platform.entities.role_permission",
+    # "core_platform.entities.account_membership",
+    # "core_platform.entities.workspace_membership",
+    # # domain
+    # "core_platform.entities.department",
+    # "core_platform.entities.aop_project",
+    # "core_platform.entities.dop_rule",
+    # "core_platform.entities.proposal",
+    # "core_platform.entities.proposal_attachment",
+    # "core_platform.entities.approvals",
+    # "core_platform.entities.reallocation",
+    # "core_platform.entities.iowbs",
+    # "core_platform.entities.notifications",
 ]
 
 ENV_EXTRA_IMPORTS = os.getenv("ALEMBIC_AUTO_IMPORTS")
