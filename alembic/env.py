@@ -36,14 +36,14 @@ target_metadata = Base.metadata
 AUTO_IMPORT_MODULES = [
     # identity / core
     "core_platform.entities.account",
-    #"core_platform.entities.workspace",
-    #"core_platform.entities.user",
-    #"core_platform.entities.role",
+    "core_platform.entities.workspace",
+    "core_platform.entities.user",
+    "core_platform.entities.role",
     # rbac
-    # "core_platform.entities.permission",
-    # "core_platform.entities.role_permission",
-    # "core_platform.entities.account_membership",
-    # "core_platform.entities.workspace_membership",
+    "core_platform.entities.permission",
+    "core_platform.entities.role_permission",
+    "core_platform.entities.account_membership",
+    "core_platform.entities.workspace_membership",
     # # domain
     # "core_platform.entities.department",
     # "core_platform.entities.aop_project",
