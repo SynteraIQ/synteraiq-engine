@@ -23,9 +23,9 @@ if str(PROJECT_ROOT) not in sys.path:
 # -----------------------------------------------------------------------------
 # Base is defined in your core base module as `Base = declarative_base()`
 try:
-    from core_platform.entities.core.base import Base  # <-- your declarative base
+    from core_platform.entities.base import Base  # <-- your declarative base
 except Exception as exc:
-    raise RuntimeError("Failed to import Base from core_platform.entities.core.base") from exc
+    raise RuntimeError("Failed to import Base from core_platform.entities.base") from exc
 
 target_metadata = Base.metadata
 
@@ -35,7 +35,7 @@ target_metadata = Base.metadata
 # -----------------------------------------------------------------------------
 AUTO_IMPORT_MODULES = [
     # identity / core
-    "core_platform.entities.core.account",
+    "core_platform.entities.account",
     #"core_platform.entities.workspace",
     #"core_platform.entities.user",
     #"core_platform.entities.role",
