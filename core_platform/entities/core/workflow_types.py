@@ -7,7 +7,6 @@ The actual entity definitions are organized under core/engine/ for clarity.
 
 # Import all workflow entities
 from .workflow import (
-    WorkflowTemplate,
     WorkflowDefinition,
     WorkflowRun,
     StepRun
@@ -30,7 +29,6 @@ ApprovalDecision = ApprovalStatus  # ApprovalDecision is same as ApprovalStatus
 # Export everything
 __all__ = [
     # Entities (imported from engine)
-    "WorkflowTemplate",
     "WorkflowDefinition",
     "WorkflowRun",
     "StepRun",

@@ -10,7 +10,6 @@ __all__ = [
     # Re-export core entities
     "Base",
     "BaseEntity",
-    "SoftDeleteMixin",
     "TenantScopedMixin",
     "Account",
     "AccountType",

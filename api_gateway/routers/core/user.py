@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/users", tags=["Users"])
 security = HTTPBearer()
 
-
 # ============================================================================
 # Request/Response Models
 # ============================================================================
@@ -39,7 +38,6 @@ class UserCreateRequest(BaseModel):
     avatar_url: Optional[str] = Field(None, max_length=500)
     auto_verify_email: bool = Field(default=False)
 
-
 class UserUpdateRequest(BaseModel):
     """Update user request."""
     first_name: Optional[str] = Field(None, min_length=1, max_length=100)
@@ -50,23 +48,19 @@ class UserUpdateRequest(BaseModel):
     preferences: Optional[Dict[str, Any]] = None
     notification_settings: Optional[Dict[str, Any]] = None
 
-
 class PasswordChangeRequest(BaseModel):
     """Change password request."""
     current_password: str = Field(..., min_length=8)
     new_password: str = Field(..., min_length=8)
 
-
 class PasswordResetRequest(BaseModel):
     """Reset password request (admin)."""
     new_password: str = Field(..., min_length=8)
-
 
 class UserStatusUpdateRequest(BaseModel):
     """Update user status request."""
     status: UserStatus
     reason: Optional[str] = Field(None, max_length=500)
-
 
 class RoleAssignmentRequest(BaseModel):
     """Assign role to user request."""
@@ -75,7 +69,6 @@ class RoleAssignmentRequest(BaseModel):
     account_id: Optional[UUID] = None
     workspace_id: Optional[UUID] = None
     expires_at: Optional[datetime] = None
-
 
 class UserResponse(BaseModel):
     """User response."""
@@ -113,7 +106,6 @@ class UserResponse(BaseModel):
     class Config:
         from_attributes = True
 
-
 class UserRoleResponse(BaseModel):
     """User role assignment response."""
     id: UUID
@@ -147,14 +139,12 @@ class UserRoleResponse(BaseModel):
             created_at=user_role.created_at.isoformat() if user_role.created_at else ""
         )
 
-
 class UserListResponse(BaseModel):
     """User list response."""
     users: List[UserResponse]
     total: int
     limit: int
     offset: int
-
 
 class UserStatsResponse(BaseModel):
     """User statistics response."""
@@ -170,7 +160,6 @@ class UserStatsResponse(BaseModel):
     workspaces: List[Dict[str, str]]
     last_login_at: Optional[str]
     created_at: Optional[str]
-
 
 # ============================================================================
 # Helper Functions
@@ -206,7 +195,6 @@ async def get_current_user(
             detail="Invalid authentication credentials"
         )
 
-
 async def require_admin(
     current_user: Dict[str, Any] = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -230,7 +218,6 @@ async def require_admin(
             detail="Admin access required"
         )
     return current_user
-
 
 # ============================================================================
 # User Endpoints
@@ -274,7 +261,6 @@ async def create_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create user"
         )
-
 
 @router.get("", response_model=UserListResponse)
 async def list_users(
@@ -327,7 +313,6 @@ async def list_users(
             detail="Failed to list users"
         )
 
-
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_profile(
     session: AsyncSession = Depends(get_async_session),
@@ -364,7 +349,6 @@ async def get_current_user_profile(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get user profile"
         )
-
 
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user(
@@ -407,7 +391,6 @@ async def get_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get user"
         )
-
 
 @router.put("/me", response_model=UserResponse)
 async def update_current_user(
@@ -461,7 +444,6 @@ async def update_current_user(
             detail="Failed to update user"
         )
 
-
 @router.put("/{user_id}", response_model=UserResponse)
 async def update_user(
     user_id: UUID,
@@ -510,7 +492,6 @@ async def update_user(
             detail="Failed to update user"
         )
 
-
 @router.post("/me/change-password")
 async def change_password(
     request: PasswordChangeRequest,
@@ -553,7 +534,6 @@ async def change_password(
             detail="Failed to change password"
         )
 
-
 @router.post("/{user_id}/reset-password")
 async def reset_password(
     user_id: UUID,
@@ -590,7 +570,6 @@ async def reset_password(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to reset password"
         )
-
 
 @router.put("/{user_id}/status")
 async def update_user_status(
@@ -630,7 +609,6 @@ async def update_user_status(
             detail="Failed to update user status"
         )
 
-
 @router.delete("/{user_id}")
 async def delete_user(
     user_id: UUID,
@@ -668,7 +646,6 @@ async def delete_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to delete user"
         )
-
 
 @router.get("/{user_id}/stats", response_model=UserStatsResponse)
 async def get_user_stats(
@@ -711,7 +688,6 @@ async def get_user_stats(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get user statistics"
         )
-
 
 # ============================================================================
 # User Role Endpoints
@@ -761,7 +737,6 @@ async def get_user_roles(
             detail="Failed to get user roles"
         )
 
-
 @router.post("/{user_id}/roles", response_model=UserRoleResponse)
 async def assign_role_to_user(
     user_id: UUID,
@@ -800,7 +775,6 @@ async def assign_role_to_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to assign role"
         )
-
 
 @router.delete("/{user_id}/roles/{role_id}")
 async def revoke_role_from_user(

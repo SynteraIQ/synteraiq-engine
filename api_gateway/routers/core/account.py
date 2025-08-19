@@ -18,16 +18,16 @@ from core_platform.db.async_session import get_async_db
 from core_platform.entities.core import (
     AccountStatus, AccountType, Account,
     User, Role, Permission, UserRole,
-    WorkflowTemplate, Workspace
+    # WorkflowTemplate,  # MVP: Removed templates
+    Workspace
 )
 from core_platform.auth.password import hash_password
-from core_platform.services.workflow import WorkflowTemplateLoader
+# from core_platform.services.workflow import WorkflowTemplateLoader  # MVP: Removed templates
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
-
 
 # Simple response model that matches Account entity
 class AccountResponse(BaseModel):
@@ -46,7 +46,6 @@ class AccountResponse(BaseModel):
 
     class Config:
         from_attributes = True
-
 
 # ============================================================================
 # Request/Response Models for Provisioning
@@ -77,7 +76,6 @@ class ProvisionAccountRequest(BaseModel):
     industry: Optional[str] = Field(None, description="Industry sector")
     company_size: Optional[str] = Field(None, description="Company size category")
 
-
 class ProvisionAccountResponse(BaseModel):
     """Response after successful provisioning."""
     account: Dict[str, Any]  # Will contain account data
@@ -85,7 +83,6 @@ class ProvisionAccountResponse(BaseModel):
     workspaces: List[Dict[str, Any]]
     roles_created: List[str]
     message: str
-
 
 class TestDataRequest(BaseModel):
     """Request to seed test data."""
@@ -95,11 +92,9 @@ class TestDataRequest(BaseModel):
     create_workflow_templates: bool = Field(True, description="Create workflow templates")
     num_test_users: int = Field(5, ge=1, le=20, description="Number of test users")
 
-
 def get_account_service(db: AsyncSession = Depends(get_async_db)) -> AccountService:
     """Dependency to get account service."""
     return AccountService(db)
-
 
 @router.post("/provision", response_model=ProvisionAccountResponse, status_code=201)
 async def provision_account(
@@ -247,7 +242,6 @@ async def provision_account(
             detail=f"Provisioning failed: {str(e)}"
         )
 
-
 class AccountCreateRequest(BaseModel):
     """Account creation request."""
     name: str = Field(..., description="Company legal name")
@@ -255,7 +249,6 @@ class AccountCreateRequest(BaseModel):
     display_name: str = Field(..., description="Display name for UI")
     account_type: str = Field("BUSINESS", description="Account tier")
     description: Optional[str] = Field(None, description="Account description")
-
 
 @router.post("", response_model=AccountResponse, status_code=201)
 async def create_account(
@@ -281,7 +274,6 @@ async def create_account(
     )
     return AccountResponse.model_validate(account)
 
-
 @router.get("/{account_id}", response_model=AccountResponse)
 async def get_account(
     account_id: UUID,
@@ -293,7 +285,6 @@ async def get_account(
         raise HTTPException(status_code=404, detail="Account not found")
     return AccountResponse.model_validate(account)
 
-
 class AccountUpdateRequest(BaseModel):
     """Account update request."""
     name: Optional[str] = None
@@ -302,7 +293,6 @@ class AccountUpdateRequest(BaseModel):
     timezone: Optional[str] = None
     currency: Optional[str] = None
     country: Optional[str] = None
-
 
 @router.patch("/{account_id}", response_model=AccountResponse)
 async def update_account(
@@ -324,7 +314,6 @@ async def update_account(
         raise HTTPException(status_code=404, detail="Account not found")
     return AccountResponse.model_validate(account)
 
-
 @router.get("", response_model=List[AccountResponse])
 async def list_accounts(
     skip: int = Query(0, ge=0),
@@ -343,7 +332,6 @@ async def list_accounts(
     accounts = await service.list_accounts(skip=skip, limit=limit, status=status)
     return [AccountResponse.model_validate(acc) for acc in accounts]
 
-
 @router.get("/search", response_model=List[AccountResponse])
 async def search_accounts(
     q: str = Query(..., min_length=1),
@@ -360,7 +348,6 @@ async def search_accounts(
     accounts = await service.search_accounts(q, limit=limit)
     return [AccountResponse.model_validate(acc) for acc in accounts]
 
-
 @router.post("/{account_id}/deactivate", response_model=AccountResponse)
 async def deactivate_account(
     account_id: UUID,
@@ -376,7 +363,6 @@ async def deactivate_account(
         raise HTTPException(status_code=404, detail="Account not found")
     return AccountResponse.model_validate(account)
 
-
 @router.post("/{account_id}/reactivate", response_model=AccountResponse)
 async def reactivate_account(
     account_id: UUID,
@@ -391,7 +377,6 @@ async def reactivate_account(
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
     return AccountResponse.model_validate(account)
-
 
 @router.post("/{account_id}/seed-test-data", status_code=201)
 async def seed_test_data(
@@ -549,12 +534,13 @@ async def seed_test_data(
                 ]
 
                 # Get workflow template if exists
-                wf_stmt = select(WorkflowTemplate).where(
-                    WorkflowTemplate.account_id == account_id,
-                    WorkflowTemplate.slug == "capex-approval-template"
-                )
-                wf_result = await db.execute(wf_stmt)
-                workflow_template = wf_result.scalar_one_or_none()
+                # wf_stmt = select(WorkflowTemplate).where(  # MVP: Removed templates
+                #     WorkflowTemplate.account_id == account_id,
+                #     WorkflowTemplate.slug == "capex-approval-template"
+                # )
+                # wf_result = await db.execute(wf_stmt)
+                # workflow_template = wf_result.scalar_one_or_none()
+                workflow_template = None  # MVP: Removed templates
 
                 for prop_data in proposal_templates:
                     proposal = CapExProposal(
@@ -580,34 +566,35 @@ async def seed_test_data(
 
             # 4. Create additional workflow templates
             if request.create_workflow_templates:
-                templates = []
-                template_data = [
-                    {"slug": "purchase-approval", "name": "Purchase Order Approval", "domain": "procurement"},
-                    {"slug": "expense-reimbursement", "name": "Expense Reimbursement", "domain": "finance"},
-                    {"slug": "leave-request", "name": "Leave Request", "domain": "hr"},
-                ]
+                # MVP: Commented out workflow template creation
+                # templates = []
+                # template_data = [
+                #     {"slug": "purchase-approval", "name": "Purchase Order Approval", "domain": "procurement"},
+                #     {"slug": "expense-reimbursement", "name": "Expense Reimbursement", "domain": "finance"},
+                #     {"slug": "leave-request", "name": "Leave Request", "domain": "hr"},
+                # ]
 
-                for tmpl in template_data:
-                    existing = await db.execute(
-                        select(WorkflowTemplate).where(
-                            WorkflowTemplate.account_id == account_id,
-                            WorkflowTemplate.slug == tmpl["slug"]
-                        )
-                    )
-                    if not existing.scalar_one_or_none():
-                        template = WorkflowTemplate(
-                            id=uuid4(),
-                            account_id=account_id,
-                            slug=tmpl["slug"],
-                            name=tmpl["name"],
-                            domain=tmpl["domain"],
-                            template_schema={"steps": [], "customizable": True},
-                            created_by=uuid4()  # System created
-                        )
-                        db.add(template)
-                        templates.append({"slug": template.slug, "name": template.name})
+                # for tmpl in template_data:
+                #     existing = await db.execute(
+                #         select(WorkflowTemplate).where(
+                #             WorkflowTemplate.account_id == account_id,
+                #             WorkflowTemplate.slug == tmpl["slug"]
+                #         )
+                #     )
+                #     if not existing.scalar_one_or_none():
+                #         template = WorkflowTemplate(
+                #             id=uuid4(),
+                #             account_id=account_id,
+                #             slug=tmpl["slug"],
+                #             name=tmpl["name"],
+                #             domain=tmpl["domain"],
+                #             template_schema={"steps": [], "customizable": True},
+                #             created_by=uuid4()  # System created
+                #         )
+                #         db.add(template)
+                #         templates.append({"slug": template.slug, "name": template.name})
 
-                results["data_created"]["workflow_templates"] = templates
+                results["data_created"]["workflow_templates"] = []  # MVP: No templates
 
             await db.commit()
 
@@ -623,7 +610,6 @@ async def seed_test_data(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Test data seeding failed: {str(e)}"
         )
-
 
 @router.post("/{account_id}/load-templates", status_code=201)
 async def load_workflow_templates(
@@ -685,22 +671,24 @@ async def load_workflow_templates(
 
         async with db.begin():
             # Load templates using the service
-            template_loader = WorkflowTemplateLoader(db)
+            # template_loader = WorkflowTemplateLoader(db)  # MVP: Removed templates
 
             if domains:
                 # Load specific domains
-                templates_loaded = await template_loader.load_all_templates(
-                    account_id=account_id,
-                    created_by=admin_user.id,
-                    domains=domains
-                )
+                # templates_loaded = await template_loader.load_all_templates(  # MVP: Removed templates
+                #     account_id=account_id,
+                #     created_by=admin_user.id,
+                #     domains=domains
+                # )
+                templates_loaded = []  # MVP: No templates
             else:
                 # Load based on account type
-                templates_loaded = await template_loader.provision_default_templates(
-                    account_id=account_id,
-                    account_type=account.type,
-                    created_by=admin_user.id
-                )
+                # templates_loaded = await template_loader.provision_default_templates(  # MVP: Removed templates
+                #     account_id=account_id,
+                #     account_type=account.type,
+                #     created_by=admin_user.id
+                # )
+                templates_loaded = {}  # MVP: No templates
 
             await db.commit()
 

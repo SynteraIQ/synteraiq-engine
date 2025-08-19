@@ -17,7 +17,6 @@ router = APIRouter(
     tags=["workflow-monitoring"]
 )
 
-
 @router.get("/health")
 async def workflow_health_check() -> Dict[str, Any]:
     """
@@ -51,7 +50,6 @@ async def workflow_health_check() -> Dict[str, Any]:
         health_status["status"] = "degraded"
     
     return health_status
-
 
 @router.get("/metrics")
 async def get_workflow_metrics(
@@ -158,7 +156,6 @@ async def get_workflow_metrics(
         }
     
     return metrics
-
 
 @router.get("/dashboard")
 async def get_monitoring_dashboard(
@@ -268,7 +265,6 @@ async def get_monitoring_dashboard(
     
     return dashboard
 
-
 @router.post("/polling/restart")
 async def restart_polling_service(
     current_user: Dict = Depends(get_current_user_account)
@@ -299,7 +295,6 @@ async def restart_polling_service(
         "status": "error",
         "message": "Polling service not found"
     }
-
 
 @router.get("/config")
 async def get_polling_configuration(

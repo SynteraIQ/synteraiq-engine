@@ -19,7 +19,6 @@ from core_platform.entities.core.workflow_types import (
 )
 from core_platform.repositories.base import BaseRepository
 
-
 class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
     """Repository for workflow definition operations."""
     

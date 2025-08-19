@@ -9,11 +9,11 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories import (
-    WorkflowDefinitionRepository, WorkflowTemplateRepository,
+    WorkflowDefinitionRepository,
     WorkflowRunRepository
 )
 from core_platform.entities.core.workflow import (
-    WorkflowDefinition, WorkflowTemplate, WorkflowRun
+    WorkflowDefinition, WorkflowRun
 )
 from core_platform.entities.core.workflow.workflow_run import StepRun
 from api_gateway.schemas.workflow_run_schemas import WorkflowRunStatus
@@ -21,14 +21,13 @@ from flow.core.models import StepRule
 
 logger = logging.getLogger(__name__)
 
-
 class WorkflowService:
     """Service for managing workflow definitions."""
     
     def __init__(self, session: AsyncSession):
         self.session = session
         self.repository = WorkflowDefinitionRepository(session)
-        self.template_repository = WorkflowTemplateRepository(session)
+        # self.template_repository = WorkflowTemplateRepository(session)  # MVP: Removed templates
     
     async def create_workflow(
         self,
@@ -87,50 +86,51 @@ class WorkflowService:
             logger.warning(f"[WORKFLOW] No active workflow found for slug: {slug}")
         return workflow
     
-    async def create_template(
-        self,
-        account_id: UUID,
-        slug: str,
-        name: str,
-        description: str,
-        domain: str,
-        template_schema: Dict[str, Any],
-        created_by: UUID,
-        category: str = None,
-        version: str = "1.0.0"
-    ) -> WorkflowTemplate:
-        """Create a workflow template."""
-        logger.info(f"[WORKFLOW] Creating workflow template: name={name}, slug={slug}, domain={domain}, account={account_id}")
-        
-        template = WorkflowTemplate(
-            id=uuid4(),
-            account_id=account_id,
-            slug=slug,
-            name=name,
-            description=description,
-            domain=domain,
-            category=category,
-            template_schema=template_schema,
-            version=version,
-            created_by=created_by,
-            is_active=True,
-            is_published=False
-        )
-        
-        result = await self.template_repository.create(template)
-        logger.info(f"[WORKFLOW] ✓ Template created: id={result.id}, name={name}, category={category}")
-        return result
-    
-    async def get_template(self, slug: str, account_id: UUID) -> Optional[WorkflowTemplate]:
-        """Get template by slug."""
-        logger.info(f"[WORKFLOW] Fetching template: slug={slug}, account={account_id}")
-        template = await self.template_repository.get_by_slug(slug, account_id)
-        if template:
-            logger.info(f"[WORKFLOW] ✓ Template found: {template.name}, version={template.version}, published={template.is_published}")
-        else:
-            logger.warning(f"[WORKFLOW] Template not found: {slug}")
-        return template
-
+    # MVP: Commented out template methods - not needed for MVP
+    # async def create_template(
+    #     self,
+    #     account_id: UUID,
+    #     slug: str,
+    #     name: str,
+    #     description: str,
+    #     domain: str,
+    #     template_schema: Dict[str, Any],
+    #     created_by: UUID,
+    #     category: str = None,
+    #     version: str = "1.0.0"
+    # ) -> WorkflowTemplate:
+    #     """Create a workflow template."""
+    #     logger.info(f"[WORKFLOW] Creating workflow template: name={name}, slug={slug}, domain={domain}, account={account_id}")
+    #     
+    #     template = WorkflowTemplate(
+    #         id=uuid4(),
+    #         account_id=account_id,
+    #         slug=slug,
+    #         name=name,
+    #         description=description,
+    #         domain=domain,
+    #         category=category,
+    #         template_schema=template_schema,
+    #         version=version,
+    #         created_by=created_by,
+    #         is_active=True,
+    #         is_published=False
+    #     )
+    #     
+    #     result = await self.template_repository.create(template)
+    #     logger.info(f"[WORKFLOW] ✓ Template created: id={result.id}, name={name}, category={category}")
+    #     return result
+    # 
+    # async def get_template(self, slug: str, account_id: UUID) -> Optional[WorkflowTemplate]:
+    #     """Get template by slug."""
+    #     logger.info(f"[WORKFLOW] Fetching template: slug={slug}, account={account_id}")
+    #     template = await self.template_repository.get_by_slug(slug, account_id)
+    #     if template:
+    #         logger.info(f"[WORKFLOW] ✓ Template found: {template.name}, version={template.version}, published={template.is_published}")
+    #     else:
+    #         logger.warning(f"[WORKFLOW] Template not found: {slug}")
+    #     return template
+    pass  # MVP: Temporary placeholder
 
 class WorkflowExecutionService:
     """Service for managing workflow executions."""

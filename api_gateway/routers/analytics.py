@@ -12,7 +12,6 @@ import logging
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Analytics"])
 
-
 @router.post("/analytics")
 async def analytics_endpoint(request: Request) -> Dict[str, Any]:
     """
@@ -32,7 +31,6 @@ async def analytics_endpoint(request: Request) -> Dict[str, Any]:
         "status": "ok",
         "message": "Analytics data received"
     }
-
 
 @router.get("/analytics")
 async def analytics_get_endpoint() -> Dict[str, Any]:

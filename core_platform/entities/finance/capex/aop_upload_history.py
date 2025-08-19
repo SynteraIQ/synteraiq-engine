@@ -4,15 +4,15 @@ AOP Upload History Entity
 Tracks upload history and validation errors for AOP project imports.
 """
 
-from sqlalchemy import Column, String, Integer, Text, ForeignKey, DECIMAL
+from sqlalchemy import Column, String, Integer, Text, ForeignKey, DateTime, BigInteger
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import StandardEntityMixin
+from core_platform.entities.core.mixins import WorkspaceEntityMixin
 
 
-class AOPUploadHistory(BaseEntity, StandardEntityMixin):
+class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
     """
     Track AOP upload history with error summary.
     
@@ -23,33 +23,24 @@ class AOPUploadHistory(BaseEntity, StandardEntityMixin):
     
     # Upload metadata
     filename = Column(String(255), nullable=False)
-    file_size = Column(Integer, nullable=True)  # Size in bytes
-    file_type = Column(String(50), nullable=True)  # xlsx, xls, csv
-    
-    # Version tracking
-    version = Column(Integer, nullable=False)
-    version_note = Column(Text, nullable=True)
+    original_filename = Column(String(255), nullable=False)  
+    file_size = Column(BigInteger, nullable=False)  # Size in bytes
+    file_type = Column(String(50), nullable=False, default='CSV')  # CSV, XLSX
     
     # Upload results
-    status = Column(String(50), nullable=False, default='pending')  # pending, success, partial, failed
+    status = Column(String(20), nullable=False, default='PROCESSING')  # PROCESSING, SUCCESS, FAILED
     projects_created = Column(Integer, default=0, nullable=False)
     projects_updated = Column(Integer, default=0, nullable=False)
     projects_skipped = Column(Integer, default=0, nullable=False)
-    total_rows = Column(Integer, nullable=False)
     
     # Error tracking
-    error_count = Column(Integer, default=0, nullable=False)
-    errors = Column(JSONB, nullable=True)  # List of error messages
-    warnings = Column(JSONB, nullable=True)  # List of warning messages
-    
-    # Processing metrics
-    processing_time_ms = Column(Integer, nullable=True)  # Time in milliseconds
+    error_details = Column(JSONB, nullable=False, default=[])  # List of error messages
+    processing_notes = Column(Text, nullable=True)  # Processing notes
     
     # User who performed the upload
     uploaded_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
-    
-    # Additional metadata
-    metadata_json = Column(JSONB, nullable=True)  # Any additional info
+    uploaded_at = Column(DateTime(timezone=True), nullable=False)
+    processed_at = Column(DateTime(timezone=True), nullable=True)
     
     # Relationships
     user = relationship("User", foreign_keys=[uploaded_by])
@@ -69,9 +60,9 @@ class AOPUploadHistory(BaseEntity, StandardEntityMixin):
     @property
     def is_successful(self) -> bool:
         """Check if upload was successful."""
-        return self.status == 'success'
+        return self.status == 'SUCCESS'
     
     @property
     def has_errors(self) -> bool:
         """Check if upload has any errors."""
-        return self.error_count > 0
+        return bool(self.error_details) if self.error_details else False

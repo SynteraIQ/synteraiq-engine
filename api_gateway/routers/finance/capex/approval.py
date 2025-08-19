@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
 security = HTTPBearer()
 
-
 # ============================================================================
 # Request/Response Models
 # ============================================================================
@@ -36,12 +35,10 @@ class ApprovalRequest(BaseModel):
     comment: Optional[str] = None
     approved_amount: Optional[float] = None
 
-
 class RejectionRequest(BaseModel):
     """Request body for rejection"""
     reason: str
     comment: Optional[str] = None
-
 
 # ============================================================================
 # Dependencies
@@ -66,7 +63,6 @@ async def get_current_user(
             detail="Could not validate credentials"
         )
 
-
 async def get_account_id(
     current_user: dict = Depends(get_current_user)
 ) -> UUID:
@@ -78,7 +74,6 @@ async def get_account_id(
             detail="No account associated with user"
         )
     return UUID(account_id)
-
 
 async def get_user_id(
     current_user: dict = Depends(get_current_user)
@@ -92,7 +87,6 @@ async def get_user_id(
             detail="No user ID in authentication token"
         )
     return UUID(user_id)
-
 
 # ============================================================================
 # Approval Endpoints
@@ -386,7 +380,6 @@ async def get_approval_requests(
             detail="Failed to get approval requests"
         )
 
-
 @router.post(
     "/requests/{request_id}/approve",
     summary="Approve Request",
@@ -434,7 +427,6 @@ async def approve_request(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to approve request"
         )
-
 
 @router.post(
     "/requests/{request_id}/reject",
@@ -484,7 +476,6 @@ async def reject_request(
             detail="Failed to reject request"
         )
 
-
 @router.post(
     "/step/{step_id}/approve",
     summary="Approve Step",
@@ -526,7 +517,6 @@ async def approve_step(
             detail="Failed to approve step"
         )
 
-
 @router.post(
     "/step/{step_id}/reject", 
     summary="Reject Step",
@@ -567,7 +557,6 @@ async def reject_step(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to reject step"
         )
-
 
 @router.post(
     "/step/{step_id}/hold",

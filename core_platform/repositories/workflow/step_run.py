@@ -12,7 +12,6 @@ from datetime import datetime
 from core_platform.entities.core.workflow import StepRun
 from core_platform.repositories.base import BaseRepository
 
-
 class StepRunRepository(BaseRepository[StepRun]):
     """Repository for StepRun entities."""
     

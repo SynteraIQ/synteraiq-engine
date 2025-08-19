@@ -29,12 +29,10 @@ logger = logging.getLogger(__name__)
 # Import workflow service for triggering approvals
 try:
     from flow.workflow_execution_engine import WorkflowService
-    from flow.flows.finance.capex.proposal_workflow import get_capex_proposal_workflow
     WORKFLOW_ENABLED = True
 except ImportError:
     logger.warning("Workflow service not available - workflows will not be triggered")
     WORKFLOW_ENABLED = False
-
 
 class CapExProposalService:
     """
@@ -436,28 +434,51 @@ class CapExProposalService:
         
         logger.info(f"[PROPOSAL] ✓ Status valid for submission: {proposal.status}")
         
-        # Update proposal - set status to PENDING_APPROVAL when submitted
-        update_data = {
-            'status': ProposalStatus.PENDING_APPROVAL.value,
+        # Prepare initial submission data (but don't update status yet)
+        submission_data = {
             'submitted_by': user_id,
             'submitted_at': datetime.utcnow()
         }
         
         if data.notes:
-            update_data['workflow_state'] = proposal.workflow_state or {}
-            update_data['workflow_state']['submission_notes'] = data.notes
+            submission_data['workflow_state'] = proposal.workflow_state or {}
+            submission_data['workflow_state']['submission_notes'] = data.notes
         
-        await self.proposal_repo.update(proposal_id, update_data)
-        
-        # Trigger workflow for approval process
+        # Step 1: Create WorkflowDefinition in DRAFT status first
         workflow_instance_id = None
+        workflow_definition_id = None
+        workflow_success = False
+        
         if WORKFLOW_ENABLED:
             try:
                 workflow_service = WorkflowService(self.session)
                 await workflow_service.initialize()
                 
-                # Get the workflow definition
-                workflow_def = get_capex_proposal_workflow()
+                # Build dynamic workflow based on proposal amount and workspace thresholds
+                from core_platform.services.finance.approval_threshold_service import ApprovalThresholdService
+                from flow.flows.finance.capex.dynamic_proposal_workflow import build_dynamic_capex_workflow
+                from decimal import Decimal
+                
+                threshold_service = ApprovalThresholdService(self.session)
+                
+                # Check if workspace has thresholds, create defaults if not
+                existing_thresholds = await threshold_service.get_thresholds_for_workspace(proposal.workspace_id)
+                if not existing_thresholds:
+                    logger.info(f"No approval thresholds found for workspace {proposal.workspace_id}, creating defaults")
+                    await threshold_service.create_default_thresholds(proposal.workspace_id)
+                
+                # Build dynamic workflow
+                workflow_def = await build_dynamic_capex_workflow(
+                    threshold_service=threshold_service,
+                    workspace_id=proposal.workspace_id,
+                    amount=Decimal(str(proposal.budget_base)),
+                    is_budgeted=(proposal.category == 'BUDGETED'),
+                    proposal_context={
+                        'proposal_id': str(proposal_id),
+                        'proposal_no': proposal.proposal_no,
+                        'project_name': proposal.name
+                    }
+                )
                 
                 # Prepare workflow context
                 context = {
@@ -470,7 +491,7 @@ class CapExProposalService:
                     'currency': proposal.currency,
                     'department': 'Finance',  # Default department
                     'justification': proposal.justification or '',
-                    'category': proposal.category.value,
+                    'category': proposal.category,
                     'priority': proposal.priority,
                     'requester_email': 'test@example.com'  # Should get from user profile
                 }
@@ -538,23 +559,36 @@ class CapExProposalService:
                 
                 workflow_instance_id = result.get('run_id')
                 workflow_definition_id = result.get('definition_id')
+                workflow_success = True
                 
-                logger.info(f"Started workflow {workflow_instance_id} for proposal {proposal.proposal_no}")
-                
-                # Update proposal with workflow IDs
-                update_data = {
-                    'workflow_instance_id': workflow_instance_id,
-                    'status': ProposalStatus.PENDING_APPROVAL.value
-                }
-                
-                if workflow_definition_id:
-                    update_data['workflow_definition_id'] = workflow_definition_id
-                
-                await self.proposal_repo.update(proposal_id, update_data)
+                logger.info(f"✅ Started workflow {workflow_instance_id} for proposal {proposal.proposal_no}")
                 
             except Exception as e:
-                logger.error(f"Failed to start workflow for proposal {proposal.proposal_no}: {e}")
-                # Continue without workflow - proposal stays in SUBMITTED status
+                logger.error(f"❌ Failed to start workflow for proposal {proposal.proposal_no}: {e}")
+                workflow_success = False
+        else:
+            logger.info(f"⚠️ Workflow disabled - proposal {proposal.proposal_no} submitted without workflow")
+            workflow_success = True  # Allow submission even without workflow
+        
+        # Only update proposal status if workflow creation succeeded (or workflow is disabled)
+        if workflow_success:
+            # Update proposal with successful submission
+            update_data = {
+                **submission_data,
+                'status': ProposalStatus.PENDING_APPROVAL.value
+            }
+            
+            if workflow_instance_id:
+                update_data['workflow_instance_id'] = workflow_instance_id
+            if workflow_definition_id:
+                update_data['workflow_definition_id'] = workflow_definition_id
+            
+            await self.proposal_repo.update(proposal_id, update_data)
+            logger.info(f"✅ Proposal {proposal.proposal_no} successfully submitted by user {user_id}")
+        else:
+            # Workflow failed - proposal stays in DRAFT status
+            logger.error(f"❌ Proposal {proposal.proposal_no} submission failed - staying in DRAFT status")
+            raise ValueError(f"Failed to submit proposal {proposal.proposal_no} - workflow creation failed")
         
         logger.info(f"Proposal {proposal.proposal_no} submitted by user {user_id}")
         

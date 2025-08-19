@@ -25,7 +25,6 @@ from flow.core.models import (
 )
 from flow.core.validator import validate_and_normalize, ValidationError
 
-
 class WorkflowAuthoringService:
     """Service for authoring and managing workflow definitions."""
     

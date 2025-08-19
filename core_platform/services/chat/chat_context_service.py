@@ -31,7 +31,6 @@ from core_platform.entities.core import User, Account, Workspace
 
 logger = logging.getLogger(__name__)
 
-
 class ConversationMemory:
     """Simple in-memory conversation storage per agent"""
     
@@ -70,7 +69,6 @@ class ConversationMemory:
         key = agent_id
         if key in self.conversations:
             del self.conversations[key]
-
 
 class ChatContextService(BaseService):
     """
@@ -308,8 +306,7 @@ class ChatContextService(BaseService):
         try:
             stmt = select(CapExProposal).where(
                 and_(
-                    CapExProposal.account_id == UUID(account_id),
-                    CapExProposal.deleted_at.is_(None)
+                    CapExProposal.account_id == UUID(account_id)
                 )
             ).order_by(
                 desc(CapExProposal.created_at)

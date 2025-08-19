@@ -16,7 +16,6 @@ T = TypeVar('T')
 
 logger = logging.getLogger(__name__)
 
-
 class BaseService:
     """
     Base service class with common patterns.
@@ -141,7 +140,6 @@ class BaseService:
         else:
             self.logger.error(f"Unexpected error during {operation}: {error}")
             raise
-
 
 class CRUDService(BaseService, Generic[T]):
     """

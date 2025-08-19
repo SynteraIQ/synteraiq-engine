@@ -13,7 +13,6 @@ from sqlalchemy.orm import selectinload, joinedload
 from core_platform.entities.core import User, UserStatus, UserRole, Account, Workspace
 from core_platform.repositories.base import BaseRepository
 
-
 class UserRepository(BaseRepository[User]):
     """Repository for user data operations"""
     
@@ -32,8 +31,7 @@ class UserRepository(BaseRepository[User]):
         """
         stmt = select(User).where(
             and_(
-                User.id == user_id,
-                User.deleted_at.is_(None)
+                User.id == user_id
             )
         ).options(selectinload(User.user_roles))
         
@@ -52,8 +50,7 @@ class UserRepository(BaseRepository[User]):
         """
         stmt = select(User).where(
             and_(
-                User.email == email.lower(),
-                User.deleted_at.is_(None)
+                User.email == email.lower()
             )
         ).options(selectinload(User.user_roles))
         
@@ -72,8 +69,7 @@ class UserRepository(BaseRepository[User]):
         """
         stmt = select(User).where(
             and_(
-                User.username == username,
-                User.deleted_at.is_(None)
+                User.username == username
             )
         )
         result = await self.session.execute(stmt)
@@ -93,8 +89,7 @@ class UserRepository(BaseRepository[User]):
         stmt = select(User).where(
             and_(
                 User.sso_provider == provider,
-                User.sso_id == sso_id,
-                User.deleted_at.is_(None)
+                User.sso_id == sso_id
             )
         )
         result = await self.session.execute(stmt)
@@ -123,8 +118,7 @@ class UserRepository(BaseRepository[User]):
         """
         stmt = select(User).join(UserRole).where(
             and_(
-                UserRole.account_id == account_id,
-                User.deleted_at.is_(None)
+                UserRole.account_id == account_id
             )
         ).distinct()
         
@@ -164,8 +158,7 @@ class UserRepository(BaseRepository[User]):
         """
         stmt = select(User).join(UserRole).where(
             and_(
-                UserRole.workspace_id == workspace_id,
-                User.deleted_at.is_(None)
+                UserRole.workspace_id == workspace_id
             )
         ).distinct()
         
@@ -480,7 +473,7 @@ class UserRepository(BaseRepository[User]):
         Returns:
             List of matching users
         """
-        stmt = select(User).where(User.deleted_at.is_(None))
+        stmt = select(User).where()
         
         if search_term:
             search_pattern = f"%{search_term}%"

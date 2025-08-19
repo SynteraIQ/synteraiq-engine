@@ -8,14 +8,11 @@ Core domain models for the SynteraIQ platform.
 from .base import Base, BaseEntity, MinimalEntity
 from .mixins import (
     # Base mixins
-    SoftDeleteMixin, 
     TenantScopedMixin, 
-    WorkspaceScopedMixin, 
-    VersionedEntityMixin,
+    WorkspaceScopedMixin,
     # Combined mixins
     StandardEntityMixin,
-    WorkspaceEntityMixin,
-    VersionedBusinessEntityMixin
+    WorkspaceEntityMixin
 )
 
 # Account and configurations
@@ -25,6 +22,9 @@ from .account import Account
 from .workspace import Workspace
 # DEFER TO V2: Workspace advanced config
 # from .workspace_config import WorkspaceConfig
+
+# Department
+from .department import Department
 
 # Users and RBAC
 from .user import User
@@ -42,7 +42,6 @@ from core_platform.entities.enums import (
 
 # Workflow entities and types
 from .workflow_types import (
-    WorkflowTemplate,
     WorkflowDefinition,
     WorkflowRun,
     StepRun,
@@ -59,14 +58,11 @@ __all__ = [
     "BaseEntity",
     "MinimalEntity",
     # Base mixins
-    "SoftDeleteMixin",
     "TenantScopedMixin",
     "WorkspaceScopedMixin",
-    "VersionedEntityMixin",
     # Combined mixins
     "StandardEntityMixin",
     "WorkspaceEntityMixin",
-    "VersionedBusinessEntityMixin",
 
     # Account
     "Account",
@@ -76,6 +72,9 @@ __all__ = [
     # Workspace
     "Workspace",
     "WorkspaceType",
+    
+    # Department
+    "Department",
 
     # Users and RBAC
     "User",
@@ -86,7 +85,6 @@ __all__ = [
     "RoleScope",
     
     # Workflow entities
-    "WorkflowTemplate",
     "WorkflowDefinition",
     "WorkflowRun",
     "StepRun",

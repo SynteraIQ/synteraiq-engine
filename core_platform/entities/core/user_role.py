@@ -18,9 +18,9 @@ class UserRole(BaseEntity):
         # Ensure scope matches the assignment
         CheckConstraint(
             """
-            (scope = 'global' AND account_id IS NULL AND workspace_id IS NULL) OR
-            (scope = 'account' AND account_id IS NOT NULL AND workspace_id IS NULL) OR
-            (scope = 'workspace' AND account_id IS NOT NULL AND workspace_id IS NOT NULL)
+            (scope = 'GLOBAL' AND account_id IS NULL AND workspace_id IS NULL) OR
+            (scope = 'ACCOUNT' AND account_id IS NOT NULL AND workspace_id IS NULL) OR
+            (scope = 'WORKSPACE' AND account_id IS NOT NULL AND workspace_id IS NOT NULL)
             """,
             name="ck_user_role_scope_validity"
         ),

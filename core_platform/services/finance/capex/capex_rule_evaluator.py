@@ -27,7 +27,6 @@ from core_platform.repositories.base import BaseRepository
 
 logger = logging.getLogger(__name__)
 
-
 class CapexRuleEvaluator:
     """
     Evaluates CapEx approval rules and generates workflow definitions.

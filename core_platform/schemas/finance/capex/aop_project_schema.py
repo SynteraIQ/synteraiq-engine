@@ -171,6 +171,10 @@ class AOPProjectCreate(BaseModel):
         max_length=100,
         description="Project status (free text from Excel, defaults to 'draft' for new projects)"
     )
+    fiscal_year: Optional[int] = Field(
+        default=None,
+        description="Fiscal year for the project (defaults to current year if not provided)"
+    )
     
     @field_validator('priority', mode='before')
     @classmethod
@@ -220,7 +224,6 @@ class AOPProjectResponse(BaseModel):
     wbs_number: Optional[str]
     covered_in_mytp: bool
     status: str
-    version: int  # Version tracking for uploads
     created_at: datetime
     updated_at: datetime
     

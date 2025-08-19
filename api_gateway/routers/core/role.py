@@ -18,7 +18,6 @@ from core_platform.services.core.role_service import RoleService
 
 router = APIRouter(prefix="/roles", tags=["roles"])
 
-
 # ============================================================================
 # Request/Response Models
 # ============================================================================
@@ -33,7 +32,6 @@ class CreateRoleRequest(BaseModel):
     approval_level: Optional[int] = Field(None, description="Level in approval hierarchy")
     is_system: bool = Field(False, description="System role that cannot be deleted")
     metadata: Dict[str, Any] = Field(default_factory=dict)
-
 
 class RoleResponse(BaseModel):
     """Role response model."""
@@ -50,7 +48,6 @@ class RoleResponse(BaseModel):
     created_at: datetime
     metadata: Dict[str, Any]
 
-
 class AssignRoleRequest(BaseModel):
     """Request to assign role to user."""
     user_id: UUID
@@ -59,13 +56,11 @@ class AssignRoleRequest(BaseModel):
     effective_from: Optional[datetime] = None
     effective_until: Optional[datetime] = None
 
-
 class OrganizationalRoleMapping(BaseModel):
     """Maps template roles to actual organizational roles."""
     template_role: str = Field(..., description="Role in template (e.g., 'role:GM')")
     organization_role_id: UUID = Field(..., description="Actual role ID in organization")
-    
-    
+
 class CreateOrganizationalRolesRequest(BaseModel):
     """Request to create standard organizational roles."""
     create_hierarchy: bool = Field(True, description="Create full hierarchy")
@@ -79,7 +74,6 @@ class CreateOrganizationalRolesRequest(BaseModel):
         description="Roles to create"
     )
 
-
 # ============================================================================
 # Dependencies
 # ============================================================================
@@ -87,7 +81,6 @@ class CreateOrganizationalRolesRequest(BaseModel):
 def get_role_service(db: AsyncSession = Depends(get_async_db)) -> RoleService:
     """Get role service instance."""
     return RoleService(db)
-
 
 # ============================================================================
 # Endpoints
@@ -121,7 +114,6 @@ async def setup_organizational_roles(
             status_code=500,
             detail=f"Failed to create organizational roles: {str(e)}"
         )
-
 
 @router.post("/{account_id}/roles", response_model=RoleResponse, status_code=201)
 async def create_role(
@@ -163,7 +155,6 @@ async def create_role(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @router.get("/{account_id}/roles", response_model=List[RoleResponse])
 async def list_roles(
     account_id: UUID,
@@ -193,7 +184,6 @@ async def list_roles(
         )
         for role in roles
     ]
-
 
 @router.post("/{account_id}/assign-role", status_code=201)
 async def assign_role_to_user(
@@ -230,7 +220,6 @@ async def assign_role_to_user(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @router.get("/{account_id}/role-mappings")
 async def get_role_mappings(
     account_id: UUID,
@@ -243,7 +232,6 @@ async def get_role_mappings(
     to actual role IDs in the organization.
     """
     return await service.get_role_mappings(account_id)
-
 
 @router.delete("/{account_id}/roles/{role_id}", status_code=204)
 async def delete_role(

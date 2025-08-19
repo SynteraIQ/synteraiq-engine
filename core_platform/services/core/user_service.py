@@ -12,7 +12,6 @@ from core_platform.entities.core import User, UserStatus, UserRole, RoleScope
 from core_platform.repositories import UserRepository, UserRoleRepository
 from core_platform.auth import hash_password, verify_password
 
-
 class UserService:
     """Service for user management operations"""
     

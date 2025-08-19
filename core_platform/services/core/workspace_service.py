@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.core import Workspace, WorkspaceType, Account
 from core_platform.repositories import WorkspaceRepository, AccountRepository
 
-
 class WorkspaceService:
     """Service layer for workspace operations"""
     

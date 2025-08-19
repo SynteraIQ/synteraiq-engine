@@ -17,7 +17,6 @@ from sqlalchemy import select, and_
 from core_platform.entities.core.workflow import WorkflowTemplate
 from core_platform.repositories.base import BaseRepository
 
-
 class WorkflowTemplateLoader:
     """Service for loading and provisioning workflow templates from files."""
     

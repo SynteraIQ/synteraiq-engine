@@ -12,7 +12,6 @@ from core_platform.entities.core import Permission, Role, User
 from core_platform.auth.exceptions import AuthenticationError, AuthorizationError
 from core_platform.services.core.token_service import TokenService
 
-
 class AuthService:
     """Core authentication and authorization service"""
 

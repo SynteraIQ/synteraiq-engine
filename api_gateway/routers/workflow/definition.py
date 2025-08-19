@@ -26,7 +26,6 @@ from core_platform.services.workflow_execution_service import WorkflowExecutionS
 from core_platform.entities.core.workflow_types import WorkflowDefinition
 from api_gateway.dependencies import get_db_session, get_current_user, CurrentUser
 
-
 router = APIRouter(
     prefix="/api/workflows/definitions",
     tags=["Workflow Definitions"],
@@ -35,7 +34,6 @@ router = APIRouter(
         403: {"description": "Forbidden"}
     }
 )
-
 
 def _convert_to_response(
     definition: WorkflowDefinition,
@@ -50,7 +48,6 @@ def _convert_to_response(
         name=definition.name,
         slug=definition.slug,
         description=definition.description,
-        version=definition.version,
         status=definition.status,
         schema_json=definition.schema_json,
         category=definition.category,
@@ -77,7 +74,6 @@ def _convert_to_response(
         validation_status=None
     )
 
-
 @router.post(
     "",
     response_model=WorkflowDefinitionResponse,
@@ -92,14 +88,14 @@ async def create_workflow_definition(
 ) -> WorkflowDefinitionResponse:
     """
     Create a new workflow definition.
-    
+
     - Creates definition in DRAFT status
     - Validates schema structure
     - Generates slug from name
     - Scoped to user's account and workspace
     """
     service = WorkflowAuthoringService(session)
-    
+
     try:
         definition, warnings = await service.create_workflow(
             account_id=current_user.account_id,
@@ -116,15 +112,15 @@ async def create_workflow_definition(
             tat_hours=request.tat_hours,
             approval_matrix=request.approval_matrix
         )
-        
+
         response = _convert_to_response(definition, current_user)
-        
+
         # Add warnings to validation_status if any
         if warnings:
             response.validation_status = f"Warnings: {', '.join(warnings)}"
-        
+
         return response
-        
+
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -135,7 +131,6 @@ async def create_workflow_definition(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to create workflow definition: {str(e)}"
         )
-
 
 @router.put(
     "/{definition_id}",
@@ -151,13 +146,13 @@ async def update_workflow_definition(
 ) -> WorkflowDefinitionResponse:
     """
     Update a workflow definition.
-    
+
     - Only DRAFT definitions can be updated
     - User must be owner or Admin/SPG
     - Schema validation performed if schema changed
     """
     service = WorkflowAuthoringService(session)
-    
+
     # Get existing definition to check permissions
     existing = await service.repository.get(definition_id)
     if not existing:
@@ -165,47 +160,47 @@ async def update_workflow_definition(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow definition {definition_id} not found"
         )
-    
+
     # Check account access
     if existing.account_id != current_user.account_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this workflow definition"
         )
-    
+
     # Check edit permissions
     if existing.status != WorkflowDefinitionStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot update workflow in {existing.status} status"
         )
-    
+
     if str(existing.created_by) != str(current_user.id) and current_user.role not in ["Admin", "SPG"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the owner or Admin/SPG can update this workflow"
         )
-    
+
     try:
         update_data = request.dict(exclude_unset=True)
-        
+
         # Convert schema to dict if present
         if "schema_json" in update_data and update_data["schema_json"]:
             update_data["schema_json"] = update_data["schema_json"].dict()
-        
+
         definition, warnings = await service.update_workflow(
             definition_id=definition_id,
             updated_by=current_user.id,
             **update_data
         )
-        
+
         response = _convert_to_response(definition, current_user)
-        
+
         if warnings:
             response.validation_status = f"Warnings: {', '.join(warnings)}"
-        
+
         return response
-        
+
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -216,7 +211,6 @@ async def update_workflow_definition(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to update workflow definition: {str(e)}"
         )
-
 
 @router.post(
     "/{definition_id}/publish",
@@ -232,7 +226,7 @@ async def publish_workflow_definition(
 ) -> WorkflowDefinitionResponse:
     """
     Publish a workflow definition.
-    
+
     - Changes status from DRAFT to PUBLISHED
     - Only Admin/SPG roles can publish
     - Creates immutable version
@@ -244,9 +238,9 @@ async def publish_workflow_definition(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Admin or SPG roles can publish workflows"
         )
-    
+
     service = WorkflowAuthoringService(session)
-    
+
     # Get existing definition to check permissions
     existing = await service.repository.get(definition_id)
     if not existing:
@@ -254,14 +248,14 @@ async def publish_workflow_definition(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow definition {definition_id} not found"
         )
-    
+
     # Check account access
     if existing.account_id != current_user.account_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this workflow definition"
         )
-    
+
     try:
         definition = await service.publish_workflow(
             definition_id=definition_id,
@@ -270,9 +264,9 @@ async def publish_workflow_definition(
             publish_message=request.publish_message,
             force=request.force
         )
-        
+
         return _convert_to_response(definition, current_user)
-        
+
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -283,7 +277,6 @@ async def publish_workflow_definition(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to publish workflow definition: {str(e)}"
         )
-
 
 @router.get(
     "",
@@ -304,14 +297,14 @@ async def list_workflow_definitions(
 ) -> WorkflowDefinitionListResponse:
     """
     List workflow definitions.
-    
+
     - Scoped to user's account
     - Optional filtering by workspace
     - Supports search and tag filtering
     - Paginated results
     """
     service = WorkflowAuthoringService(session)
-    
+
     try:
         definitions, total, has_more = await service.list_workflows(
             account_id=current_user.account_id,
@@ -323,12 +316,12 @@ async def list_workflow_definitions(
             page=page,
             page_size=page_size
         )
-        
+
         items = [
             _convert_to_response(definition, current_user)
             for definition in definitions
         ]
-        
+
         return WorkflowDefinitionListResponse(
             items=items,
             total=total,
@@ -336,13 +329,12 @@ async def list_workflow_definitions(
             page_size=page_size,
             has_more=has_more
         )
-        
+
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to list workflow definitions: {str(e)}"
         )
-
 
 @router.get(
     "/{definition_id}",
@@ -359,33 +351,33 @@ async def get_workflow_definition(
 ) -> WorkflowDefinitionDetailResponse:
     """
     Get workflow definition details.
-    
+
     - Returns complete definition
     - Optionally includes version history
     - Optionally includes usage statistics
     """
     service = WorkflowAuthoringService(session)
-    
+
     definition = await service.repository.get(definition_id)
     if not definition:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow definition {definition_id} not found"
         )
-    
+
     # Check account access
     if definition.account_id != current_user.account_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this workflow definition"
         )
-    
+
     response = WorkflowDefinitionDetailResponse(
         definition=_convert_to_response(definition, current_user, include_stats),
         versions=[],
         stats={}
     )
-    
+
     # Add version history if requested
     if include_versions:
         # Get version history from repository
@@ -404,28 +396,27 @@ async def get_workflow_definition(
             }
             for v in versions
         ]
-    
+
     # Add usage stats if requested
     if include_stats:
         # Get stats from execution service
         exec_service = WorkflowExecutionService(session)
         run_repo = exec_service.run_repo
-        
+
         # Get run statistics
         runs, total = await run_repo.list_runs_by_definition(
             definition_id=definition_id,
             limit=0  # Just get count
         )
-        
+
         response.stats = {
             "total_runs": total,
             "active_runs": 0,  # Would need specific query
             "avg_completion_time_hours": 0,  # Would need aggregation
             "success_rate": 0  # Would need calculation
         }
-    
-    return response
 
+    return response
 
 @router.post(
     "/{definition_id}/validate",
@@ -440,38 +431,37 @@ async def validate_workflow_definition(
 ) -> ValidationResult:
     """
     Validate a workflow definition.
-    
+
     - Performs schema validation
     - Checks for errors and warnings
     - Returns detailed validation results
     """
     service = WorkflowAuthoringService(session)
-    
+
     definition = await service.repository.get(definition_id)
     if not definition:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow definition {definition_id} not found"
         )
-    
+
     # Check account access
     if definition.account_id != current_user.account_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this workflow definition"
         )
-    
+
     validation_results = await service.validate_schema(definition.schema_json)
-    
+
     errors = [r for r in validation_results if r.startswith("ERROR")]
     warnings = [r for r in validation_results if r.startswith("WARNING")]
-    
+
     return ValidationResult(
         valid=len(errors) == 0,
         errors=errors,
         warnings=warnings
     )
-
 
 @router.post(
     "/{definition_id}/deprecate",
@@ -488,7 +478,7 @@ async def deprecate_workflow_definition(
 ) -> WorkflowDefinitionResponse:
     """
     Deprecate a workflow definition.
-    
+
     - Changes status to DEPRECATED
     - Only Admin/SPG can deprecate
     - Optionally specify replacement
@@ -499,9 +489,9 @@ async def deprecate_workflow_definition(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Admin or SPG roles can deprecate workflows"
         )
-    
+
     service = WorkflowAuthoringService(session)
-    
+
     # Get existing definition
     existing = await service.repository.get(definition_id)
     if not existing:
@@ -509,14 +499,14 @@ async def deprecate_workflow_definition(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow definition {definition_id} not found"
         )
-    
+
     # Check account access
     if existing.account_id != current_user.account_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this workflow definition"
         )
-    
+
     try:
         definition = await service.deprecate_workflow(
             definition_id=definition_id,
@@ -524,9 +514,9 @@ async def deprecate_workflow_definition(
             reason=reason,
             replacement_id=replacement_id
         )
-        
+
         return _convert_to_response(definition, current_user)
-        
+
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -537,7 +527,6 @@ async def deprecate_workflow_definition(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to deprecate workflow definition: {str(e)}"
         )
-
 
 @router.get(
     "/by-slug/{slug}",
@@ -554,28 +543,27 @@ async def get_workflow_by_slug(
 ) -> WorkflowDefinitionResponse:
     """
     Get workflow definition by slug.
-    
+
     - Lookup by slug instead of ID
     - Optional version specification
     - Returns latest published if version not specified
     """
     service = WorkflowAuthoringService(session)
-    
+
     definition = await service.get_workflow(
         account_id=current_user.account_id,
         slug=slug,
         version=version,
         workspace_id=workspace_id or current_user.workspace_id
     )
-    
+
     if not definition:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow definition with slug '{slug}' not found"
         )
-    
-    return _convert_to_response(definition, current_user)
 
+    return _convert_to_response(definition, current_user)
 
 # Note: Exception handlers should be registered at the app level, not router level
 # These are included for documentation purposes only

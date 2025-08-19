@@ -14,7 +14,6 @@ from sqlalchemy.dialects.postgresql import insert
 from core_platform.entities.finance import AOPProjectYear
 from core_platform.repositories.base import BaseRepository
 
-
 class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     """Repository for AOP Project Year data operations"""
     
@@ -37,8 +36,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         """
         stmt = select(AOPProjectYear).where(
             and_(
-                AOPProjectYear.id == year_id,
-                AOPProjectYear.deleted_at.is_(None)
+                AOPProjectYear.id == year_id
             )
         )
         
@@ -63,8 +61,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         stmt = select(AOPProjectYear).where(
             and_(
                 AOPProjectYear.project_id == project_id,
-                AOPProjectYear.fiscal_year == fiscal_year,
-                AOPProjectYear.deleted_at.is_(None)
+                AOPProjectYear.fiscal_year == fiscal_year
             )
         )
         
@@ -86,8 +83,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         """
         stmt = select(AOPProjectYear).where(
             and_(
-                AOPProjectYear.project_id == project_id,
-                AOPProjectYear.deleted_at.is_(None)
+                AOPProjectYear.project_id == project_id
             )
         ).order_by(AOPProjectYear.fiscal_year)
         
@@ -122,8 +118,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             update(AOPProjectYear)
             .where(
                 and_(
-                    AOPProjectYear.id == year_id,
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProjectYear.id == year_id
                 )
             )
             .values(**update_data)
@@ -225,8 +220,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
             update(AOPProjectYear)
             .where(
                 and_(
-                    AOPProjectYear.project_id == project_id,
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProjectYear.project_id == project_id
                 )
             )
             .values(deleted_at=datetime.now(timezone.utc))

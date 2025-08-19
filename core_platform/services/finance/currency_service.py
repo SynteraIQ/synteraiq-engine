@@ -14,7 +14,6 @@ from sqlalchemy import select, and_
 
 logger = logging.getLogger(__name__)
 
-
 class CurrencyService:
     """Service for handling currency conversions and exchange rates"""
     
@@ -303,7 +302,6 @@ class CurrencyService:
                     f"but amount_in_base is {amount_in_base} {base_currency}"
                 )
         return True
-
 
 # Singleton instance
 _currency_service = None

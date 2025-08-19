@@ -20,7 +20,7 @@ from api_gateway.contracts.base import BaseContract, TimestampedContract
 
 class AOPProjectYearRequest(BaseContract):
     """Contract for year allocation data"""
-    
+
     fiscal_year: int = Field(
         ...,
         ge=2020,
@@ -28,51 +28,51 @@ class AOPProjectYearRequest(BaseContract):
         description="Fiscal year",
         example=2025
     )
-    
+
     currency: Optional[str] = Field(
         None,
         max_length=3,
         description="Currency code (defaults to base currency)",
         example="USD"
     )
-    
+
     exchange_rate: Optional[Decimal] = Field(
         None,
         gt=0,
         description="Exchange rate to base currency"
     )
-    
+
     # Budget amounts
     amount_in_currency: Optional[Decimal] = Field(
         None,
         description="Amount in original currency"
     )
-    
+
     planned: Decimal = Field(
         Decimal("0"),
         description="Planned budget"
     )
-    
+
     actuals_till_date: Decimal = Field(
         Decimal("0"),
         description="Actuals spent till date"
     )
-    
+
     estimate: Decimal = Field(
         Decimal("0"),
         description="Estimated budget"
     )
-    
+
     likely: Decimal = Field(
         Decimal("0"),
         description="Likely budget"
     )
-    
+
     approved: Decimal = Field(
         Decimal("0"),
         description="Approved budget"
     )
-    
+
     class Config:
         title = "AOP Project Year"
         description = "Year allocation for AOP project"
@@ -80,7 +80,7 @@ class AOPProjectYearRequest(BaseContract):
 
 class CreateAOPProjectRequest(BaseContract):
     """Contract for creating a new AOP project"""
-    
+
     # Basic Information
     project_no: Optional[str] = Field(
         None,
@@ -88,7 +88,7 @@ class CreateAOPProjectRequest(BaseContract):
         description="Project number (auto-generated if not provided)",
         example="AOP-2025-001"
     )
-    
+
     name: str = Field(
         ...,
         min_length=3,
@@ -96,72 +96,72 @@ class CreateAOPProjectRequest(BaseContract):
         description="Project name",
         example="IT Infrastructure Upgrade"
     )
-    
+
     description: Optional[str] = Field(
         None,
         max_length=2000,
         description="Project description"
     )
-    
+
     department: str = Field(
         ...,
         description="Department name",
         example="Information Technology"
     )
-    
+
     # Classification
     type: str = Field(
         "GROWTH",
         description="Project type: GROWTH, MAINTENANCE, REPLACEMENT, etc.",
         example="GROWTH"
     )
-    
+
     nature: str = Field(
         "INFRASTRUCTURE",
         description="Project nature: INFRASTRUCTURE, SOFTWARE, etc.",
         example="INFRASTRUCTURE"
     )
-    
+
     priority: str = Field(
         "p2",
         description="Priority: p1, p2, p3, p4",
         example="p2"
     )
-    
+
     category: Optional[str] = Field(
         None,
         description="Project category"
     )
-    
+
     # WBS Information
     io_wbs_issued: bool = Field(
         False,
         description="Whether IO/WBS has been issued"
     )
-    
+
     wbs_number: Optional[str] = Field(
         None,
         description="WBS number if issued"
     )
-    
+
     covered_in_mytp: bool = Field(
         False,
         description="Whether covered in MYTP"
     )
-    
+
     # Status and version
     status: str = Field(
         "draft",
         description="Project status",
         example="draft"
     )
-    
+
     # Year allocations
     years: List[AOPProjectYearRequest] = Field(
         default_factory=list,
         description="Year-wise budget allocations"
     )
-    
+
     class Config:
         title = "Create AOP Project"
         description = "Contract for creating AOP project with year allocations"
@@ -187,7 +187,7 @@ class CreateAOPProjectRequest(BaseContract):
 
 class UpdateAOPProjectRequest(BaseContract):
     """Contract for updating an AOP project"""
-    
+
     # All fields optional for partial updates
     name: Optional[str] = Field(
         None,
@@ -195,64 +195,64 @@ class UpdateAOPProjectRequest(BaseContract):
         max_length=255,
         description="Updated project name"
     )
-    
+
     description: Optional[str] = Field(
         None,
         max_length=2000,
         description="Updated description"
     )
-    
+
     department: Optional[str] = Field(
         None,
         description="Updated department"
     )
-    
+
     type: Optional[str] = Field(
         None,
         description="Updated type"
     )
-    
+
     nature: Optional[str] = Field(
         None,
         description="Updated nature"
     )
-    
+
     priority: Optional[str] = Field(
         None,
         description="Updated priority"
     )
-    
+
     category: Optional[str] = Field(
         None,
         description="Updated category"
     )
-    
+
     io_wbs_issued: Optional[bool] = Field(
         None,
         description="Updated WBS status"
     )
-    
+
     wbs_number: Optional[str] = Field(
         None,
         description="Updated WBS number"
     )
-    
+
     covered_in_mytp: Optional[bool] = Field(
         None,
         description="Updated MYTP coverage"
     )
-    
+
     status: Optional[str] = Field(
         None,
         description="Updated status"
     )
-    
+
     # Year updates
     years: Optional[List[AOPProjectYearRequest]] = Field(
         None,
         description="Updated year allocations"
     )
-    
+
     class Config:
         title = "Update AOP Project"
         description = "Contract for updating AOP projects"
@@ -260,23 +260,23 @@ class UpdateAOPProjectRequest(BaseContract):
 
 class AOPUploadRequest(BaseContract):
     """Contract for uploading AOP data from Excel/CSV"""
-    
+
     fiscal_year: Optional[int] = Field(
         None,
         description="Fiscal year override"
     )
-    
+
     validate_only: bool = Field(
         False,
         description="Only validate without saving"
     )
-    
+
     version_note: Optional[str] = Field(
         None,
         max_length=500,
         description="Note for this version"
     )
-    
+
     class Config:
         title = "AOP Upload Request"
         description = "Contract for Excel/CSV upload"
@@ -288,15 +288,15 @@ class AOPUploadRequest(BaseContract):
 
 class AOPProjectYearResponse(BaseContract):
     """Response contract for year allocation"""
-    
+
     id: UUID
     project_id: UUID
     fiscal_year: int
-    
+
     # Currency information
     currency: str = Field("USD", description="Currency code")
     exchange_rate: Decimal = Field(Decimal("1.0"), description="Exchange rate")
-    
+
     # Amounts
     amount_in_currency: Optional[Decimal] = None
     amount_in_base: Optional[Decimal] = None
@@ -305,17 +305,17 @@ class AOPProjectYearResponse(BaseContract):
     estimate: Decimal = Decimal("0")
     likely: Decimal = Decimal("0")
     approved: Decimal = Decimal("0")
-    
+
     # Computed
     @property
     def variance(self) -> Decimal:
         """Calculate variance between planned and likely"""
         return self.likely - self.planned
-    
+
     # Timestamps
     created_at: datetime
     updated_at: datetime
-    
+
     class Config:
         title = "AOP Project Year Response"
         description = "Year allocation details"
@@ -323,63 +323,62 @@ class AOPProjectYearResponse(BaseContract):
 
 class AOPProjectResponse(TimestampedContract):
     """Response contract for AOP project"""
-    
+
     # Core fields
     id: UUID
     account_id: UUID
     dept_id: UUID
-    
+
     # Project identification
     project_no: str
     name: str
     description: Optional[str] = None
     department: str
-    
+
     # Classification
     type: str
     nature: str
     priority: str
     category: Optional[str] = None
-    
+
     # WBS Information
     io_wbs_issued: bool = False
     wbs_number: Optional[str] = None
     covered_in_mytp: bool = False
-    
+
     # Status and versioning
     status: str = "draft"
-    version: int = 1
-    
+
     # Year allocations
     years: List[AOPProjectYearResponse] = Field(
         default_factory=list,
         description="Year-wise allocations"
     )
-    
+
     # Computed totals (in base currency)
     @property
     def total_planned(self) -> Decimal:
         """Sum of all planned amounts"""
         return sum(year.planned for year in self.years)
-    
+
     @property
     def total_approved(self) -> Decimal:
         """Sum of all approved amounts"""
         return sum(year.approved for year in self.years)
-    
+
     @property
     def total_actuals(self) -> Decimal:
         """Sum of all actuals"""
         return sum(year.actuals_till_date for year in self.years)
-    
+
     @property
     def balance(self) -> Decimal:
         """Total planned minus actuals"""
         return self.total_planned - self.total_actuals
-    
+
     # Timestamps
     deleted_at: Optional[datetime] = None
-    
+
     class Config:
         title = "AOP Project Response"
         description = "Complete AOP project with year allocations"
@@ -387,42 +386,42 @@ class AOPProjectResponse(TimestampedContract):
 
 class AOPProjectListResponse(BaseContract):
     """Response contract for paginated AOP project list"""
-    
+
     items: List[AOPProjectResponse] = Field(
         ...,
         description="List of AOP projects"
     )
-    
+
     total: int = Field(
         ...,
         description="Total number of projects"
     )
-    
+
     page: int = Field(
         ...,
         description="Current page"
     )
-    
+
     page_size: int = Field(
         ...,
         description="Items per page"
     )
-    
+
     total_pages: int = Field(
         ...,
         description="Total pages"
     )
-    
+
     has_next: bool = Field(
         ...,
         description="Has next page"
     )
-    
+
     has_prev: bool = Field(
         ...,
         description="Has previous page"
     )
-    
+
     class Config:
         title = "AOP Project List"
         description = "Paginated list of AOP projects"
@@ -430,7 +429,7 @@ class AOPProjectListResponse(BaseContract):
 
 class AOPUploadResponse(BaseContract):
     """Response contract for AOP upload"""
-    
+
     success: bool
     version: int
     projects_created: int = 0
@@ -438,7 +437,7 @@ class AOPUploadResponse(BaseContract):
     errors: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
     processing_time: float
-    
+
     class Config:
         title = "AOP Upload Response"
         description = "Result of AOP data upload"
@@ -446,52 +445,52 @@ class AOPUploadResponse(BaseContract):
 
 class AOPDashboardMetricsResponse(BaseContract):
     """Response contract for AOP dashboard metrics"""
-    
+
     # Currency
     base_currency: str = Field(
         ...,
         description="Base currency for all amounts"
     )
-    
+
     # Overall metrics
     total_projects: int
     total_budget: Decimal = Field(
         ...,
         description="Total budget in base currency"
     )
-    
+
     # Status breakdown
     projects_by_status: Dict[str, int] = Field(
         default_factory=dict,
         description="Count by status"
     )
-    
+
     # Type breakdown
     projects_by_type: Dict[str, int] = Field(
         default_factory=dict,
         description="Count by type"
     )
-    
+
     # Priority breakdown
     projects_by_priority: Dict[str, int] = Field(
         default_factory=dict,
         description="Count by priority"
     )
-    
+
     # Budget metrics
     total_approved_budget: Decimal = Decimal("0")
     total_pending_budget: Decimal = Decimal("0")
-    
+
     # Year-wise breakdown
     budget_by_year: Dict[int, Decimal] = Field(
         default_factory=dict,
         description="Budget by fiscal year"
     )
-    
+
     # Recent activity
     recently_updated: int = 0
     latest_version: int = 1
-    
+
     # Computed metrics
     @property
     def approval_rate(self) -> float:
@@ -500,14 +499,14 @@ class AOPDashboardMetricsResponse(BaseContract):
             return 0.0
         approved = self.projects_by_status.get('approved', 0)
         return (approved / self.total_projects) * 100
-    
+
     @property
     def average_project_budget(self) -> Decimal:
         """Average budget per project"""
         if self.total_projects == 0:
             return Decimal("0")
         return self.total_budget / self.total_projects
-    
+
     class Config:
         title = "AOP Dashboard Metrics"
         description = "Dashboard metrics for AOP projects"

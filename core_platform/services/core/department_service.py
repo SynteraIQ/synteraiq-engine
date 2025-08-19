@@ -17,7 +17,6 @@ from core_platform.entities.core import Workspace
 
 logger = logging.getLogger(__name__)
 
-
 class DepartmentService(BaseService):
     """Service for managing departments"""
     
@@ -26,7 +25,8 @@ class DepartmentService(BaseService):
         account_id: UUID,
         department_code: str,
         department_name: Optional[str] = None,
-        check_workspace: bool = True
+        check_workspace: bool = True,
+        default_workspace_id: Optional[UUID] = None
     ) -> Department:
         """
         Find existing department or create new one.
@@ -48,8 +48,7 @@ class DepartmentService(BaseService):
         stmt = select(Department).where(
             and_(
                 Department.account_id == account_id,
-                Department.code == dept_code,
-                Department.deleted_at.is_(None)
+                Department.code == dept_code
             )
         )
         result = await self.session.execute(stmt)
@@ -61,24 +60,45 @@ class DepartmentService(BaseService):
         
         logger.info(f"[DEPT] Department not found, creating new: code={dept_code}, name={department_name or dept_code}")
         
-        # Create new department
-        department = Department(
-            account_id=account_id,
-            code=dept_code,
-            name=department_name or dept_code,
-            is_active=True,
-            requires_approval=True
-        )
+        # Find workspace - either matching or default
+        workspace_id = None
         
         # Check if there's a workspace matching this department
         if check_workspace:
             logger.info(f"[DEPT] Searching for matching workspace for department: {dept_code}")
             workspace = await self._find_matching_workspace(account_id, dept_code, department_name)
             if workspace:
-                department.workspace_id = workspace.id
+                workspace_id = workspace.id
                 logger.info(f"[DEPT] ✓ Linked department {dept_code} to workspace: id={workspace.id}, name={workspace.name}")
             else:
                 logger.info(f"[DEPT] No matching workspace found for department: {dept_code}")
+        
+        # Use default workspace if no matching workspace found
+        if not workspace_id:
+            if default_workspace_id:
+                workspace_id = default_workspace_id
+                logger.info(f"[DEPT] Using provided default workspace: {default_workspace_id}")
+            else:
+                # Get any workspace for this account as fallback
+                stmt = select(Workspace).where(
+                    Workspace.account_id == account_id
+                ).limit(1)
+                result = await self.session.execute(stmt)
+                workspace = result.scalar_one_or_none()
+                if workspace:
+                    workspace_id = workspace.id
+                    logger.info(f"[DEPT] Using fallback workspace: {workspace_id}")
+                else:
+                    raise ValueError(f"No workspace found for account {account_id}")
+        
+        # Create new department with workspace_id
+        department = Department(
+            account_id=account_id,
+            workspace_id=workspace_id,  # Always set workspace_id
+            code=dept_code,
+            name=department_name or dept_code,
+            is_active=True
+        )
         
         self.session.add(department)
         await self.session.flush()
@@ -104,8 +124,7 @@ class DepartmentService(BaseService):
         stmt = select(Workspace).where(
             and_(
                 Workspace.account_id == account_id,
-                Workspace.type == 'department',
-                Workspace.deleted_at.is_(None)
+                Workspace.type == 'department'
             )
         )
         result = await self.session.execute(stmt)
@@ -124,8 +143,7 @@ class DepartmentService(BaseService):
         # Try more flexible matching
         stmt = select(Workspace).where(
             and_(
-                Workspace.account_id == account_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.account_id == account_id
             )
         )
         result = await self.session.execute(stmt)
@@ -150,8 +168,7 @@ class DepartmentService(BaseService):
         stmt = select(Department).where(
             and_(
                 Department.account_id == account_id,
-                Department.code == code.upper(),
-                Department.deleted_at.is_(None)
+                Department.code == code.upper()
             )
         )
         result = await self.session.execute(stmt)
@@ -166,8 +183,7 @@ class DepartmentService(BaseService):
             selectinload(Department.workspace)
         ).where(
             and_(
-                Department.id == department_id,
-                Department.deleted_at.is_(None)
+                Department.id == department_id
             )
         )
         result = await self.session.execute(stmt)
@@ -180,8 +196,7 @@ class DepartmentService(BaseService):
     ) -> List[Department]:
         """List all departments for an account"""
         conditions = [
-            Department.account_id == account_id,
-            Department.deleted_at.is_(None)
+            Department.account_id == account_id
         ]
         
         if active_only:
@@ -199,8 +214,7 @@ class DepartmentService(BaseService):
         """Update department details"""
         stmt = select(Department).where(
             and_(
-                Department.id == department_id,
-                Department.deleted_at.is_(None)
+                Department.id == department_id
             )
         )
         result = await self.session.execute(stmt)
@@ -211,10 +225,8 @@ class DepartmentService(BaseService):
         
         # Update allowed fields
         allowed_fields = [
-            'name', 'description', 'cost_center', 
-            'budget_owner_email', 'budget_approver_email',
-            'is_active', 'requires_approval', 'max_auto_approval_amount',
-            'workspace_id', 'parent_department_id'
+            'name', 'description', 'code',
+            'is_active', 'workspace_id'
         ]
         
         for field in allowed_fields:

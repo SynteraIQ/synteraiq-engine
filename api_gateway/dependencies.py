@@ -82,8 +82,7 @@ async def get_current_user_with_db(
         
         # Get user from database
         stmt = select(User).where(
-            User.id == UUID(user_id),
-            User.deleted_at.is_(None)
+            User.id == UUID(user_id)
         )
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()

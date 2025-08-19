@@ -18,7 +18,6 @@ from core_platform.entities.core import (
 )
 from core_platform.services.base import BaseService
 
-
 class AccountService(BaseService):
     """
     Service layer for account management.

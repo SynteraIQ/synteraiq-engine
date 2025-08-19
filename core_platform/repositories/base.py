@@ -14,7 +14,6 @@ from sqlalchemy.exc import IntegrityError
 # Generic type for entities
 T = TypeVar('T')
 
-
 class BaseRepository(Generic[T]):
     """
     Base repository class with common database operations.

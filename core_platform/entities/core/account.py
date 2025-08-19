@@ -6,9 +6,9 @@ from sqlalchemy import (
     Index,
     ForeignKey
 )
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 from .base import BaseEntity
-from .mixins import SoftDeleteMixin
 from core_platform.entities.enums import (
     AccountType,
     AccountStatus,
@@ -17,7 +17,7 @@ from core_platform.entities.enums import (
 )
 
 
-class Account(BaseEntity, SoftDeleteMixin):
+class Account(BaseEntity):
     """Multi-tenant account - top-level enterprise container"""
     __tablename__ = "accounts"
     __table_args__ = (

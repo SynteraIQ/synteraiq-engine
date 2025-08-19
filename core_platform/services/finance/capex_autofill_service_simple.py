@@ -53,7 +53,6 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-
 @dataclass
 class CapExForm:
     """Structured CapEx form data model for MVP
@@ -84,7 +83,6 @@ class CapExForm:
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API response"""
         return asdict(self)
-
 
 class DocumentExtractor:
     """Extract text from various document formats
@@ -232,7 +230,6 @@ class DocumentExtractor:
         except Exception as e:
             logger.error(f"Error extracting Excel: {e}")
             return ""
-
 
 class OpenAIExtractor:
     """Extract CapEx information using OpenAI"""
@@ -386,7 +383,6 @@ Important:
         }
         
         return form
-
 
 class CapExAutofillService:
     """
@@ -727,7 +723,6 @@ class CapExAutofillService:
             merged.confidence_scores['overall'] = overall
         
         return merged
-
 
 # For dependency injection in FastAPI
 async def get_autofill_service(session: AsyncSession) -> CapExAutofillService:

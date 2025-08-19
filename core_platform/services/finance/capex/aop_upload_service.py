@@ -36,7 +36,6 @@ from core_platform.configuration.finance.column_mapping_loader import ColumnMapp
 
 logger = logging.getLogger(__name__)
 
-
 class AOPUploadService:
     """Service for processing AOP project uploads with validation."""
 
@@ -222,8 +221,7 @@ class AOPUploadService:
         file: bytes,
         filename: str,
         account_id: UUID,
-        user_id: UUID,
-        version_note: Optional[str] = None
+        user_id: UUID
     ) -> Dict[str, Any]:
         """
         Process AOP upload file with validation and duplicate checking.
@@ -233,7 +231,6 @@ class AOPUploadService:
             filename: Original filename for format detection
             account_id: Account UUID
             user_id: User UUID performing upload
-            version_note: Optional note for this version
 
         Returns:
             Summary dictionary with projects created, skipped, and errors
@@ -283,10 +280,6 @@ class AOPUploadService:
 
                 # 4. Load department mappings
                 # No longer need to load departments since we store them as text
-
-                # 5. Get next version number
-                version = await self._get_next_version(account_id)
-                logger.info(f"Using version number: {version}")
 
                 # 5. Validate and process each row
                 validated_projects = []
@@ -347,7 +340,6 @@ class AOPUploadService:
                         created_count = await self._bulk_create_projects(
                             new_projects,
                             account_id,
-                            version,
                             user_id
                         )
                         projects_created = created_count
@@ -357,7 +349,6 @@ class AOPUploadService:
                         updated_count = await self._bulk_update_existing_projects(
                             existing_projects,
                             account_id,
-                            version,
                             user_id
                         )
                         # Update count already incremented above
@@ -397,27 +388,32 @@ class AOPUploadService:
                 # Get file extension
                 file_ext = filename.split('.')[-1].lower() if '.' in filename else ''
                 
+                # Get default workspace for upload history
+                workspace_stmt = select(Workspace).where(
+                    Workspace.account_id == account_id
+                ).limit(1)
+                workspace_result = await self.session.execute(workspace_stmt)
+                default_workspace = workspace_result.scalar_one_or_none()
+                
+                if not default_workspace:
+                    raise ValueError(f"No workspace found for account {account_id}")
+                
                 upload_history = AOPUploadHistory(
                     account_id=account_id,
+                    workspace_id=default_workspace.id,
                     filename=filename,
-                    file_size=len(file) if isinstance(file, bytes) else None,
-                    file_type=file_ext,
-                    version=version,
-                    version_note=version_note,
-                    status=status,
+                    original_filename=filename,
+                    file_size=len(file) if isinstance(file, bytes) else 0,
+                    file_type=file_ext.upper(),
+                    status=status.upper(),
                     projects_created=projects_created,
                     projects_updated=projects_updated,
                     projects_skipped=projects_skipped,
-                    total_rows=len(rows),
-                    error_count=len(errors),
-                    errors=errors[:10] if errors else None,  # Store first 10 errors
-                    warnings=None,  # Can be populated later if we add warnings
-                    processing_time_ms=processing_time_ms,
+                    error_details=errors[:10] if errors else [],
+                    processing_notes=f"Processed {len(rows)} rows",
                     uploaded_by=user_id,
-                    metadata_json={
-                        'base_currency': self._base_currency,
-                        'fiscal_year': fiscal_year if 'fiscal_year' in locals() else None
-                    },
+                    uploaded_at=datetime.utcnow(),
+                    processed_at=datetime.utcnow(),
                     created_by=user_id,
                     updated_by=user_id
                 )
@@ -432,8 +428,6 @@ class AOPUploadService:
 
             return {
                 'success': is_success,
-                'version': version,
-                'version_note': version_note,
                 'projects_created': projects_created,
                 'projects_updated': projects_updated,
                 'projects_skipped': projects_skipped,
@@ -453,22 +447,34 @@ class AOPUploadService:
                 processing_time_ms = int((time.time() - start_time) * 1000)
                 file_ext = filename.split('.')[-1].lower() if '.' in filename else ''
                 
+                # Get default workspace for upload history
+                workspace_stmt = select(Workspace).where(
+                    Workspace.account_id == account_id
+                ).limit(1)
+                workspace_result = await self.session.execute(workspace_stmt)
+                default_workspace = workspace_result.scalar_one_or_none()
+                
+                if not default_workspace:
+                    logger.error(f"No workspace found for account {account_id}")
+                    # Skip saving history if no workspace
+                    raise
+                
                 upload_history = AOPUploadHistory(
                     account_id=account_id,
+                    workspace_id=default_workspace.id,
                     filename=filename,
-                    file_size=len(file) if isinstance(file, bytes) else None,
-                    file_type=file_ext,
-                    version=0,  # No version for failed uploads
-                    version_note=version_note,
-                    status='failed',
+                    original_filename=filename,
+                    file_size=len(file) if isinstance(file, bytes) else 0,
+                    file_type=file_ext.upper(),
+                    status='FAILED',
                     projects_created=0,
                     projects_updated=0,
                     projects_skipped=0,
-                    total_rows=0,
-                    error_count=1,
-                    errors=[str(e)],
-                    processing_time_ms=processing_time_ms,
+                    error_details=[str(e)],
+                    processing_notes=f"Upload failed: {str(e)}",
                     uploaded_by=user_id,
+                    uploaded_at=datetime.utcnow(),
+                    processed_at=datetime.utcnow(),
                     created_by=user_id,
                     updated_by=user_id
                 )
@@ -488,8 +494,6 @@ class AOPUploadService:
                 'projects_updated': 0,
                 'projects_skipped': 0,
                 'total_rows': 0,
-                'version': 0,
-                'version_note': version_note,
                 'processing_time': time.time() - start_time,
                 'uploaded_by': str(user_id) if 'user_id' in locals() else '',
                 'uploaded_at': datetime.utcnow().isoformat()
@@ -906,8 +910,7 @@ class AOPUploadService:
         """Load existing projects for duplicate checking."""
         stmt = select(AOPProject).where(
             and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         )
 
@@ -933,17 +936,10 @@ class AOPUploadService:
     # Removed _load_departments method - no longer needed since department is stored as text
     # Removed _get_dept_id method - no longer needed since department is stored as text
 
-    async def _get_next_version(self, account_id: UUID) -> int:
-        """Get next version number for the account."""
-        latest = await self.project_repo.get_latest_version(account_id)
-        # Ensure latest is an integer (it should already be, but being safe)
-        return int(latest) + 1 if latest is not None else 1
-
     async def _bulk_create_projects(
         self,
         projects_data: List[Dict],
         account_id: UUID,
-        version: int,
         user_id: UUID
     ) -> int:
         """
@@ -957,8 +953,7 @@ class AOPUploadService:
         from sqlalchemy import select, and_
         workspace_stmt = select(Workspace).where(
             and_(
-                Workspace.account_id == account_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.account_id == account_id
             )
         ).limit(1)
         workspace_result = await self.session.execute(workspace_stmt)
@@ -986,7 +981,8 @@ class AOPUploadService:
                     account_id=account_id,
                     department_code=dept_name[:50],  # Use first 50 chars as code
                     department_name=dept_name,
-                    check_workspace=True
+                    check_workspace=True,
+                    default_workspace_id=default_workspace.id
                 )
                 department_cache[dept_name] = department
                 logger.info(f"[AOP] Department cached: {dept_name} -> id={department.id}")
@@ -999,6 +995,9 @@ class AOPUploadService:
             logger.info(f"[AOP] Project will use workspace: {project_workspace_id} (dept_workspace={department.workspace_id is not None})")
             
             # Create project entity
+            # Use fiscal_year from data if available, otherwise use current year
+            fiscal_year = data.get('fiscal_year', datetime.now().year)
+            
             project = AOPProject(
                 id=uuid4(),
                 account_id=account_id,
@@ -1016,7 +1015,7 @@ class AOPUploadService:
                 io_wbs_issued=False,
                 covered_in_mytp=False,
                 status=data.get('status') or 'draft',  # Use status from Excel if provided, otherwise default to 'draft'
-                version=version
+                fiscal_year=fiscal_year  # Add fiscal year
             )
 
             created_projects.append(project)
@@ -1052,7 +1051,6 @@ class AOPUploadService:
         self,
         projects_data: List[Dict[str, Any]],
         account_id: UUID,
-        version: int,
         user_id: UUID
     ) -> int:
         """
@@ -1061,7 +1059,6 @@ class AOPUploadService:
         Args:
             projects_data: List of project data dicts with '_existing_id' field
             account_id: Account UUID
-            version: Version number for this upload
             user_id: User performing the upload
             
         Returns:
@@ -1070,6 +1067,16 @@ class AOPUploadService:
         from sqlalchemy import update, delete
         
         updated_count = 0
+        
+        # Get default workspace for departments
+        workspace_stmt = select(Workspace).where(
+            Workspace.account_id == account_id
+        ).limit(1)
+        workspace_result = await self.session.execute(workspace_stmt)
+        default_workspace = workspace_result.scalar_one_or_none()
+        
+        if not default_workspace:
+            raise ValueError(f"No workspace found for account {account_id}")
         
         for data in projects_data:
             project_id = data.get('_existing_id')
@@ -1086,7 +1093,8 @@ class AOPUploadService:
                     account_id=account_id,
                     department_code=dept_name[:50],
                     department_name=dept_name,
-                    check_workspace=True
+                    check_workspace=True,
+                    default_workspace_id=default_workspace.id
                 )
                 department_id = department.id
             
@@ -1103,7 +1111,6 @@ class AOPUploadService:
                 'wbs_number': data.get('wbs_number'),
                 'io_wbs_issued': data.get('io_wbs_issued', False),
                 'covered_in_mytp': data.get('covered_in_mytp', False),
-                'version': version,
                 'updated_at': datetime.utcnow(),
                 'updated_by': user_id
             }
@@ -1192,7 +1199,6 @@ class AOPUploadService:
                 'nature': project.nature if project.nature else None,  # String field
                 'priority': project.priority if project.priority else None,  # Already a string from enum
                 'status': project.status if project.status else None,  # String field
-                'version': project.version,
                 'created_at': project.created_at.isoformat() if project.created_at else None,
                 'updated_at': project.updated_at.isoformat() if project.updated_at else None,
                 'years': []
@@ -1260,6 +1266,5 @@ class AOPUploadService:
             ],
             'by_status': metrics.projects_by_status,
             'by_type': metrics.projects_by_type,
-            'by_priority': metrics.projects_by_priority,
-            'latest_version': metrics.latest_version
+            'by_priority': metrics.projects_by_priority
         }

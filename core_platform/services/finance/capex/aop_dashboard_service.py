@@ -29,7 +29,6 @@ from ..finance_config_service import get_finance_config_service
 
 logger = logging.getLogger(__name__)
 
-
 class AOPDashboardService:
     """
     Service for generating AOP dashboard metrics.
@@ -63,8 +62,7 @@ class AOPDashboardService:
         # Base query
         base_query = select(AOPProject).where(
             and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         )
 
@@ -110,8 +108,7 @@ class AOPDashboardService:
         # Get latest version
         latest_version_query = select(func.max(AOPProject.version)).where(
             and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         )
         if department:
@@ -156,9 +153,7 @@ class AOPDashboardService:
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None),
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
         )
@@ -193,9 +188,7 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.status == "approved",
-                    AOPProject.deleted_at.is_(None),
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProject.status == "approved"
                 )
             )
         )
@@ -225,9 +218,7 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.status.in_(["submitted", "under_review"]),
-                    AOPProject.deleted_at.is_(None),
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProject.status.in_(["submitted", "under_review"])
                 )
             )
         )
@@ -251,8 +242,7 @@ class AOPDashboardService:
             )
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
             .group_by(AOPProject.status)
@@ -282,8 +272,7 @@ class AOPDashboardService:
             )
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
             .group_by(AOPProject.type)
@@ -313,8 +302,7 @@ class AOPDashboardService:
             )
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
             .group_by(AOPProject.priority)
@@ -364,8 +352,7 @@ class AOPDashboardService:
             )
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
             .group_by(AOPProject.department)
@@ -401,9 +388,7 @@ class AOPDashboardService:
                 .where(
                     and_(
                         AOPProject.account_id == account_id,
-                        AOPProject.department == department_name,
-                        AOPProject.deleted_at.is_(None),
-                        AOPProjectYear.deleted_at.is_(None)
+                        AOPProject.department == department_name
                     )
                 )
             )
@@ -445,9 +430,7 @@ class AOPDashboardService:
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None),
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
             .group_by(AOPProjectYear.fiscal_year)
@@ -487,9 +470,7 @@ class AOPDashboardService:
             .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
             .where(
                 and_(
-                    AOPProject.account_id == account_id,
-                    AOPProject.deleted_at.is_(None),
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProject.account_id == account_id
                 )
             )
             .group_by(AOPProjectYear.currency)
@@ -526,8 +507,7 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.updated_at >= cutoff_date,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.updated_at >= cutoff_date
                 )
             )
         )
@@ -567,8 +547,7 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.department == department,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.department == department
                 )
             )
         )
@@ -600,9 +579,7 @@ class AOPDashboardService:
             .where(
                 and_(
                     AOPProject.account_id == account_id,
-                    AOPProject.department == department,
-                    AOPProject.deleted_at.is_(None),
-                    AOPProjectYear.deleted_at.is_(None)
+                    AOPProject.department == department
                 )
             )
         )

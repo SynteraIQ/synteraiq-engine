@@ -34,7 +34,6 @@ router = APIRouter(
     tags=["autofill"],
 )
 
-
 # Single endpoint
 @router.post(
     "/autofill",

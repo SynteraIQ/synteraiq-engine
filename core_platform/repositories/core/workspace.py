@@ -13,7 +13,6 @@ from sqlalchemy.orm import selectinload, joinedload
 from core_platform.entities.core import Workspace, WorkspaceType, Account
 from core_platform.repositories.base import BaseRepository
 
-
 class WorkspaceRepository(BaseRepository[Workspace]):
     """Repository for workspace data operations"""
     
@@ -30,11 +29,9 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         Returns:
             Workspace if found, None otherwise
         """
-        # Override to check deleted_at
         stmt = select(Workspace).where(
             and_(
-                Workspace.id == workspace_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.id == workspace_id
             )
         )
         result = await self.session.execute(stmt)
@@ -54,8 +51,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         stmt = select(Workspace).where(
             and_(
                 Workspace.slug == slug,
-                Workspace.account_id == account_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.account_id == account_id
             )
         )
         result = await self.session.execute(stmt)
@@ -80,8 +76,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         """
         stmt = select(Workspace).where(
             and_(
-                Workspace.account_id == account_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.account_id == account_id
             )
         )
         
@@ -109,8 +104,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         # Get workspace with parent and children
         stmt = select(Workspace).where(
             and_(
-                Workspace.id == workspace_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.id == workspace_id
             )
         ).options(
             selectinload(Workspace.parent),
@@ -306,8 +300,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         # Count child workspaces
         child_count_stmt = select(func.count(Workspace.id)).where(
             and_(
-                Workspace.parent_id == workspace_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.parent_id == workspace_id
             )
         )
         child_count_result = await self.session.execute(child_count_stmt)
@@ -345,8 +338,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         """
         stmt = select(func.count(Workspace.id)).where(
             and_(
-                Workspace.account_id == account_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.account_id == account_id
             )
         )
         
@@ -394,8 +386,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         """
         stmt = select(Workspace).where(
             and_(
-                Workspace.account_id == account_id,
-                Workspace.deleted_at.is_(None)
+                Workspace.account_id == account_id
             )
         )
         

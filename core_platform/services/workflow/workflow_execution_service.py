@@ -27,7 +27,6 @@ from flow.core.models import WorkflowDefinition as WorkflowModel
 from flow.core.validator import validate_and_normalize, ValidationError
 from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
 
-
 class WorkflowExecutionService:
     """Service for executing workflow runs."""
     

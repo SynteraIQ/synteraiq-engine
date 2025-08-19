@@ -16,11 +16,11 @@ from .core.role import UserRoleRepository
 from .finance.capex.aop_project import AOPProjectRepository
 from .finance.capex.aop_project_year import AOPProjectYearRepository
 from .finance.capex.capex_proposal import CapExProposalRepository
+from .finance.approval_threshold_repository import ApprovalThresholdRepository
 
 # Workflow repositories
 from .workflow.definition import WorkflowDefinitionRepository
 from .workflow.run import WorkflowRunRepository
-from .workflow.template import WorkflowTemplateRepository
 
 __all__ = [
     # Base
@@ -36,9 +36,9 @@ __all__ = [
     "AOPProjectRepository",
     "AOPProjectYearRepository",
     "CapExProposalRepository",
+    "ApprovalThresholdRepository",
     
     # Workflow
     "WorkflowDefinitionRepository",
     "WorkflowRunRepository",
-    "WorkflowTemplateRepository",
 ]

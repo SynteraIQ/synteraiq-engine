@@ -25,14 +25,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/aop")
 security = HTTPBearer()
 
-
 # ============================================================================
 # Dependencies
 # ============================================================================
 
 # Use the common get_current_user from dependencies
 get_current_user = get_current_user_from_deps
-
 
 # ============================================================================
 # Project Endpoints
@@ -88,7 +86,6 @@ async def create_project(
             detail="Failed to create project"
         )
 
-
 @router.get(
     "/projects/{project_id}",
     response_model=AOPProjectResponse,
@@ -129,7 +126,6 @@ async def get_project(
         )
 
     return AOPProjectResponse.model_validate(project)
-
 
 @router.get(
     "/projects",
@@ -191,7 +187,6 @@ async def list_projects(
 
     return [AOPProjectResponse.model_validate(p) for p in projects]
 
-
 @router.patch(
     "/projects/{project_id}",
     response_model=AOPProjectResponse,
@@ -240,7 +235,6 @@ async def update_project(
 
     return AOPProjectResponse.model_validate(project)
 
-
 @router.delete(
     "/projects/{project_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -278,7 +272,6 @@ async def delete_project(
         )
 
     return None
-
 
 @router.post(
     "/projects/{project_id}/upload",
@@ -329,7 +322,6 @@ async def upload_project_data(
 
     return AOPProjectResponse.model_validate(project)
 
-
 @router.patch(
     "/projects/{project_id}/status",
     response_model=AOPProjectResponse,
@@ -374,7 +366,6 @@ async def update_project_status(
 
     return AOPProjectResponse.model_validate(project)
 
-
 @router.post(
     "/projects/bulk",
     response_model=List[AOPProjectResponse],
@@ -417,7 +408,6 @@ async def bulk_create_projects(
 
     return [AOPProjectResponse.model_validate(p) for p in projects]
 
-
 @router.get(
     "/projects/version/latest",
     summary="Get Latest Version",
@@ -445,7 +435,6 @@ async def get_latest_version(
     latest_version = await service.get_latest_version(current_user.account_id)
 
     return {"latest_version": latest_version}
-
 
 @router.get(
     "/stats/summary",
@@ -477,7 +466,6 @@ async def get_project_statistics(
 
     return stats
 
-
 @router.get(
     "/metadata/filters",
     summary="Get Filter Options",
@@ -505,7 +493,6 @@ async def get_filter_metadata(
     metadata = await service.get_filter_metadata(current_user.account_id)
 
     return metadata
-
 
 # ============================================================================
 # Excel Upload Endpoint
@@ -579,10 +566,8 @@ async def upload_excel(
             file=content,
             filename=file.filename,
             account_id=current_user.account_id,
-            user_id=current_user.id,
-            version_note=version_note
+            user_id=current_user.id
         )
-
 
         return result
 

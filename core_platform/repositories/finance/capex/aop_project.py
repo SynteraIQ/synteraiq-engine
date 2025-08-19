@@ -15,7 +15,6 @@ from sqlalchemy.orm import selectinload
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.base import BaseRepository
 
-
 class AOPProjectRepository(BaseRepository[AOPProject]):
     """Repository for AOP Project data operations"""
     
@@ -41,8 +40,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         """
         stmt = select(AOPProject).where(
             and_(
-                AOPProject.id == project_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.id == project_id
             )
         ).options(selectinload(AOPProject.years))
         
@@ -70,8 +68,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         stmt = select(AOPProject).where(
             and_(
                 AOPProject.project_no == project_no,
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         ).options(selectinload(AOPProject.years))
         
@@ -139,8 +136,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         """
         stmt = select(AOPProject).where(
             and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         ).options(selectinload(AOPProject.years))
         
@@ -175,7 +171,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                     AOPProjectYear.project_id,
                     func.sum(AOPProjectYear.planned).label('total_budget')
                 )
-                .where(AOPProjectYear.deleted_at.is_(None))
+                .where()
                 .group_by(AOPProjectYear.project_id)
                 .subquery()
             )
@@ -211,7 +207,6 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         dept_stmt = select(AOPProject.department).where(
             and_(
                 AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None),
                 AOPProject.department.is_not(None)
             )
         ).distinct()
@@ -223,7 +218,6 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         status_stmt = select(AOPProject.status).where(
             and_(
                 AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None),
                 AOPProject.status.is_not(None)
             )
         ).distinct()
@@ -235,7 +229,6 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         type_stmt = select(AOPProject.type).where(
             and_(
                 AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None),
                 AOPProject.type.is_not(None)
             )
         ).distinct()
@@ -252,8 +245,6 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         ).where(
             and_(
                 AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None),
-                AOPProjectYear.deleted_at.is_(None),
                 AOPProjectYear.planned.is_not(None)
             )
         )
@@ -283,8 +274,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         """
         stmt = select(func.max(AOPProject.version)).where(
             and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         )
         
@@ -321,8 +311,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             update(AOPProject)
             .where(
                 and_(
-                    AOPProject.id == project_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.id == project_id
                 )
             )
             .values(**update_data)
@@ -351,8 +340,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             update(AOPProject)
             .where(
                 and_(
-                    AOPProject.id == project_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.id == project_id
                 )
             )
             .values(deleted_at=datetime.now(timezone.utc))
@@ -384,8 +372,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         
         stmt = select(func.count(AOPProject.id)).where(
             and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
+                AOPProject.account_id == account_id
             )
         )
         

@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 security = HTTPBearer()
 
-
 # ============================================================================
 # Request/Response Models
 # ============================================================================
@@ -37,7 +36,6 @@ class WorkspaceCreateRequest(BaseModel):
     display_name_override: Optional[str] = Field(None, max_length=100)
     meta_data: Optional[Dict[str, Any]] = None
 
-
 class WorkspaceUpdateRequest(BaseModel):
     """Update workspace request."""
     name: Optional[str] = Field(None, min_length=1, max_length=255)
@@ -45,18 +43,15 @@ class WorkspaceUpdateRequest(BaseModel):
     display_name_override: Optional[str] = Field(None, max_length=100)
     meta_data: Optional[Dict[str, Any]] = None
 
-
 class WorkspaceMoveRequest(BaseModel):
     """Move workspace request."""
     new_parent_id: Optional[UUID] = None
-
 
 class WorkspaceCloneRequest(BaseModel):
     """Clone workspace request."""
     new_name: str = Field(..., min_length=1, max_length=255)
     new_slug: Optional[str] = Field(None, min_length=1, max_length=100)
     include_children: bool = Field(default=False)
-
 
 class WorkspaceResponse(BaseModel):
     """Workspace response."""
@@ -85,13 +80,11 @@ class WorkspaceResponse(BaseModel):
             parent_id=workspace.parent_id,
             display_name_override=workspace.display_name_override,
             created_at=workspace.created_at.isoformat() if workspace.created_at else "",
-            updated_at=workspace.updated_at.isoformat() if workspace.updated_at else "",
-            deleted_at=workspace.deleted_at.isoformat() if workspace.deleted_at else None
+            updated_at=workspace.updated_at.isoformat() if workspace.updated_at else ""
         )
     
     class Config:
         from_attributes = True
-
 
 class WorkspaceListResponse(BaseModel):
     """Workspace list response."""
@@ -100,14 +93,12 @@ class WorkspaceListResponse(BaseModel):
     limit: int
     offset: int
 
-
 class WorkspaceHierarchyResponse(BaseModel):
     """Workspace hierarchy response."""
     workspace: WorkspaceResponse
     parent: Optional[WorkspaceResponse]
     children: List[WorkspaceResponse]
     path: List[WorkspaceResponse]
-
 
 class WorkspaceStatsResponse(BaseModel):
     """Workspace statistics response."""
@@ -117,7 +108,6 @@ class WorkspaceStatsResponse(BaseModel):
     child_workspaces: int
     created_at: str
     updated_at: str
-
 
 # ============================================================================
 # Helper Functions
@@ -161,7 +151,6 @@ async def get_current_user_account(
             detail="Invalid account ID in token"
         )
 
-
 # ============================================================================
 # Workspace Endpoints
 # ============================================================================
@@ -204,7 +193,6 @@ async def create_workspace(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to create workspace"
         )
-
 
 @router.get("", response_model=WorkspaceListResponse)
 async def list_workspaces(
@@ -257,7 +245,6 @@ async def list_workspaces(
             detail="Failed to list workspaces"
         )
 
-
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 async def get_workspace(
     workspace_id: UUID,
@@ -298,7 +285,6 @@ async def get_workspace(
             detail="Failed to get workspace"
         )
 
-
 @router.get("/slug/{slug}", response_model=WorkspaceResponse)
 async def get_workspace_by_slug(
     slug: str,
@@ -334,7 +320,6 @@ async def get_workspace_by_slug(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get workspace"
         )
-
 
 @router.put("/{workspace_id}", response_model=WorkspaceResponse)
 async def update_workspace(
@@ -377,7 +362,6 @@ async def update_workspace(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to update workspace"
         )
-
 
 @router.delete("/{workspace_id}")
 async def delete_workspace(
@@ -432,7 +416,6 @@ async def delete_workspace(
             detail="Failed to delete workspace"
         )
 
-
 @router.get("/{workspace_id}/hierarchy", response_model=WorkspaceHierarchyResponse)
 async def get_workspace_hierarchy(
     workspace_id: UUID,
@@ -470,7 +453,6 @@ async def get_workspace_hierarchy(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get workspace hierarchy"
         )
-
 
 @router.post("/{workspace_id}/move", response_model=WorkspaceResponse)
 async def move_workspace(
@@ -513,7 +495,6 @@ async def move_workspace(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to move workspace"
         )
-
 
 @router.post("/{workspace_id}/clone", response_model=WorkspaceResponse)
 async def clone_workspace(
@@ -558,7 +539,6 @@ async def clone_workspace(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to clone workspace"
         )
-
 
 @router.get("/{workspace_id}/stats", response_model=WorkspaceStatsResponse)
 async def get_workspace_stats(

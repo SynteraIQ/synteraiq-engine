@@ -28,7 +28,6 @@ from core_platform.entities.core.workflow_types import WorkflowStatus as Workflo
 from api_gateway.dependencies import get_db_session, get_current_user, CurrentUser
 from core_platform.services.finance.capex import CapExProposalService
 
-
 router = APIRouter(
     prefix="/api/workflows/runs",
     tags=["Workflow Runs"],
@@ -38,7 +37,6 @@ router = APIRouter(
         404: {"description": "Not found"}
     }
 )
-
 
 def _convert_run_to_response(
     run: WorkflowRun,
@@ -75,7 +73,6 @@ def _convert_run_to_response(
         is_overdue=is_overdue
     )
 
-
 def _convert_step_to_response(
     step: StepRun,
     current_user_id: UUID
@@ -104,7 +101,6 @@ def _convert_step_to_response(
         is_active=is_active,
         can_approve=can_approve
     )
-
 
 @router.post(
     "",
@@ -190,7 +186,6 @@ async def start_workflow_run(
             detail=f"Failed to start workflow run: {str(e)}"
         )
 
-
 @router.get(
     "/{run_id}",
     response_model=WorkflowRunDetailResponse,
@@ -268,7 +263,6 @@ async def get_workflow_run(
     
     return response
 
-
 @router.post(
     "/{run_id}/resubmit",
     response_model=StartWorkflowRunResponse,
@@ -345,7 +339,6 @@ async def resubmit_workflow_run(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to resubmit workflow run: {str(e)}"
         )
-
 
 @router.get(
     "",
@@ -426,7 +419,6 @@ async def list_workflow_runs(
         has_more=has_more
     )
 
-
 @router.post(
     "/{run_id}/cancel",
     response_model=WorkflowRunResponse,
@@ -496,7 +488,6 @@ async def cancel_workflow_run(
     
     return _convert_run_to_response(updated_run)
 
-
 @router.get(
     "/by-entity/{entity_type}/{entity_id}",
     response_model=WorkflowRunListResponse,
@@ -547,7 +538,6 @@ async def get_runs_for_entity(
         page_size=page_size,
         has_more=has_more
     )
-
 
 # Note: Exception handlers should be registered at the app level, not router level
 # These are included for documentation purposes only

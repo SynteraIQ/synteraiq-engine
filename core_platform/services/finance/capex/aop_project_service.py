@@ -25,7 +25,6 @@ from ..finance_config_service import get_finance_config_service
 
 logger = logging.getLogger(__name__)
 
-
 class AOPProjectService:
     """
     Service for managing AOP Projects and their year allocations.
@@ -85,10 +84,17 @@ class AOPProjectService:
             raise ValueError(f"Project number '{data.project_no}' already exists in this account")
         
         # Create project entity
+        project_data = data.model_dump(exclude_unset=True)
+        
+        # Set fiscal_year to current year if not provided
+        if 'fiscal_year' not in project_data or project_data['fiscal_year'] is None:
+            from datetime import datetime
+            project_data['fiscal_year'] = datetime.now().year
+        
         project = AOPProject(
             id=uuid4(),
             account_id=account_id,
-            **data.model_dump(exclude_unset=True)
+            **project_data
         )
         
         # Save project
@@ -248,7 +254,6 @@ class AOPProjectService:
         account_id: UUID,
         data: Optional[AOPProjectUpdate] = None,
         years: Optional[List[AOPProjectYearUpdate]] = None,
-        increment_version: bool = False
     ) -> Optional[AOPProject]:
         """
         Update project and/or its year allocations.
@@ -263,7 +268,6 @@ class AOPProjectService:
             account_id: Account UUID for validation
             data: Optional project update data
             years: Optional list of year updates
-            increment_version: If True, increment the version number (for uploads)
             
         Returns:
             Updated AOPProject if found, None otherwise
@@ -280,15 +284,8 @@ class AOPProjectService:
         if data:
             update_dict = data.model_dump(exclude_unset=True, exclude_none=True)
             
-            # Increment version if requested (typically for uploads)
-            if increment_version:
-                update_dict['version'] = project.version + 1
-            
             if update_dict:
                 await self.project_repo.update(project_id, update_dict)
-        elif increment_version:
-            # Just increment version even if no other data changes
-            await self.project_repo.update(project_id, {'version': project.version + 1})
         
         # Update year allocations if provided
         if years is not None:
@@ -495,14 +492,3 @@ class AOPProjectService:
         
         return created_projects
     
-    async def get_latest_version(self, account_id: UUID) -> int:
-        """
-        Get the highest version number for projects in an account.
-        
-        Args:
-            account_id: Account UUID
-            
-        Returns:
-            Latest version number, or 0 if no projects exist
-        """
-        return await self.project_repo.get_latest_version(account_id)

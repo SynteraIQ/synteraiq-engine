@@ -18,7 +18,6 @@ from core_platform.config import settings
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Health"])
 
-
 @router.get("/health")
 async def health_check() -> Dict[str, Any]:
     """
@@ -33,7 +32,6 @@ async def health_check() -> Dict[str, Any]:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "version": "1.0.0"
     }
-
 
 @router.get("/health/detailed")
 async def detailed_health_check(
@@ -72,7 +70,6 @@ async def detailed_health_check(
     
     return health_status
 
-
 @router.get("/ready")
 async def readiness_check(
     session: AsyncSession = Depends(get_async_session)
@@ -104,7 +101,6 @@ async def readiness_check(
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
-
 @router.get("/live")
 async def liveness_check() -> Dict[str, Any]:
     """
@@ -119,7 +115,6 @@ async def liveness_check() -> Dict[str, Any]:
         "alive": True,
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
-
 
 @router.get("/info")
 async def service_info() -> Dict[str, Any]:

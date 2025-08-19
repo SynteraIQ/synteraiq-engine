@@ -31,7 +31,6 @@ from rag.vectorstore.base_store import VectorRecord, EmbeddingModel
 
 logger = logging.getLogger(__name__)
 
-
 @dataclass
 class ProcessedDocument:
     """Result of document processing"""
@@ -54,7 +53,6 @@ class ProcessedDocument:
     @property
     def has_tables(self) -> bool:
         return any(c.metadata.contains_table for c in self.chunks)
-
 
 class DocumentService:
     """
@@ -382,10 +380,8 @@ class DocumentService:
             "supported_formats": list(self.parsers.keys())
         }
 
-
 # Singleton instance
 _document_service: Optional[DocumentService] = None
-
 
 def get_document_service() -> DocumentService:
     """Get or create document service instance"""

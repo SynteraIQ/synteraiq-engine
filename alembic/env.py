@@ -11,14 +11,14 @@ sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 # --- Import your Base + register all models for autogenerate ---
 from core_platform.entities.core.base import Base
+
+# Import all entity classes so they register with SQLAlchemy metadata
 from core_platform.entities.core import (
-    account, user, workspace, role, permission, user_role
-)
-from core_platform.entities.core.workflow import (
-    workflow_definition, workflow_run, workflow_template
+    Account, User, Workspace, Department, Role, Permission, UserRole,
+    WorkflowDefinition, WorkflowRun, StepRun
 )
 from core_platform.entities.finance.capex import (
-    capex_proposal, aop_project, approval_threshold
+    CapExProposal, AOPProject, AOPProjectYear, ApprovalThreshold
 )
 
 # --- Alembic config object & logging ---

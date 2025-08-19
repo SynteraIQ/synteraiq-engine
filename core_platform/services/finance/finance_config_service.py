@@ -19,7 +19,6 @@ from core_platform.repositories import AccountRepository
 
 logger = logging.getLogger(__name__)
 
-
 class FinanceConfigService:
     """Service for managing financial configuration and settings"""
     
@@ -258,10 +257,8 @@ class FinanceConfigService:
         
         return f"{formatted}.{decimal_part}"
 
-
 # Singleton instance management
 _service_instances: Dict[int, FinanceConfigService] = {}
-
 
 def get_finance_config_service(session: AsyncSession) -> FinanceConfigService:
     """

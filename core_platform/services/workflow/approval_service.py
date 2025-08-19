@@ -19,7 +19,6 @@ from core_platform.services.workflow.workflow_query_service import WorkflowQuery
 
 logger = logging.getLogger(__name__)
 
-
 class ApprovalService:
     """
     Service for managing workflow approvals.

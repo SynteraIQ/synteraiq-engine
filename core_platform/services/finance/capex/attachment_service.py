@@ -31,7 +31,6 @@ from api_gateway.contracts.finance.capex.proposal import (
 
 logger = logging.getLogger(__name__)
 
-
 class AttachmentService(BaseService):
     """Service for managing CapEx proposal attachments"""
     
@@ -165,8 +164,7 @@ class AttachmentService(BaseService):
         stmt = select(CapExAttachment).where(
             and_(
                 CapExAttachment.id == attachment_id,
-                CapExAttachment.account_id == account_id,
-                CapExAttachment.deleted_at.is_(None)
+                CapExAttachment.account_id == account_id
             )
         )
         
@@ -195,8 +193,7 @@ class AttachmentService(BaseService):
         stmt = select(CapExAttachment).where(
             and_(
                 CapExAttachment.proposal_id == proposal_id,
-                CapExAttachment.account_id == account_id,
-                CapExAttachment.deleted_at.is_(None)
+                CapExAttachment.account_id == account_id
             )
         ).order_by(CapExAttachment.uploaded_at.desc())
         
@@ -224,8 +221,7 @@ class AttachmentService(BaseService):
         stmt = select(CapExAttachment).where(
             and_(
                 CapExAttachment.id == attachment_id,
-                CapExAttachment.account_id == account_id,
-                CapExAttachment.deleted_at.is_(None)
+                CapExAttachment.account_id == account_id
             )
         )
         
@@ -279,8 +275,7 @@ class AttachmentService(BaseService):
         stmt = select(CapExAttachment).where(
             and_(
                 CapExAttachment.id == attachment_id,
-                CapExAttachment.account_id == account_id,
-                CapExAttachment.deleted_at.is_(None)
+                CapExAttachment.account_id == account_id
             )
         )
         

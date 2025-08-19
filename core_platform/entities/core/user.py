@@ -71,3 +71,15 @@ class User(BaseEntity, StandardEntityMixin):
     def validate_status(self, key, value):
         """Validate status field"""
         return validate_enum(UserStatus, value)
+    
+    def set_password(self, password: str) -> None:
+        """Set user password with proper hashing"""
+        from core_platform.auth.password import hash_password
+        self.password_hash = hash_password(password)
+    
+    def check_password(self, password: str) -> bool:
+        """Check if provided password matches the user's password"""
+        from core_platform.auth.password import verify_password
+        if not self.password_hash:
+            return False
+        return verify_password(password, self.password_hash)

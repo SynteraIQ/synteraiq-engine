@@ -13,7 +13,6 @@ from sqlalchemy.orm import selectinload, joinedload
 from core_platform.entities.core import UserRole, User, Role, Account, Workspace, RoleScope
 from core_platform.repositories.base import BaseRepository
 
-
 class UserRoleRepository(BaseRepository[UserRole]):
     """Repository for user-role assignment operations"""
     

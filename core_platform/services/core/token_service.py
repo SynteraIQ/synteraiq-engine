@@ -16,7 +16,6 @@ SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-min-32-chars-change-in-pro
 ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
-
 class TokenService:
     """JWT Token management service"""
 
@@ -96,7 +95,6 @@ class TokenService:
         except Exception:
             return None
 
-
 # ============================================================================
 # Function-based API (for simpler usage)
 # ============================================================================
@@ -133,7 +131,6 @@ def create_access_token(
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
-
 def decode_token(token: str) -> Dict[str, Any]:
     """
     Decode and validate a JWT token.
@@ -156,7 +153,6 @@ def decode_token(token: str) -> Dict[str, Any]:
         raise TokenError("Token has expired")
     except JWTInvalidTokenError as e:
         raise TokenError(f"Invalid token: {str(e)}")
-
 
 # Import additional token helpers for extended functionality
 try:

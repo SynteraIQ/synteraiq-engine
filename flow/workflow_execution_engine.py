@@ -187,15 +187,12 @@ class WorkflowService:
                         id=definition_id,
                         account_id=UUID(account_id) if account_id else None,
                         workspace_id=workspace_id,
-                        template_id=template_id,  # Optional for MVP (will be None)
-                        slug=slug,  # Required field
                         name=workflow_def.name,
                         description=workflow_def.description or f"Auto-created definition for {workflow_def.name}",
-                        domain="finance" if context.get('proposal_id') else "general",  # Required field
+                        domain="finance" if context.get('proposal_id') else "general",
                         version=workflow_def.version,
-                        version_status="published",  # Use version_status instead of is_published
-                        is_current=True,
-                        schema_json={
+                        status="draft",  # Start in DRAFT status - only activate when workflow starts successfully
+                        definition={
                             "name": workflow_def.name,
                             "description": workflow_def.description,
                             "version": workflow_def.version,
@@ -217,12 +214,6 @@ class WorkflowService:
                             ] if workflow_def.step_groups else [],
                             "metadata": workflow_def.metadata
                         },
-                        agents={},  # Required field - empty for MVP
-                        config={},  # Required field - empty for MVP  
-                        ui_config={},  # Required field - empty for MVP
-                        metadata={},  # Required field
-                        tags=[],  # Required field
-                        version_metadata={},  # Required field from VersionedEntityMixin
                         created_by=UUID(context['user_id']) if context.get('user_id') else None,
                         updated_by=UUID(context['user_id']) if context.get('user_id') else None
                     )
@@ -235,9 +226,9 @@ class WorkflowService:
                     id=UUID(run_id),
                     account_id=UUID(account_id) if account_id else None,
                     workspace_id=workspace_id,
-                    definition_id=definition_id,  # Use the real definition ID
+                    workflow_definition_id=definition_id,  # Reference to simplified definition
                     definition_version=workflow_def.version,
-                    initiated_by=UUID(context['user_id']) if context.get('user_id') else None,  # Add initiated_by
+                    initiated_by=UUID(context['user_id']) if context.get('user_id') else None,
                     definition_snapshot={
                         "name": workflow_def.name,
                         "description": workflow_def.description,
@@ -313,6 +304,37 @@ class WorkflowService:
                     self.session.add(step_run_entity)
                 await self.session.flush()
                 logger.info(f"Persisted {len(workflow_def.get_all_steps())} step runs to database")
+                
+                # Step 2: Activate the workflow definition and run now that all components are successfully created
+                if workflow_run_entity:
+                    try:
+                        # Update workflow definition to published/active status
+                        from sqlalchemy import update
+                        
+                        update_stmt = update(WorkflowDefinitionEntity).where(
+                            WorkflowDefinitionEntity.id == definition_id
+                        ).values(
+                            status="published",
+                            updated_by=UUID(context['user_id']) if context.get('user_id') else None
+                        )
+                        await self.session.execute(update_stmt)
+                        
+                        # Update workflow run to running status
+                        update_stmt = update(WorkflowRunEntity).where(
+                            WorkflowRunEntity.id == UUID(run_id)
+                        ).values(
+                            status="RUNNING",
+                            started_at=datetime.utcnow()
+                        )
+                        await self.session.execute(update_stmt)
+                        
+                        await self.session.flush()
+                        logger.info(f"✅ Activated workflow definition {definition_id} and workflow run {run_id}")
+                        
+                    except Exception as e:
+                        logger.error(f"❌ Failed to activate workflow components: {e}")
+                        # Don't raise here - the entities are created, just not activated
+                        # This allows for manual activation later if needed
             
             # Store active run
             self._active_runs[run_id] = workflow_run

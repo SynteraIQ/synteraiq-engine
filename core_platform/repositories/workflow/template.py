@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.entities.core.workflow import WorkflowTemplate
 from core_platform.repositories.base import BaseRepository
 
-
 class WorkflowTemplateRepository(BaseRepository[WorkflowTemplate]):
     """Repository for workflow template operations."""
     

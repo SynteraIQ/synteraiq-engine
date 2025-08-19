@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 security = HTTPBearer()
 
-
 # ============================================================================
 # Request/Response Models
 # ============================================================================
@@ -36,11 +35,9 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=1)
 
-
 class QuickLoginRequest(BaseModel):
     """Quick login request for test users."""
     email: EmailStr = Field(default="test@example.com")
-
 
 class TokenResponse(BaseModel):
     """JWT token response."""
@@ -53,7 +50,6 @@ class TokenResponse(BaseModel):
     workspace: Optional[Dict[str, Any]] = None
     roles: list[str] = []
     permissions: list[str] = []
-
 
 class UserInfoResponse(BaseModel):
     """Current user information response."""
@@ -69,12 +65,10 @@ class UserInfoResponse(BaseModel):
     roles: list[str] = []
     permissions: list[str] = []
 
-
 class OAuthInitResponse(BaseModel):
     """OAuth initialization response."""
     auth_url: str
     state: str
-
 
 # ============================================================================
 # Helper Functions
@@ -91,8 +85,7 @@ async def get_user_with_account_and_roles(
     """
     # Get user
     stmt = select(User).where(
-        User.email == email,
-        User.deleted_at.is_(None)
+        User.email == email
     )
     result = await session.execute(stmt)
     user = result.scalar_one_or_none()
@@ -138,7 +131,6 @@ async def get_user_with_account_and_roles(
         "roles": roles,
         "permissions": permissions
     }
-
 
 async def create_token_response(
     user: User,
@@ -192,7 +184,6 @@ async def create_token_response(
         roles=roles,
         permissions=permissions
     )
-
 
 # ============================================================================
 # Authentication Endpoints
@@ -285,7 +276,6 @@ async def login(
             detail="Authentication failed"
         )
 
-
 @router.post("/quick-login", response_model=TokenResponse)
 async def quick_login(
     request: QuickLoginRequest = QuickLoginRequest(),
@@ -323,7 +313,6 @@ async def quick_login(
     except Exception as e:
         logger.error(f"❌ Unexpected error in quick login: {str(e)}")
         raise
-
 
 @router.get("/test-token", response_model=TokenResponse)
 async def get_test_token(
@@ -530,7 +519,6 @@ async def get_test_token(
         permissions=user_data["permissions"]
     )
 
-
 @router.post("/test-token", response_model=TokenResponse)
 async def post_test_token(
     session: AsyncSession = Depends(get_async_session)
@@ -545,7 +533,6 @@ async def post_test_token(
     # This maintains compatibility with the Postman collection
     return await get_test_token("test@example.com", session)
 
-
 @router.post("/logout")
 async def logout(
     credentials: HTTPAuthorizationCredentials = Depends(security)
@@ -558,7 +545,6 @@ async def logout(
     """
     # TODO: Implement token blacklisting if needed
     return {"success": True, "message": "Logged out successfully"}
-
 
 @router.get("/me", response_model=UserInfoResponse)
 async def get_current_user(
@@ -602,19 +588,19 @@ async def get_current_user(
                     "name": account.name,
                     "slug": account.slug,
                     "display_name": account.display_name,
-                    "type": account.type,
-                    "status": account.status
+                    "type": account.type.value if hasattr(account.type, 'value') else account.type,
+                    "status": account.status.value if hasattr(account.status, 'value') else account.status
                 }
 
         # Return clean user information
         return UserInfoResponse(
             id=str(user.id),
             email=user.email,
-            username=user.username,
-            first_name=user.first_name,
-            last_name=user.last_name,
-            display_name=user.display_name,
-            status=user.status,
+            username=user.username if user.username else "",
+            first_name=user.first_name if user.first_name else "",
+            last_name=user.last_name if user.last_name else "",
+            display_name=user.display_name if user.display_name else "",
+            status=user.status.value if hasattr(user.status, 'value') else user.status,
             email_verified=user.email_verified,
             account=account_dict,
             roles=payload.get("roles", []),
@@ -629,7 +615,6 @@ async def get_current_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get user information"
         )
-
 
 @router.post("/refresh")
 async def refresh_token(
@@ -673,7 +658,6 @@ async def refresh_token(
             detail="Invalid or expired token"
         )
 
-
 # ============================================================================
 # OAuth Endpoints (Placeholder)
 # ============================================================================
@@ -692,7 +676,6 @@ async def google_oauth_initiate(
         detail="OAuth integration not yet implemented"
     )
 
-
 @router.get("/oauth/microsoft", response_model=OAuthInitResponse)
 async def microsoft_oauth_initiate(
     redirect_uri: Optional[str] = None
@@ -706,7 +689,6 @@ async def microsoft_oauth_initiate(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="OAuth integration not yet implemented"
     )
-
 
 @router.get("/oauth/callback/{provider}")
 async def oauth_callback(

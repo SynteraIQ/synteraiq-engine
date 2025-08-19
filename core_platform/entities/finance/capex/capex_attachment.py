@@ -11,13 +11,13 @@ from datetime import datetime
 
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    DateTime, Integer, Index, Boolean
+    DateTime, Integer, Index, Boolean, BigInteger
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin, SoftDeleteMixin
+from core_platform.entities.core.mixins import TenantScopedMixin
 
 
 class AttachmentType(str, enum.Enum):
@@ -41,7 +41,7 @@ class AttachmentStatus(str, enum.Enum):
     DELETED = "deleted"            # Marked for deletion
 
 
-class CapExAttachment(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
+class CapExAttachment(BaseEntity, TenantScopedMixin):
     """
     CapEx Proposal Attachment Entity
     
@@ -65,41 +65,34 @@ class CapExAttachment(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     )
     
     # ========== File Information ==========
-    file_name = Column(
+    filename = Column(
+        String(255),
+        nullable=False,
+        comment="File name"
+    )
+    
+    original_filename = Column(
         String(255),
         nullable=False,
         comment="Original file name"
     )
     
-    file_extension = Column(
-        String(10),
-        nullable=False,
-        comment="File extension (pdf, xlsx, etc.)"
-    )
-    
-    mime_type = Column(
-        String(100),
-        nullable=False,
-        comment="MIME type of the file"
+    file_path = Column(
+        String(500),
+        nullable=True,
+        comment="File path in storage"
     )
     
     file_size = Column(
-        Integer,
+        BigInteger,
         nullable=False,
         comment="File size in bytes"
     )
     
-    # ========== Storage Information ==========
-    storage_path = Column(
-        String(500),
-        nullable=True,
-        comment="Path/key in storage backend"
-    )
-    
-    storage_bucket = Column(
+    content_type = Column(
         String(100),
-        nullable=True,
-        comment="Storage bucket/container name"
+        nullable=False,
+        comment="Content type of the file"
     )
     
     checksum = Column(
@@ -112,42 +105,22 @@ class CapExAttachment(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
     attachment_type = Column(
         String(50),
         nullable=False,
-        default=AttachmentType.SUPPORTING.value,
+        default='DOCUMENT',
         comment="Type of attachment"
-    )
-    
-    description = Column(
-        Text,
-        nullable=True,
-        comment="Description of the attachment"
     )
     
     status = Column(
         String(20),
         nullable=False,
-        default=AttachmentStatus.PENDING.value,
+        default='ACTIVE',
         comment="Current status of attachment"
     )
     
-    # ========== Security ==========
-    is_public = Column(
-        Boolean,
-        default=False,
+    metadata_json = Column(
+        JSONB,
         nullable=False,
-        comment="Whether attachment is publicly accessible"
-    )
-    
-    virus_scanned = Column(
-        Boolean,
-        default=False,
-        nullable=False,
-        comment="Whether file has been virus scanned"
-    )
-    
-    virus_scan_result = Column(
-        String(50),
-        nullable=True,
-        comment="Result of virus scan"
+        default={},
+        comment="Additional metadata"
     )
     
     # ========== Upload Information ==========
@@ -165,25 +138,6 @@ class CapExAttachment(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
         comment="Upload timestamp"
     )
     
-    # ========== Access Control ==========
-    download_count = Column(
-        Integer,
-        default=0,
-        nullable=False,
-        comment="Number of times downloaded"
-    )
-    
-    last_accessed_at = Column(
-        DateTime,
-        nullable=True,
-        comment="Last access timestamp"
-    )
-    
-    expires_at = Column(
-        DateTime,
-        nullable=True,
-        comment="Expiration time for temporary files"
-    )
     
     # ========== Relationships ==========
     proposal = relationship(
@@ -207,30 +161,31 @@ class CapExAttachment(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
         Returns:
             Presigned URL or None if not available
         """
-        if self.status != AttachmentStatus.AVAILABLE:
+        if self.status != 'ACTIVE':
             return None
             
         # For MVP, return local file path
         # TODO: Implement S3/Azure presigned URL generation
-        if self.storage_path:
+        if self.file_path:
             return f"/api/v1/attachments/{self.id}/download"
         
         return None
     
-    def mark_accessed(self):
-        """Mark the attachment as accessed"""
-        self.download_count += 1
-        self.last_accessed_at = datetime.utcnow()
-    
     def is_image(self) -> bool:
         """Check if attachment is an image"""
-        image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.svg'}
-        return self.file_extension.lower() in image_extensions
+        if not self.original_filename:
+            return False
+        ext = self.original_filename.lower().split('.')[-1] if '.' in self.original_filename else ''
+        image_extensions = {'jpg', 'jpeg', 'png', 'gif', 'bmp', 'svg'}
+        return ext in image_extensions
     
     def is_document(self) -> bool:
         """Check if attachment is a document"""
-        doc_extensions = {'.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'}
-        return self.file_extension.lower() in doc_extensions
+        if not self.original_filename:
+            return False
+        ext = self.original_filename.lower().split('.')[-1] if '.' in self.original_filename else ''
+        doc_extensions = {'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'}
+        return ext in doc_extensions
     
     def __repr__(self):
-        return f"<CapExAttachment(id={self.id}, file={self.file_name}, proposal={self.proposal_id})>"
+        return f"<CapExAttachment(id={self.id}, file={self.filename}, proposal={self.proposal_id})>"

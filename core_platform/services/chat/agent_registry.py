@@ -9,14 +9,12 @@ from enum import Enum
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
 
-
 class DomainType(str, Enum):
     """Top-level domains"""
     FINANCE = "finance"
     OPERATIONS = "operations"
     HR = "hr"
     IT = "it"
-
 
 class AdvisorType(str, Enum):
     """Domain-specific advisors"""
@@ -29,7 +27,6 @@ class AdvisorType(str, Enum):
     # Other domain advisors (future)
     PROCUREMENT = "procurement"
     COMPLIANCE = "compliance"
-
 
 class IQAgentType(str, Enum):
     """Specialized IQ agents for each advisor"""
@@ -45,7 +42,6 @@ class IQAgentType(str, Enum):
     COMPLIANCE_IQ = "compliance_iq"  # Compliance checking
     DOCS_IQ = "docs_iq"              # Documentation assistant
 
-
 @dataclass
 class AgentCapability:
     """Defines what an agent can do"""
@@ -54,7 +50,6 @@ class AgentCapability:
     data_access: List[str]  # Tables/entities this agent can access
     actions: List[str]      # Actions this agent can perform
     context_required: List[str]  # Context types needed
-
 
 @dataclass
 class AgentProfile:
@@ -75,7 +70,6 @@ class AgentProfile:
         for capability in self.capabilities:
             requirements.update(capability.context_required)
         return list(requirements)
-
 
 class AgentRegistry:
     """Registry of all available agents with their profiles"""

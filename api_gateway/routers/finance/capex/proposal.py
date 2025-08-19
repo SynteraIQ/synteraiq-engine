@@ -37,7 +37,6 @@ from core_platform.schemas.finance.capex import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/proposals", tags=["proposals"])
 
-
 # ============================================================================
 # Endpoints
 # ============================================================================
@@ -119,7 +118,6 @@ async def list_proposals(
         has_prev=page > 1
     )
 
-
 @router.get("/dashboard", response_model=DashboardMetricsResponse)
 async def get_dashboard_metrics(
     workspace_id: Optional[UUID] = None,
@@ -130,7 +128,6 @@ async def get_dashboard_metrics(
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, workspace_id)
     return ProposalContractMapper.dashboard_schema_to_response(metrics)
-
 
 @router.get("/{proposal_id}", response_model=ProposalResponse)
 async def get_proposal(
@@ -149,7 +146,6 @@ async def get_proposal(
         )
     
     return ProposalContractMapper.schema_to_response(proposal)
-
 
 @router.post("/", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
@@ -171,7 +167,6 @@ async def create_proposal(
     )
     
     return ProposalContractMapper.schema_to_response(proposal)
-
 
 @router.put("/{proposal_id}", response_model=ProposalResponse)
 async def update_proposal(
@@ -204,7 +199,6 @@ async def update_proposal(
     
     return ProposalContractMapper.schema_to_response(proposal)
 
-
 @router.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_proposal(
     proposal_id: UUID,
@@ -228,7 +222,6 @@ async def delete_proposal(
         account_id=current_user.account_id,
         user_id=current_user.id
     )
-
 
 @router.post("/{proposal_id}/submit", response_model=ProposalResponse)
 async def submit_proposal(
@@ -261,7 +254,6 @@ async def submit_proposal(
     
     return ProposalContractMapper.schema_to_response(proposal)
 
-
 @router.post("/{proposal_id}/approve", response_model=ProposalResponse)
 async def approve_proposal(
     proposal_id: UUID,
@@ -292,7 +284,6 @@ async def approve_proposal(
     )
     
     return ProposalContractMapper.schema_to_response(proposal)
-
 
 @router.post("/{proposal_id}/reject", response_model=ProposalResponse)
 async def reject_proposal(

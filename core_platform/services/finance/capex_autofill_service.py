@@ -60,14 +60,12 @@ from core_platform.entities.finance.capex import CapExProposal
 
 logger = logging.getLogger(__name__)
 
-
 class ConfidenceLevel(Enum):
     """Confidence level categories"""
     HIGH = "high"       # 80-100% - Direct extraction
     MEDIUM = "medium"   # 50-79% - Inferred or partial
     LOW = "low"         # 20-49% - Weak inference
     NONE = "none"       # 0-19% - No confidence
-
 
 @dataclass
 class FieldExtraction:
@@ -92,7 +90,6 @@ class FieldExtraction:
     @property
     def requires_review(self) -> bool:
         return self.confidence < 0.7
-
 
 @dataclass
 class CapExForm:
@@ -137,7 +134,6 @@ class CapExForm:
             }
         }
 
-
 class DocumentProcessor:
     """Handles document parsing and chunking"""
     
@@ -178,7 +174,6 @@ class DocumentProcessor:
         chunks = self.chunker.chunk(blocks)
         
         return blocks, chunks
-
 
 class ExtractionOrchestrator:
     """Orchestrates agent-based field extraction"""
@@ -315,7 +310,6 @@ class ExtractionOrchestrator:
         }
         return mapping.get(step_id)
 
-
 class RAGEnhancer:
     """Enhances extracted data with RAG context"""
     
@@ -394,7 +388,6 @@ class RAGEnhancer:
                 form.sources["timeline"] = f"similar:{chunk.id}"
         
         return form
-
 
 class CapExAutofillService:
     """
@@ -606,10 +599,8 @@ class CapExAutofillService:
             return "low"
         return "none"
 
-
 # Singleton instance management
 _service_instance: Optional[CapExAutofillService] = None
-
 
 def get_capex_autofill_service(session: Optional[AsyncSession] = None) -> CapExAutofillService:
     """Get or create service instance"""
@@ -619,7 +610,6 @@ def get_capex_autofill_service(session: Optional[AsyncSession] = None) -> CapExA
         _service_instance = CapExAutofillService(session)
     
     return _service_instance
-
 
 # For dependency injection in FastAPI
 async def get_autofill_service(session: AsyncSession) -> CapExAutofillService:

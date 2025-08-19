@@ -29,7 +29,6 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
-
 # --- Request/Response Models ---
 
 class WorkflowCreateRequest(BaseModel):
@@ -40,12 +39,10 @@ class WorkflowCreateRequest(BaseModel):
     groups: Optional[List[Dict[str, Any]]] = Field(None, description="Optional step groups")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Optional metadata")
 
-
 class WorkflowStartRequest(BaseModel):
     """Request model for starting a workflow."""
     workflow_input: WorkflowCreateRequest = Field(..., description="Workflow definition")
     context: Dict[str, Any] = Field(..., description="Execution context")
-
 
 class WorkflowStartResponse(BaseModel):
     """Response model for workflow start."""
@@ -56,12 +53,10 @@ class WorkflowStartResponse(BaseModel):
     total_steps: int = Field(..., description="Total number of steps")
     context: Dict[str, Any] = Field(..., description="Execution context")
 
-
 class ApprovalRequest(BaseModel):
     """Request model for workflow step approval."""
     decision: bool = Field(..., description="True to approve, False to reject")
     comment: Optional[str] = Field(None, description="Optional comment")
-
 
 class ApprovalResponse(BaseModel):
     """Response model for approval action."""
@@ -71,7 +66,6 @@ class ApprovalResponse(BaseModel):
     message: str = Field(..., description="Status message")
     decided_by: Optional[str] = Field(None, description="User who made the decision")
     comment: Optional[str] = Field(None, description="Decision comment")
-
 
 class WorkflowStatusResponse(BaseModel):
     """Response model for workflow status."""
@@ -88,7 +82,6 @@ class WorkflowStatusResponse(BaseModel):
     context: Dict[str, Any] = Field(..., description="Workflow context")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Workflow metadata")
     message: str = Field(..., description="Status message")
-
 
 # --- API Endpoints ---
 
@@ -175,7 +168,6 @@ async def start_workflow(
             detail=f"Failed to start workflow: {str(e)}"
         )
 
-
 @router.get("/workflows/{run_id}/status", response_model=WorkflowStatusResponse)
 async def get_workflow_status(
     run_id: str,
@@ -248,7 +240,6 @@ async def get_workflow_status(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get workflow status: {str(e)}"
         )
-
 
 @router.post("/workflows/steps/{step_id}/approve", response_model=ApprovalResponse)
 async def approve_workflow_step(
@@ -343,7 +334,6 @@ async def approve_workflow_step(
             detail=f"Failed to process approval: {str(e)}"
         )
 
-
 @router.get("/workflows/user/pending")
 async def get_user_pending_approvals(
     session: AsyncSession = Depends(get_async_session),
@@ -387,7 +377,6 @@ async def get_user_pending_approvals(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get pending approvals: {str(e)}"
         )
-
 
 @router.get("/workflows/health")
 async def workflow_service_health(

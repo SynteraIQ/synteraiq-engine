@@ -27,7 +27,6 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-
 class LLMProvider(ABC):
     """Abstract base class for LLM providers"""
     
@@ -46,7 +45,6 @@ class LLMProvider(ABC):
     def estimate_tokens(self, text: str) -> int:
         """Estimate token count for text"""
         pass
-
 
 class OpenAIProvider(LLMProvider):
     """OpenAI GPT integration"""
@@ -105,7 +103,6 @@ class OpenAIProvider(LLMProvider):
         """Estimate tokens (rough approximation)"""
         # Rough estimate: 1 token ≈ 4 characters
         return len(text) // 4
-
 
 class AnthropicProvider(LLMProvider):
     """Anthropic Claude integration"""
@@ -173,7 +170,6 @@ class AnthropicProvider(LLMProvider):
         # Rough estimate: 1 token ≈ 4 characters
         return len(text) // 4
 
-
 class MockProvider(LLMProvider):
     """Mock provider for testing without API calls"""
     
@@ -223,7 +219,6 @@ class MockProvider(LLMProvider):
     def estimate_tokens(self, text: str) -> int:
         """Estimate tokens"""
         return len(text) // 4
-
 
 class LLMService:
     """
@@ -382,10 +377,8 @@ class LLMService:
             "is_mock": isinstance(self.provider, MockProvider)
         }
 
-
 # Singleton instance
 _llm_service_instance: Optional[LLMService] = None
-
 
 def get_llm_service() -> LLMService:
     """Get or create the LLM service singleton"""

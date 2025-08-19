@@ -29,7 +29,7 @@ class Workspace(BaseEntity, StandardEntityMixin):
     # Hierarchy
     parent_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=True)
     parent = relationship(
-        "Workspace", 
+        "Workspace",
         back_populates="children",
         remote_side="Workspace.id"
     )
@@ -41,7 +41,7 @@ class Workspace(BaseEntity, StandardEntityMixin):
 
     # Relationships
     account = relationship("Account", back_populates="workspaces")
-    
+
     # DEFER TO V2: Workspace configuration
     # config = relationship(
     #     "core_platform.entities.core.workspace_config.WorkspaceConfig",
@@ -49,7 +49,7 @@ class Workspace(BaseEntity, StandardEntityMixin):
     #     uselist=False,
     #     cascade="all, delete-orphan"
     # )
-    
+
     @validates('type')
     def validate_type(self, key, value):
         """Validate workspace type"""

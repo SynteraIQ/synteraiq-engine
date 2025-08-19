@@ -20,7 +20,6 @@ from core_platform.entities.core.workflow_types import (
 )
 from core_platform.repositories.base import BaseRepository
 
-
 class WorkflowRunRepository(BaseRepository[WorkflowRun]):
     """Repository for workflow run operations."""
     

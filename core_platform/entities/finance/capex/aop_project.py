@@ -9,13 +9,13 @@ from typing import Optional
 from decimal import Decimal
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    Boolean, DECIMAL, Integer, UniqueConstraint, Index
+    Boolean, DECIMAL, Integer, UniqueConstraint, Index, DateTime
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.core.base import BaseEntity
-from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin
+from core_platform.entities.core.mixins import TenantScopedMixin, WorkspaceScopedMixin
 
 
 # Note: ProjectType, ProjectNature, and ProjectStatus are now free text fields
@@ -33,23 +33,17 @@ class ProjectPriority(str, enum.Enum):
     LOW = "low"
 
 
-class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
+class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
-    AOP Project entity with Versioning - represents a budgeted project line item.
-    
-    Versioning:
-    - Tracks all budget changes and approvals
-    - Each modification creates a new immutable version
-    - Maintains complete audit trail of budget adjustments
+    AOP Project entity - represents a budgeted project line item.
     
     Contains metadata about a CapEx project and links to multi-year allocations.
     Belongs to a workspace (department/organization).
     """
     __tablename__ = "aop_projects"
-    __version_unique_with__ = ['project_no']  # Project number identifies the entity across versions
-    __table_args_orig__ = (  # Original constraints, will be merged with version constraints
-        # Note: Unique constraint now handled by versioning mixin with version field
+    __table_args__ = (
         Index("ix_aop_project_status", "status"),
+        Index("ix_aop_projects_project_no", "project_no"),
     )
     
     # workspace_id from WorkspaceScopedMixin for organizational hierarchy
@@ -85,8 +79,8 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
     # Status - Free text field from Excel
     status = Column(String(100), nullable=False, default="draft")  # Free text, defaults to 'draft' for new projects
     
-    # Version tracking for uploads (incremental versioning)
-    version = Column(Integer, default=1, nullable=False)
+    # Fiscal Year for the project (optional for MVP)
+    fiscal_year = Column(Integer, nullable=True)
     
     # Relationships
     years = relationship(
@@ -109,7 +103,7 @@ class AOPProject(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin, SoftDelete
     )
 
 
-class AOPProjectYear(BaseEntity, TenantScopedMixin, SoftDeleteMixin):
+class AOPProjectYear(BaseEntity, TenantScopedMixin):
     """
     AOP Project Year - represents financial allocation for a specific fiscal year.
     

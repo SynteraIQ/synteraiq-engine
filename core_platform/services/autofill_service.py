@@ -26,14 +26,12 @@ from llm.prompts.finops.extraction_prompts import InvoiceExtractor, DocumentExtr
 
 logger = logging.getLogger(__name__)
 
-
 class ConfidenceLevel(Enum):
     """Confidence level categories"""
     HIGH = "high"       # 80-100% - Direct extraction, clear match
     MEDIUM = "medium"   # 50-79% - Inferred or partial match
     LOW = "low"         # 20-49% - Weak inference, needs review
     NONE = "none"       # 0-19% - No confidence, placeholder
-
 
 @dataclass
 class FieldExtraction:
@@ -44,7 +42,6 @@ class FieldExtraction:
     reasoning: str  # Why this confidence level
     alternatives: List[Dict[str, Any]] = None  # Alternative values considered
     requires_review: bool = False
-
 
 class FieldConfidenceCalculator:
     """Calculate confidence scores for extracted fields"""
@@ -240,7 +237,6 @@ class FieldConfidenceCalculator:
             confidence *= 1.1
         
         return min(1.0, confidence)
-
 
 class CapExAutofillService:
     """Autofill service with field-level confidence scores"""

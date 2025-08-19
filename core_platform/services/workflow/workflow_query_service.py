@@ -18,7 +18,6 @@ from core_platform.entities.core.workflow import WorkflowRun, StepRun
 
 logger = logging.getLogger(__name__)
 
-
 class WorkflowQueryService:
     """
     Service for querying workflow execution data.

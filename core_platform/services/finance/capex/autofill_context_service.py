@@ -25,7 +25,6 @@ from core_platform.services.base import BaseService
 
 logger = logging.getLogger(__name__)
 
-
 class AutofillContextService(BaseService):
     """
     Service to gather comprehensive context for LLM-based autofill.
@@ -124,8 +123,7 @@ class AutofillContextService(BaseService):
                 selectinload(AOPProject.years)
             ).where(
                 and_(
-                    AOPProject.id == aop_project_id,
-                    AOPProject.deleted_at.is_(None)
+                    AOPProject.id == aop_project_id
                 )
             )
             
@@ -203,8 +201,7 @@ class AutofillContextService(BaseService):
                 selectinload(CapExProposal.aop_project)
             ).where(
                 and_(
-                    CapExProposal.id == proposal_id,
-                    CapExProposal.deleted_at.is_(None)
+                    CapExProposal.id == proposal_id
                 )
             )
             
@@ -265,8 +262,7 @@ class AutofillContextService(BaseService):
             for att_id in attachment_ids:
                 stmt = select(CapExAttachment).where(
                     and_(
-                        CapExAttachment.id == att_id,
-                        CapExAttachment.deleted_at.is_(None)
+                        CapExAttachment.id == att_id
                     )
                 )
                 

@@ -19,7 +19,6 @@ from core_platform.entities.core import (
 )
 from core_platform.repositories.base import BaseRepository
 
-
 class AccountRepository(BaseRepository[Account]):
     """Repository for Account entity operations"""
     

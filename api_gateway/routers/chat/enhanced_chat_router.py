@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat/v2", tags=["Enhanced Chat"])
 
-
 # Request/Response Models
 class ChatRequest(BaseModel):
     """Chat request with optional context"""
@@ -42,7 +41,6 @@ class ChatRequest(BaseModel):
         description="Include conversation history in context"
     )
 
-
 class ChatResponse(BaseModel):
     """Enhanced chat response with agent information"""
     response: str = Field(..., description="Agent's response")
@@ -55,13 +53,11 @@ class ChatResponse(BaseModel):
     confidence: float = Field(..., description="Response confidence score")
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
-
 class AgentListResponse(BaseModel):
     """List of available agents"""
     agents: List[Dict[str, Any]]
     current_domain: str
     current_advisor: str
-
 
 class ConversationHistoryResponse(BaseModel):
     """Conversation history for an agent"""
@@ -69,12 +65,10 @@ class ConversationHistoryResponse(BaseModel):
     messages: List[Dict[str, Any]]
     total_messages: int
 
-
 class ContextUploadRequest(BaseModel):
     """Request to upload files for context"""
     description: str = Field(..., description="Description of files")
     agent_type: Optional[str] = Field(None, description="Target agent for context")
-
 
 # Endpoints
 @router.post("/query", response_model=ChatResponse)
@@ -142,7 +136,6 @@ async def process_chat_query(
         logger.error(f"Error processing chat query: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @router.get("/agents", response_model=AgentListResponse)
 async def list_available_agents(
     current_user: User = Depends(get_current_user)
@@ -178,7 +171,6 @@ async def list_available_agents(
         current_advisor=AdvisorType.CAPEX.value
     )
 
-
 @router.get("/agents/{agent_type}/history", response_model=ConversationHistoryResponse)
 async def get_agent_conversation_history(
     agent_type: str,
@@ -211,7 +203,6 @@ async def get_agent_conversation_history(
         logger.error(f"Error getting conversation history: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @router.delete("/agents/{agent_type}/history")
 async def clear_agent_conversation(
     agent_type: str,
@@ -238,7 +229,6 @@ async def clear_agent_conversation(
     except Exception as e:
         logger.error(f"Error clearing conversation history: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
 
 @router.post("/context/upload")
 async def upload_context_files(
@@ -288,7 +278,6 @@ async def upload_context_files(
         logger.error(f"Error uploading context files: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @router.post("/suggest-agent")
 async def suggest_agent_for_query(
     query: str = Form(...),
@@ -331,7 +320,6 @@ async def suggest_agent_for_query(
             }
         ]
     }
-
 
 # Helper Functions
 async def _simulate_llm_response(context: Dict[str, Any]) -> Dict[str, Any]:
@@ -382,7 +370,6 @@ async def _simulate_llm_response(context: Dict[str, Any]) -> Dict[str, Any]:
         "tokens_used": 350,
         "model": "gpt-4-turbo"
     }
-
 
 @router.get("/health")
 async def chat_health_check():

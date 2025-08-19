@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["Chat"])
 security = HTTPBearer()
 
-
 # ============================================================================
 # Request/Response Schemas
 # ============================================================================
@@ -34,13 +33,11 @@ class ChatMessageRequest(BaseModel):
     context: Optional[Dict[str, Any]] = None
     session_id: Optional[str] = None  # For future use
 
-
 class ChatMessageResponse(BaseModel):
     """Response schema for chat messages."""
     success: bool
     response: Dict[str, Any]
     session_id: Optional[str] = None  # For future use
-
 
 # ============================================================================
 # Dependencies
@@ -64,7 +61,6 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials"
         )
-
 
 # ============================================================================
 # Chat Endpoints
@@ -150,7 +146,6 @@ async def send_message(
             detail=f"Failed to process message: {str(e)}"
         )
 
-
 @router.get(
     "/agents",
     summary="List Available Agents",
@@ -187,7 +182,6 @@ async def list_agents(
             }
         ]
     }
-
 
 @router.get(
     "/health",

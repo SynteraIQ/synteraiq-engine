@@ -24,14 +24,12 @@ router = APIRouter(
     tags=["workflow-approvals"]
 )
 
-
 # --- Request/Response Models ---
 
 class ApprovalDecisionRequest(BaseModel):
     """Request model for approval decision."""
     approved: bool = Field(..., description="Whether to approve or reject")
     comment: Optional[str] = Field(None, description="Optional comment for the decision")
-
 
 class ApprovalResponse(BaseModel):
     """Response model for approval information."""
@@ -50,19 +48,16 @@ class ApprovalResponse(BaseModel):
     decision_comment: Optional[str] = None
     context: Dict[str, Any] = Field(default_factory=dict)
 
-
 class PendingApprovalSummary(BaseModel):
     """Summary of pending approvals for a user."""
     total_pending: int
     urgent_count: int  # Approvals expiring in next 24 hours
     approvals: List[ApprovalResponse]
 
-
 class ApprovalDelegationRequest(BaseModel):
     """Request to delegate an approval to another user."""
     delegate_to: str = Field(..., description="User ID or email to delegate to")
     reason: Optional[str] = Field(None, description="Reason for delegation")
-
 
 # --- API Endpoints ---
 
@@ -98,7 +93,6 @@ async def get_approval_requests(
     
     return approvals
 
-
 @router.post("/requests/{request_id}/approve")
 async def approve_request(
     request_id: str,
@@ -122,7 +116,6 @@ async def approve_request(
     )
     
     return {"success": True, "message": "Approval successful", "data": result}
-
 
 @router.post("/requests/{request_id}/reject")
 async def reject_request(
@@ -148,7 +141,6 @@ async def reject_request(
     )
     
     return {"success": True, "message": "Rejection successful", "data": result}
-
 
 @router.get("/pending", response_model=PendingApprovalSummary)
 async def get_pending_approvals(
@@ -209,7 +201,6 @@ async def get_pending_approvals(
         approvals=approvals_to_return
     )
 
-
 @router.get("/{request_id}", response_model=ApprovalResponse)
 async def get_approval_details(
     request_id: str,
@@ -252,7 +243,6 @@ async def get_approval_details(
         decision_comment=approval.decision_comment,
         context=approval.context
     )
-
 
 @router.post("/{request_id}/decide")
 async def submit_approval_decision(
@@ -329,7 +319,6 @@ async def submit_approval_decision(
     
     return result
 
-
 @router.post("/{request_id}/delegate")
 async def delegate_approval(
     request_id: str,
@@ -387,7 +376,6 @@ async def delegate_approval(
         "new_approver": delegation.delegate_to
     }
 
-
 @router.get("/workflow/{workflow_run_id}/pending")
 async def get_workflow_pending_approvals(
     workflow_run_id: str,
@@ -418,7 +406,6 @@ async def get_workflow_pending_approvals(
             ))
     
     return pending_approvals
-
 
 @router.post("/workflow/{workflow_run_id}/resume")
 async def resume_paused_workflow(
@@ -468,7 +455,6 @@ async def resume_paused_workflow(
         "workflow_run_id": workflow_run_id,
         "pending_steps": len(pending_steps)
     }
-
 
 # --- Webhooks for External Systems ---
 

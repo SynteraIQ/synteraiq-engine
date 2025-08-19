@@ -18,7 +18,6 @@ from core_platform.entities.finance import (
 )
 from core_platform.repositories.base import BaseRepository
 
-
 class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
     Repository for CapEx proposal data operations.
@@ -48,8 +47,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         """
         stmt = select(CapExProposal).where(
             and_(
-                CapExProposal.id == proposal_id,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.id == proposal_id
             )
         ).options(
             selectinload(CapExProposal.aop_project),
@@ -110,8 +108,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         stmt = select(CapExProposal).where(
             and_(
                 CapExProposal.proposal_no == proposal_no,
-                CapExProposal.account_id == account_id,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.account_id == account_id
             )
         ).options(
             selectinload(CapExProposal.aop_project),
@@ -157,8 +154,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         """
         stmt = select(CapExProposal).where(
             and_(
-                CapExProposal.account_id == account_id,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.account_id == account_id
             )
         )
         
@@ -168,8 +164,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         
         if category:
             stmt = stmt.where(CapExProposal.category == category)
-        
-        
+
         if aop_project_id:
             stmt = stmt.where(CapExProposal.aop_project_id == aop_project_id)
         
@@ -223,8 +218,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         """
         stmt = select(func.count(CapExProposal.id)).where(
             and_(
-                CapExProposal.account_id == account_id,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.account_id == account_id
             )
         )
         
@@ -258,8 +252,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         ).where(
             and_(
                 CapExProposal.account_id == account_id,
-                CapExProposal.status == status,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.status == status
             )
         )
         
@@ -284,8 +277,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         stmt = select(CapExProposal).where(
             and_(
                 CapExProposal.aop_project_id == aop_project_id,
-                CapExProposal.account_id == account_id,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.account_id == account_id
             )
         ).options(
             selectinload(CapExProposal.submitter),
@@ -313,8 +305,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         stmt = select(CapExProposal).where(
             and_(
                 CapExProposal.account_id == account_id,
-                CapExProposal.status == ProposalStatus.PENDING_APPROVAL,
-                CapExProposal.deleted_at.is_(None)
+                CapExProposal.status == ProposalStatus.PENDING_APPROVAL
             )
         ).options(
             selectinload(CapExProposal.aop_project),
@@ -340,11 +331,9 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             Dictionary with statistics
         """
         base_condition = and_(
-            CapExProposal.account_id == account_id,
-            CapExProposal.deleted_at.is_(None)
+            CapExProposal.account_id == account_id
         )
-        
-        
+
         # Count by status
         status_stmt = select(
             CapExProposal.status,
