@@ -24,6 +24,14 @@ class AccountStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
 
 
+class UserStatus(str, enum.Enum):
+    """User account status"""
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    SUSPENDED = "SUSPENDED"
+    DELETED = "DELETED"
+
+
 class Currency(str, enum.Enum):
     """Supported currencies (ISO 4217)"""
     USD = "USD"  # US Dollar

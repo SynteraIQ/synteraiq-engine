@@ -1,7 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import MetaData, DateTime, text
-from sqlalchemy import Column, DateTime
+from sqlalchemy import MetaData, DateTime, text, Column
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, declared_attr, Mapped, mapped_column
 
@@ -18,8 +17,8 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-
 class MinimalEntity(Base):
+    """Base class with minimal fields: id and timestamps."""
     __abstract__ = True
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -29,34 +28,32 @@ class MinimalEntity(Base):
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=text("now()"), nullable=False
+        DateTime(timezone=True), 
+        server_default=text("now()"), 
+        onupdate=datetime.utcnow,
+        nullable=False
     )
 
     @declared_attr.directive
     def __tablename__(cls) -> str:  # noqa: N805
+        """Generate table name from class name (pluralized lowercase)."""
         return cls.__name__.lower() + "s"
 
+
 class BaseEntity(MinimalEntity):
+    """Extended base with audit fields (created_by, updated_by)."""
     __abstract__ = True
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-
-    """Soft audit columns (no FK to users to avoid cycles)."""
-    created_by = Column(
+    # Soft audit columns (no FK to users to avoid cycles)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         nullable=True,  # NULL for system-created
         index=True,
         comment="User ID who created this record (no FK constraint)",
     )
-    updated_by = Column(
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         nullable=True,
         index=True,
         comment="User ID who last updated this record (no FK constraint)",
     )
-    @declared_attr.directive
-    def __tablename__(cls) -> str:  # noqa: N805
-        return cls.__name__.lower() + "s"
-
