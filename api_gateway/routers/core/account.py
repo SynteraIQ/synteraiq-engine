@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/accounts", tags=["accounts"])
+router = APIRouter(prefix="/accounts", tags=["Accounts"])
 
 
 # Simple response model that matches Account entity
@@ -43,7 +43,7 @@ class AccountResponse(BaseModel):
     country: Optional[str] = None
     created_at: datetime
     updated_at: datetime
-    
+
     class Config:
         from_attributes = True
 
@@ -59,24 +59,24 @@ class ProvisionAccountRequest(BaseModel):
     slug: str = Field(..., pattern="^[a-z0-9-]+$", description="URL-safe identifier")
     display_name: str = Field(..., description="Display name for UI")
     account_type: str = Field("BUSINESS", description="Account tier")
-    
+
     # Regional settings
     country: str = Field("IND", description="ISO 3166-1 alpha-3 country code")
     currency: str = Field("INR", description="ISO 4217 currency code")
     timezone: str = Field("Asia/Kolkata", description="Timezone")
     language: str = Field("en-IN", description="Language preference")
-    
+
     # Primary admin user
     admin_email: str = Field(..., description="Admin user email")
     admin_password: str = Field(..., min_length=8, description="Admin password")
     admin_first_name: str = Field(..., description="Admin first name")
     admin_last_name: str = Field(..., description="Admin last name")
-    
+
     # Optional business details
     tax_id: Optional[str] = Field(None, description="GST/VAT/Tax ID")
     industry: Optional[str] = Field(None, description="Industry sector")
     company_size: Optional[str] = Field(None, description="Company size category")
-    
+
 
 class ProvisionAccountResponse(BaseModel):
     """Response after successful provisioning."""
@@ -85,7 +85,7 @@ class ProvisionAccountResponse(BaseModel):
     workspaces: List[Dict[str, Any]]
     roles_created: List[str]
     message: str
-    
+
 
 class TestDataRequest(BaseModel):
     """Request to seed test data."""
@@ -108,18 +108,18 @@ async def provision_account(
 ) -> ProvisionAccountResponse:
     """
     Create account with basic setup.
-    
+
     This endpoint:
     1. Creates the account with all configurations
     2. Creates default workspaces based on account type
     3. Creates default roles (Admin, Manager, User, Viewer)
     4. Creates the primary admin user
     5. Assigns admin role to the user
-    
+
     For additional setup use:
     - POST /accounts/{id}/seed-data - to create test data
     - POST /accounts/{id}/load-templates - to load workflow templates
-    
+
     Returns complete provisioning details.
     """
     try:
@@ -141,7 +141,7 @@ async def provision_account(
                 meta_data=meta_data
             )
             account_id = account.id
-            
+
             # Update account with regional settings
             account = await db.get(Account, account_id)
             account.country = request.country
@@ -152,7 +152,7 @@ async def provision_account(
             account.industry = request.industry
             account.company_size = request.company_size
             account.primary_email = request.admin_email
-            
+
             # 2. Create default roles
             roles_created = []
             default_roles = [
@@ -161,7 +161,7 @@ async def provision_account(
                 {"name": "User", "description": "Standard user access", "permissions": ["read", "write"]},
                 {"name": "Viewer", "description": "Read-only access", "permissions": ["read"]}
             ]
-            
+
             admin_role = None
             for role_data in default_roles:
                 role = Role(
@@ -176,7 +176,7 @@ async def provision_account(
                 roles_created.append(role.name)
                 if role.name == "Admin":
                     admin_role = role
-            
+
             # 3. Create admin user
             admin_user = User(
                 id=uuid4(),
@@ -194,7 +194,7 @@ async def provision_account(
                 }
             )
             db.add(admin_user)
-            
+
             # 4. Assign admin role to user
             if admin_role:
                 user_role = UserRole(
@@ -205,7 +205,7 @@ async def provision_account(
                     granted_by=admin_user.id
                 )
                 db.add(user_role)
-            
+
             # Get created workspaces
             workspaces = []
             for ws in account.workspaces:
@@ -215,9 +215,9 @@ async def provision_account(
                     "slug": ws.slug,
                     "type": ws.type
                 })
-            
+
             await db.commit()
-            
+
             return ProvisionAccountResponse(
                 account={
                     "id": str(account.id),
@@ -238,7 +238,7 @@ async def provision_account(
                 roles_created=roles_created,
                 message=f"Successfully provisioned {request.account_type} account '{request.name}' with {len(workspaces)} workspaces"
             )
-            
+
     except Exception as e:
         logger.error(f"Account provisioning failed: {e}")
         await db.rollback()
@@ -264,7 +264,7 @@ async def create_account(
 ) -> AccountResponse:
     """
     Create a new account (simple version).
-    
+
     Creates an account with default configurations for:
     - Notification settings
     - Integration settings
@@ -334,7 +334,7 @@ async def list_accounts(
 ) -> List[AccountResponse]:
     """
     List accounts with pagination.
-    
+
     Args:
         skip: Number of records to skip
         limit: Maximum records to return (max 1000)
@@ -352,7 +352,7 @@ async def search_accounts(
 ) -> List[AccountResponse]:
     """
     Search accounts by name or slug.
-    
+
     Args:
         q: Search query (searches in name and slug)
         limit: Maximum results to return
@@ -401,10 +401,10 @@ async def seed_test_data(
 ) -> Dict[str, Any]:
     """
     Seed test data for an account.
-    
+
     WARNING: This endpoint should be disabled in production!
     Only use for development and testing.
-    
+
     Creates:
     - Test users with different roles
     - Sample AOP projects
@@ -419,29 +419,29 @@ async def seed_test_data(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Account not found"
             )
-        
+
         # Check if this is test account (safety check)
         if account.slug not in ["example-corp", "test-company", "demo-account"]:
             logger.warning(f"Attempt to seed test data for non-test account: {account.slug}")
             # In production, you should reject this
             # raise HTTPException(status_code=403, detail="Test data can only be seeded for test accounts")
-        
+
         results = {
             "account_id": str(account_id),
             "account_slug": account.slug,
             "data_created": {}
         }
-        
+
         async with db.begin():
             # 1. Create test users
             if request.create_test_users:
                 from core_platform.entities.core import User, UserRole, Role
-                
+
                 # Get existing roles
                 roles_stmt = select(Role).where(Role.account_id == account_id)
                 roles_result = await db.execute(roles_stmt)
                 roles = {r.name: r for r in roles_result.scalars()}
-                
+
                 test_users = []
                 user_templates = [
                     {"email": "manager@example.com", "first": "John", "last": "Manager", "role": "Manager"},
@@ -450,7 +450,7 @@ async def seed_test_data(
                     {"email": "user1@example.com", "first": "Alice", "last": "User", "role": "User"},
                     {"email": "viewer@example.com", "first": "Charlie", "last": "Viewer", "role": "Viewer"},
                 ]
-                
+
                 for i, user_data in enumerate(user_templates[:request.num_test_users]):
                     user = User(
                         id=uuid4(),
@@ -465,7 +465,7 @@ async def seed_test_data(
                         metadata={"is_test_user": True}
                     )
                     db.add(user)
-                    
+
                     # Assign role
                     if user_data["role"] in roles:
                         user_role = UserRole(
@@ -476,15 +476,15 @@ async def seed_test_data(
                             granted_by=user.id
                         )
                         db.add(user_role)
-                    
+
                     test_users.append({"email": user.email, "role": user_data["role"]})
-                
+
                 results["data_created"]["test_users"] = test_users
-            
+
             # 2. Create sample AOP projects
             if request.create_sample_projects:
                 from core_platform.entities.finance import AOPProject, AOPProjectYear
-                
+
                 # Get Finance workspace
                 ws_stmt = select(Workspace).where(
                     Workspace.account_id == account_id,
@@ -492,9 +492,9 @@ async def seed_test_data(
                 )
                 ws_result = await db.execute(ws_stmt)
                 finance_workspace = ws_result.scalar_one_or_none()
-                
+
                 workspace_id = finance_workspace.id if finance_workspace else None
-                
+
                 projects = []
                 project_templates = [
                     {"code": "IT-2024-001", "name": "Infrastructure Upgrade", "budget": 5000000, "dept": "IT"},
@@ -503,7 +503,7 @@ async def seed_test_data(
                     {"code": "HR-2024-001", "name": "Talent Development", "budget": 1000000, "dept": "HR"},
                     {"code": "ENG-2024-001", "name": "R&D Initiative", "budget": 8000000, "dept": "Engineering"},
                 ]
-                
+
                 for proj_data in project_templates:
                     project = AOPProject(
                         id=uuid4(),
@@ -519,7 +519,7 @@ async def seed_test_data(
                         metadata={"is_test_data": True}
                     )
                     db.add(project)
-                    
+
                     # Add project year
                     project_year = AOPProjectYear(
                         id=uuid4(),
@@ -530,15 +530,15 @@ async def seed_test_data(
                         budget_currency=account.currency
                     )
                     db.add(project_year)
-                    
+
                     projects.append({"code": project.project_code, "name": project.project_name})
-                
+
                 results["data_created"]["aop_projects"] = projects
-            
+
             # 3. Create sample CapEx proposals
             if request.create_sample_proposals:
                 from core_platform.entities.finance import CapExProposal, ProposalStatus
-                
+
                 proposals = []
                 proposal_templates = [
                     {"no": "CPX-2024-001", "title": "New Servers", "amount": 150000, "status": ProposalStatus.DRAFT},
@@ -547,7 +547,7 @@ async def seed_test_data(
                     {"no": "CPX-2024-004", "title": "Office Renovation", "amount": 200000, "status": ProposalStatus.APPROVED},
                     {"no": "CPX-2024-005", "title": "Vehicle Fleet", "amount": 300000, "status": ProposalStatus.DRAFT},
                 ]
-                
+
                 # Get workflow template if exists
                 wf_stmt = select(WorkflowTemplate).where(
                     WorkflowTemplate.account_id == account_id,
@@ -555,7 +555,7 @@ async def seed_test_data(
                 )
                 wf_result = await db.execute(wf_stmt)
                 workflow_template = wf_result.scalar_one_or_none()
-                
+
                 for prop_data in proposal_templates:
                     proposal = CapExProposal(
                         id=uuid4(),
@@ -573,11 +573,11 @@ async def seed_test_data(
                         metadata={"is_test_data": True}
                     )
                     db.add(proposal)
-                    
+
                     proposals.append({"no": proposal.proposal_no, "title": proposal.name, "status": proposal.status})
-                
+
                 results["data_created"]["capex_proposals"] = proposals
-            
+
             # 4. Create additional workflow templates
             if request.create_workflow_templates:
                 templates = []
@@ -586,7 +586,7 @@ async def seed_test_data(
                     {"slug": "expense-reimbursement", "name": "Expense Reimbursement", "domain": "finance"},
                     {"slug": "leave-request", "name": "Leave Request", "domain": "hr"},
                 ]
-                
+
                 for tmpl in template_data:
                     existing = await db.execute(
                         select(WorkflowTemplate).where(
@@ -606,16 +606,16 @@ async def seed_test_data(
                         )
                         db.add(template)
                         templates.append({"slug": template.slug, "name": template.name})
-                
+
                 results["data_created"]["workflow_templates"] = templates
-            
+
             await db.commit()
-            
+
             results["message"] = "Test data seeded successfully"
             results["warning"] = "Remember to disable this endpoint in production!"
-            
+
             return results
-            
+
     except Exception as e:
         logger.error(f"Test data seeding failed: {e}")
         await db.rollback()
@@ -633,17 +633,17 @@ async def load_workflow_templates(
 ) -> Dict[str, Any]:
     """
     Load workflow templates from files for an account.
-    
+
     This endpoint:
     - Loads workflow templates from JSON files in the workflow_templates directory
     - Can be filtered by domain (finance, hr, procurement, general, etc.)
     - Skips templates that already exist for the account
     - Templates are loaded based on account type if no domains specified
-    
+
     Args:
         account_id: The account to load templates for
         domains: Optional list of domains to load (None = based on account type)
-    
+
     Returns:
         Summary of loaded templates by domain
     """
@@ -655,14 +655,14 @@ async def load_workflow_templates(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Account not found"
             )
-        
+
         # Get the admin user for created_by
         admin_stmt = select(User).where(
             User.email == account.primary_email
         )
         admin_result = await db.execute(admin_stmt)
         admin_user = admin_result.scalar_one_or_none()
-        
+
         if not admin_user:
             # Get any admin user for this account
             admin_role_stmt = select(UserRole).join(Role).where(
@@ -671,22 +671,22 @@ async def load_workflow_templates(
             ).limit(1)
             admin_role_result = await db.execute(admin_role_stmt)
             admin_role = admin_role_result.scalar_one_or_none()
-            
+
             if admin_role:
                 admin_user_stmt = select(User).where(User.id == admin_role.user_id)
                 admin_user_result = await db.execute(admin_user_stmt)
                 admin_user = admin_user_result.scalar_one_or_none()
-        
+
         if not admin_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No admin user found for this account"
             )
-        
+
         async with db.begin():
             # Load templates using the service
             template_loader = WorkflowTemplateLoader(db)
-            
+
             if domains:
                 # Load specific domains
                 templates_loaded = await template_loader.load_all_templates(
@@ -701,12 +701,12 @@ async def load_workflow_templates(
                     account_type=account.type,
                     created_by=admin_user.id
                 )
-            
+
             await db.commit()
-            
+
             # Prepare response
             total_templates = sum(len(templates) for templates in templates_loaded.values())
-            
+
             response = {
                 "account_id": str(account_id),
                 "account_slug": account.slug,
@@ -714,7 +714,7 @@ async def load_workflow_templates(
                 "total_templates_loaded": total_templates,
                 "templates_by_domain": {}
             }
-            
+
             for domain, templates in templates_loaded.items():
                 response["templates_by_domain"][domain] = [
                     {
@@ -725,11 +725,11 @@ async def load_workflow_templates(
                     }
                     for t in templates
                 ]
-            
+
             response["message"] = f"Successfully loaded {total_templates} workflow templates"
-            
+
             return response
-            
+
     except HTTPException:
         raise
     except Exception as e:

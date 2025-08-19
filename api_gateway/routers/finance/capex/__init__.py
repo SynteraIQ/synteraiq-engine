@@ -1,22 +1,27 @@
 # api_gateway/routers/finance/capex/__init__.py
 """
-CapEx Router Module
+CapEx Router Module - Consolidated Version
 
-Handles all Capital Expenditure related endpoints:
+Single unified router for all Capital Expenditure endpoints:
 - Proposals: CRUD operations for CapEx proposals
-- AOP: Annual Operating Plan integration
-- Autofill: AI-powered document extraction and form filling
+- AOP: Annual Operating Plan integration  
+- Autofill: AI-powered document extraction
 - Approvals: Multi-level approval workflows
 """
 
+from fastapi import APIRouter
 from .proposal import router as proposal_router
 from .aop import router as aop_router
 from .autofill import router as autofill_router
 from .approval import router as approval_router
 
-__all__ = [
-    "proposal_router",
-    "aop_router",
-    "autofill_router", 
-    "approval_router"
-]
+# Create main CapEx router
+capex_router = APIRouter(prefix="/capex", tags=["capex"])
+
+# Include sub-routers
+capex_router.include_router(proposal_router)
+capex_router.include_router(aop_router)
+capex_router.include_router(autofill_router)
+capex_router.include_router(approval_router)
+
+__all__ = ["capex_router"]

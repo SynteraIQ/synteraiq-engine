@@ -22,7 +22,7 @@ from core_platform.schemas.finance.capex import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/aop", tags=["AOP Projects"])
+router = APIRouter(prefix="/aop")
 security = HTTPBearer()
 
 
@@ -636,7 +636,7 @@ async def upload_excel(
             version_note=version_note
         )
 
-       
+
         return result
 
     except HTTPException:

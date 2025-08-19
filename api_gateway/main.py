@@ -19,11 +19,8 @@ from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
 from api_gateway.routers.core.role import router as role_router
 
-# Finance routers - organized by module
-from api_gateway.routers.finance.capex.proposal import router as capex_proposal_router
-from api_gateway.routers.finance.capex.aop import router as capex_aop_router
-from api_gateway.routers.finance.capex.autofill import router as capex_autofill_router
-from api_gateway.routers.finance.capex.approval import router as capex_approval_router
+# Finance routers - consolidated
+from api_gateway.routers.finance.capex import capex_router
 
 # Workflow routers
 from api_gateway.routers.workflow.flow import router as flow_router
@@ -297,26 +294,11 @@ app.include_router(
     role_router,
     prefix=f"{settings.API_V1_STR}/core",
 )
-# Finance - CapEx routers (includes AOP as part of CapEx)
+# Finance - CapEx router (consolidated)
 app.include_router(
-    capex_proposal_router,
-    prefix=f"{settings.API_V1_STR}/finance/capex",
-    tags=["CapEx Proposals"]
-)
-app.include_router(
-    capex_aop_router,
-    prefix=f"{settings.API_V1_STR}/finance/capex",
-    tags=["CapEx AOP"]
-)
-app.include_router(
-    capex_autofill_router,
-    prefix=f"{settings.API_V1_STR}/finance/capex",
-    tags=["CapEx Autofill"]
-)
-app.include_router(
-    capex_approval_router,
-    prefix=f"{settings.API_V1_STR}/finance/capex",
-    tags=["CapEx Approvals"]
+    capex_router,
+    prefix=f"{settings.API_V1_STR}/finance",
+    tags=["CapEx"]
 )
 
 # Workflow routers
