@@ -1,0 +1,222 @@
+{
+  "info": {
+    "name": "CapEx Quick Test",
+    "description": "Quick test collection for CapEx proposal creation and workflow verification",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Get Token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "var jsonData = pm.response.json();",
+              "pm.environment.set(\"token\", jsonData.access_token);",
+              "console.log(\"Token saved\");"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"email\": \"test@example.com\",\n    \"password\": \"Test@123\"\n}"
+        },
+        "url": {
+          "raw": "http://localhost:8000/api/v1/auth/test-token",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "v1", "auth", "test-token"]
+        }
+      }
+    },
+    {
+      "name": "2. Create Unbudgeted Proposal",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Proposal created\", function () {",
+              "    pm.response.to.have.status(201);",
+              "    var jsonData = pm.response.json();",
+              "    pm.environment.set(\"proposal_id\", jsonData.id);",
+              "    pm.environment.set(\"workflow_id\", jsonData.workflow_run_id);",
+              "    console.log(\"Proposal ID: \" + jsonData.id);",
+              "    console.log(\"Workflow ID: \" + jsonData.workflow_run_id);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"name\": \"Test Proposal {{$timestamp}}\",\n    \"description\": \"Test proposal for workflow verification and testing purposes\",\n    \"justification\": \"This is a test proposal to verify workflow triggering and approval process\",\n    \"category\": \"unbudgeted\",\n    \"priority\": \"high\",\n    \"budget_requested\": 50000,\n    \"currency\": \"USD\",\n    \"payback_roi\": \"Test ROI calculation\",\n    \"instructions\": \"Test approval instructions\"\n}"
+        },
+        "url": {
+          "raw": "http://localhost:8000/api/v1/finance/capex/proposals/",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "v1", "finance", "capex", "proposals", ""]
+        }
+      }
+    },
+    {
+      "name": "3. Get Proposal with Workflow",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Has workflow info\", function () {",
+              "    var jsonData = pm.response.json();",
+              "    pm.expect(jsonData).to.have.property('workflow_run_id');",
+              "    pm.expect(jsonData).to.have.property('workflow_steps');",
+              "    console.log(\"Workflow Status: \" + jsonData.workflow_status);",
+              "    if (jsonData.workflow_steps) {",
+              "        jsonData.workflow_steps.forEach(step => {",
+              "            console.log(`Step: ${step.name} - ${step.status}`);",
+              "        });",
+              "    }",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8000/api/v1/finance/capex/proposals/{{proposal_id}}",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "v1", "finance", "capex", "proposals", "{{proposal_id}}"]
+        }
+      }
+    },
+    {
+      "name": "4. List Proposals",
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8000/api/v1/finance/capex/proposals/",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "v1", "finance", "capex", "proposals", ""]
+        }
+      }
+    },
+    {
+      "name": "5. Submit Proposal",
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8000/api/v1/finance/capex/proposals/{{proposal_id}}/submit",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "v1", "finance", "capex", "proposals", "{{proposal_id}}", "submit"]
+        }
+      }
+    },
+    {
+      "name": "6. Approve Proposal",
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"comments\": \"Approved for testing\"\n}"
+        },
+        "url": {
+          "raw": "http://localhost:8000/api/v1/finance/capex/proposals/{{proposal_id}}/approve",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "v1", "finance", "capex", "proposals", "{{proposal_id}}", "approve"]
+        }
+      }
+    }
+  ]
+}
