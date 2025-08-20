@@ -4,7 +4,7 @@ from __future__ import annotations
 from uuid import UUID
 from datetime import datetime
 from typing import Optional, List, Dict
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from .base import BaseRequest, BaseResponse, PaginationRequest, PaginatedResponse
 from .enums import MembershipStatus, UserRole, ActivityAction
 
@@ -43,6 +43,51 @@ class CreateWorkspaceRequest(BaseRequest):
     
     # Initial members to add
     member_user_ids: List[UUID] = Field(default_factory=list)
+    
+    @field_validator('slug')
+    @classmethod
+    def validate_workspace_slug(cls, v: str) -> str:
+        """Validate and normalize workspace slug"""
+        RESERVED_WORKSPACE_SLUGS = {
+            'default', 'all', 'none', 'null', 'undefined',
+            'personal', 'private', 'public', 'shared',
+            'admin', 'system', 'root', 'super'
+        }
+        
+        slug_lower = v.lower().strip()
+        if slug_lower in RESERVED_WORKSPACE_SLUGS:
+            raise ValueError(f"'{v}' is a reserved workspace slug")
+        
+        # No double hyphens
+        if '--' in slug_lower:
+            raise ValueError("Slug cannot contain consecutive hyphens")
+        
+        # No leading/trailing hyphens
+        if slug_lower.startswith('-') or slug_lower.endswith('-'):
+            raise ValueError("Slug cannot start or end with a hyphen")
+            
+        return slug_lower
+    
+    @field_validator('member_user_ids')
+    @classmethod
+    def validate_unique_members(cls, v: List[UUID]) -> List[UUID]:
+        """Ensure no duplicate member IDs"""
+        if len(v) != len(set(v)):
+            raise ValueError("Duplicate user IDs in member list")
+        
+        # Limit initial members for performance
+        if len(v) > 100:
+            raise ValueError("Cannot add more than 100 members at once")
+            
+        return v
+    
+    @model_validator(mode='after')
+    def validate_copy_settings(self) -> 'CreateWorkspaceRequest':
+        """Validate copy from workspace logic"""
+        if self.copy_from_workspace_id and self.is_default:
+            raise ValueError("Cannot copy settings to a default workspace")
+        
+        return self
 
 class UpdateWorkspaceRequest(BaseRequest):
     """Request to update workspace details"""
@@ -70,6 +115,29 @@ class AddWorkspaceMemberRequest(BaseRequest):
     user_ids: List[UUID] = Field(..., min_items=1)
     role: Optional[UserRole] = Field(None, description="Workspace-specific role")
     send_notification: bool = Field(True, description="Send notification to new members")
+    
+    @field_validator('user_ids')
+    @classmethod
+    def validate_user_ids(cls, v: List[UUID]) -> List[UUID]:
+        """Validate user IDs for adding to workspace"""
+        # Check for duplicates
+        if len(v) != len(set(v)):
+            raise ValueError("Duplicate user IDs provided")
+        
+        # Limit batch size
+        if len(v) > 50:
+            raise ValueError("Cannot add more than 50 members at once")
+            
+        return v
+    
+    @field_validator('role')
+    @classmethod
+    def validate_workspace_role(cls, v: Optional[UserRole]) -> Optional[UserRole]:
+        """Validate role is appropriate for workspace level"""
+        if v == UserRole.OWNER:
+            raise ValueError("Owner role cannot be assigned at workspace level")
+        
+        return v
 
 class RemoveWorkspaceMemberRequest(BaseRequest):
     """Request to remove members from workspace"""
