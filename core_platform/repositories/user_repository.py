@@ -146,6 +146,26 @@ class UserRepository(BaseRepository[User]):
         pages = (total + page_size - 1) // page_size
         return items, total, pages
 
+    # ========== Health Check ==========
+    
+    async def get_health_check(self) -> dict:
+        """Get repository health check data for monitoring."""
+        from typing import Dict, Any
+        
+        # Get basic counts
+        total_users = await self.count()
+        active_users = await self.count(status=UserStatus.ACTIVE)
+        
+        # Get cache stats if available
+        cache_stats = self.get_cache_stats() if hasattr(self, 'get_cache_stats') else {}
+        
+        return {
+            "repository": "UserRepository",
+            "total_records": total_users,
+            "active_records": active_users,
+            "cache": cache_stats
+        }
+
     # ========== Utilities ==========
 
     async def suggest_unique_username(self, base: str, max_attempts: int = 25) -> str:

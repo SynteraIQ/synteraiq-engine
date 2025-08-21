@@ -141,6 +141,21 @@ class WorkspaceRepository(BaseRepository[Workspace]):
             await self.flush()
             return bool(res.rowcount)
 
+    async def get_health_check(self) -> dict:
+        """Get repository health check data for monitoring."""
+        # Get basic counts
+        total_workspaces = await self.count()
+        
+        # Get cache stats if available
+        cache_stats = self.get_cache_stats() if hasattr(self, 'get_cache_stats') else {}
+        
+        return {
+            "repository": "WorkspaceRepository",
+            "total_records": total_workspaces,
+            "active_records": total_workspaces,  # Workspaces don't have status field
+            "cache": cache_stats
+        }
+
     async def count_members(self, workspace_id: UUID, active_only: bool = True) -> int:
         """Count members in a workspace (optionally only ACTIVE)."""
         cond = [WorkspaceMembership.workspace_id == workspace_id]

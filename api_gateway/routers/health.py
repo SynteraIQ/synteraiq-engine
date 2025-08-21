@@ -447,6 +447,12 @@ async def get_metrics(
         )
         
         # System metrics
+        try:
+            # Try to get network connections (may fail on macOS without root)
+            connections_count = len(psutil.net_connections())
+        except (psutil.AccessDenied, PermissionError):
+            connections_count = -1  # Indicate unavailable
+        
         system = {
             "cpu_percent": psutil.cpu_percent(interval=0.1),
             "memory": {
@@ -458,7 +464,7 @@ async def get_metrics(
                 "percent": psutil.disk_usage('/').percent,
                 "free_gb": psutil.disk_usage('/').free / (1024 * 1024 * 1024)
             },
-            "connections": len(psutil.net_connections()),
+            "connections": connections_count,
             "threads": psutil.Process().num_threads()
         }
         
