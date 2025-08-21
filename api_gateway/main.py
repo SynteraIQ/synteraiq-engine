@@ -24,8 +24,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Routers
-# from api_gateway.routers.core.account import router as account_router
-# from api_gateway.routers.core.auth import router as auth_router
+from api_gateway.routers.core.account import router as account_router
+# from api_gateway.routers.core.auth_router import router as auth_router
 # from api_gateway.routers.core.workspace import router as workspace_router
 # from api_gateway.routers.core.user import router as user_router
 # from api_gateway.routers.core.role import router as role_router
@@ -49,26 +49,26 @@ async def run_migrations():
         logger.info("=" * 60)
         logger.info("🚀 STARTING DATABASE MIGRATION CHECK")
         logger.info("=" * 60)
-        
+
         # Set database URL from environment or config
         env = os.environ.copy()
         if not env.get("DATABASE_URL"):
-            db_url = getattr(settings, 'DATABASE_URL', 
+            db_url = getattr(settings, 'DATABASE_URL',
                            "postgresql://postgres:postgres@localhost:5432/synteraiq_engine")
             env["DATABASE_URL"] = str(db_url)
             logger.info(f"📊 Using database: {db_url}")
-        
+
         # Find alembic executable
         project_root = Path(__file__).parent.parent
         venv_alembic = project_root / "venv" / "bin" / "alembic"
-        
+
         if venv_alembic.exists():
             alembic_cmd = str(venv_alembic)
             logger.info(f"✅ Found alembic in venv: {alembic_cmd}")
         else:
             alembic_cmd = "alembic"
             logger.info("⚠️  Using system alembic")
-        
+
         # Check current migration status
         logger.info("🔍 Checking current migration status...")
         result = subprocess.run(
@@ -78,12 +78,12 @@ async def run_migrations():
             text=True,
             cwd=str(project_root)
         )
-        
+
         if result.returncode == 0:
             logger.info(f"📍 Current migration: {result.stdout.strip()}")
         else:
             logger.warning(f"⚠️  Could not check current migration: {result.stderr}")
-        
+
         # Run migrations
         logger.info("🔄 Running migrations (alembic upgrade head)...")
         result = subprocess.run(
@@ -93,7 +93,7 @@ async def run_migrations():
             text=True,
             cwd=str(project_root)
         )
-        
+
         if result.returncode == 0:
             logger.info("✅ Database migrations completed successfully!")
             if result.stdout and result.stdout.strip():
@@ -105,9 +105,9 @@ async def run_migrations():
             logger.error(f"❌ Error output: {result.stderr}")
             # Don't crash the app - let it start for debugging
             logger.warning("⚠️  Continuing without migrations for debugging...")
-        
+
         logger.info("=" * 60)
-        
+
     except Exception as e:
         logger.error(f"❌ Exception during migration: {e}")
         logger.exception("Full traceback:")
@@ -121,15 +121,15 @@ async def lifespan(app: FastAPI):
     logger.info("=" * 60)
     logger.info("🚀 STARTING SYNTERAIQ API GATEWAY")
     logger.info("=" * 60)
-    
+
     # Run database migrations on startup
     await run_migrations()
-    
+
     logger.info("✅ API Gateway startup complete")
     logger.info("=" * 60)
-    
+
     yield
-    
+
     logger.info("=" * 60)
     logger.info("👋 Shutting down SynteraIQ API Gateway...")
     logger.info("=" * 60)
@@ -221,7 +221,7 @@ async def internal_error_handler(request: Request, exc):
 @app.get("/")
 async def root():
     return {
-        "message": "Welcome to SynteraIQ API", 
+        "message": "Welcome to SynteraIQ API",
         "version": "1.0.0",
         "docs": "/docs",
         "health": "/api/v1/health"
@@ -233,7 +233,7 @@ async def root():
 # ----------------------------------------------------------------------------
 app.include_router(health_router,     prefix=settings.API_V1_STR)
 #app.include_router(auth_router,       prefix=settings.API_V1_STR)
-#app.include_router(account_router,    prefix=f"{settings.API_V1_STR}/core")
+app.include_router(account_router,    prefix=f"{settings.API_V1_STR}/core")
 #app.include_router(workspace_router,  prefix=f"{settings.API_V1_STR}/core")
 #app.include_router(user_router,       prefix=f"{settings.API_V1_STR}/core")
 #app.include_router(role_router,       prefix=f"{settings.API_V1_STR}/core")

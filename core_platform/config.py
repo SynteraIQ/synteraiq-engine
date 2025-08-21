@@ -4,38 +4,63 @@ Platform configuration settings.
 
 import os
 from typing import Optional
-
 from pydantic_settings import BaseSettings
+from pydantic import Field
 
 
 class Settings(BaseSettings):
-    """Application settings."""
-    
-    # Database
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq"
-    )
-    
+    """Application settings"""
+
     # Application
+    APP_NAME: str = "SynteraIQ Platform"
+    APP_VERSION: str = "1.0.0"
     DEBUG: bool = os.getenv("DEBUG", "False").lower() == "true"
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-key-change-in-production")
-    
+
     # API Settings
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "SynteraIQ"
-    
+
     # Security
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    
+    JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "dev-secret-key")
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_HOURS: int = 24
+
     # CORS
     BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000"]
-    
+    CORS_ALLOW_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000"]
+
+    # Database
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/synteraiq_engine")
+    DATABASE_POOL_SIZE: int = 5
+    DATABASE_MAX_OVERFLOW: int = 10
+
+    # Email (using default values for now)
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    SMTP_PORT: int = 587
+    SMTP_USER: str = os.getenv("SMTP_USER", "noreply@example.com")
+    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "password")
+    FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@example.com")
+    FROM_NAME: str = "Platform Team"
+
+    # Frontend
+    FRONTEND_URL: str = "http://localhost:3000"
+
+    # Redis (optional)
+    REDIS_URL: Optional[str] = None
+
+    # AWS (optional)
+    AWS_ACCESS_KEY_ID: Optional[str] = None
+    AWS_SECRET_ACCESS_KEY: Optional[str] = None
+    AWS_REGION: Optional[str] = "us-east-1"
+    AWS_S3_BUCKET: Optional[str] = None
+
     class Config:
         case_sensitive = True
         env_file = ".env"
-        extra = "allow"  # Allow extra fields from environment
+        extra = "allow"
 
 
 settings = Settings()

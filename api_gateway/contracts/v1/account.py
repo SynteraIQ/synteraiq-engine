@@ -3,8 +3,8 @@
 from __future__ import annotations
 from uuid import UUID
 from datetime import datetime
-from typing import Optional, Dict
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from typing import Optional, Dict, List
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator, ConfigDict
 from .base import BaseRequest, BaseResponse, PaginationRequest, PaginatedResponse
 from .enums import (
     AccountType, AccountStatus, SubscriptionTier,
@@ -16,6 +16,8 @@ from .enums import (
 
 class AccountRead(BaseModel):
     """Account response model"""
+    model_config = ConfigDict(from_attributes=True)
+    
     id: UUID
     name: str
     slug: str
@@ -42,23 +44,29 @@ class AccountRead(BaseModel):
     # Timestamps
     created_at: datetime
     updated_at: datetime
+    
+    @field_validator('type', 'status', 'country', 'currency', 'timezone', 'language', 'subscription_tier', mode='before')
+    @classmethod
+    def convert_enum_from_string(cls, v, info):
+        """Convert string values to enums when loading from entity"""
+        if isinstance(v, str):
+            field_name = info.field_name
+            if field_name == 'type':
+                return AccountType(v)
+            elif field_name == 'status':
+                return AccountStatus(v)
+            elif field_name == 'country':
+                return Country(v)
+            elif field_name == 'currency':
+                return Currency(v)
+            elif field_name == 'timezone':
+                return Timezone(v)
+            elif field_name == 'language':
+                return Language(v)
+            elif field_name == 'subscription_tier':
+                return SubscriptionTier(v)
+        return v
 
-class AccountDetail(AccountRead):
-    """Detailed account with additional info"""
-    tax_id: Optional[str] = None
-    industry: Optional[Industry] = None
-    company_size: Optional[CompanySize] = None
-    regulatory_region: Optional[str] = None
-    
-    # Statistics
-    workspace_count: int = 0
-    user_count: int = 0
-    active_user_count: int = 0
-    
-    # Settings
-    ui_labels: Dict = Field(default_factory=dict)
-    settings: Dict = Field(default_factory=dict)
-    metadata: Dict = Field(default_factory=dict)
 
 # ---------- Account Request Models ----------
 
@@ -211,6 +219,49 @@ class CreateAccountRequest(BaseRequest):
             
         return cleaned
 
+# ---------- Signup Models (On-Premise) ----------
+
+class AccountCreatedResponse(BaseResponse):
+    """Response after successful account creation"""
+    success: bool = True
+    message: str
+    account: AccountRead
+    workspace_id: UUID
+    admin_user_id: UUID
+    temporary_password: Optional[str] = None
+    next_steps: List[str] = Field(default_factory=list)
+    
+    # Optional auto-login tokens
+    access_token: Optional[str] = None
+    refresh_token: Optional[str] = None
+    token_type: Optional[str] = None
+    expires_in: Optional[int] = None
+
+class PublicSignupRequest(BaseRequest):
+    """Simplified signup request for on-premise customers"""
+    # Organization details
+    name: str = Field(..., min_length=2, max_length=255, description="Organization name")
+    display_name: Optional[str] = Field(None, max_length=255, description="Display name")
+    type: AccountType = Field(AccountType.ENTERPRISE, description="Account type")
+    
+    # Admin user details
+    admin_email: EmailStr = Field(..., description="Admin email address")
+    admin_first_name: str = Field(..., min_length=1, max_length=100, description="Admin first name")
+    admin_last_name: str = Field(..., min_length=1, max_length=100, description="Admin last name")
+    admin_password: Optional[str] = Field(None, min_length=8, description="Admin password (auto-generated if not provided)")
+    
+    # Optional details
+    description: Optional[str] = Field(None, max_length=500, description="Organization description")
+    primary_phone: Optional[str] = Field(None, max_length=50, description="Primary phone")
+    
+    # Defaults for on-premise
+    country: Country = Field(Country.IND, description="Country")
+    currency: Currency = Field(Currency.INR, description="Currency")
+    timezone: Timezone = Field(Timezone.ASIA_KOLKATA, description="Timezone")
+    language: Language = Field(Language.EN_IN, description="Language")
+
+# ---------- Update Requests ----------
+
 class UpdateAccountRequest(BaseRequest):
     """Request to update account details"""
     name: Optional[str] = Field(None, min_length=2, max_length=255)
@@ -292,64 +343,3 @@ class AccountListRequest(PaginationRequest):
     type: Optional[AccountType] = None
     subscription_tier: Optional[SubscriptionTier] = None
 
-# ---------- Account Response Models ----------
-
-class AccountResponse(BaseResponse):
-    """Single account response"""
-    account: AccountRead
-
-class AccountDetailResponse(BaseResponse):
-    """Detailed account response"""
-    account: AccountDetail
-
-class AccountListResponse(PaginatedResponse[AccountRead]):
-    """Paginated list of accounts"""
-    pass
-
-class AccountCreatedResponse(BaseResponse):
-    """Response after creating an account"""
-    account: AccountRead
-    workspace_id: UUID
-    admin_user_id: UUID
-    temporary_password: Optional[str] = None
-
-class AccountStatsResponse(BaseResponse):
-    """Account statistics response"""
-    account_id: UUID
-    workspace_count: int
-    user_count: int
-    active_user_count: int
-    storage_used_mb: float
-    api_calls_month: int
-    last_activity: datetime
-
-# ---------- Account Member Models ----------
-
-class AccountMember(BaseModel):
-    """Member of an account"""
-    user_id: UUID
-    email: str
-    first_name: str
-    last_name: str
-    role: UserRole
-    status: MembershipStatus
-    joined_at: datetime
-
-class AccountMembersResponse(PaginatedResponse[AccountMember]):
-    """Paginated list of account members"""
-    pass
-
-# ---------- Workspace Summary for Account ----------
-
-class WorkspaceSummary(BaseModel):
-    """Summary of workspace within account"""
-    id: UUID
-    name: str
-    slug: str
-    is_default: bool
-    member_count: int
-    created_at: datetime
-
-class AccountWorkspacesResponse(PaginatedResponse[WorkspaceSummary]):
-    """Paginated list of account workspaces"""
-    pass

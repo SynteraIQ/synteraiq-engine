@@ -282,6 +282,137 @@ pkill -f "run_api_gateway.py" 2>/dev/null
 - Include environment variables
 - Test with Newman CLI in CI/CD
 
+## 🎯 API Development Standards (FOLLOW FOR ALL ENDPOINTS)
+
+### 1. **Structured Error Responses**
+```python
+# ✅ ALWAYS use field-specific error codes
+raise HTTPException(
+    status_code=409,
+    detail={
+        "message": "Email already registered",
+        "code": "DUPLICATE_EMAIL",
+        "field": "admin_email",
+        "suggestions": ["user@company.com", "admin@company.com"]
+    }
+)
+
+# ❌ NEVER use generic messages
+raise HTTPException(status_code=500, detail="Failed")
+```
+
+### 2. **Comprehensive Logging**
+```python
+# ✅ Use appropriate log levels
+logger.info(f"Signup attempt: {email}")      # Normal operations
+logger.warning(f"Duplicate email: {email}")  # Expected errors
+logger.error(f"DB error: {e}", exc_info=True)  # Unexpected errors
+
+# ❌ Don't log sensitive data
+logger.info(f"Password: {password}")  # NEVER!
+```
+
+### 3. **OpenAPI Documentation**
+```python
+@router.post(
+    "/endpoint",
+    response_model=ResponseModel,      # Always specify
+    summary="Short description",       # Required
+    description="Detailed description", # Required
+    responses={                        # Document all responses
+        201: {"description": "Success", "content": {...}},
+        409: {"description": "Conflict", "content": {...}},
+        422: {"description": "Validation", "content": {...}},
+        500: {"description": "Server error", "content": {...}}
+    }
+)
+```
+
+### 4. **Typed Response Models**
+```python
+# ✅ ALWAYS use Pydantic models
+class AccountCreatedResponse(BaseResponse):
+    success: bool
+    message: str
+    account: AccountRead
+    next_steps: List[str]
+    
+# ❌ NEVER return raw dicts
+return {"account": account}  # Bad practice
+```
+
+### 5. **Error Handling Pattern**
+```python
+try:
+    # Business logic
+    result = await service.operation()
+    
+except DuplicateResourceException as e:
+    # Specific handling with field info
+    error_detail = {
+        "message": str(e),
+        "code": "DUPLICATE_RESOURCE",
+        "field": determine_field(e),
+        "suggestions": generate_suggestions(e)
+    }
+    raise HTTPException(409, detail=error_detail)
+    
+except ValidationException as e:
+    # Validation errors with field
+    raise HTTPException(422, detail={...})
+    
+except Exception as e:
+    # Log full error, return generic message
+    logger.error(f"Unexpected: {e}", exc_info=True)
+    raise HTTPException(500, detail={
+        "message": "Operation failed. Contact support.",
+        "code": "INTERNAL_ERROR"
+    })
+```
+
+### 6. **Public Endpoints Pattern**
+```python
+# Public endpoints should:
+# 1. Have "/public/" prefix
+# 2. Not require authentication
+# 3. Include rate limiting (production)
+# 4. Return helpful error messages
+# 5. Log all attempts
+
+@router.post("/public/signup")
+async def public_signup(...):
+    logger.info(f"Public signup: {request.email}")
+    # No authentication decorator
+```
+
+### 7. **Response Standards**
+```python
+# Success responses should include:
+return SomeResponse(
+    success=True,                  # Status flag
+    message="Clear message",       # User-friendly message
+    data=actual_data,              # The actual data
+    next_steps=["Step 1", "..."],  # Guide user actions
+    meta={                         # Optional metadata
+        "timestamp": datetime.now(),
+        "version": "1.0"
+    }
+)
+```
+
+### 8. **Configuration Endpoints**
+```python
+# Provide configuration for dynamic frontends
+@router.get("/public/signup-config")
+async def get_config():
+    return {
+        "options": [...],      # Available choices
+        "defaults": {...},     # Default values
+        "validation": {...},   # Validation rules
+        "features": {...}      # Feature flags
+    }
+```
+
 ## Important Reminders
 
 1. ALWAYS follow layered architecture
@@ -292,3 +423,5 @@ pkill -f "run_api_gateway.py" 2>/dev/null
 6. NEVER modify frozen files without permission
 7. ALWAYS clean up test files
 8. NEVER create duplicate/similar files
+9. ALWAYS follow API development standards above
+10. ALWAYS include proper logging and error handling

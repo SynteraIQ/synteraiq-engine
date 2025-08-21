@@ -15,12 +15,17 @@ class AccountType(str, enum.Enum):
     """Type of account"""
     INDIVIDUAL = "INDIVIDUAL"
     BUSINESS = "BUSINESS"
+    ENTERPRISE = "ENTERPRISE"
+    DEMO = "DEMO"
+    INTERNAL = "INTERNAL"
 
 
 class AccountStatus(str, enum.Enum):
     """Account lifecycle status"""
+    TRIAL = "TRIAL"
     ACTIVE = "ACTIVE"
     SUSPENDED = "SUSPENDED"
+    INACTIVE = "INACTIVE"
     CANCELLED = "CANCELLED"
 
 
@@ -30,6 +35,31 @@ class UserStatus(str, enum.Enum):
     INACTIVE = "INACTIVE"
     SUSPENDED = "SUSPENDED"
     DELETED = "DELETED"
+
+
+class MembershipStatus(str, enum.Enum):
+    """User membership status"""
+    ACTIVE = "ACTIVE"
+    PENDING = "PENDING"
+    INACTIVE = "INACTIVE"
+    SUSPENDED = "SUSPENDED"
+
+
+class UserRole(str, enum.Enum):
+    """User roles"""
+    ADMIN = "ADMIN"
+    USER = "USER"
+    VIEWER = "VIEWER"
+    MANAGER = "MANAGER"
+
+
+class SubscriptionTier(str, enum.Enum):
+    """Subscription tiers"""
+    TRIAL = "TRIAL"
+    STARTER = "STARTER"
+    PROFESSIONAL = "PROFESSIONAL"
+    ENTERPRISE = "ENTERPRISE"
+    CUSTOM = "CUSTOM"
 
 
 class Currency(str, enum.Enum):
@@ -44,6 +74,48 @@ class Currency(str, enum.Enum):
     OMR = "OMR"  # Omani Rial
     KWD = "KWD"  # Kuwaiti Dinar
     BHD = "BHD"  # Bahraini Dinar
+
+
+class Country(str, enum.Enum):
+    """Countries"""
+    USA = "USA"
+    GBR = "GBR"
+    IND = "IND"
+    UAE = "UAE"
+    
+
+class Language(str, enum.Enum):
+    """Languages"""
+    EN_US = "EN_US"
+    EN_GB = "EN_GB"
+    EN_IN = "EN_IN"
+    AR = "AR"
+
+
+class Timezone(str, enum.Enum):
+    """Timezones"""
+    AMERICA_NEW_YORK = "America/New_York"
+    EUROPE_LONDON = "Europe/London"
+    ASIA_KOLKATA = "Asia/Kolkata"
+    ASIA_DUBAI = "Asia/Dubai"
+
+
+class Industry(str, enum.Enum):
+    """Industries"""
+    TECHNOLOGY = "TECHNOLOGY"
+    FINANCE = "FINANCE"
+    HEALTHCARE = "HEALTHCARE"
+    RETAIL = "RETAIL"
+    MANUFACTURING = "MANUFACTURING"
+    OTHER = "OTHER"
+
+
+class CompanySize(str, enum.Enum):
+    """Company sizes"""
+    SMALL = "SMALL"
+    MEDIUM = "MEDIUM"
+    LARGE = "LARGE"
+    ENTERPRISE = "ENTERPRISE"
 
 
 # ============================================================================

@@ -14,8 +14,14 @@ from sqlalchemy import select
 from pydantic import BaseModel
 
 from core_platform.db.async_session import get_async_session
-from core_platform.services.core.token_service import decode_token
-from core_platform.entities.core import User, UserRole, Role, Account
+from api_gateway.services.core.token_service import decode_token
+from core_platform.entities.user import User
+from core_platform.entities.account import Account
+from core_platform.services.account_service import AccountService
+from core_platform.repositories.account_repository import AccountRepository
+from core_platform.repositories.user_repository import UserRepository
+from core_platform.repositories.workspace_repository import WorkspaceRepository
+from core_platform.utils.email_service import EmailService
 
 
 security = HTTPBearer()
@@ -93,36 +99,18 @@ async def get_current_user_with_db(
                 detail="User not found"
             )
         
-        # Get user's roles and account
-        stmt = select(UserRole, Role, Account).join(
-            Role, UserRole.role_id == Role.id
-        ).outerjoin(
-            Account, UserRole.account_id == Account.id
-        ).where(
-            UserRole.user_id == user.id
-        )
-        
-        result = await session.execute(stmt)
-        role_data = result.all()
-        
-        # Extract account and roles
+        # Get user's account
         account = None
-        roles = []
-        permissions = []
-        primary_role = None
+        if user.account_id:
+            stmt = select(Account).where(Account.id == user.account_id)
+            result = await session.execute(stmt)
+            account = result.scalar_one_or_none()
         
-        for user_role, role, acc in role_data:
-            roles.append(role.name)
-            
-            # Set primary role (prefer account-scoped roles)
-            if acc and not primary_role:
-                primary_role = role.name
-            elif not primary_role:
-                primary_role = role.name
-            
-            # Set account from first account-scoped role
-            if acc and not account:
-                account = acc
+        # For now, assume all users have "User" role
+        # TODO: Implement proper role system
+        roles = ["User"]
+        permissions = []
+        primary_role = "User"
         
         # Get workspace from token if available
         workspace_id = payload.get("workspace_id")
@@ -278,3 +266,13 @@ async def require_account_access(
             detail="Access denied to this account"
         )
     return current_user
+
+
+# Service dependencies
+async def get_account_service(
+    session: AsyncSession = Depends(get_db_session)
+) -> AccountService:
+    """Get account service with dependencies."""
+    # AccountService creates its own repositories internally
+    # Just return the service instance
+    return AccountService()
