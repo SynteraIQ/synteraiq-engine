@@ -88,9 +88,9 @@ class SendNotificationRequest(BaseRequest):
     broadcast: bool = Field(False)  # Send to all users (admin only)
     
     # Content
-    type: NotificationType = Field(NotificationType.INFO)
-    category: NotificationCategory = Field(NotificationCategory.GENERAL)
-    priority: NotificationPriority = Field(NotificationPriority.NORMAL)
+    type: NotificationType = Field("info")
+    category: NotificationCategory = Field("general")
+    priority: NotificationPriority = Field("normal")
     
     title: str = Field(..., min_length=1, max_length=200)
     message: str = Field(..., min_length=1, max_length=1000)
@@ -238,7 +238,7 @@ class NotificationCategoryPreference(BaseModel):
     """Preferences for a notification category"""
     enabled: bool = True
     channels: List[NotificationChannel] = Field(default_factory=list)
-    priority_threshold: NotificationPriority = NotificationPriority.NORMAL
+    priority_threshold: NotificationPriority = "normal"
 
 class UpdateNotificationPreferencesRequest(BaseRequest):
     """Update notification preferences"""

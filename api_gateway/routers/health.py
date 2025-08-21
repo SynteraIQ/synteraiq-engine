@@ -96,7 +96,7 @@ SERVICE_START_TIME = datetime.now()
 )
 async def health_check(
     check_db: bool = Query(False, description="Include database check"),
-    session: Optional[AsyncSession] = Depends(get_db_session) if check_db else None
+    session: AsyncSession = Depends(get_db_session)
 ) -> HealthCheckResponse:
     """
     Basic health check endpoint.

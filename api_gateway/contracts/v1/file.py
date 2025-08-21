@@ -3,7 +3,7 @@
 from __future__ import annotations
 from uuid import UUID
 from datetime import datetime
-from typing import Optional, List, Dict, Literal
+from typing import Optional, List, Dict, Literal, Any
 from pydantic import BaseModel, Field, field_validator, HttpUrl
 from .base import BaseRequest, BaseResponse, PaginatedResponse
 from .enums import ActivityAction
@@ -204,7 +204,7 @@ class FileUpdateRequest(BaseRequest):
     """Request to update file metadata"""
     filename: Optional[str] = Field(None, min_length=1, max_length=255)
     tags: Optional[List[str]] = Field(None, max_items=10)
-    metadata: Optional[Dict[str, any]] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 class FileBulkOperation(BaseRequest):
     """Bulk operations on files"""

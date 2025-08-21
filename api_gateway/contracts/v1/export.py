@@ -200,8 +200,8 @@ class ImportJob(BaseModel):
     error_count: int = 0
     
     # Errors
-    errors: List[ImportError] = Field(default_factory=list)
-    warnings: List[ImportWarning] = Field(default_factory=list)
+    errors: List[ImportErrorDetail] = Field(default_factory=list)
+    warnings: List[ImportWarningDetail] = Field(default_factory=list)
     
     # Metadata
     imported_by: UUID
@@ -216,7 +216,7 @@ class ImportJob(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-class ImportError(BaseModel):
+class ImportErrorDetail(BaseModel):
     """Import error detail"""
     row_number: Optional[int] = None
     field: Optional[str] = None
@@ -224,7 +224,7 @@ class ImportError(BaseModel):
     error_code: str
     error_message: str
 
-class ImportWarning(BaseModel):
+class ImportWarningDetail(BaseModel):
     """Import warning detail"""
     row_number: Optional[int] = None
     field: Optional[str] = None
@@ -376,8 +376,8 @@ class ImportValidationResponse(BaseResponse):
     invalid_rows: int
     
     # Issues
-    errors: List[ImportError]
-    warnings: List[ImportWarning]
+    errors: List[ImportErrorDetail]
+    warnings: List[ImportWarningDetail]
     
     # Field analysis
     detected_fields: List[str]
