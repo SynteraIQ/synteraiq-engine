@@ -1,325 +1,436 @@
-# core_platform/repositories/account_repository.py
+"""
+Account repository with production-ready audit and soft delete.
+
+Provides comprehensive account management with full audit trail.
+"""
 
 from __future__ import annotations
-from typing import Optional, List, Tuple, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from uuid import UUID
 from datetime import datetime, timezone
-import time
 
-from sqlalchemy import select, exists, or_, func
+from sqlalchemy import select, func, and_, or_
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from .base_repository import BaseRepository
-from .cache_mixin import CacheMixin
-from .monitoring import MonitoredRepository
-from core_platform.entities.account import Account
-from core_platform.entities.memberships import AccountMembership
-from core_platform.entities.enums import AccountStatus, AccountType
+from .audited_repository import AuditedRepository
+from ..entities.account import Account
+from ..entities.user import User
+from ..entities.workspace import Workspace
+from ..entities.memberships import AccountMembership
+from ..entities.audit_mixins import AuditAction
+from ..entities.audit_log import AuditLog
 
 
-class AccountRepository(BaseRepository[Account], CacheMixin, MonitoredRepository):
-    """Repository for account data operations with caching and monitoring."""
-
-    def __init__(self, session):
-        BaseRepository.__init__(self, Account, session)
-        CacheMixin.__init__(self, cache_ttl=300)  # 5 minute cache
-        MonitoredRepository.__init__(self)
-        self._model_name = "Account"  # For monitoring
-
-    # ========== Unique Lookups ==========
-
-    async def get_by_slug(self, slug: str, use_cache: bool = True) -> Optional[Account]:
-        """Get account by slug (case-insensitive) with optional caching."""
-        # Check cache
-        cache_key = self._make_cache_key("get_by_slug", slug)
-        if use_cache:
-            cached = self._get_cached(cache_key)
-            if cached is not None:
-                return cached
-        
-        # Track query time
-        start_time = time.time()
-        
-        stmt = (
-            select(Account)
-            .where(
-                func.lower(Account.slug) == func.lower(func.cast(slug, Account.slug.type))
-            )
-        )
-        res = await self.session.execute(stmt)
-        result = res.scalar_one_or_none()
-        
-        # Track metrics
-        self._track_query_time("get_by_slug", start_time)
-        
-        # Cache result
-        if use_cache and result:
-            self._set_cached(cache_key, result)
-        
-        return result
-
-    async def exists_by_slug(self, slug: str) -> bool:
-        """Check if an account with slug exists (case-insensitive)."""
-        start_time = time.time()
-        
-        stmt = select(
-            exists().where(
-                func.lower(Account.slug) == func.lower(func.cast(slug, Account.slug.type))
-            )
-        )
-        res = await self.session.execute(stmt)
-        result = bool(res.scalar_one())
-        
-        # Track metrics
-        self._track_query_time("exists_by_slug", start_time)
-        return result
-
-    async def list_for_user(self, user_id: UUID) -> List[Account]:
-        """List accounts a user belongs to (via account memberships)."""
-        # Check cache
-        cache_key = self._make_cache_key("list_for_user", user_id)
-        cached = self._get_cached(cache_key)
-        if cached is not None:
-            return cached
-        
-        start_time = time.time()
-        
-        stmt = (
-            select(Account)
-            .join(AccountMembership, AccountMembership.account_id == Account.id)
-            .where(
-                AccountMembership.user_id == user_id,
-            )
-            .options(
-                selectinload(Account.workspaces),
-                selectinload(Account.memberships),
-            )
-        )
-        res = await self.session.execute(stmt)
-        result = list(res.scalars().all())
-        
-        # Track metrics
-        self._track_query_time("list_for_user", start_time)
-        
-        # Cache result
-        if result:
-            self._set_cached(cache_key, result)
-        
-        return result
-
-    # ========== Account Search ==========
-
-    async def search_accounts(
-        self,
-        search: Optional[str] = None,
-        status: Optional[AccountStatus] = None,
-        type: Optional[AccountType] = None,
-        created_after: Optional[datetime] = None,
-        created_before: Optional[datetime] = None,
-        page: int = 1,
-        page_size: int = 20,
-        order_by: str = "created_at",
-        order_desc: bool = True,
-    ) -> Tuple[List[Account], int, int]:
-        """
-        Search accounts with filters & pagination.
-        Returns (items, total, pages).
-        """
-        start_time = time.time()
-        
-        page = max(1, page)
-        page_size = max(1, page_size)
-
-        base = select(Account)
-        count = select(func.count(Account.id))
-
-        # Text search
-        if search:
-            like = f"%{search}%"
-            cond = or_(
-                Account.name.ilike(like),
-                Account.slug.ilike(like),
-                Account.display_name.ilike(like),
-                Account.primary_email.ilike(like),
-            )
-            base = base.where(cond)
-            count = count.where(cond)
-
-        # Filters
-        if status:
-            base = base.where(Account.status == status)
-            count = count.where(Account.status == status)
-        if type:
-            base = base.where(Account.type == type)
-            count = count.where(Account.type == type)
-        if created_after:
-            base = base.where(Account.created_at >= created_after)
-            count = count.where(Account.created_at >= created_after)
-        if created_before:
-            base = base.where(Account.created_at <= created_before)
-            count = count.where(Account.created_at <= created_before)
-
-        # Count
-        total = int((await self.session.execute(count)).scalar_one() or 0)
-
-        # Order
-        if hasattr(Account, order_by):
-            col = getattr(Account, order_by)
-            base = base.order_by(col.desc() if order_desc else col.asc())
-
-        # Page
-        base = base.offset((page - 1) * page_size).limit(page_size)
-
-        items = list((await self.session.execute(base)).scalars().all())
-        pages = (total + page_size - 1) // page_size
-        
-        # Track metrics
-        self._track_query_time("search_accounts", start_time)
-        
-        return items, total, pages
+class AccountRepository(AuditedRepository[Account]):
+    """
+    Production-ready account repository.
     
-    async def get_health_check(self) -> Dict[str, Any]:
-        """Get repository health check data for monitoring."""
-        # Get basic counts
-        total_accounts = await self.count()
-        active_accounts = await self.count(status=AccountStatus.ACTIVE)
+    Features:
+    - Full audit trail for all operations
+    - Soft delete with cascade handling
+    - Account restoration with relationship recovery
+    - Compliance-ready with complete history
+    """
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        session_id: Optional[str] = None
+    ):
+        """Initialize account repository with audit context."""
+        super().__init__(
+            model=Account,
+            session=session,
+            audit_enabled=True,  # Always audit accounts
+            current_user_id=current_user_id,
+            request_id=request_id,
+            session_id=session_id
+        )
+    
+    async def get_by_slug(
+        self,
+        slug: str,
+        include_deleted: bool = False
+    ) -> Optional[Account]:
+        """
+        Get account by slug.
         
-        # Get cache stats
-        cache_stats = self.get_cache_stats()
+        Args:
+            slug: Account slug
+            include_deleted: Include soft-deleted accounts
+            
+        Returns:
+            Account or None
+        """
+        stmt = select(Account).where(
+            func.lower(Account.slug) == slug.lower()
+        )
         
-        # Get monitor stats
-        monitor_stats = self.monitor.get_stats()
+        if not include_deleted:
+            stmt = stmt.where(Account.deleted_at.is_(None))
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_with_details(
+        self,
+        account_id: UUID,
+        include_deleted: bool = False
+    ) -> Optional[Account]:
+        """
+        Get account with all relationships loaded.
+        
+        Args:
+            account_id: Account ID
+            include_deleted: Include soft-deleted account
+            
+        Returns:
+            Account with loaded relationships or None
+        """
+        stmt = select(Account).where(Account.id == account_id)
+        
+        if not include_deleted:
+            stmt = stmt.where(Account.deleted_at.is_(None))
+        
+        # Eager load relationships
+        stmt = stmt.options(
+            selectinload(Account.workspaces),
+            selectinload(Account.memberships).selectinload(AccountMembership.user)
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def create_account_with_admin(
+        self,
+        account_data: Dict[str, Any],
+        admin_user_id: UUID,
+        workspace_name: Optional[str] = None
+    ) -> Tuple[Account, Workspace]:
+        """
+        Create account with admin user and default workspace.
+        
+        Args:
+            account_data: Account creation data
+            admin_user_id: User ID to make admin
+            workspace_name: Default workspace name (defaults to "Default")
+            
+        Returns:
+            Tuple of (account, default_workspace)
+        """
+        # Create account
+        account = await self.create(**account_data)
+        
+        # Create default workspace
+        workspace_data = {
+            "account_id": account.id,
+            "name": workspace_name or "Default",
+            "slug": "default",
+            "description": "Default workspace",
+            "is_default": True,
+            "created_by": admin_user_id,
+            "updated_by": admin_user_id
+        }
+        
+        workspace = Workspace(**workspace_data)
+        self.session.add(workspace)
+        
+        # Create account membership for admin
+        membership_data = {
+            "account_id": account.id,
+            "user_id": admin_user_id,
+            "role_hint": "admin",
+            "status": "ACTIVE",
+            "created_by": admin_user_id,
+            "updated_by": admin_user_id
+        }
+        
+        membership = AccountMembership(**membership_data)
+        self.session.add(membership)
+        
+        await self.flush()
+        
+        # Audit the workspace and membership creation
+        if self.audit_enabled:
+            # Audit workspace creation
+            workspace_audit = AuditLog(
+                entity_type="Workspace",
+                entity_id=workspace.id,
+                action=AuditAction.CREATE,
+                user_id=admin_user_id,
+                new_values={"name": workspace.name, "account_id": str(account.id)},
+                request_id=self.request_id,
+                session_id=self.session_id,
+                timestamp=datetime.now(timezone.utc)
+            )
+            self.session.add(workspace_audit)
+            
+            # Audit membership creation
+            membership_audit = AuditLog(
+                entity_type="AccountMembership",
+                entity_id=membership.id,
+                action=AuditAction.CREATE,
+                user_id=admin_user_id,
+                new_values={"account_id": str(account.id), "user_id": str(admin_user_id)},
+                request_id=self.request_id,
+                session_id=self.session_id,
+                timestamp=datetime.now(timezone.utc)
+            )
+            self.session.add(membership_audit)
+        
+        self.logger.info(f"Created account {account.slug} with admin {admin_user_id}")
+        return account, workspace
+    
+    async def soft_delete_account(
+        self,
+        account_id: UUID,
+        reason: str,
+        cascade_workspaces: bool = True,
+        cascade_memberships: bool = True
+    ) -> Optional[Account]:
+        """
+        Soft delete account with optional cascade.
+        
+        Args:
+            account_id: Account ID to delete
+            reason: Reason for deletion (required for compliance)
+            cascade_workspaces: Also soft delete workspaces
+            cascade_memberships: Also remove memberships
+            
+        Returns:
+            Deleted account or None
+        """
+        # Get account with relationships
+        account = await self.get_with_details(account_id)
+        if not account:
+            return None
+        
+        # Start audited transaction
+        async with self.audited_transaction(f"Soft delete account {account_id}"):
+            # Soft delete the account
+            account = await self.soft_delete(account_id, reason)
+            
+            if cascade_workspaces:
+                # Soft delete all workspaces
+                for workspace in account.workspaces:
+                    if not workspace.deleted_at:
+                        workspace.soft_delete(
+                            user_id=self.current_user_id,
+                            reason=f"Cascade from account deletion: {reason}"
+                        )
+                        
+                        # Audit workspace deletion
+                        if self.audit_enabled:
+                            workspace_audit = AuditLog(
+                                entity_type="Workspace",
+                                entity_id=workspace.id,
+                                action=AuditAction.DELETE,
+                                user_id=self.current_user_id,
+                                reason=f"Cascade from account deletion",
+                                request_id=self.request_id,
+                                session_id=self.session_id,
+                                timestamp=datetime.now(timezone.utc)
+                            )
+                            self.session.add(workspace_audit)
+            
+            if cascade_memberships:
+                # Deactivate all memberships (don't delete for audit trail)
+                for membership in account.memberships:
+                    if membership.status == "ACTIVE":
+                        membership.status = "SUSPENDED"
+                        membership.updated_at = datetime.now(timezone.utc)
+                        membership.updated_by = self.current_user_id
+                        
+                        # Audit membership suspension
+                        if self.audit_enabled:
+                            membership_audit = AuditLog(
+                                entity_type="AccountMembership",
+                                entity_id=membership.id,
+                                action=AuditAction.UPDATE,
+                                user_id=self.current_user_id,
+                                old_values={"status": "ACTIVE"},
+                                new_values={"status": "SUSPENDED"},
+                                reason=f"Account deletion: {reason}",
+                                request_id=self.request_id,
+                                session_id=self.session_id,
+                                timestamp=datetime.now(timezone.utc)
+                            )
+                            self.session.add(membership_audit)
+            
+            await self.flush()
+        
+        self.logger.info(f"Soft deleted account {account_id} with cascades")
+        return account
+    
+    async def restore_account(
+        self,
+        account_id: UUID,
+        reason: str,
+        restore_workspaces: bool = True,
+        restore_memberships: bool = True
+    ) -> Optional[Account]:
+        """
+        Restore soft-deleted account with optional cascade.
+        
+        Args:
+            account_id: Account ID to restore
+            reason: Reason for restoration (required for compliance)
+            restore_workspaces: Also restore workspaces
+            restore_memberships: Also restore memberships
+            
+        Returns:
+            Restored account or None
+        """
+        # Get account including deleted
+        account = await self.get_with_details(account_id, include_deleted=True)
+        if not account or not account.deleted_at:
+            return None
+        
+        # Start audited transaction
+        async with self.audited_transaction(f"Restore account {account_id}"):
+            # Restore the account
+            account = await self.restore(account_id, reason)
+            
+            if restore_workspaces:
+                # Restore workspaces deleted around the same time
+                stmt = select(Workspace).where(
+                    (Workspace.account_id == account_id) &
+                    (Workspace.deleted_at.isnot(None))
+                )
+                result = await self.session.execute(stmt)
+                workspaces = result.scalars().all()
+                
+                for workspace in workspaces:
+                    # Check if deleted close to account deletion time
+                    if account.deleted_at and workspace.deleted_at:
+                        time_diff = abs((workspace.deleted_at - account.deleted_at).total_seconds())
+                        if time_diff < 300:  # Within 5 minutes
+                            workspace.restore(user_id=self.current_user_id)
+                            
+                            # Audit workspace restoration
+                            if self.audit_enabled:
+                                workspace_audit = AuditLog(
+                                    entity_type="Workspace",
+                                    entity_id=workspace.id,
+                                    action=AuditAction.RESTORE,
+                                    user_id=self.current_user_id,
+                                    reason=f"Cascade from account restoration",
+                                    request_id=self.request_id,
+                                    session_id=self.session_id,
+                                    timestamp=datetime.now(timezone.utc)
+                                )
+                                self.session.add(workspace_audit)
+            
+            if restore_memberships:
+                # Reactivate suspended memberships
+                stmt = select(AccountMembership).where(
+                    (AccountMembership.account_id == account_id) &
+                    (AccountMembership.status == "SUSPENDED")
+                )
+                result = await self.session.execute(stmt)
+                memberships = result.scalars().all()
+                
+                for membership in memberships:
+                    membership.status = "ACTIVE"
+                    membership.updated_at = datetime.now(timezone.utc)
+                    membership.updated_by = self.current_user_id
+                    
+                    # Audit membership reactivation
+                    if self.audit_enabled:
+                        membership_audit = AuditLog(
+                            entity_type="AccountMembership",
+                            entity_id=membership.id,
+                            action=AuditAction.UPDATE,
+                            user_id=self.current_user_id,
+                            old_values={"status": "SUSPENDED"},
+                            new_values={"status": "ACTIVE"},
+                            reason=f"Account restoration: {reason}",
+                            request_id=self.request_id,
+                            session_id=self.session_id,
+                            timestamp=datetime.now(timezone.utc)
+                        )
+                        self.session.add(membership_audit)
+            
+            await self.flush()
+        
+        self.logger.info(f"Restored account {account_id} with cascades")
+        return account
+    
+    async def get_deletion_impact(self, account_id: UUID) -> Dict[str, Any]:
+        """
+        Get impact analysis for account deletion.
+        
+        Shows what will be affected by deleting this account.
+        
+        Args:
+            account_id: Account ID to analyze
+            
+        Returns:
+            Dictionary with impact analysis
+        """
+        account = await self.get_with_details(account_id)
+        if not account:
+            return {"error": "Account not found"}
+        
+        # Count active workspaces
+        workspace_count = len([w for w in account.workspaces if not w.deleted_at])
+        
+        # Count active memberships
+        membership_count = len([m for m in account.memberships if m.status == "ACTIVE"])
+        
+        # Get recent activity (last 30 days)
+        thirty_days_ago = datetime.now(timezone.utc).replace(
+            day=datetime.now(timezone.utc).day - 30 if datetime.now(timezone.utc).day > 30 else 1
+        )
+        
+        stmt = select(func.count(AuditLog.id)).where(
+            (AuditLog.entity_type == "Account") &
+            (AuditLog.entity_id == account_id) &
+            (AuditLog.timestamp >= thirty_days_ago)
+        )
+        result = await self.session.execute(stmt)
+        recent_activity_count = result.scalar_one()
         
         return {
-            "repository": "AccountRepository",
-            "total_accounts": total_accounts,
-            "active_accounts": active_accounts,
-            "cache": cache_stats,
-            "performance": monitor_stats
+            "account_id": str(account_id),
+            "account_name": account.name,
+            "account_slug": account.slug,
+            "impact": {
+                "workspaces": workspace_count,
+                "active_users": membership_count,
+                "recent_activities": recent_activity_count
+            },
+            "warnings": []
         }
-
-    # ========== Slug Generation ==========
-
-    async def generate_unique_slug(self, base_slug: str, max_attempts: int = 10) -> str:
+    
+    async def find_accounts_for_cleanup(
+        self,
+        inactive_days: int = 90,
+        limit: int = 100
+    ) -> List[Account]:
         """
-        Generate a unique slug based on base_slug.
-        Respects case-insensitive uniqueness.
+        Find accounts that may need cleanup.
+        
+        Args:
+            inactive_days: Days of inactivity threshold
+            limit: Maximum accounts to return
+            
+        Returns:
+            List of potentially inactive accounts
         """
-        import re, random, string
-
-        slug = re.sub(r"[^a-z0-9-]", "", (base_slug or "").lower())
-        slug = re.sub(r"-{2,}", "-", slug).strip("-") or "account"
-
-        if not await self.exists_by_slug(slug):
-            return slug
-
-        # numeric suffixes
-        for i in range(1, max_attempts + 1):
-            candidate = f"{slug}-{i}"
-            if not await self.exists_by_slug(candidate):
-                return candidate
-
-        # random suffix
-        for _ in range(max_attempts):
-            suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=4))
-            candidate = f"{slug}-{suffix}"
-            if not await self.exists_by_slug(candidate):
-                return candidate
-
-        # timestamp fallback (tz-aware)
-        ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-        return f"{slug}-{ts}"
-    
-    # ========== Cache Invalidation ==========
-    
-    async def create(self, **kwargs) -> Account:
-        """Create account and invalidate relevant caches."""
-        result = await super().create(**kwargs)
-        # Invalidate list caches
-        self._invalidate_cache("list_")
-        self._invalidate_cache("search_")
-        return result
-    
-    async def update(self, entity: Account, **kwargs) -> Account:
-        """Update account and invalidate relevant caches."""
-        result = await super().update(entity, **kwargs)
-        # Invalidate specific account caches
-        self._invalidate_cache(str(entity.id))
-        self._invalidate_cache(entity.slug if hasattr(entity, 'slug') else "")
-        # Invalidate list caches
-        self._invalidate_cache("list_")
-        self._invalidate_cache("search_")
-        return result
-    
-    async def delete(self, entity: Account) -> bool:
-        """Delete account and invalidate relevant caches."""
-        result = await super().delete(entity)
-        # Invalidate all caches for this account
-        self._invalidate_cache(str(entity.id))
-        self._invalidate_cache(entity.slug if hasattr(entity, 'slug') else "")
-        self._invalidate_cache("list_")
-        self._invalidate_cache("search_")
-        return result
-    
-    async def soft_delete(self, entity: Account) -> Account:
-        """Soft delete account and invalidate relevant caches."""
-        result = await super().soft_delete(entity)
-        # Invalidate all caches for this account
-        self._invalidate_cache(str(entity.id))
-        self._invalidate_cache(entity.slug if hasattr(entity, 'slug') else "")
-        self._invalidate_cache("list_")
-        self._invalidate_cache("search_")
-        return result
-    
-    # ========== Bulk Operations ==========
-    
-    async def bulk_create(self, accounts_data: List[Dict[str, Any]]) -> List[Account]:
-        """Bulk create accounts for efficiency."""
-        from sqlalchemy import insert
-        
-        start_time = time.time()
-        
-        # Prepare data
-        for data in accounts_data:
-            if 'created_at' not in data:
-                data['created_at'] = datetime.now(timezone.utc)
-            if 'updated_at' not in data:
-                data['updated_at'] = datetime.now(timezone.utc)
-        
-        # Bulk insert
-        stmt = insert(Account).values(accounts_data).returning(Account)
-        result = await self.session.execute(stmt)
-        accounts = list(result.scalars().all())
-        
-        # Track metrics
-        self._track_query_time(f"bulk_create_{len(accounts_data)}", start_time)
-        
-        # Invalidate caches
-        self._invalidate_cache("list_")
-        self._invalidate_cache("search_")
-        
-        return accounts
-    
-    async def bulk_update_status(self, account_ids: List[UUID], status: AccountStatus) -> int:
-        """Bulk update account status."""
-        from sqlalchemy import update
-        
-        start_time = time.time()
-        
-        stmt = (
-            update(Account)
-            .where(Account.id.in_(account_ids))
-            .values(status=status, updated_at=datetime.now(timezone.utc))
+        cutoff_date = datetime.now(timezone.utc).replace(
+            day=datetime.now(timezone.utc).day - inactive_days 
+            if datetime.now(timezone.utc).day > inactive_days else 1
         )
+        
+        # Find accounts with no recent audit activity
+        stmt = select(Account).where(
+            (Account.deleted_at.is_(None)) &
+            (Account.updated_at < cutoff_date)
+        ).limit(limit)
+        
         result = await self.session.execute(stmt)
-        
-        # Track metrics
-        self._track_query_time(f"bulk_update_status_{len(account_ids)}", start_time)
-        
-        # Invalidate caches for affected accounts
-        for account_id in account_ids:
-            self._invalidate_cache(str(account_id))
-        self._invalidate_cache("list_")
-        self._invalidate_cache("search_")
-        
-        return result.rowcount
+        return list(result.scalars().all())
