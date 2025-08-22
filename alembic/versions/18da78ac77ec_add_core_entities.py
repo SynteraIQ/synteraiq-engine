@@ -470,9 +470,9 @@ def upgrade():
         sa.Column("request_id", sa.String(100), nullable=True),
         sa.Column("session_id", sa.String(100), nullable=True),
 
-        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["created_by"], ["users.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["updated_by"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_audit_logs_user_id", ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_audit_logs_created_by", ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["updated_by"], ["users.id"], name="fk_audit_logs_updated_by", ondelete="SET NULL"),
     )
     
     # Create indexes for audit_logs
@@ -485,12 +485,14 @@ def upgrade():
     op.create_index("ix_audit_logs_session_id", "audit_logs", ["session_id"])
     op.create_index("ix_audit_entity_timestamp", "audit_logs", ["entity_type", "entity_id", "timestamp"])
     op.create_index("ix_audit_user_timestamp", "audit_logs", ["user_id", "timestamp"])
-    op.create_index(
-        "ix_audit_recent",
-        "audit_logs",
-        ["timestamp"],
-        postgresql_where=sa.text("timestamp > NOW() - INTERVAL '30 days'")
-    )
+    # Skip the recent index as NOW() is not immutable
+    # Instead, we can use a simple index on timestamp which will be efficient enough
+    # op.create_index(
+    #     "ix_audit_recent",
+    #     "audit_logs",
+    #     ["timestamp"],
+    #     postgresql_where=sa.text("timestamp > NOW() - INTERVAL '30 days'")
+    # )
 
     # Add trigger for updated_at
     op.execute("""
@@ -515,11 +517,11 @@ def downgrade():
     op.drop_constraint("fk_roles_deleted_by", "roles", type_="foreignkey")
     op.drop_constraint("fk_permissions_deleted_by", "permissions", type_="foreignkey")
 
-    # Drop audit_logs table
-    op.drop_table("audit_logs")
-    
     # Drop triggers (reverse order)
     op.execute("DROP TRIGGER IF EXISTS update_audit_logs_updated_at ON audit_logs")
+    
+    # Drop audit_logs table
+    op.drop_table("audit_logs")
     op.execute("DROP TRIGGER IF EXISTS update_user_roles_updated_at ON user_roles")
     op.execute("DROP TRIGGER IF EXISTS update_role_permissions_updated_at ON role_permissions")
     op.execute("DROP TRIGGER IF EXISTS update_permissions_updated_at ON permissions")
