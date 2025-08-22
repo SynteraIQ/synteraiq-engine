@@ -195,7 +195,7 @@ class AuditMixin:
         Returns:
             AuditLog entry (not yet persisted)
         """
-        from core_platform.entities.audit import AuditLog
+        from core_platform.entities.audit_log import AuditLog
         
         return AuditLog(
             entity_type=self.__class__.__name__,
@@ -205,7 +205,7 @@ class AuditMixin:
             old_values=old_values,
             new_values=new_values,
             reason=reason,
-            metadata=metadata,
+            audit_metadata=metadata,
             timestamp=datetime.now(timezone.utc)
         )
     

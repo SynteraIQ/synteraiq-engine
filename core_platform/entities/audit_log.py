@@ -90,10 +90,11 @@ class AuditLog(BaseEntity):
     )
     
     # Additional context
-    metadata: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+    audit_metadata: Mapped[Optional[Dict[str, Any]]] = mapped_column(
         JSON,
         nullable=True,
-        comment="Additional metadata (IP, user agent, etc.)"
+        comment="Additional metadata (IP, user agent, etc.)",
+        name="metadata"  # Use 'metadata' as the database column name
     )
     
     # Request tracking

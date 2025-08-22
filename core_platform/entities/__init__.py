@@ -41,6 +41,12 @@ try:
 except ImportError:
     pass
 
+try:
+    from .audit_log import AuditLog
+    _all_entities.append("AuditLog")
+except ImportError:
+    pass
+
 # Build __all__ dynamically based on what's available
 __all__ = [
     "Base", "BaseEntity", "MinimalEntity",
