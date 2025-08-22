@@ -16,11 +16,11 @@ from core_platform.entities.user import User
 from core_platform.entities.workspace import Workspace
 from core_platform.entities.memberships import AccountMembership, WorkspaceMembership
 from core_platform.entities.enums import AccountStatus, AccountType, MembershipStatus
-
-# Optional: your own exceptions; if not present, use HTTPException in the router layer
-class ValidationException(Exception): ...
-class DuplicateResourceException(Exception): ...
-class ResourceNotFoundException(Exception): ...
+from core_platform.exceptions.business import (
+    ValidationException,
+    DuplicateResourceException,
+    ResourceNotFoundException
+)
 
 
 class AccountService:
@@ -138,10 +138,14 @@ class AccountService:
                         status=MembershipStatus.ACTIVE.value if hasattr(MembershipStatus, "ACTIVE") else "ACTIVE",
                         meta={},
                     )
+                    
+                    # CRITICAL: Commit the session!
+                    await session.commit()
 
                     return account, workspace.id, user.id, temp_password
 
                 except IntegrityError as e:
+                    await session.rollback()
                     raise DuplicateResourceException(f"Account creation failed: {e}") from e
 
     # ---------- Read ----------

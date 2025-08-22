@@ -1,12 +1,7 @@
 """
-Test suite for the workflow engine.
+SynteraIQ API Test Suite
 
-Structure:
-- unit/: Unit tests for individual components
-  - framework/: Tests for core framework components
-  - orchestrator/: Tests for Temporal orchestration
-  - utilities/: Tests for utility modules
-  - test_utils/: Tests for testing utilities
-- integration/: Integration tests for component interactions
-- e2e/: End-to-end tests for complete workflows
+Comprehensive testing for API endpoints, contracts, and business logic.
 """
+
+__version__ = "1.0.0"

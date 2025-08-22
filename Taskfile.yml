@@ -86,9 +86,91 @@ tasks:
 
   # Testing
   test:
-    desc: "Run tests"
+    desc: "Run all tests (auto-creates test database)"
+    deps: [test:db:ensure]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_test
+      ASYNC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_test
+      TESTING: "true"
     cmds:
+      - echo "Running tests on test database..."
       - ./venv/bin/pytest tests/ -v
+      - echo "Tests complete!"
+
+  test:quick:
+    desc: "Run tests without coverage"
+    deps: [test:db:ensure]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_test
+      ASYNC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_test
+      TESTING: "true"
+    cmds:
+      - ./venv/bin/pytest tests/ -v --tb=short
+
+  test:cov:
+    desc: "Run tests with coverage report"
+    deps: [test:db:ensure]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_test
+      ASYNC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_test
+      TESTING: "true"
+    cmds:
+      - ./venv/bin/pytest tests/ --cov=api_gateway --cov=core_platform --cov-report=html --cov-report=term
+      - 'echo "Coverage report generated: open htmlcov/index.html"'
+
+  test:watch:
+    desc: "Run tests in watch mode"
+    deps: [test:db:ensure]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_test
+      ASYNC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_test
+      TESTING: "true"
+    cmds:
+      - ./venv/bin/pytest-watch tests/ -- -v
+
+  test:specific:
+    desc: "Run specific test file or function"
+    deps: [test:db:ensure]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synteraiq_test
+      ASYNC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/synteraiq_test
+      TESTING: "true"
+    cmds:
+      - ./venv/bin/pytest {{.CLI_ARGS}} -v
+
+  test:db:create:
+    desc: "Create test database"
+    deps: [services:up]
+    cmds:
+      - docker compose exec -T postgres createdb -U postgres synteraiq_test 2>/dev/null || echo "Test database already exists"
+      - echo "Test database 'synteraiq_test' ready"
+
+  test:db:drop:
+    desc: "Drop test database"
+    cmds:
+      - docker compose exec -T postgres dropdb -U postgres --if-exists synteraiq_test
+      - echo "Test database dropped"
+
+  test:db:reset:
+    desc: "Reset test database"
+    cmds:
+      - task: test:db:drop
+      - task: test:db:create
+      - DATABASE_URL=postgresql://postgres:postgres@localhost:5432/synteraiq_test ./venv/bin/alembic upgrade head
+      - echo "Test database reset complete"
+
+  test:db:ensure:
+    desc: "Ensure test database exists and is migrated"
+    internal: true
+    deps: [services:up]
+    cmds:
+      - |
+        if ! docker compose exec -T postgres psql -U postgres -lqt | cut -d \| -f 1 | grep -qw synteraiq_test; then
+          echo "Creating test database..."
+          docker compose exec -T postgres createdb -U postgres synteraiq_test
+          DATABASE_URL=postgresql://postgres:postgres@localhost:5432/synteraiq_test ./venv/bin/alembic upgrade head
+          echo "Test database created and migrated"
+        fi
 
   # Utilities
   logs:
@@ -124,3 +206,27 @@ tasks:
       - ./venv/bin/alembic history
       - echo "Current:" && ./venv/bin/alembic current
       - echo "Target:" && ./venv/bin/alembic heads
+
+  # Help
+  help:test:
+    desc: "Show all test commands"
+    cmds:
+      - |
+        echo "Test Commands:"
+        echo ""
+        echo "  task test              - Run all tests (auto-creates test DB)"
+        echo "  task test:quick        - Run tests without coverage"
+        echo "  task test:cov          - Run tests with coverage report"
+        echo "  task test:watch        - Run tests in watch mode"
+        echo "  task test:specific     - Run specific test (pass path as argument)"
+        echo ""
+        echo "  Test Database Management:"
+        echo "  task test:db:create    - Create test database"
+        echo "  task test:db:drop      - Drop test database"
+        echo "  task test:db:reset     - Reset test database (drop + create + migrate)"
+        echo ""
+        echo "Examples:"
+        echo "  task test"
+        echo "  task test:specific tests/api/test_health.py"
+        echo "  task test:specific tests/api/test_health.py::test_basic_health_check"
+        echo "  task test:cov"
