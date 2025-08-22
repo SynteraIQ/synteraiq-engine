@@ -6,6 +6,7 @@ from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 
 from core_platform.entities.base import BaseEntity
+from core_platform.entities.mixins import SoftDeleteMixin
 from core_platform.entities.enums import UserStatus, validate_enum
 
 
@@ -16,8 +17,9 @@ def _norm_email(v: str) -> str:
     return v
 
 
-class User(BaseEntity):
-    """Global user identity. Membership tables link users to accounts/workspaces."""
+class User(BaseEntity, SoftDeleteMixin):
+    """Global user identity. Membership tables link users to accounts/workspaces.
+    Includes soft delete support for safe user deactivation and restoration."""
     __tablename__ = "users"
     __table_args__ = (
         Index("ix_users_status", "status"),

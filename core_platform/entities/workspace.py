@@ -4,8 +4,10 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from .base import BaseEntity
+from .mixins import SoftDeleteMixin
 
-class Workspace(BaseEntity):
+class Workspace(BaseEntity, SoftDeleteMixin):
+    """Workspace within an account. Includes soft delete support for safe removal."""
     __tablename__ = "workspaces"
 
     account_id  = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)

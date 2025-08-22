@@ -70,6 +70,11 @@ def upgrade():
         sa.Column("settings",  psql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
         sa.Column("metadata",  psql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
 
+        # Soft delete columns
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.CheckConstraint("max_workspaces >= 0", name="ck_accounts_max_workspaces_nonneg"),
         sa.CheckConstraint("max_users >= 0",      name="ck_accounts_max_users_nonneg"),
         sa.CheckConstraint(
@@ -93,6 +98,7 @@ def upgrade():
     op.create_index("ux_accounts_lower_slug", "accounts", [sa.text("lower(slug)")], unique=True)
     op.create_index("ix_accounts_created_by", "accounts", ["created_by"])
     op.create_index("ix_accounts_updated_by", "accounts", ["updated_by"])
+    op.create_index("ix_accounts_deleted_at", "accounts", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
 
     # Add trigger for updated_at
     op.execute("""
@@ -129,6 +135,11 @@ def upgrade():
         # Bag
         sa.Column("metadata", psql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
 
+        # Soft delete columns
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.CheckConstraint(
             "status IN ('ACTIVE', 'INACTIVE', 'SUSPENDED', 'DELETED')",
             name="ck_users_status_valid"
@@ -138,6 +149,7 @@ def upgrade():
     op.create_index("ux_users_lower_email", "users", [sa.text("lower(email)")], unique=True)
     op.create_index("ix_users_created_by", "users", ["created_by"])
     op.create_index("ix_users_updated_by", "users", ["updated_by"])
+    op.create_index("ix_users_deleted_at", "users", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
 
     # Add trigger for updated_at
     op.execute("""
@@ -162,6 +174,11 @@ def upgrade():
         sa.Column("description", sa.String(500)),
         sa.Column("is_default", sa.Boolean(), nullable=False, server_default=sa.text("false")),
 
+        # Soft delete columns
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.ForeignKeyConstraint(["account_id"], ["accounts.id"], name="fk_workspaces_account", ondelete="CASCADE"),
         sa.UniqueConstraint("account_id", "slug", name="uq_workspaces_account_slug"),
     )
@@ -175,6 +192,7 @@ def upgrade():
     )
     op.create_index("ix_workspaces_created_by", "workspaces", ["created_by"])
     op.create_index("ix_workspaces_updated_by", "workspaces", ["updated_by"])
+    op.create_index("ix_workspaces_deleted_at", "workspaces", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
 
     # Add trigger for updated_at
     op.execute("""
@@ -284,12 +302,19 @@ def upgrade():
         sa.Column("name", sa.String(64), nullable=False),
         sa.Column("slug", sa.String(64), nullable=False),
         sa.Column("description", sa.String(255)),
+
+        # Soft delete columns
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.UniqueConstraint("slug", name="uq_roles_slug"),
         sa.UniqueConstraint("name", name="uq_roles_name"),
     )
     op.create_index("ux_roles_lower_slug", "roles", [sa.text("lower(slug)")], unique=True)
     op.create_index("ix_roles_created_by", "roles", ["created_by"])
     op.create_index("ix_roles_updated_by", "roles", ["updated_by"])
+    op.create_index("ix_roles_deleted_at", "roles", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
 
     # Add trigger for updated_at
     op.execute("""
@@ -307,11 +332,18 @@ def upgrade():
 
         sa.Column("key", sa.String(128), nullable=False),   # e.g., "capex.request.create"
         sa.Column("description", sa.String(255)),
+
+        # Soft delete columns
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.UniqueConstraint("key", name="uq_permissions_key"),
     )
     op.create_index("ux_permissions_lower_key", "permissions", [sa.text("lower(key)")], unique=True)
     op.create_index("ix_permissions_created_by", "permissions", ["created_by"])
     op.create_index("ix_permissions_updated_by", "permissions", ["updated_by"])
+    op.create_index("ix_permissions_deleted_at", "permissions", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
 
     # Add trigger for updated_at
     op.execute("""
@@ -415,9 +447,79 @@ def upgrade():
         'Ensures user-role pairs are unique within a workspace scope';
     """)
 
+    # =========================
+    # AUDIT LOGS TABLE
+    # =========================
+    op.create_table(
+        "audit_logs",
+        sa.Column("id", psql.UUID(as_uuid=True), primary_key=True, nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("created_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("updated_by", psql.UUID(as_uuid=True), nullable=True),
+
+        sa.Column("entity_type", sa.String(100), nullable=False),
+        sa.Column("entity_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("action", sa.String(50), nullable=False),
+        sa.Column("user_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("timestamp", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.Column("old_values", psql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("new_values", psql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("reason", sa.String(500), nullable=True),
+        sa.Column("metadata", psql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("request_id", sa.String(100), nullable=True),
+        sa.Column("session_id", sa.String(100), nullable=True),
+
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["created_by"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["updated_by"], ["users.id"], ondelete="SET NULL"),
+    )
+    
+    # Create indexes for audit_logs
+    op.create_index("ix_audit_logs_entity_type", "audit_logs", ["entity_type"])
+    op.create_index("ix_audit_logs_entity_id", "audit_logs", ["entity_id"])
+    op.create_index("ix_audit_logs_user_id", "audit_logs", ["user_id"])
+    op.create_index("ix_audit_logs_action", "audit_logs", ["action"])
+    op.create_index("ix_audit_logs_timestamp", "audit_logs", ["timestamp"])
+    op.create_index("ix_audit_logs_request_id", "audit_logs", ["request_id"])
+    op.create_index("ix_audit_logs_session_id", "audit_logs", ["session_id"])
+    op.create_index("ix_audit_entity_timestamp", "audit_logs", ["entity_type", "entity_id", "timestamp"])
+    op.create_index("ix_audit_user_timestamp", "audit_logs", ["user_id", "timestamp"])
+    op.create_index(
+        "ix_audit_recent",
+        "audit_logs",
+        ["timestamp"],
+        postgresql_where=sa.text("timestamp > NOW() - INTERVAL '30 days'")
+    )
+
+    # Add trigger for updated_at
+    op.execute("""
+        CREATE TRIGGER update_audit_logs_updated_at BEFORE UPDATE ON audit_logs
+        FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+    """)
+
+    # Add foreign key constraints for soft delete columns
+    # These need to be added after all tables are created
+    op.create_foreign_key("fk_accounts_deleted_by", "accounts", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+    op.create_foreign_key("fk_users_deleted_by", "users", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+    op.create_foreign_key("fk_workspaces_deleted_by", "workspaces", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+    op.create_foreign_key("fk_roles_deleted_by", "roles", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+    op.create_foreign_key("fk_permissions_deleted_by", "permissions", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+
 
 def downgrade():
+    # Drop foreign key constraints for soft delete columns
+    op.drop_constraint("fk_accounts_deleted_by", "accounts", type_="foreignkey")
+    op.drop_constraint("fk_users_deleted_by", "users", type_="foreignkey")
+    op.drop_constraint("fk_workspaces_deleted_by", "workspaces", type_="foreignkey")
+    op.drop_constraint("fk_roles_deleted_by", "roles", type_="foreignkey")
+    op.drop_constraint("fk_permissions_deleted_by", "permissions", type_="foreignkey")
+
+    # Drop audit_logs table
+    op.drop_table("audit_logs")
+    
     # Drop triggers (reverse order)
+    op.execute("DROP TRIGGER IF EXISTS update_audit_logs_updated_at ON audit_logs")
     op.execute("DROP TRIGGER IF EXISTS update_user_roles_updated_at ON user_roles")
     op.execute("DROP TRIGGER IF EXISTS update_role_permissions_updated_at ON role_permissions")
     op.execute("DROP TRIGGER IF EXISTS update_permissions_updated_at ON permissions")

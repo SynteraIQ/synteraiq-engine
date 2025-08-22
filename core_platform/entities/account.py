@@ -6,13 +6,15 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 from .base import BaseEntity
+from .mixins import SoftDeleteMixin
 from core_platform.entities.enums import AccountType, AccountStatus, Currency, validate_enum
 
 _RESERVED_SLUGS = {"www", "admin", "api", "app", "static"}
 
-class Account(BaseEntity):
+class Account(BaseEntity, SoftDeleteMixin):
     """
     Multi-tenant Account (tenant/org). Owns billing/SSO later; parent of Workspaces.
+    Includes soft delete support for safe removal and restoration.
     """
     __tablename__ = "accounts"
 

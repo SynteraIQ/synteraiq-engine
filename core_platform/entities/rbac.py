@@ -4,8 +4,10 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from .base import BaseEntity, Base
+from .mixins import SoftDeleteMixin
 
-class Role(BaseEntity):
+class Role(BaseEntity, SoftDeleteMixin):
+    """Role definition with soft delete support for safe role management."""
     __tablename__ = "roles"
 
     name        = Column(String(64), nullable=False)   # display
@@ -22,7 +24,8 @@ class Role(BaseEntity):
     user_roles       = relationship("UserRole", back_populates="role", cascade="all, delete-orphan")
 
 
-class Permission(BaseEntity):
+class Permission(BaseEntity, SoftDeleteMixin):
+    """Permission definition with soft delete support for safe permission management."""
     __tablename__ = "permissions"
 
     key         = Column(String(128), nullable=False)  # e.g., "capex.request.create"
