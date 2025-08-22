@@ -401,3 +401,193 @@ class AccountService:
         slug = f"{candidate}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
         logger.debug(f"Generated timestamp-based workspace slug: {slug}")
         return slug
+    
+    async def soft_delete_account(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        reason: str,
+        cascade_workspaces: bool = True,
+        cascade_memberships: bool = True,
+        request_id: Optional[str] = None
+    ) -> Optional[Account]:
+        """
+        Soft delete account with optional cascade.
+        
+        Args:
+            account_id: Account to delete
+            user_id: User performing deletion
+            reason: Reason for deletion
+            cascade_workspaces: Also soft delete workspaces
+            cascade_memberships: Also deactivate memberships
+            request_id: Request correlation ID
+            
+        Returns:
+            Deleted account or None
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.info(f"Soft deleting account {account_id}")
+            
+            async with async_session() as session:
+                # Use audited repository for automatic audit trail
+                from core_platform.repositories.audited_repository import AuditedRepository
+                from core_platform.repositories.account_repository import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    current_user_id=user_id,
+                    request_id=request_id
+                )
+                
+                try:
+                    # Perform soft delete with cascade
+                    deleted_account = await repo.soft_delete_account(
+                        account_id=account_id,
+                        reason=reason,
+                        cascade_workspaces=cascade_workspaces,
+                        cascade_memberships=cascade_memberships
+                    )
+                    
+                    await session.commit()
+                    
+                    if deleted_account:
+                        logger.info(f"Successfully soft deleted account {account_id}")
+                    else:
+                        logger.warning(f"Account {account_id} not found for deletion")
+                    
+                    return deleted_account
+                    
+                except Exception as e:
+                    await session.rollback()
+                    logger.error(f"Failed to soft delete account: {str(e)}")
+                    raise DatabaseException(f"Failed to soft delete account: {str(e)}")
+    
+    async def restore_account(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        reason: str,
+        restore_workspaces: bool = True,
+        restore_memberships: bool = True,
+        request_id: Optional[str] = None
+    ) -> Optional[Account]:
+        """
+        Restore a soft-deleted account.
+        
+        Args:
+            account_id: Account to restore
+            user_id: User performing restoration
+            reason: Reason for restoration
+            restore_workspaces: Also restore workspaces
+            restore_memberships: Also restore memberships
+            request_id: Request correlation ID
+            
+        Returns:
+            Restored account or None
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.info(f"Restoring account {account_id}")
+            
+            async with async_session() as session:
+                from core_platform.repositories.account_repository import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    current_user_id=user_id,
+                    request_id=request_id
+                )
+                
+                try:
+                    # Restore account with cascade
+                    restored_account = await repo.restore_account(
+                        account_id=account_id,
+                        reason=reason,
+                        restore_workspaces=restore_workspaces,
+                        restore_memberships=restore_memberships
+                    )
+                    
+                    await session.commit()
+                    
+                    if restored_account:
+                        logger.info(f"Successfully restored account {account_id}")
+                    else:
+                        logger.warning(f"Account {account_id} not found or not deleted")
+                    
+                    return restored_account
+                    
+                except Exception as e:
+                    await session.rollback()
+                    logger.error(f"Failed to restore account: {str(e)}")
+                    raise DatabaseException(f"Failed to restore account: {str(e)}")
+    
+    async def get_deletion_impact(
+        self,
+        account_id: UUID,
+        request_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Get impact analysis for account deletion.
+        
+        Args:
+            account_id: Account to analyze
+            request_id: Request correlation ID
+            
+        Returns:
+            Dictionary with impact analysis
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.debug(f"Getting deletion impact for account {account_id}")
+            
+            async with async_session() as session:
+                from core_platform.repositories.account_repository import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    request_id=request_id
+                )
+                
+                try:
+                    impact = await repo.get_deletion_impact(account_id)
+                    logger.debug(f"Deletion impact: {impact}")
+                    return impact
+                    
+                except Exception as e:
+                    logger.error(f"Failed to get deletion impact: {str(e)}")
+                    raise DatabaseException(f"Failed to get deletion impact: {str(e)}")
+    
+    async def get_audit_history(
+        self,
+        account_id: UUID,
+        limit: int = 100,
+        request_id: Optional[str] = None
+    ) -> list:
+        """
+        Get audit history for an account.
+        
+        Args:
+            account_id: Account to get history for
+            limit: Maximum number of audit logs
+            request_id: Request correlation ID
+            
+        Returns:
+            List of audit log entries
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.debug(f"Getting audit history for account {account_id}")
+            
+            async with async_session() as session:
+                from core_platform.repositories.account_repository import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    request_id=request_id
+                )
+                
+                try:
+                    audit_logs = await repo.get_audit_history(account_id, limit)
+                    logger.debug(f"Retrieved {len(audit_logs)} audit logs")
+                    return audit_logs
+                    
+                except Exception as e:
+                    logger.error(f"Failed to get audit history: {str(e)}")
+                    raise DatabaseException(f"Failed to get audit history: {str(e)}")

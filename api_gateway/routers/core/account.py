@@ -579,20 +579,163 @@ async def update_account(
 @router.delete("/{account_id}")
 async def delete_account(
     account_id: UUID,
+    reason: str = Query("Deleted by admin", description="Reason for deletion"),
+    cascade_workspaces: bool = Query(True, description="Also delete workspaces"),
+    cascade_memberships: bool = Query(True, description="Also deactivate memberships"),
     service: AccountService = Depends(get_account_service),
     current_user: User = Depends(get_current_user),
-) -> Dict[str, str]:
-    """Soft delete account (marks as inactive)."""
+) -> Dict[str, Any]:
+    """
+    Soft delete account with optional cascade.
+    
+    This performs a proper soft delete that:
+    - Sets deleted_at timestamp
+    - Records who deleted it
+    - Optionally cascades to workspaces
+    - Creates full audit trail
+    """
     try:
         if not getattr(current_user, "is_platform_admin", False):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
-        await service.update_account_status(
+        # Perform soft delete through service
+        deleted_account = await service.soft_delete_account(
             account_id=account_id,
-            status="INACTIVE",
-            reason="Account deleted",
+            user_id=current_user.id,
+            reason=reason,
+            cascade_workspaces=cascade_workspaces,
+            cascade_memberships=cascade_memberships
         )
-        return {"message": f"Account {account_id} has been deleted"}
+        
+        if deleted_account:
+            return {
+                "success": True,
+                "message": f"Account {account_id} has been soft deleted",
+                "deleted_at": deleted_account.deleted_at.isoformat() if deleted_account.deleted_at else None,
+                "deleted_by": str(deleted_account.deleted_by) if deleted_account.deleted_by else None,
+                "reason": deleted_account.delete_reason
+            }
+        else:
+            raise ResourceNotFoundException(f"Account {account_id} not found")
+
+    except ResourceNotFoundException:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account {account_id} not found")
+    except Exception as e:
+        logger.error(f"Failed to soft delete account: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.post("/{account_id}/restore")
+async def restore_account(
+    account_id: UUID,
+    reason: str = Query("Restored by admin", description="Reason for restoration"),
+    restore_workspaces: bool = Query(True, description="Also restore workspaces"),
+    restore_memberships: bool = Query(True, description="Also restore memberships"),
+    service: AccountService = Depends(get_account_service),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Restore a soft-deleted account.
+    
+    This restores a soft-deleted account by:
+    - Clearing deleted_at timestamp
+    - Optionally restoring workspaces
+    - Reactivating memberships
+    - Creating audit trail
+    """
+    try:
+        if not getattr(current_user, "is_platform_admin", False):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+        # Restore account through service
+        restored_account = await service.restore_account(
+            account_id=account_id,
+            user_id=current_user.id,
+            reason=reason,
+            restore_workspaces=restore_workspaces,
+            restore_memberships=restore_memberships
+        )
+        
+        if restored_account:
+            return {
+                "success": True,
+                "message": f"Account {account_id} has been restored",
+                "account": AccountRead.model_validate(restored_account, from_attributes=True).model_dump()
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Account {account_id} is not deleted or does not exist"
+            )
+
+    except ResourceNotFoundException:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account {account_id} not found")
+    except Exception as e:
+        logger.error(f"Failed to restore account: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.get("/{account_id}/deletion-impact")
+async def get_deletion_impact(
+    account_id: UUID,
+    service: AccountService = Depends(get_account_service),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Get impact analysis for account deletion.
+    
+    Shows what will be affected if this account is deleted.
+    """
+    try:
+        if not getattr(current_user, "is_platform_admin", False):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+        impact = await service.get_deletion_impact(account_id)
+        return impact
+
+    except ResourceNotFoundException:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account {account_id} not found")
+    except Exception as e:
+        logger.error(f"Failed to get deletion impact: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.get("/{account_id}/audit")
+async def get_account_audit_trail(
+    account_id: UUID,
+    limit: int = Query(100, ge=1, le=1000, description="Maximum audit logs to return"),
+    service: AccountService = Depends(get_account_service),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Get audit trail for an account.
+    
+    Returns the complete audit history showing all changes made to the account.
+    """
+    try:
+        if not getattr(current_user, "is_platform_admin", False):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+        audit_logs = await service.get_audit_history(account_id, limit=limit)
+        
+        return {
+            "account_id": str(account_id),
+            "audit_logs": [
+                {
+                    "id": str(log.id),
+                    "action": log.action,
+                    "user_id": str(log.user_id) if log.user_id else None,
+                    "timestamp": log.timestamp.isoformat(),
+                    "old_values": log.old_values,
+                    "new_values": log.new_values,
+                    "reason": log.reason,
+                    "request_id": log.request_id,
+                    "session_id": log.session_id
+                }
+                for log in audit_logs
+            ],
+            "total": len(audit_logs)
+        }
 
     except ResourceNotFoundException:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account {account_id} not found")

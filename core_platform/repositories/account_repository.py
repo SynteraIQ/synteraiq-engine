@@ -434,3 +434,35 @@ class AccountRepository(AuditedRepository[Account]):
         
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+    
+    async def generate_unique_slug(self, base_slug: str, max_attempts: int = 10) -> str:
+        """
+        Generate a unique slug for an account.
+        
+        Args:
+            base_slug: Base slug to start with
+            max_attempts: Maximum attempts to find unique slug
+            
+        Returns:
+            Unique slug
+        """
+        import re
+        
+        # Clean the slug
+        slug = re.sub(r'[^a-z0-9-]', '-', base_slug.lower())
+        slug = re.sub(r'-+', '-', slug).strip('-')
+        
+        # Check if base slug is available
+        if not await self.get_by_slug(slug):
+            return slug
+        
+        # Try with numbers
+        for i in range(1, max_attempts):
+            candidate = f"{slug}-{i}"
+            if not await self.get_by_slug(candidate):
+                return candidate
+        
+        # Fallback to timestamp
+        from datetime import datetime
+        timestamp = datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
+        return f"{slug}-{timestamp}"
