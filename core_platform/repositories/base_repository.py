@@ -372,3 +372,40 @@ class BaseRepository(Generic[T]):
         """Refresh entity from database."""
         await self.session.refresh(entity)
         return entity
+    
+    async def restore(self, id: UUID) -> Optional[T]:
+        """
+        Restore a soft-deleted entity.
+        
+        Args:
+            id: Entity ID to restore
+            
+        Returns:
+            Restored entity or None if not found or not soft-deleted
+        """
+        if not self._has_attr("deleted_at"):
+            self.logger.warning(f"{self._model_name} does not support soft delete")
+            return None
+        
+        # Get the entity including soft-deleted
+        stmt = select(self.model).where(self._col("id") == id)
+        # Don't apply soft delete filter here - we want deleted items
+        res = await self.session.execute(stmt)
+        entity = res.scalar_one_or_none()
+        
+        if not entity:
+            self.logger.debug(f"{self._model_name} {id} not found")
+            return None
+        
+        if getattr(entity, "deleted_at") is None:
+            self.logger.debug(f"{self._model_name} {id} is not deleted")
+            return None
+        
+        # Restore the entity
+        setattr(entity, "deleted_at", None)
+        if self._has_attr("updated_at"):
+            setattr(entity, "updated_at", _utcnow())
+        
+        await self.flush()
+        self.logger.info(f"Restored {self._model_name} {id}")
+        return entity
