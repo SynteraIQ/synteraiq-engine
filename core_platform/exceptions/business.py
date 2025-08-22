@@ -92,3 +92,23 @@ class ForbiddenException(BusinessException):
 
     def __init__(self, message: str = "Forbidden"):
         super().__init__(message=message, code="FORBIDDEN")
+
+class DatabaseException(BusinessException):
+    """Raised when database operation fails"""
+
+    def __init__(self, message: str, operation: Optional[str] = None):
+        super().__init__(
+            message=message,
+            code="DATABASE_ERROR",
+            details={"operation": operation} if operation else {}
+        )
+
+class TransactionException(BusinessException):
+    """Raised when transaction fails"""
+
+    def __init__(self, message: str, transaction_name: Optional[str] = None):
+        super().__init__(
+            message=message,
+            code="TRANSACTION_ERROR",
+            details={"transaction": transaction_name} if transaction_name else {}
+        )

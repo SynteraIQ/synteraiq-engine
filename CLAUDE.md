@@ -48,6 +48,17 @@ from core_platform.data_layer import AccountRepository
 
 ### 4. Database Patterns
 
+**USE TRANSACTION FRAMEWORK:**
+```python
+from core_platform.utils.transaction import transactional
+
+@transactional()
+async def create_entity(session: AsyncSession, data: dict):
+    entity = Entity(**data)
+    session.add(entity)
+    return entity  # Auto-commits on success, auto-rollback on error
+```
+
 **ALWAYS use async:**
 ```python
 async def get_account(self, account_id: UUID):
@@ -77,7 +88,62 @@ task reset         # Reset database
 task down          # Stop services
 ```
 
-### 7. Database Management (Proper Alembic Migrations)
+### 7. Production-Ready Patterns (MUST FOLLOW)
+
+**Transaction Management:**
+```python
+# Simple operations - use decorator
+@transactional()
+async def simple_create(session, data):
+    return await create(session, data)
+
+# Complex operations - use context manager
+async with transaction(session, "operation_name"):
+    # Multiple operations
+    await step1()
+    await step2()
+```
+
+**Logging with Context:**
+```python
+from core_platform.utils.logging import get_logger, log_timing
+
+logger = get_logger(__name__)
+
+@log_timing("operation_name")
+async def business_operation(request_id: str):
+    logger.info("Starting", extra={'request_id': request_id})
+```
+
+**Service Pattern:**
+```python
+class ServiceName:
+    @transactional()
+    @log_timing("create_entity")
+    async def create_entity(self, session: AsyncSession, data: dict):
+        # Validation
+        if not data.get('required_field'):
+            raise ValidationException("Field required")
+        
+        # Business logic
+        entity = Entity(**data)
+        session.add(entity)
+        
+        logger.info(f"Entity created: {entity.id}")
+        return entity
+```
+
+**Testing Pattern:**
+```python
+# Tests MUST go through API - no direct DB access
+@pytest.mark.asyncio
+async def test_api_endpoint(client: AsyncClient):
+    response = await client.post("/api/endpoint", json=data)
+    assert response.status_code == 201
+    # Verify through response only, not database
+```
+
+### 8. Database Management (Proper Alembic Migrations)
 
 **✅ PROPER DATABASE MIGRATIONS:**
 - **Alembic** for all schema changes (industry standard)
@@ -413,6 +479,29 @@ async def get_config():
     }
 ```
 
+## Production Utilities Available
+
+**Transaction Framework** (`core_platform/utils/transaction.py`):
+- `@transactional()` - Auto commit/rollback decorator
+- `transaction()` - Context manager for control
+- `TransactionMode.READ_ONLY` - Optimized queries
+- `savepoint()` - Nested transactions
+
+**Logging Framework** (`core_platform/utils/logging.py`):
+- `get_logger()` - Structured logger with context
+- `@log_timing()` - Performance timing decorator
+- Request ID tracking throughout
+
+**Database Utils** (`core_platform/utils/database.py`):
+- `DatabaseContext` - Session lifecycle management
+- `TransactionManager` - Transaction coordination
+- `@with_retry()` - Retry transient failures
+
+**Documentation**:
+- `/docs/PRODUCTION_PATTERNS.md` - Best practices guide
+- `/docs/TRANSACTION_GUIDE.md` - Transaction usage
+- `/docs/examples/` - Real-world examples
+
 ## Important Reminders
 
 1. ALWAYS follow layered architecture
@@ -423,5 +512,9 @@ async def get_config():
 6. NEVER modify frozen files without permission
 7. ALWAYS clean up test files
 8. NEVER create duplicate/similar files
+9. ALWAYS use transaction framework for DB operations
+10. ALWAYS include request IDs in logging
+11. ALWAYS test through API endpoints only
+12. NEVER access database directly in tests
 9. ALWAYS follow API development standards above
 10. ALWAYS include proper logging and error handling
