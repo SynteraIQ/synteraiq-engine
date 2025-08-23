@@ -50,11 +50,11 @@ except ImportError:
 try:
     from .audit import (
         AccountAuditLog, UserAuditLog, WorkspaceAuditLog, 
-        RoleAuditLog, FinanceAuditLog, WorkflowAuditLog
+        RoleAuditLog
     )
     _all_entities.extend([
         "AccountAuditLog", "UserAuditLog", "WorkspaceAuditLog",
-        "RoleAuditLog", "FinanceAuditLog", "WorkflowAuditLog"
+        "RoleAuditLog"
     ])
 except ImportError:
     pass

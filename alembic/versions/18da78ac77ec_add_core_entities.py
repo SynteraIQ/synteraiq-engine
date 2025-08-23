@@ -535,33 +535,8 @@ def upgrade():
     ])
     op.create_index("ix_role_audit_logs_role", "role_audit_logs", ["role_id"])
     
-    # Finance audit logs (longer retention)
-    create_audit_table("finance_audit_logs", [
-        sa.Column("entity_type", sa.String(50), nullable=False),
-        sa.Column("account_id", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("workflow_id", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("amount_before", sa.Float(), nullable=True),
-        sa.Column("amount_after", sa.Float(), nullable=True),
-        sa.Column("currency", sa.String(3), nullable=True),
-        sa.Column("approval_status", sa.String(50), nullable=True),
-        sa.Column("approver_id", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("compliance_flags", psql.JSONB(astext_type=sa.Text()), nullable=True),
-    ])
-    op.create_index("ix_finance_audit_logs_type", "finance_audit_logs", ["entity_type"])
-    op.create_index("ix_finance_audit_logs_workflow", "finance_audit_logs", ["workflow_id"])
-    
-    # Workflow audit logs
-    create_audit_table("workflow_audit_logs", [
-        sa.Column("workflow_id", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("workflow_type", sa.String(100), nullable=True),
-        sa.Column("step_name", sa.String(100), nullable=True),
-        sa.Column("from_status", sa.String(50), nullable=True),
-        sa.Column("to_status", sa.String(50), nullable=True),
-        sa.Column("execution_time_ms", sa.Integer(), nullable=True),
-        sa.Column("error_message", sa.String(1000), nullable=True),
-    ])
-    op.create_index("ix_workflow_audit_logs_workflow", "workflow_audit_logs", ["workflow_id"])
-    op.create_index("ix_workflow_audit_logs_status", "workflow_audit_logs", ["to_status"])
+    # Finance and workflow audit logs will be added in a future migration
+    # when the corresponding entities are implemented
 
     # Add foreign key constraints for soft delete columns
     # These need to be added after all tables are created
@@ -585,7 +560,7 @@ def downgrade():
     op.drop_constraint("fk_account_memberships_deleted_by", "account_memberships", type_="foreignkey")
 
     # Drop entity-specific audit tables (reverse order)
-    for table_name in ["workflow_audit_logs", "finance_audit_logs", "role_audit_logs",
+    for table_name in ["role_audit_logs",
                        "workspace_audit_logs", "user_audit_logs", "account_audit_logs"]:
         op.execute(f"DROP TRIGGER IF EXISTS update_{table_name}_updated_at ON {table_name}")
         op.drop_table(table_name)

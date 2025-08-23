@@ -10,7 +10,6 @@ from .hooks import apply_audit_columns
 from .base import BaseAuditLog
 from .core import AccountAuditLog, UserAuditLog, WorkspaceAuditLog
 from .rbac import RoleAuditLog
-from .finance import FinanceAuditLog, WorkflowAuditLog
 
 # Mapping of entity types to their audit log classes
 AUDIT_LOG_MAPPING = {
@@ -20,10 +19,7 @@ AUDIT_LOG_MAPPING = {
     "Role": RoleAuditLog,
     "Permission": RoleAuditLog,
     "UserRole": RoleAuditLog,
-    "CapExProposal": FinanceAuditLog,
-    "Invoice": FinanceAuditLog,
-    "WorkflowRun": WorkflowAuditLog,
-    "StepRun": WorkflowAuditLog,
+    # Finance and workflow audit logs will be added later
 }
 
 __all__ = [
@@ -39,9 +35,6 @@ __all__ = [
     "WorkspaceAuditLog",
     # RBAC audit logs
     "RoleAuditLog",
-    # Finance audit logs
-    "FinanceAuditLog",
-    "WorkflowAuditLog",
     # Mapping
     "AUDIT_LOG_MAPPING",
 ]
