@@ -332,3 +332,33 @@ async def post_test_token(
     **Note:** This endpoint should be disabled in production.
     """
     return await get_test_token(session)
+
+
+@router.post("/quick-login", response_model=LoginResponse)
+async def quick_login(
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    🚀 Quick login endpoint for UI compatibility.
+    
+    Returns a valid JWT token for test@example.com / Test@123.
+    This endpoint is used by the UI for quick development login.
+    
+    **Note:** This endpoint should be disabled in production.
+    """
+    logger.info("🔑 Quick login endpoint called from UI")
+    return await get_test_token(session)
+
+
+@router.get("/quick-login", response_model=LoginResponse)
+async def quick_login_get(
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    🚀 Quick login endpoint (GET version for browser testing).
+    
+    Returns a valid JWT token for test@example.com / Test@123.
+    
+    **Note:** This endpoint should be disabled in production.
+    """
+    return await get_test_token(session)
