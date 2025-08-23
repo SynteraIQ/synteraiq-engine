@@ -24,18 +24,8 @@ from sqlalchemy import text
 from ..dependencies import get_db_session
 from ..contracts.v1.health import (
     HealthCheckResponse,
-    LivenessResponse,
-    ReadinessResponse,
-    MetricsResponse,
-    CacheClearResponse,
-    ServiceInfoResponse,
-    ComponentHealth,
     ComponentStatus,
-    HealthStatus,
-    CacheStats,
-    QueryMetrics,
-    RepositoryHealth,
-    ErrorMetrics
+    DetailedHealthResponse,
 )
 from core_platform.repositories.account_repository import AccountRepository
 from core_platform.repositories.user_repository import UserRepository
@@ -114,7 +104,7 @@ async def health_check(
     """
     try:
         uptime = (datetime.now() - SERVICE_START_TIME).total_seconds()
-        status_val = HealthStatus.HEALTHY
+        status_val = "healthy"
         message = "Service is healthy"
         
         # Optional database check
@@ -125,11 +115,11 @@ async def health_check(
                 logger.debug("Database connectivity check passed")
             except Exception as e:
                 logger.warning(f"Database check failed: {str(e)}")
-                status_val = HealthStatus.DEGRADED
+                status_val = "degraded"
                 message = "Service degraded: database connectivity issues"
         
         return HealthCheckResponse(
-            success=status_val != HealthStatus.UNHEALTHY,
+            success=status_val != "unhealthy",
             message=message,
             status=status_val,
             service="SynteraIQ API Gateway",
@@ -156,7 +146,7 @@ async def health_check(
 
 @router.get(
     "/live",
-    response_model=LivenessResponse,
+    response_model=HealthCheckResponse,
     summary="Kubernetes liveness probe",
     description="Simple liveness check for container orchestration",
     responses={
@@ -173,7 +163,7 @@ async def health_check(
         }
     }
 )
-async def liveness_probe() -> LivenessResponse:
+async def liveness_probe() -> HealthCheckResponse:
     """
     Kubernetes liveness probe endpoint.
     
@@ -182,7 +172,7 @@ async def liveness_probe() -> LivenessResponse:
     
     Kubernetes will restart the container if this fails.
     """
-    return LivenessResponse(
+    return HealthCheckResponse(
         alive=True,
         timestamp=datetime.now()
     )
@@ -190,7 +180,7 @@ async def liveness_probe() -> LivenessResponse:
 
 @router.get(
     "/ready",
-    response_model=ReadinessResponse,
+    response_model=HealthCheckResponse,
     summary="Kubernetes readiness probe",
     description="Check if service is ready to handle requests",
     responses={
@@ -240,7 +230,7 @@ async def liveness_probe() -> LivenessResponse:
 )
 async def readiness_probe(
     session: AsyncSession = Depends(get_db_session)
-) -> ReadinessResponse:
+) -> HealthCheckResponse:
     """
     Kubernetes readiness probe endpoint.
     
@@ -310,14 +300,14 @@ async def readiness_probe(
     if not is_ready:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=ReadinessResponse(
+            detail=HealthCheckResponse(
                 ready=False,
                 components=components,
                 timestamp=datetime.now()
             ).model_dump()
         )
     
-    return ReadinessResponse(
+    return HealthCheckResponse(
         ready=is_ready,
         components=components,
         timestamp=datetime.now()
@@ -330,7 +320,7 @@ async def readiness_probe(
 
 @router.get(
     "/metrics",
-    response_model=MetricsResponse,
+    response_model=Dict[str, Any],
     summary="Get detailed metrics",
     description="Comprehensive metrics for monitoring and alerting",
     responses={
@@ -374,7 +364,7 @@ async def get_metrics(
     include_slow_queries: bool = Query(False, description="Include slow query details"),
     include_errors: bool = Query(False, description="Include error details"),
     session: AsyncSession = Depends(get_db_session)
-) -> MetricsResponse:
+) -> Dict[str, Any]:
     """
     Get comprehensive application metrics.
     
@@ -469,13 +459,13 @@ async def get_metrics(
         }
         
         # Determine overall health status
-        overall_status = HealthStatus.HEALTHY
+        overall_status = "healthy"
         if errors.error_rate > 5:
-            overall_status = HealthStatus.DEGRADED
+            overall_status = "degraded"
         if errors.error_rate > 10 or system["cpu_percent"] > 90 or system["memory"]["percent"] > 90:
-            overall_status = HealthStatus.UNHEALTHY
+            overall_status = "unhealthy"
         
-        return MetricsResponse(
+        return dict(
             success=True,
             message="Metrics retrieved successfully",
             status=overall_status,
@@ -505,7 +495,7 @@ async def get_metrics(
 
 @router.post(
     "/cache/clear",
-    response_model=CacheClearResponse,
+    response_model=Dict[str, Any],
     summary="Clear all caches",
     description="Clear repository caches and reset metrics (admin operation)",
     responses={
@@ -545,7 +535,7 @@ async def clear_cache(
     ),
     reset_metrics: bool = Query(False, description="Also reset performance metrics"),
     session: AsyncSession = Depends(get_db_session)
-) -> CacheClearResponse:
+) -> Dict[str, Any]:
     """
     Clear repository caches and optionally reset metrics.
     
@@ -594,7 +584,7 @@ async def clear_cache(
             monitor.clear_metrics()
             logger.info("Reset performance metrics")
         
-        return CacheClearResponse(
+        return dict(
             success=True,
             message=f"Cleared {len(cleared_repos)} repository caches" + 
                    (" and reset metrics" if reset_metrics else ""),
@@ -621,7 +611,7 @@ async def clear_cache(
 
 @router.get(
     "/info",
-    response_model=ServiceInfoResponse,
+    response_model=Dict[str, Any],
     summary="Get service information",
     description="Get service version, features, and configuration",
     responses={
@@ -656,7 +646,7 @@ async def clear_cache(
         }
     }
 )
-async def get_service_info() -> ServiceInfoResponse:
+async def get_service_info() -> Dict[str, Any]:
     """
     Get service information and configuration.
     
@@ -672,7 +662,7 @@ async def get_service_info() -> ServiceInfoResponse:
     - API discovery
     - Version compatibility checks
     """
-    return ServiceInfoResponse(
+    return dict(
         success=True,
         message="Service information",
         service="SynteraIQ API Gateway",

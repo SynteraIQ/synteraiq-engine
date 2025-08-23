@@ -10,10 +10,9 @@ from fastapi.responses import JSONResponse
 
 from ...contracts.v1 import (
     CreateAccountRequest,
+    CreateAccountResponse,
     UpdateAccountRequest,
-    AccountRead,
-    PublicSignupRequest,
-    AccountCreatedResponse,
+    AccountResponse,
 )
 from ...dependencies import get_account_service, get_current_user
 from core_platform.services.account_service import AccountService
@@ -38,7 +37,7 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 @router.post(
     "/public/signup",
-    response_model=AccountCreatedResponse,
+    response_model=CreateAccountResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Public signup for on-premise",
     description="Create account with admin user - no authentication required",
@@ -126,10 +125,10 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
     }
 )
 async def public_signup(
-    request: PublicSignupRequest,
+    request: CreateAccountRequest,
     response: Response,
     service: AccountService = Depends(get_account_service),
-) -> AccountCreatedResponse:
+) -> CreateAccountResponse:
     """
     Public signup endpoint for on-premise customers.
     
@@ -149,25 +148,17 @@ async def public_signup(
     """
     try:
         # Log signup attempt
-        logger.info(f"Public signup attempt for {request.name} ({request.admin_email})")
+        logger.info(f"Public signup attempt for {request.account_name} ({request.admin_email})")
         
         # Generate slug from organization name
         from core_platform.utils.slugify import slugify
         
         # Prepare account data
         account_data = {
-            "name": request.name,
-            "slug": slugify(request.name),
-            "display_name": request.display_name or request.name,
-            "description": request.description,
-            "type": request.type,
+            "name": request.account_name,
+            "slug": request.account_slug,
             "status": "ACTIVE",  # Auto-activate for on-premise
             "primary_email": request.admin_email,
-            "primary_phone": request.primary_phone,
-            "country": request.country,
-            "currency": request.currency,
-            "timezone": request.timezone,
-            "language": request.language,
             "subscription_tier": "trial",  # Default for new accounts
             "max_workspaces": 10,
             "max_users": 50,
@@ -189,20 +180,14 @@ async def public_signup(
         )
         
         # Prepare response with next steps
-        response_data = AccountCreatedResponse(
+        response_data = CreateAccountResponse(
             success=True,
             message="Account created successfully. Please login with your credentials.",
-            account=AccountRead.model_validate(account, from_attributes=True),
-            workspace_id=workspace_id,
+            account=AccountResponse.model_validate(account, from_attributes=True),
             admin_user_id=admin_user_id,
-            temporary_password=temp_password,  # Only set if password was generated
-            next_steps=[
-                "Login using the provided credentials",
-                "Complete your profile setup",
-                "Invite team members to your workspace",
-                "Configure workspace settings",
-                "Explore available features"
-            ]
+            workspace_id=workspace_id,
+            access_token="temp_token_placeholder",  # TODO: Implement actual token generation
+            refresh_token="temp_refresh_placeholder"  # TODO: Implement actual token generation
         )
         
         # Optional: Auto-login for better UX (configurable)
@@ -520,7 +505,7 @@ async def create_account(
         )
 
         return {
-            "account": AccountRead.model_validate(account, from_attributes=True).model_dump(),
+            "account": AccountResponse.model_validate(account, from_attributes=True).model_dump(),
             "workspace_id": str(workspace_id),
             "admin_user_id": str(admin_user_id),
             "temporary_password": temp_password,
@@ -547,7 +532,7 @@ async def get_account(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
         account = await service.get_account(account_id)
-        return AccountRead.model_validate(account, from_attributes=True).model_dump()
+        return AccountResponse.model_validate(account, from_attributes=True).model_dump()
 
     except ResourceNotFoundException:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account {account_id} not found")
@@ -568,7 +553,7 @@ async def update_account(
         update_data = request.model_dump(exclude_unset=True)
         updated_account = await service.update_account(account_id, update_data)
 
-        return AccountRead.model_validate(updated_account, from_attributes=True).model_dump()
+        return AccountResponse.model_validate(updated_account, from_attributes=True).model_dump()
 
     except ResourceNotFoundException:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Account {account_id} not found")
@@ -660,7 +645,7 @@ async def restore_account(
             return {
                 "success": True,
                 "message": f"Account {account_id} has been restored",
-                "account": AccountRead.model_validate(restored_account, from_attributes=True).model_dump()
+                "account": AccountResponse.model_validate(restored_account, from_attributes=True).model_dump()
             }
         else:
             raise HTTPException(
@@ -767,7 +752,7 @@ async def list_accounts(
         )
 
         return {
-            "items": [AccountRead.model_validate(a, from_attributes=True).model_dump() for a in items],
+            "items": [AccountResponse.model_validate(a, from_attributes=True).model_dump() for a in items],
             "total": total,
             "page": page,
             "page_size": page_size,
