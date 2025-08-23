@@ -548,8 +548,79 @@ def upgrade():
     op.create_foreign_key("fk_user_roles_deleted_by", "user_roles", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
     op.create_foreign_key("fk_account_memberships_deleted_by", "account_memberships", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
 
+    # =========================
+    # DEPARTMENTS
+    # =========================
+    op.create_table(
+        "departments",
+        sa.Column("id", psql.UUID(as_uuid=True), primary_key=True, nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("created_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("updated_by", psql.UUID(as_uuid=True), nullable=True),
+        
+        # StandardEntityMixin
+        sa.Column("account_id", psql.UUID(as_uuid=True), nullable=False),
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        
+        # Department fields
+        sa.Column("code", sa.String(50), nullable=False, comment="Unique department code within account"),
+        sa.Column("name", sa.String(255), nullable=False, comment="Department name"),
+        sa.Column("description", sa.Text(), nullable=True, comment="Department description"),
+        
+        # Hierarchical Structure
+        sa.Column("parent_id", psql.UUID(as_uuid=True), nullable=True, comment="Parent department for hierarchical structure"),
+        
+        # Department Head/Manager
+        sa.Column("manager_id", psql.UUID(as_uuid=True), nullable=True, comment="Department manager/head"),
+        
+        # Cost Center Information
+        sa.Column("cost_center", sa.String(50), nullable=True, comment="Cost center code for financial tracking"),
+        
+        # Budget Information
+        sa.Column("annual_budget", sa.String(50), nullable=True, comment="Annual budget allocation"),
+        sa.Column("currency", sa.String(3), nullable=False, server_default="USD", comment="Default currency for department"),
+        
+        # Status
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true"), comment="Whether department is active"),
+        
+        # Contact Information
+        sa.Column("email", sa.String(255), nullable=True, comment="Department contact email"),
+        sa.Column("phone", sa.String(50), nullable=True, comment="Department contact phone"),
+        
+        # Location
+        sa.Column("location", sa.String(255), nullable=True, comment="Physical location of department"),
+        
+        # Metadata
+        sa.Column("metadata", sa.Text(), nullable=True, comment="Additional department metadata in JSON format"),
+        
+        # Constraints
+        sa.UniqueConstraint("account_id", "code", name="uq_department_account_code"),
+        sa.ForeignKeyConstraint(["account_id"], ["accounts.id"], name="fk_departments_account", ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["parent_id"], ["departments.id"], name="fk_departments_parent", ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["manager_id"], ["users.id"], name="fk_departments_manager", ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_departments_created_by", ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["updated_by"], ["users.id"], name="fk_departments_updated_by", ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["deleted_by"], ["users.id"], name="fk_departments_deleted_by", ondelete="SET NULL"),
+    )
+    
+    # Indexes for departments
+    op.create_index("ix_department_account_id", "departments", ["account_id"])
+    op.create_index("ix_department_is_active", "departments", ["is_active"])
+    op.create_index("ix_department_parent", "departments", ["parent_id"])
+    
+    # Trigger for updated_at
+    op.execute("""
+        CREATE TRIGGER update_departments_updated_at BEFORE UPDATE ON departments
+        FOR EACH ROW EXECUTE PROCEDURE update_updated_at_column();
+    """)
+
 
 def downgrade():
+    # Drop departments table
+    op.drop_table("departments")
+    
     # Drop foreign key constraints for soft delete columns
     op.drop_constraint("fk_accounts_deleted_by", "accounts", type_="foreignkey")
     op.drop_constraint("fk_users_deleted_by", "users", type_="foreignkey")

@@ -42,6 +42,18 @@ except ImportError:
     pass
 
 try:
+    from .department import Department
+    _all_entities.append("Department")
+except ImportError:
+    pass
+
+try:
+    from .workflow import WorkflowDefinition
+    _all_entities.append("WorkflowDefinition")
+except ImportError:
+    pass
+
+try:
     from .audit_log import AuditLog
     _all_entities.append("AuditLog")
 except ImportError:
@@ -55,6 +67,18 @@ try:
     _all_entities.extend([
         "AccountAuditLog", "UserAuditLog", "WorkspaceAuditLog",
         "RoleAuditLog"
+    ])
+except ImportError:
+    pass
+
+try:
+    from .finance.capex import (
+        AOPProject, AOPProjectYear,
+        CapExProposal, CapExAttachment
+    )
+    _all_entities.extend([
+        "AOPProject", "AOPProjectYear",
+        "CapExProposal", "CapExAttachment"
     ])
 except ImportError:
     pass
