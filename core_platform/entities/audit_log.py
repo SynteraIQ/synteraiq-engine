@@ -122,10 +122,9 @@ class AuditLog(BaseEntity):
         Index("ix_audit_logs_user", "user_id", "timestamp"),
         Index("ix_audit_logs_action", "action", "timestamp"),
         
-        # Partial index for recent entries (last 30 days)
+        # Index for recent entries
         Index(
             "ix_audit_logs_recent",
-            "timestamp",
-            postgresql_where=text("timestamp > CURRENT_TIMESTAMP - INTERVAL '30 days'")
+            "timestamp"
         ),
     )

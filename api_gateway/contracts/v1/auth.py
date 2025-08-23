@@ -21,11 +21,11 @@ class LoginRequest(BaseRequest):
 class LoginResponse(BaseResponse):
     """Login response with tokens."""
     access_token: str
-    refresh_token: str
-    user_id: UUID
-    account_id: UUID
-    workspace_id: UUID  # Default workspace
-    expires_in: int = 3600
+    token_type: str = "bearer"
+    user_id: str
+    email: str
+    account_id: str
+    account_slug: str
 
 
 class RefreshTokenRequest(BaseRequest):
@@ -47,3 +47,9 @@ class LogoutRequest(BaseRequest):
 class LogoutResponse(BaseResponse):
     """Logout confirmation."""
     logged_out: bool = True
+
+
+class TokenResponse(BaseResponse):
+    """Token response for refresh."""
+    access_token: str
+    token_type: str = "bearer"

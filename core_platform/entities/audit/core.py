@@ -48,11 +48,10 @@ class AccountAuditLog(BaseAuditLog):
         Index("ix_account_audit_user_timestamp", "user_id", "timestamp"),
         Index("ix_account_audit_slug_timestamp", "account_slug", "timestamp"),
         
-        # Partial index for recent entries (last 30 days)
+        # Regular index for recent entries
         Index(
             "ix_account_audit_recent",
-            "timestamp",
-            postgresql_where=text("timestamp > CURRENT_TIMESTAMP - INTERVAL '30 days'")
+            "timestamp"
         ),
         
         # Index for compliance queries
@@ -98,12 +97,10 @@ class UserAuditLog(BaseAuditLog):
         Index("ix_user_audit_entity_timestamp", "entity_id", "timestamp"),
         Index("ix_user_audit_affected_user", "affected_user_id", "timestamp"),
         Index("ix_user_audit_email", "affected_email", "timestamp"),
-        Index("ix_user_audit_security", "security_action", "timestamp",
-              postgresql_where=text("security_action = true")),
+        Index("ix_user_audit_security", "security_action", "timestamp"),
         Index(
             "ix_user_audit_recent",
-            "timestamp",
-            postgresql_where=text("timestamp > CURRENT_TIMESTAMP - INTERVAL '30 days'")
+            "timestamp"
         ),
     )
 
@@ -147,7 +144,6 @@ class WorkspaceAuditLog(BaseAuditLog):
         Index("ix_workspace_audit_slug", "workspace_slug", "timestamp"),
         Index(
             "ix_workspace_audit_recent",
-            "timestamp",
-            postgresql_where=text("timestamp > CURRENT_TIMESTAMP - INTERVAL '30 days'")
+            "timestamp"
         ),
     )

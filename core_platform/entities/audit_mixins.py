@@ -119,15 +119,15 @@ class SoftDeleteMixin:
         - Index on deleted_at for performance
         - Optional partial unique constraints
         """
-        # Index for finding non-deleted records
-        idx_not_deleted = Index(
-            f"ix_{cls.__tablename__}_not_deleted",
-            "deleted_at",
-            postgresql_where=text("deleted_at IS NULL")
+        # Simple index on deleted_at column for performance
+        # Note: Removed partial index due to IMMUTABLE function requirement
+        idx_deleted = Index(
+            f"ix_{cls.__tablename__}_deleted_at",
+            "deleted_at"
         )
         
         # Return as tuple - subclasses can extend this
-        return (idx_not_deleted,)
+        return (idx_deleted,)
 
 
 class AuditMixin:
@@ -374,8 +374,7 @@ class VersionedEntityMixin:
             constraints.append(
                 UniqueConstraint(
                     *unique_fields,
-                    name=f"uq_{cls.__tablename__}_current_version",
-                    postgresql_where=text("is_current = true")
+                    name=f"uq_{cls.__tablename__}_current_version"
                 )
             )
         
@@ -383,8 +382,7 @@ class VersionedEntityMixin:
         constraints.append(
             Index(
                 f"ix_{cls.__tablename__}_current_version",
-                "is_current",
-                postgresql_where=text("is_current = true")
+                "is_current"
             )
         )
         

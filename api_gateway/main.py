@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 # Routers
 from api_gateway.routers.core.account import router as account_router
-# from api_gateway.routers.core.auth_router import router as auth_router
+from api_gateway.routers.core.auth import router as auth_router
 # from api_gateway.routers.core.workspace import router as workspace_router
 # from api_gateway.routers.core.user import router as user_router
 # from api_gateway.routers.core.role import router as role_router
@@ -232,7 +232,7 @@ async def root():
 # Routers
 # ----------------------------------------------------------------------------
 app.include_router(health_router,     prefix=settings.API_V1_STR)
-#app.include_router(auth_router,       prefix=settings.API_V1_STR)
+app.include_router(auth_router,       prefix=settings.API_V1_STR)
 app.include_router(account_router,    prefix=f"{settings.API_V1_STR}/core")
 #app.include_router(workspace_router,  prefix=f"{settings.API_V1_STR}/core")
 #app.include_router(user_router,       prefix=f"{settings.API_V1_STR}/core")

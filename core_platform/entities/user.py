@@ -46,11 +46,9 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_users_created_at", "created_at"),
         Index("ix_users_last_login", "last_login_at"),
         
-        # Partial indexes for common queries
-        Index("ix_users_active", "status", "email_verified",
-              postgresql_where=text("status = 'ACTIVE' AND email_verified = true")),
-        Index("ix_users_unverified", "created_at",
-              postgresql_where=text("email_verified = false")),
+        # Regular indexes for common queries
+        Index("ix_users_active", "status", "email_verified"),
+        Index("ix_users_unverified", "email_verified", "created_at"),
         
         # Check constraints
         CheckConstraint("status in ('ACTIVE','INACTIVE','SUSPENDED','DELETED')", name="ck_users_status_known"),
@@ -82,8 +80,8 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
     meta_data = Column("metadata", JSONB, default=dict, nullable=False, server_default=text("'{}'::jsonb"))
 
     # Relationships (scoped via association tables)
-    account_memberships   = relationship("AccountMembership", back_populates="user", cascade="all, delete-orphan")
-    workspace_memberships = relationship("WorkspaceMembership", back_populates="user", cascade="all, delete-orphan")
+    account_memberships   = relationship("AccountMembership", back_populates="user", cascade="all, delete-orphan", foreign_keys="AccountMembership.user_id")
+    workspace_memberships = relationship("WorkspaceMembership", back_populates="user", cascade="all, delete-orphan", foreign_keys="WorkspaceMembership.user_id")
     user_roles            = relationship("UserRole", back_populates="user", cascade="all, delete-orphan", foreign_keys="UserRole.user_id")
 
     @property

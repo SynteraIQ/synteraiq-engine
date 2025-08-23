@@ -40,8 +40,7 @@ class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
         # Unique constraints
         UniqueConstraint("account_id", "user_id", name="uq_account_memberships_account_user"),
         Index("ux_account_memberships_account_lower_username",
-              "account_id", text("lower(username)"), unique=True,
-              postgresql_where=text("username IS NOT NULL")),
+              "account_id", text("lower(username)"), unique=True),
         
         # Performance indexes
         Index("ix_account_memberships_account_id", "account_id"),
@@ -49,9 +48,8 @@ class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_account_memberships_status", "status"),
         Index("ix_account_memberships_created_at", "created_at"),
         
-        # Partial indexes
-        Index("ix_account_memberships_active", "account_id", "status",
-              postgresql_where=text("status = 'ACTIVE' AND deleted_at IS NULL")),
+        # Regular index for active memberships
+        Index("ix_account_memberships_active", "account_id", "status", "deleted_at"),
         
         # Check constraints
         CheckConstraint("status in ('ACTIVE','INVITED','SUSPENDED')", name="ck_account_memberships_status_known"),
@@ -60,8 +58,8 @@ class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
         {'comment': 'Maps users to accounts with membership metadata'},
     )
 
-    account = relationship("Account", back_populates="memberships")
-    user    = relationship("User", back_populates="account_memberships")
+    account = relationship("Account", back_populates="memberships", foreign_keys=[account_id])
+    user    = relationship("User", back_populates="account_memberships", foreign_keys=[user_id])
 
 class WorkspaceMembership(Base):
     """User-Workspace membership tracking.
@@ -100,9 +98,8 @@ class WorkspaceMembership(Base):
         Index("ix_ws_memberships_status", "status"),
         Index("ix_ws_memberships_joined_at", "joined_at"),
         
-        # Partial indexes
-        Index("ix_ws_memberships_active", "workspace_id", "status",
-              postgresql_where=text("status = 'ACTIVE'")),
+        # Regular index for active memberships
+        Index("ix_ws_memberships_active", "workspace_id", "status"),
         
         # Check constraints
         CheckConstraint("status in ('ACTIVE','INVITED','SUSPENDED')", name="ck_ws_memberships_status_known"),
@@ -111,5 +108,5 @@ class WorkspaceMembership(Base):
         {'comment': 'Maps users to workspaces within accounts'},
     )
 
-    workspace = relationship("Workspace", back_populates="memberships")
-    user      = relationship("User", back_populates="workspace_memberships")
+    workspace = relationship("Workspace", back_populates="memberships", foreign_keys=[workspace_id])
+    user      = relationship("User", back_populates="workspace_memberships", foreign_keys=[user_id])

@@ -39,11 +39,9 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_workspaces_name", "name"),
         Index("ix_workspaces_created_at", "created_at"),
         
-        # Partial indexes
-        Index("ix_workspaces_default", "account_id", "is_default",
-              postgresql_where=text("is_default = true")),
-        Index("ix_workspaces_active", "account_id", "deleted_at",
-              postgresql_where=text("deleted_at IS NULL")),
+        # Regular indexes
+        Index("ix_workspaces_default", "account_id", "is_default"),
+        Index("ix_workspaces_active", "account_id", "deleted_at"),
         
         # Check constraints
         CheckConstraint("length(slug) >= 2", name="ck_workspaces_slug_min_length"),

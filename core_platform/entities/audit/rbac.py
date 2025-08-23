@@ -73,9 +73,5 @@ class RoleAuditLog(BaseAuditLog):
         Index("ix_role_audit_affected_user", "affected_user_id", "timestamp"),
         Index("ix_role_audit_grant_revoke", "permission_grant", "timestamp"),
         Index("ix_role_audit_scope", "scope_type", "scope_id", "timestamp"),
-        Index(
-            "ix_role_audit_recent",
-            "timestamp",
-            postgresql_where=text("timestamp > CURRENT_TIMESTAMP - INTERVAL '90 days'")
-        ),
+        Index("ix_role_audit_recent", "timestamp"),
     )

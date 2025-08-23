@@ -79,11 +79,9 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_accounts_subscription_tier", "subscription_tier"),
         Index("ix_accounts_created_at", "created_at"),
         
-        # Partial indexes for common queries
-        Index("ix_accounts_active", "status", "created_at",
-              postgresql_where=text("status = 'ACTIVE'")),
-        Index("ix_accounts_trial", "subscription_tier", "created_at",
-              postgresql_where=text("subscription_tier = 'trial'")),
+        # Regular indexes for common queries (removed partial indexes)
+        Index("ix_accounts_active", "status", "created_at"),
+        Index("ix_accounts_trial", "subscription_tier", "created_at"),
         
         # Check constraints
         CheckConstraint("max_workspaces >= 0", name="ck_accounts_max_workspaces_nonneg"),

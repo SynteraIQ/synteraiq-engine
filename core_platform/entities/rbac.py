@@ -152,31 +152,19 @@ class UserRole(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_user_roles_workspace_id", "workspace_id"),
         Index("ix_user_roles_created_at", "created_at"),
 
-        # Partial unique indexes for each scope level
+        # Regular unique indexes (simplified - removed partial constraints)
+        # Note: Application logic should handle NULL checks
         Index(
-            "uq_user_roles_global",
-            "user_id", "role_id",
+            "uq_user_roles_complete",
+            "user_id", "role_id", "account_id", "workspace_id", "deleted_at",
             unique=True,
-            postgresql_where=text("account_id IS NULL AND workspace_id IS NULL AND deleted_at IS NULL"),
-        ),
-        Index(
-            "uq_user_roles_account",
-            "user_id", "role_id", "account_id",
-            unique=True,
-            postgresql_where=text("workspace_id IS NULL AND deleted_at IS NULL"),
-        ),
-        Index(
-            "uq_user_roles_workspace",
-            "user_id", "role_id", "workspace_id",
-            unique=True,
-            postgresql_where=text("account_id IS NULL AND deleted_at IS NULL"),
         ),
         
         # Table comment
         {'comment': 'User role assignments with flexible scoping'},
     )
 
-    user      = relationship("User", back_populates="user_roles")
-    role      = relationship("Role", back_populates="user_roles")
-    account   = relationship("Account")
-    workspace = relationship("Workspace")
+    user      = relationship("User", back_populates="user_roles", foreign_keys=[user_id])
+    role      = relationship("Role", back_populates="user_roles", foreign_keys=[role_id])
+    account   = relationship("Account", foreign_keys=[account_id])
+    workspace = relationship("Workspace", foreign_keys=[workspace_id])
