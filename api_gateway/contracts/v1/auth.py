@@ -1,48 +1,49 @@
+"""
+Authentication MVP contracts - Phase 1 only.
+"""
+
 from __future__ import annotations
 from typing import Optional
+from datetime import datetime
+from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field
-from .user import UserRead
 
-class LoginRequest(BaseModel):
+from .base import BaseRequest, BaseResponse
+
+
+class LoginRequest(BaseRequest):
+    """Simple login request."""
     email: EmailStr
     password: str
-    account_slug: Optional[str] = Field(None, description="Optional tenant hint")
+    account_slug: Optional[str] = None  # For multi-tenant
 
-class TokenResponse(BaseModel):
+
+class LoginResponse(BaseResponse):
+    """Login response with tokens."""
     access_token: str
     refresh_token: str
-    token_type: str = "Bearer"
-    expires_in: int
-    user: UserRead
+    user_id: UUID
+    account_id: UUID
+    workspace_id: UUID  # Default workspace
+    expires_in: int = 3600
 
-class RefreshRequest(BaseModel):
+
+class RefreshTokenRequest(BaseRequest):
+    """Refresh access token."""
     refresh_token: str
 
-class RefreshResponse(TokenResponse):
-    pass
 
-class VerificationRequest(BaseModel):
-    token: str
+class RefreshTokenResponse(BaseResponse):
+    """New access token."""
+    access_token: str
+    expires_in: int = 3600
 
-class VerificationResponse(BaseModel):
-    verified: bool
 
-class PasswordResetRequest(BaseModel):
-    email: EmailStr
-    account_slug: Optional[str] = None
+class LogoutRequest(BaseRequest):
+    """Simple logout."""
+    refresh_token: Optional[str] = None
 
-class PasswordResetCompleteRequest(BaseModel):
-    token: str
-    new_password: str = Field(min_length=8)
 
-class PasswordResetInitResponse(BaseModel):
-    sent: bool
-
-class PasswordResetCompleteResponse(BaseModel):
-    reset: bool
-
-class LogoutRequest(BaseModel):
-    refresh_token: str | None = None
-
-class LogoutResponse(BaseModel):
-    success: bool = True
+class LogoutResponse(BaseResponse):
+    """Logout confirmation."""
+    logged_out: bool = True
