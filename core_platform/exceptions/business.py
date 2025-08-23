@@ -87,6 +87,12 @@ class UnauthorizedException(BusinessException):
     def __init__(self, message: str = "Unauthorized"):
         super().__init__(message=message, code="UNAUTHORIZED")
 
+class AuthenticationException(BusinessException):
+    """Raised when authentication fails"""
+
+    def __init__(self, message: str = "Authentication failed"):
+        super().__init__(message=message, code="AUTHENTICATION_FAILED")
+
 class ForbiddenException(BusinessException):
     """Raised when action is forbidden"""
 
@@ -111,4 +117,35 @@ class TransactionException(BusinessException):
             message=message,
             code="TRANSACTION_ERROR",
             details={"transaction": transaction_name} if transaction_name else {}
+        )
+
+class RateLimitException(BusinessException):
+    """Raised when rate limit is exceeded"""
+
+    def __init__(
+        self,
+        message: str = "Rate limit exceeded",
+        limit: Optional[int] = None,
+        window_seconds: Optional[int] = None
+    ):
+        details = {}
+        if limit is not None:
+            details["limit"] = limit
+        if window_seconds is not None:
+            details["window_seconds"] = window_seconds
+            
+        super().__init__(
+            message=message,
+            code="RATE_LIMIT_EXCEEDED",
+            details=details
+        )
+
+class AuditException(BusinessException):
+    """Raised when audit operation fails"""
+
+    def __init__(self, message: str, entity_type: Optional[str] = None):
+        super().__init__(
+            message=message,
+            code="AUDIT_ERROR",
+            details={"entity_type": entity_type} if entity_type else {}
         )

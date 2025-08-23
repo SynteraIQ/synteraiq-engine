@@ -43,7 +43,7 @@ from core_platform.exceptions.business import (
 from core_platform.utils.logging import get_logger, log_timing, LogContext
 from core_platform.utils.database import DatabaseContext, with_retry
 from core_platform.utils.audit_decorator import audit_action, audit_security
-from core_platform.utils.validation import validate_email, validate_password_strength
+# Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit_service import AuditService, AuditSeverity
 

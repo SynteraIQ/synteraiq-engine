@@ -22,15 +22,21 @@ from core_platform.entities.audit import (
     AccountAuditLog,
     UserAuditLog,
     WorkspaceAuditLog,
-    RoleAuditLog,
-    FinanceAuditLog,
-    WorkflowAuditLog,
-    AUDIT_LOG_MAPPING
+    RoleAuditLog
 )
 from core_platform.entities.audit.context import current_actor_id
-from core_platform.utils.logging import get_logger, LogContext
-from core_platform.utils.monitoring import log_timing
-from core_platform.exceptions import AuditException, ValidationException
+
+# Audit log mapping for entity types
+AUDIT_LOG_MAPPING = {
+    'Account': AccountAuditLog,
+    'User': UserAuditLog,
+    'Workspace': WorkspaceAuditLog,
+    'Role': RoleAuditLog,
+    'Permission': RoleAuditLog,
+    'UserRole': RoleAuditLog,
+}
+from core_platform.utils.logging import get_logger, LogContext, log_timing
+from core_platform.exceptions import ValidationException, AuditException
 
 logger = get_logger(__name__)
 
@@ -84,12 +90,16 @@ class AuditService:
             # Fallback to determine by category
             if "Role" in entity_type or "Permission" in entity_type:
                 return RoleAuditLog
-            elif "Workflow" in entity_type or "Step" in entity_type:
-                return WorkflowAuditLog
-            elif any(fin in entity_type for fin in ["Invoice", "Purchase", "Budget"]):
-                return FinanceAuditLog
+            elif "Account" in entity_type:
+                return AccountAuditLog
+            elif "User" in entity_type:
+                return UserAuditLog
+            elif "Workspace" in entity_type:
+                return WorkspaceAuditLog
             else:
-                raise ValueError(f"No audit log class for entity type: {entity_type}")
+                # Default to UserAuditLog for unknown types
+                logger.warning(f"No specific audit log class for entity type: {entity_type}, using UserAuditLog")
+                return UserAuditLog
         return audit_class
     
     def _calculate_checksum(self, data: Dict[str, Any]) -> str:
@@ -291,29 +301,8 @@ class AuditService:
             elif "revoke" in action.lower():
                 audit_entry["permission_grant"] = False
         
-        elif audit_class == FinanceAuditLog:
-            audit_entry["entity_type"] = entity_type
-            if hasattr(entity, "account_id"):
-                audit_entry["account_id"] = entity.account_id
-            if hasattr(entity, "workflow_id"):
-                audit_entry["workflow_id"] = entity.workflow_id
-            if hasattr(entity, "amount"):
-                if old_values and "amount" in old_values:
-                    audit_entry["amount_before"] = old_values["amount"]
-                if new_values and "amount" in new_values:
-                    audit_entry["amount_after"] = new_values["amount"]
-            if hasattr(entity, "status"):
-                audit_entry["approval_status"] = entity.status
-        
-        elif audit_class == WorkflowAuditLog:
-            if hasattr(entity, "workflow_id"):
-                audit_entry["workflow_id"] = entity.workflow_id
-            if hasattr(entity, "workflow_type"):
-                audit_entry["workflow_type"] = entity.workflow_type
-            if old_values and "status" in old_values:
-                audit_entry["from_status"] = old_values["status"]
-            if new_values and "status" in new_values:
-                audit_entry["to_status"] = new_values["status"]
+        # Add any additional entity-specific fields here if needed
+        # We can extend this as we add more audit log types
         
             # Create and save audit log
             try:

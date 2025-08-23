@@ -23,9 +23,8 @@ from ..exceptions import (
     ValidationException
 )
 from ..utils.database import DatabaseContext
-from ..utils.logging import get_logger, LogContext
+from ..utils.logging import get_logger, LogContext, log_timing
 from ..utils.transaction import TransactionMode
-from ..utils.monitoring import log_timing
 from .base_service import BaseService
 from .audit_service import AuditService, AuditSeverity
 

@@ -32,7 +32,7 @@ from core_platform.exceptions.business import (
     DuplicateResourceException,
     ResourceNotFoundException,
     DatabaseException,
-    PermissionDeniedException,
+    ForbiddenException as PermissionDeniedException,
     UnauthorizedException
 )
 
@@ -699,7 +699,6 @@ class RbacService:
             finally:
                 if own_session:
                     await session.close()
-                )
                 
                 logger.debug(
                     f"Permission check result: {has_permission}",

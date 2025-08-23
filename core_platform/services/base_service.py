@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.logging import get_logger, LogContext
-from core_platform.services.audit_service import AuditService
 from core_platform.exceptions import ValidationException, RateLimitException
 
 logger = get_logger(__name__)
@@ -95,7 +94,7 @@ class BaseService(ABC):
             return self.session
         return async_session()
     
-    def get_audit_service(self, session: AsyncSession) -> AuditService:
+    def get_audit_service(self, session: AsyncSession):
         """
         Get audit service instance.
         
@@ -105,6 +104,9 @@ class BaseService(ABC):
         Returns:
             Configured audit service
         """
+        # Import here to avoid circular dependency
+        from .audit_service import AuditService
+        
         return AuditService(
             session,
             request_id=self.request_id,
