@@ -47,6 +47,18 @@ try:
 except ImportError:
     pass
 
+try:
+    from .audit import (
+        AccountAuditLog, UserAuditLog, WorkspaceAuditLog, 
+        RoleAuditLog, FinanceAuditLog, WorkflowAuditLog
+    )
+    _all_entities.extend([
+        "AccountAuditLog", "UserAuditLog", "WorkspaceAuditLog",
+        "RoleAuditLog", "FinanceAuditLog", "WorkflowAuditLog"
+    ])
+except ImportError:
+    pass
+
 # Build __all__ dynamically based on what's available
 __all__ = [
     "Base", "BaseEntity", "MinimalEntity",

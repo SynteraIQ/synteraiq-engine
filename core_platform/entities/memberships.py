@@ -3,9 +3,26 @@ from sqlalchemy import Column, String, ForeignKey, Index, UniqueConstraint, Date
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from core_platform.entities.base import BaseEntity, Base
+from core_platform.entities.mixins import SoftDeleteMixin
+from core_platform.entities.audit_mixins import AuditMixin
 
 
-class AccountMembership(BaseEntity):
+class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
+    """User-Account membership tracking.
+    Manages user relationships with accounts including status and metadata.
+    Full audit trail for compliance and soft delete for recovery.
+    
+    Production Features:
+    - Unique user per account with composite constraint
+    - Account-scoped username with case-insensitive uniqueness
+    - Status tracking with check constraints
+    - Soft delete for membership recovery
+    - Full audit trail for compliance
+    - JSONB metadata for flexible attributes
+    """
+    
+    # Audit membership changes for compliance
+    __audit_fields__ = ['status', 'role_hint', 'username', 'display_name_override']
     __tablename__ = "account_memberships"
 
     account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
@@ -20,21 +37,43 @@ class AccountMembership(BaseEntity):
     meta      = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
+        # Unique constraints
         UniqueConstraint("account_id", "user_id", name="uq_account_memberships_account_user"),
-        # Case-insensitive per-account username uniqueness (only when username is not null)
         Index("ux_account_memberships_account_lower_username",
               "account_id", text("lower(username)"), unique=True,
               postgresql_where=text("username IS NOT NULL")),
+        
+        # Performance indexes
         Index("ix_account_memberships_account_id", "account_id"),
         Index("ix_account_memberships_user_id", "user_id"),
         Index("ix_account_memberships_status", "status"),
+        Index("ix_account_memberships_created_at", "created_at"),
+        
+        # Partial indexes
+        Index("ix_account_memberships_active", "account_id", "status",
+              postgresql_where=text("status = 'ACTIVE' AND deleted_at IS NULL")),
+        
+        # Check constraints
         CheckConstraint("status in ('ACTIVE','INVITED','SUSPENDED')", name="ck_account_memberships_status_known"),
+        
+        # Table comment
+        {'comment': 'Maps users to accounts with membership metadata'},
     )
 
     account = relationship("Account", back_populates="memberships")
     user    = relationship("User", back_populates="account_memberships")
 
 class WorkspaceMembership(Base):
+    """User-Workspace membership tracking.
+    Pure association table with minimal metadata.
+    
+    Production Features:
+    - Composite primary key for unique membership
+    - Cascade delete from parent entities
+    - Status tracking for active/inactive members
+    - Audit fields for tracking changes
+    - JSONB metadata for flexible attributes
+    """
     __tablename__ = "workspace_memberships"
 
     # Composite PK (pure association table)
@@ -55,9 +94,21 @@ class WorkspaceMembership(Base):
     meta   = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
+        # Performance indexes
         Index("ix_ws_memberships_workspace_id", "workspace_id"),
         Index("ix_ws_memberships_user_id", "user_id"),
         Index("ix_ws_memberships_status", "status"),
+        Index("ix_ws_memberships_joined_at", "joined_at"),
+        
+        # Partial indexes
+        Index("ix_ws_memberships_active", "workspace_id", "status",
+              postgresql_where=text("status = 'ACTIVE'")),
+        
+        # Check constraints
+        CheckConstraint("status in ('ACTIVE','INVITED','SUSPENDED')", name="ck_ws_memberships_status_known"),
+        
+        # Table comment
+        {'comment': 'Maps users to workspaces within accounts'},
     )
 
     workspace = relationship("Workspace", back_populates="memberships")

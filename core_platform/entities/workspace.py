@@ -1,13 +1,26 @@
 from __future__ import annotations
-from sqlalchemy import Column, String, Boolean, ForeignKey, Index, UniqueConstraint, text
+from sqlalchemy import Column, String, Boolean, ForeignKey, Index, UniqueConstraint, CheckConstraint, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from .base import BaseEntity
 from .mixins import SoftDeleteMixin
+from .audit_mixins import AuditMixin
 
-class Workspace(BaseEntity, SoftDeleteMixin):
-    """Workspace within an account. Includes soft delete support for safe removal."""
+class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
+    """Workspace within an account. Includes soft delete support for safe removal.
+    Full audit trail for workspace changes.
+    
+    Production Features:
+    - Account-scoped unique slug with case-insensitive index
+    - Default workspace support per account
+    - Cascade delete from parent account
+    - Soft delete for safe removal
+    - Full audit trail for compliance
+    """
+    
+    # Audit workspace modifications
+    __audit_fields__ = ['name', 'slug', 'is_default', 'description']
     __tablename__ = "workspaces"
 
     account_id  = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
@@ -17,11 +30,27 @@ class Workspace(BaseEntity, SoftDeleteMixin):
     is_default  = Column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
+        # Unique constraints
         UniqueConstraint("account_id", "slug", name="uq_workspaces_account_slug"),
+        Index("ux_workspaces_account_lower_slug", "account_id", func.lower(slug), unique=True),
+        
+        # Performance indexes
         Index("ix_workspaces_account_id", "account_id"),
         Index("ix_workspaces_name", "name"),
-        # Case-insensitive per-account slug uniqueness (mirrors migration)
-        Index("ux_workspaces_account_lower_slug", "account_id", func.lower(slug), unique=True),
+        Index("ix_workspaces_created_at", "created_at"),
+        
+        # Partial indexes
+        Index("ix_workspaces_default", "account_id", "is_default",
+              postgresql_where=text("is_default = true")),
+        Index("ix_workspaces_active", "account_id", "deleted_at",
+              postgresql_where=text("deleted_at IS NULL")),
+        
+        # Check constraints
+        CheckConstraint("length(slug) >= 2", name="ck_workspaces_slug_min_length"),
+        CheckConstraint("length(name) >= 2", name="ck_workspaces_name_min_length"),
+        
+        # Table comment
+        {'comment': 'Workspaces for organizing resources within accounts'},
     )
 
     # Relationships

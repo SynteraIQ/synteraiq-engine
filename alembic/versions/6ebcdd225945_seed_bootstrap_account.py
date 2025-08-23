@@ -1,6 +1,6 @@
 """Bootstrap: create base RBAC roles, permissions, and seed synteraiq.com account with admin user
 
-Revision ID: 0002_seed_bootstrap
+Revision ID: 6ebcdd225945
 Revises: 18da78ac77ec
 Create Date: 2025-08-19 15:45:00.000000
 
@@ -13,7 +13,7 @@ from datetime import datetime
 import bcrypt
 
 # revision identifiers, used by Alembic.
-revision = '0002_seed_bootstrap'
+revision = '6ebcdd225945'
 down_revision = '18da78ac77ec'
 branch_labels = None
 depends_on = None
@@ -149,11 +149,11 @@ def upgrade():
                     
                     if not existing:
                         conn.execute(sa.text("""
-                            INSERT INTO role_permissions (role_id, permission_id, created_at, updated_at)
-                            VALUES (:rid, :pid, :created_at, :updated_at)
+                            INSERT INTO role_permissions (role_id, permission_id, created_at)
+                            VALUES (:rid, :pid, :created_at)
                         """), {
                             "rid": role_id, "pid": perm_id,
-                            "created_at": now, "updated_at": now
+                            "created_at": now
                         })
 
     # ------------------------

@@ -222,6 +222,11 @@ def upgrade():
         sa.Column("status", sa.String(32), nullable=False, server_default=sa.text("'ACTIVE'")),
         sa.Column("meta", psql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb")),
 
+        # Soft delete columns (AccountMembership is important for compliance)
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.ForeignKeyConstraint(["account_id"], ["accounts.id"], name="fk_account_memberships_account", ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"],    ["users.id"],    name="fk_account_memberships_user",    ondelete="CASCADE"),
         sa.UniqueConstraint("account_id", "user_id", name="uq_account_memberships_account_user"),
@@ -235,6 +240,7 @@ def upgrade():
     op.create_index("ix_account_memberships_status", "account_memberships", ["status"])
     op.create_index("ix_account_memberships_created_by", "account_memberships", ["created_by"])
     op.create_index("ix_account_memberships_updated_by", "account_memberships", ["updated_by"])
+    op.create_index("ix_account_memberships_deleted_at", "account_memberships", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
     # case-insensitive per-account username uniqueness, when username is not null
     op.create_index(
         "ux_account_memberships_account_lower_username",
@@ -279,8 +285,8 @@ def upgrade():
     op.create_index("ix_ws_memberships_workspace_id", "workspace_memberships", ["workspace_id"])
     op.create_index("ix_ws_memberships_user_id", "workspace_memberships", ["user_id"])
     op.create_index("ix_ws_memberships_status", "workspace_memberships", ["status"])
-    op.create_index("ix_ws_memberships_created_by", "workspace_memberships", ["created_by"])
-    op.create_index("ix_ws_memberships_updated_by", "workspace_memberships", ["updated_by"])
+    op.create_index("ix_workspace_memberships_created_by", "workspace_memberships", ["created_by"])
+    op.create_index("ix_workspace_memberships_updated_by", "workspace_memberships", ["updated_by"])
 
     # Add trigger for updated_at
     op.execute("""
@@ -357,7 +363,7 @@ def upgrade():
         sa.Column("permission_id", psql.UUID(as_uuid=True), nullable=False),
 
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        # No updated_at for junction table - kept lean
         sa.Column("created_by", psql.UUID(as_uuid=True), nullable=True),
         sa.Column("updated_by", psql.UUID(as_uuid=True), nullable=True),
 
@@ -365,16 +371,11 @@ def upgrade():
         sa.ForeignKeyConstraint(["permission_id"], ["permissions.id"], name="fk_role_permissions_permission", ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("role_id", "permission_id", name="pk_role_permissions"),
     )
-    op.create_index("ix_role_permissions_role_id", "role_permissions", ["role_id"])
-    op.create_index("ix_role_permissions_permission_id", "role_permissions", ["permission_id"])
+    # Junction table - indexes on FKs are automatically created by PostgreSQL
     op.create_index("ix_role_permissions_created_by", "role_permissions", ["created_by"])
     op.create_index("ix_role_permissions_updated_by", "role_permissions", ["updated_by"])
 
-    # Add trigger for updated_at
-    op.execute("""
-        CREATE TRIGGER update_role_permissions_updated_at BEFORE UPDATE ON role_permissions
-        FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-    """)
+    # No trigger for updated_at since junction table doesn't have that column
 
     # user_roles with scope (global/account/workspace)
     op.create_table(
@@ -390,6 +391,11 @@ def upgrade():
         sa.Column("account_id", psql.UUID(as_uuid=True), nullable=True),   # NULL => global or workspace-scoped
         sa.Column("workspace_id", psql.UUID(as_uuid=True), nullable=True), # NULL => global or account-scoped
 
+        # Soft delete columns (UserRole is an important association)
+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deleted_by", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("delete_reason", sa.String(500), nullable=True),
+
         sa.ForeignKeyConstraint(["user_id"], ["users.id"],         name="fk_user_roles_user",      ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["role_id"], ["roles.id"],         name="fk_user_roles_role",      ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["account_id"], ["accounts.id"],   name="fk_user_roles_account",   ondelete="CASCADE"),
@@ -403,6 +409,7 @@ def upgrade():
     op.create_index("ix_user_roles_workspace_id", "user_roles", ["workspace_id"])
     op.create_index("ix_user_roles_created_by", "user_roles", ["created_by"])
     op.create_index("ix_user_roles_updated_by", "user_roles", ["updated_by"])
+    op.create_index("ix_user_roles_deleted_at", "user_roles", ["deleted_at"], postgresql_where=sa.text("deleted_at IS NULL"))
 
     # Partial unique indexes to prevent duplicates at each scope "shape"
     op.create_index(
@@ -448,57 +455,113 @@ def upgrade():
     """)
 
     # =========================
-    # AUDIT LOGS TABLE
+    # ENTITY-SPECIFIC AUDIT TABLES
     # =========================
-    op.create_table(
-        "audit_logs",
-        sa.Column("id", psql.UUID(as_uuid=True), primary_key=True, nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("created_by", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("updated_by", psql.UUID(as_uuid=True), nullable=True),
-
-        sa.Column("entity_type", sa.String(100), nullable=False),
-        sa.Column("entity_id", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("action", sa.String(50), nullable=False),
-        sa.Column("user_id", psql.UUID(as_uuid=True), nullable=True),
-        sa.Column("timestamp", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
-        sa.Column("old_values", psql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("new_values", psql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("reason", sa.String(500), nullable=True),
-        sa.Column("metadata", psql.JSONB(astext_type=sa.Text()), nullable=True),
-        sa.Column("request_id", sa.String(100), nullable=True),
-        sa.Column("session_id", sa.String(100), nullable=True),
-
-        sa.ForeignKeyConstraint(["user_id"], ["users.id"], name="fk_audit_logs_user_id", ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["created_by"], ["users.id"], name="fk_audit_logs_created_by", ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["updated_by"], ["users.id"], name="fk_audit_logs_updated_by", ondelete="SET NULL"),
-    )
+    # Common audit columns used by all audit tables
+    def create_audit_table(table_name, extra_columns=None):
+        columns = [
+            sa.Column("id", psql.UUID(as_uuid=True), primary_key=True, nullable=False),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+            sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+            sa.Column("created_by", psql.UUID(as_uuid=True), nullable=True),
+            sa.Column("updated_by", psql.UUID(as_uuid=True), nullable=True),
+            
+            sa.Column("action", sa.String(50), nullable=False, comment="Action performed"),
+            sa.Column("entity_id", psql.UUID(as_uuid=True), nullable=False, comment="ID of entity being audited"),
+            sa.Column("user_id", psql.UUID(as_uuid=True), nullable=True, comment="User who performed the action"),
+            sa.Column("timestamp", sa.DateTime(timezone=True), nullable=False, comment="When the action occurred"),
+            sa.Column("old_values", psql.JSONB(astext_type=sa.Text()), nullable=True, comment="State before change"),
+            sa.Column("new_values", psql.JSONB(astext_type=sa.Text()), nullable=True, comment="State after change"),
+            sa.Column("changed_fields", psql.JSONB(astext_type=sa.Text()), nullable=True, comment="List of changed fields"),
+            sa.Column("reason", sa.String(500), nullable=True, comment="Reason for the change"),
+            sa.Column("ip_address", sa.String(45), nullable=True, comment="IP address"),
+            sa.Column("user_agent", sa.String(500), nullable=True, comment="User agent"),
+            sa.Column("request_id", sa.String(100), nullable=True, comment="Request ID"),
+            sa.Column("session_id", sa.String(100), nullable=True, comment="Session ID"),
+        ]
+        if extra_columns:
+            columns.extend(extra_columns)
+        
+        op.create_table(table_name, *columns)
+        
+        # Standard indexes for all audit tables
+        op.create_index(f"ix_{table_name}_entity_timestamp", table_name, ["entity_id", "timestamp"])
+        op.create_index(f"ix_{table_name}_user_timestamp", table_name, ["user_id", "timestamp"])
+        op.create_index(f"ix_{table_name}_action", table_name, ["action"])
+        op.create_index(f"ix_{table_name}_timestamp", table_name, ["timestamp"])
+        
+        # Add trigger for updated_at
+        op.execute(f"""
+            CREATE TRIGGER update_{table_name}_updated_at BEFORE UPDATE ON {table_name}
+            FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+        """)
     
-    # Create indexes for audit_logs
-    op.create_index("ix_audit_logs_entity_type", "audit_logs", ["entity_type"])
-    op.create_index("ix_audit_logs_entity_id", "audit_logs", ["entity_id"])
-    op.create_index("ix_audit_logs_user_id", "audit_logs", ["user_id"])
-    op.create_index("ix_audit_logs_action", "audit_logs", ["action"])
-    op.create_index("ix_audit_logs_timestamp", "audit_logs", ["timestamp"])
-    op.create_index("ix_audit_logs_request_id", "audit_logs", ["request_id"])
-    op.create_index("ix_audit_logs_session_id", "audit_logs", ["session_id"])
-    op.create_index("ix_audit_entity_timestamp", "audit_logs", ["entity_type", "entity_id", "timestamp"])
-    op.create_index("ix_audit_user_timestamp", "audit_logs", ["user_id", "timestamp"])
-    # Skip the recent index as NOW() is not immutable
-    # Instead, we can use a simple index on timestamp which will be efficient enough
-    # op.create_index(
-    #     "ix_audit_recent",
-    #     "audit_logs",
-    #     ["timestamp"],
-    #     postgresql_where=sa.text("timestamp > NOW() - INTERVAL '30 days'")
-    # )
-
-    # Add trigger for updated_at
-    op.execute("""
-        CREATE TRIGGER update_audit_logs_updated_at BEFORE UPDATE ON audit_logs
-        FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
-    """)
+    # Account audit logs
+    create_audit_table("account_audit_logs", [
+        sa.Column("account_slug", sa.String(100), nullable=True),
+        sa.Column("account_name", sa.String(255), nullable=True),
+        sa.Column("subscription_tier", sa.String(50), nullable=True),
+    ])
+    op.create_index("ix_account_audit_logs_slug", "account_audit_logs", ["account_slug"])
+    
+    # User audit logs
+    create_audit_table("user_audit_logs", [
+        sa.Column("affected_user_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("affected_email", sa.String(255), nullable=True),
+        sa.Column("security_action", sa.Boolean(), nullable=True),
+        sa.Column("permission_changes", psql.JSONB(astext_type=sa.Text()), nullable=True),
+    ])
+    op.create_index("ix_user_audit_logs_affected_user", "user_audit_logs", ["affected_user_id"])
+    op.create_index("ix_user_audit_logs_email", "user_audit_logs", ["affected_email"])
+    
+    # Workspace audit logs
+    create_audit_table("workspace_audit_logs", [
+        sa.Column("account_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("workspace_slug", sa.String(100), nullable=True),
+        sa.Column("workspace_name", sa.String(255), nullable=True),
+        sa.Column("member_count", sa.Integer(), nullable=True),
+    ])
+    op.create_index("ix_workspace_audit_logs_account", "workspace_audit_logs", ["account_id"])
+    
+    # RBAC audit logs
+    create_audit_table("role_audit_logs", [
+        sa.Column("role_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("role_name", sa.String(64), nullable=True),
+        sa.Column("affected_user_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("permission_grant", sa.Boolean(), nullable=True),
+        sa.Column("permissions_affected", psql.JSONB(astext_type=sa.Text()), nullable=True),
+        sa.Column("scope_type", sa.String(20), nullable=True),
+        sa.Column("scope_id", psql.UUID(as_uuid=True), nullable=True),
+    ])
+    op.create_index("ix_role_audit_logs_role", "role_audit_logs", ["role_id"])
+    
+    # Finance audit logs (longer retention)
+    create_audit_table("finance_audit_logs", [
+        sa.Column("entity_type", sa.String(50), nullable=False),
+        sa.Column("account_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("workflow_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("amount_before", sa.Float(), nullable=True),
+        sa.Column("amount_after", sa.Float(), nullable=True),
+        sa.Column("currency", sa.String(3), nullable=True),
+        sa.Column("approval_status", sa.String(50), nullable=True),
+        sa.Column("approver_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("compliance_flags", psql.JSONB(astext_type=sa.Text()), nullable=True),
+    ])
+    op.create_index("ix_finance_audit_logs_type", "finance_audit_logs", ["entity_type"])
+    op.create_index("ix_finance_audit_logs_workflow", "finance_audit_logs", ["workflow_id"])
+    
+    # Workflow audit logs
+    create_audit_table("workflow_audit_logs", [
+        sa.Column("workflow_id", psql.UUID(as_uuid=True), nullable=True),
+        sa.Column("workflow_type", sa.String(100), nullable=True),
+        sa.Column("step_name", sa.String(100), nullable=True),
+        sa.Column("from_status", sa.String(50), nullable=True),
+        sa.Column("to_status", sa.String(50), nullable=True),
+        sa.Column("execution_time_ms", sa.Integer(), nullable=True),
+        sa.Column("error_message", sa.String(1000), nullable=True),
+    ])
+    op.create_index("ix_workflow_audit_logs_workflow", "workflow_audit_logs", ["workflow_id"])
+    op.create_index("ix_workflow_audit_logs_status", "workflow_audit_logs", ["to_status"])
 
     # Add foreign key constraints for soft delete columns
     # These need to be added after all tables are created
@@ -507,6 +570,8 @@ def upgrade():
     op.create_foreign_key("fk_workspaces_deleted_by", "workspaces", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
     op.create_foreign_key("fk_roles_deleted_by", "roles", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
     op.create_foreign_key("fk_permissions_deleted_by", "permissions", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+    op.create_foreign_key("fk_user_roles_deleted_by", "user_roles", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
+    op.create_foreign_key("fk_account_memberships_deleted_by", "account_memberships", "users", ["deleted_by"], ["id"], ondelete="SET NULL")
 
 
 def downgrade():
@@ -516,14 +581,16 @@ def downgrade():
     op.drop_constraint("fk_workspaces_deleted_by", "workspaces", type_="foreignkey")
     op.drop_constraint("fk_roles_deleted_by", "roles", type_="foreignkey")
     op.drop_constraint("fk_permissions_deleted_by", "permissions", type_="foreignkey")
+    op.drop_constraint("fk_user_roles_deleted_by", "user_roles", type_="foreignkey")
+    op.drop_constraint("fk_account_memberships_deleted_by", "account_memberships", type_="foreignkey")
 
-    # Drop triggers (reverse order)
-    op.execute("DROP TRIGGER IF EXISTS update_audit_logs_updated_at ON audit_logs")
-    
-    # Drop audit_logs table
-    op.drop_table("audit_logs")
+    # Drop entity-specific audit tables (reverse order)
+    for table_name in ["workflow_audit_logs", "finance_audit_logs", "role_audit_logs",
+                       "workspace_audit_logs", "user_audit_logs", "account_audit_logs"]:
+        op.execute(f"DROP TRIGGER IF EXISTS update_{table_name}_updated_at ON {table_name}")
+        op.drop_table(table_name)
     op.execute("DROP TRIGGER IF EXISTS update_user_roles_updated_at ON user_roles")
-    op.execute("DROP TRIGGER IF EXISTS update_role_permissions_updated_at ON role_permissions")
+    # No trigger to drop for role_permissions since we don't have updated_at
     op.execute("DROP TRIGGER IF EXISTS update_permissions_updated_at ON permissions")
     op.execute("DROP TRIGGER IF EXISTS update_roles_updated_at ON roles")
     op.execute("DROP TRIGGER IF EXISTS update_workspace_memberships_updated_at ON workspace_memberships")
@@ -536,6 +603,7 @@ def downgrade():
     op.drop_index("uq_user_roles_workspace", table_name="user_roles")
     op.drop_index("uq_user_roles_account", table_name="user_roles")
     op.drop_index("uq_user_roles_global", table_name="user_roles")
+    op.drop_index("ix_user_roles_deleted_at", table_name="user_roles")
     op.drop_index("ix_user_roles_updated_by", table_name="user_roles")
     op.drop_index("ix_user_roles_created_by", table_name="user_roles")
     op.drop_index("ix_user_roles_workspace_id", table_name="user_roles")
@@ -546,8 +614,6 @@ def downgrade():
 
     op.drop_index("ix_role_permissions_updated_by", table_name="role_permissions")
     op.drop_index("ix_role_permissions_created_by", table_name="role_permissions")
-    op.drop_index("ix_role_permissions_permission_id", table_name="role_permissions")
-    op.drop_index("ix_role_permissions_role_id", table_name="role_permissions")
     op.drop_table("role_permissions")
 
     op.drop_index("ix_permissions_updated_by", table_name="permissions")
@@ -561,14 +627,15 @@ def downgrade():
     op.drop_table("roles")
 
     # Memberships
-    op.drop_index("ix_ws_memberships_updated_by", table_name="workspace_memberships")
-    op.drop_index("ix_ws_memberships_created_by", table_name="workspace_memberships")
+    op.drop_index("ix_workspace_memberships_updated_by", table_name="workspace_memberships")
+    op.drop_index("ix_workspace_memberships_created_by", table_name="workspace_memberships")
     op.drop_index("ix_ws_memberships_status", table_name="workspace_memberships")
     op.drop_index("ix_ws_memberships_user_id", table_name="workspace_memberships")
     op.drop_index("ix_ws_memberships_workspace_id", table_name="workspace_memberships")
     op.drop_table("workspace_memberships")
 
     op.drop_index("ux_account_memberships_account_lower_username", table_name="account_memberships")
+    op.drop_index("ix_account_memberships_deleted_at", table_name="account_memberships")
     op.drop_index("ix_account_memberships_updated_by", table_name="account_memberships")
     op.drop_index("ix_account_memberships_created_by", table_name="account_memberships")
     op.drop_index("ix_account_memberships_status", table_name="account_memberships")
