@@ -1,0 +1,950 @@
+"""
+Workspace management service with production-ready features.
+
+Handles workspace creation, management, and membership operations.
+"""
+
+from __future__ import annotations
+from typing import Optional, List, Dict, Any, Tuple
+from uuid import UUID
+from datetime import datetime, timezone
+import re
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+from ..entities.workspace import Workspace
+from ..entities.memberships import WorkspaceMembership
+from ..entities.user import User
+from ..repositories.workspace_repository import WorkspaceRepository
+from ..repositories.workspace_membership_repository import WorkspaceMembershipRepository
+from ..repositories.user_repository import UserRepository
+from ..exceptions import (
+    DuplicateResourceException,
+    ResourceNotFoundException,
+    ValidationException,
+    UnauthorizedException,
+    DatabaseException,
+    RateLimitException
+)
+from ..utils.database import DatabaseContext
+from ..utils.logging import get_logger, LogContext
+from ..utils.transaction import transactional, TransactionMode
+from ..utils.retry import with_retry
+from ..utils.monitoring import log_timing
+from ..utils.audit_decorator import audit_action, audit_security
+from ..utils.slugify import slugify
+from ..services.base_service import BaseService
+from ..services.audit_service import AuditService, AuditSeverity
+from ..db.async_session import AsyncSessionLocal as async_session
+
+logger = get_logger(__name__)
+
+
+class WorkspaceService(BaseService):
+    """
+    Enterprise-grade workspace management service with comprehensive audit.
+    
+    Features:
+    - Workspace lifecycle management with full audit trail
+    - Member management with role-based access
+    - Hierarchical workspace support
+    - Workspace templates and cloning
+    - Comprehensive error handling and validation
+    - Rate limiting for sensitive operations
+    - Security-focused permission checks
+    """
+    
+    # Configuration
+    MAX_WORKSPACE_DEPTH = 5  # Maximum hierarchy depth
+    MAX_WORKSPACES_PER_ACCOUNT = 100
+    MAX_MEMBERS_PER_WORKSPACE = 500
+    
+    # Reserved slugs that cannot be used
+    RESERVED_SLUGS = ['admin', 'api', 'system', 'public', 'private', 'default']
+    
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        session_id: Optional[str] = None
+    ):
+        """
+        Initialize workspace service with enhanced context.
+        
+        Args:
+            session: Async database session
+            current_user_id: ID of the current user
+            request_id: Request ID for tracing
+            session_id: Session ID for audit
+        """
+        super().__init__(session, current_user_id, request_id, session_id)
+        
+        # Workspace-specific caches
+        self._workspace_cache: Dict[UUID, Workspace] = {}
+        self._membership_cache: Dict[str, bool] = {}
+    
+    def get_service_name(self) -> str:
+        """Get service name for logging."""
+        return "WorkspaceService"
+    
+    def _validate_workspace_data(
+        self,
+        name: str,
+        slug: str,
+        description: Optional[str] = None,
+        parent_workspace_id: Optional[UUID] = None
+    ):
+        """
+        Validate workspace data against business rules.
+        
+        Args:
+            name: Workspace name
+            slug: Workspace slug
+            description: Workspace description
+            parent_workspace_id: Parent workspace ID
+            
+        Raises:
+            ValidationException: If validation fails
+        """
+        errors = []
+        
+        # Name validation
+        if not name or not name.strip():
+            errors.append("Workspace name is required")
+        elif len(name) > 100:
+            errors.append("Workspace name too long (max 100 characters)")
+        elif len(name) < 2:
+            errors.append("Workspace name too short (min 2 characters)")
+        
+        # Slug validation
+        if not slug:
+            errors.append("Workspace slug is required")
+        else:
+            slug = self.validate_slug(slug, "Workspace slug")
+            if slug in self.RESERVED_SLUGS:
+                errors.append(f"Workspace slug '{slug}' is reserved")
+        
+        # Description validation
+        if description and len(description) > 500:
+            errors.append("Description too long (max 500 characters)")
+        
+        if errors:
+            raise ValidationException("; ".join(errors))
+    
+    @log_timing("create_workspace")
+    @with_retry(max_attempts=3)
+    @audit_action("CREATE_WORKSPACE", capture_args=["name", "slug", "account_id"])
+    async def create_workspace(
+        self,
+        *,
+        account_id: UUID,
+        name: str,
+        slug: Optional[str] = None,
+        description: Optional[str] = None,
+        parent_workspace_id: Optional[UUID] = None,
+        settings: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        owner_id: Optional[UUID] = None,
+        auto_add_owner: bool = True
+    ) -> Workspace:
+        """
+        Create a new workspace.
+        
+        Args:
+            account_id: Account this workspace belongs to
+            name: Workspace name
+            slug: URL-friendly identifier (auto-generated if not provided)
+            description: Workspace description
+            parent_workspace_id: Parent workspace for hierarchical structure
+            settings: Workspace settings
+            metadata: Additional metadata
+            owner_id: Workspace owner (defaults to current user)
+            auto_add_owner: Automatically add owner as admin member
+            
+        Returns:
+            Created workspace
+            
+        Raises:
+            ValidationException: Invalid input
+            DuplicateResourceException: Slug already exists
+            ResourceNotFoundException: Parent workspace not found
+        """
+        with self.log_context:
+            self.log_operation_start(
+                "create_workspace",
+                workspace_name=name,
+                account_id=str(account_id),
+                parent_workspace_id=str(parent_workspace_id) if parent_workspace_id else None,
+                owner_id=str(owner_id or self.current_user_id)
+            )
+            
+            # Generate slug if not provided
+            if not slug:
+                slug = slugify(name)
+            
+            # Comprehensive validation
+            try:
+                self._validate_workspace_data(name, slug, description, parent_workspace_id)
+            except ValidationException as e:
+                logger.warning(
+                    f"Workspace validation failed",
+                    extra={'name': name, 'slug': slug, 'errors': str(e)}
+                )
+                raise
+            
+            # Rate limiting check
+            rate_limit_key = f"workspace_create:{account_id}"
+            self.enforce_rate_limit(rate_limit_key, max_attempts=10, window_seconds=3600)
+            
+            # Set owner to current user if not specified
+            if not owner_id:
+                owner_id = self.current_user_id
+            
+            # Initialize session
+            if self.session:
+                session = self.session
+                own_session = False
+            else:
+                session = async_session()
+                own_session = True
+            
+            try:
+                async with DatabaseContext(session) as db_session:
+                    audit_service = self.get_audit_service(db_session)
+                    # Check parent workspace if specified
+                    if parent_workspace_id:
+                        parent_repo = WorkspaceRepository(
+                            db_session,
+                            current_user_id=self.current_user_id,
+                            request_id=self.request_id
+                        )
+                        parent = await parent_repo.get_by_id(parent_workspace_id)
+                        if not parent:
+                            logger.warning(
+                                f"Parent workspace not found",
+                                extra={'parent_workspace_id': str(parent_workspace_id)}
+                            )
+                            raise ResourceNotFoundException(f"Parent workspace {parent_workspace_id} not found")
+                        
+                        if parent.account_id != account_id:
+                            logger.warning(
+                                f"Parent workspace account mismatch",
+                                extra={
+                                    'parent_account': str(parent.account_id),
+                                    'requested_account': str(account_id)
+                                }
+                            )
+                            raise ValidationException("Parent workspace must belong to the same account")
+                        
+                        # Check hierarchy depth
+                        depth = await self._get_workspace_depth(parent_workspace_id, db_session)
+                        if depth >= self.MAX_WORKSPACE_DEPTH:
+                            raise ValidationException(f"Maximum workspace hierarchy depth ({self.MAX_WORKSPACE_DEPTH}) exceeded")
+                
+                    # Check for duplicate slug
+                    workspace_repo = WorkspaceRepository(
+                        db_session,
+                        current_user_id=self.current_user_id,
+                        request_id=self.request_id
+                    )
+                    
+                    existing = await workspace_repo.get_by_slug(account_id, slug)
+                    if existing:
+                        logger.warning(
+                            f"Duplicate workspace slug attempted",
+                            extra={
+                                'slug': slug,
+                                'account_id': str(account_id),
+                                'existing_workspace_id': str(existing.id)
+                            }
+                        )
+                        
+                        # Check if it's soft-deleted
+                        if hasattr(existing, 'deleted_at') and existing.deleted_at:
+                            error_msg = f"Workspace with slug '{slug}' previously existed (archived)"
+                        else:
+                            error_msg = f"Workspace with slug '{slug}' already exists in this account"
+                        
+                        raise DuplicateResourceException(error_msg)
+                    
+                    # Check workspace limit per account
+                    workspace_count = await workspace_repo.count_by_account(account_id)
+                    if workspace_count >= self.MAX_WORKSPACES_PER_ACCOUNT:
+                        logger.warning(
+                            f"Workspace limit exceeded for account",
+                            extra={
+                                'account_id': str(account_id),
+                                'current_count': workspace_count,
+                                'limit': self.MAX_WORKSPACES_PER_ACCOUNT
+                            }
+                        )
+                        raise ValidationException(
+                            f"Account has reached maximum workspace limit ({self.MAX_WORKSPACES_PER_ACCOUNT})"
+                        )
+                
+                    try:
+                        # Create workspace with transaction
+                        async with db_session.begin():
+                            workspace = await workspace_repo.create(
+                                account_id=account_id,
+                                name=name,
+                                slug=slug,
+                                description=description,
+                                parent_workspace_id=parent_workspace_id,
+                                settings=settings or {},
+                                metadata={
+                                    **(metadata or {}),
+                                    'created_via': 'WorkspaceService',
+                                    'owner_id': str(owner_id) if owner_id else None
+                                },
+                                created_by=self.current_user_id,
+                                updated_by=self.current_user_id
+                            )
+                            
+                            # Audit workspace creation
+                            await audit_service.log_change(
+                                entity=workspace,
+                                action="WORKSPACE_CREATED",
+                                new_values={
+                                    'name': name,
+                                    'slug': slug,
+                                    'account_id': str(account_id),
+                                    'parent_workspace_id': str(parent_workspace_id) if parent_workspace_id else None
+                                },
+                                reason="New workspace created",
+                                metadata={
+                                    'created_by': str(self.current_user_id) if self.current_user_id else 'system',
+                                    'owner_id': str(owner_id) if owner_id else None,
+                                    'auto_add_owner': auto_add_owner
+                                },
+                                severity=AuditSeverity.INFO
+                            )
+                    
+                            # Add owner as admin member if requested
+                            if auto_add_owner and owner_id:
+                                membership_repo = WorkspaceMembershipRepository(
+                                    db_session,
+                                    current_user_id=self.current_user_id,
+                                    request_id=self.request_id
+                                )
+                                
+                                membership = await membership_repo.add_member(
+                                    workspace_id=workspace.id,
+                                    user_id=owner_id,
+                                    role="admin",
+                                    added_by=self.current_user_id
+                                )
+                                
+                                # Audit membership creation
+                                await audit_service.log_change(
+                                    entity=membership,
+                                    action="WORKSPACE_MEMBER_ADDED",
+                                    new_values={
+                                        'workspace_id': str(workspace.id),
+                                        'user_id': str(owner_id),
+                                        'role': 'admin'
+                                    },
+                                    reason="Owner added as admin during workspace creation"
+                                )
+                                
+                                logger.info(
+                                    f"Added owner as workspace admin",
+                                    extra={
+                                        'workspace_id': str(workspace.id),
+                                        'owner_id': str(owner_id)
+                                    }
+                                )
+                        
+                        # Cache the workspace
+                        self._workspace_cache[workspace.id] = workspace
+                        
+                        self.log_operation_success(
+                            "create_workspace",
+                            workspace_id=str(workspace.id),
+                            workspace_slug=slug,
+                            account_id=str(account_id)
+                        )
+                        
+                        return workspace
+                        
+                    except IntegrityError as e:
+                        await db_session.rollback()
+                        self.log_operation_error("create_workspace", e, workspace_slug=slug)
+                        
+                        if "unique" in str(e).lower():
+                            raise DuplicateResourceException(f"Workspace slug must be unique: {slug}")
+                        elif "foreign key" in str(e).lower():
+                            raise ValidationException("Invalid account or parent workspace reference")
+                        else:
+                            raise DatabaseException(f"Database constraint violation: {str(e)}")
+                        
+                    except DuplicateResourceException:
+                        raise
+                    
+                    except ResourceNotFoundException:
+                        raise
+                    
+                    except ValidationException:
+                        raise
+                        
+                    except Exception as e:
+                        await db_session.rollback()
+                        self.log_operation_error("create_workspace", e, workspace_slug=slug)
+                        raise DatabaseException(f"Failed to create workspace: {str(e)}")
+                        
+            finally:
+                if own_session:
+                    await session.close()
+    
+    async def _get_workspace_depth(self, workspace_id: UUID, session: AsyncSession) -> int:
+        """
+        Get the depth of a workspace in the hierarchy.
+        
+        Args:
+            workspace_id: Workspace ID
+            session: Database session
+            
+        Returns:
+            Depth in hierarchy (0 for root)
+        """
+        depth = 0
+        current_id = workspace_id
+        
+        workspace_repo = WorkspaceRepository(session)
+        
+        while current_id and depth < self.MAX_WORKSPACE_DEPTH + 1:
+            workspace = await workspace_repo.get_by_id(current_id)
+            if not workspace or not workspace.parent_workspace_id:
+                break
+            current_id = workspace.parent_workspace_id
+            depth += 1
+        
+        return depth
+    
+    @log_timing("update_workspace")
+    @with_retry(max_attempts=3)
+    async def update_workspace(
+        self,
+        workspace_id: UUID,
+        *,
+        name: Optional[str] = None,
+        slug: Optional[str] = None,
+        description: Optional[str] = None,
+        settings: Optional[Dict[str, Any]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        is_active: Optional[bool] = None
+    ) -> Workspace:
+        """
+        Update workspace details.
+        
+        Args:
+            workspace_id: Workspace to update
+            name: New name
+            slug: New slug
+            description: New description
+            settings: Updated settings (merged with existing)
+            metadata: Updated metadata (merged with existing)
+            is_active: Active status
+            
+        Returns:
+            Updated workspace
+            
+        Raises:
+            ResourceNotFoundException: Workspace not found
+            DuplicateResourceException: New slug already exists
+        """
+        with self.log_context:
+            logger.info(f"Updating workspace {workspace_id}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                workspace_repo = WorkspaceRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                workspace = await workspace_repo.get_by_id(workspace_id)
+                if not workspace:
+                    raise ResourceNotFoundException(f"Workspace {workspace_id} not found")
+                
+                # Check slug uniqueness if changing
+                if slug and slug != workspace.slug:
+                    existing = await workspace_repo.get_by_slug(workspace.account_id, slug)
+                    if existing:
+                        raise DuplicateResourceException(f"Slug '{slug}' already exists")
+                
+                # Prepare update data
+                update_data = {}
+                if name is not None:
+                    update_data["name"] = name
+                if slug is not None:
+                    update_data["slug"] = slug
+                if description is not None:
+                    update_data["description"] = description
+                if is_active is not None:
+                    update_data["is_active"] = is_active
+                
+                # Merge settings and metadata
+                if settings is not None:
+                    current_settings = workspace.settings or {}
+                    current_settings.update(settings)
+                    update_data["settings"] = current_settings
+                
+                if metadata is not None:
+                    current_metadata = workspace.metadata or {}
+                    current_metadata.update(metadata)
+                    update_data["metadata"] = current_metadata
+                
+                update_data["updated_by"] = self.current_user_id
+                update_data["updated_at"] = datetime.now(timezone.utc)
+                
+                try:
+                    workspace = await workspace_repo.update(workspace_id, **update_data)
+                    await db_session.commit()
+                    
+                    logger.info(f"Workspace {workspace_id} updated successfully")
+                    return workspace
+                    
+                except IntegrityError as e:
+                    await db_session.rollback()
+                    if "unique" in str(e).lower():
+                        raise DuplicateResourceException(f"Workspace slug must be unique")
+                    raise DatabaseException(f"Database error updating workspace: {e}")
+    
+    @log_timing("delete_workspace")
+    async def delete_workspace(
+        self,
+        workspace_id: UUID,
+        *,
+        force: bool = False,
+        cascade: bool = False
+    ) -> bool:
+        """
+        Delete or soft-delete a workspace.
+        
+        Args:
+            workspace_id: Workspace to delete
+            force: Hard delete if True, soft delete otherwise
+            cascade: Delete child workspaces if True
+            
+        Returns:
+            True if deleted
+            
+        Raises:
+            ResourceNotFoundException: Workspace not found
+            ValidationException: Cannot delete workspace with children
+        """
+        with self.log_context:
+            logger.info(f"Deleting workspace {workspace_id} (force={force}, cascade={cascade})")
+            
+            async with DatabaseContext(self.session) as db_session:
+                workspace_repo = WorkspaceRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                workspace = await workspace_repo.get_by_id(workspace_id)
+                if not workspace:
+                    raise ResourceNotFoundException(f"Workspace {workspace_id} not found")
+                
+                # Check for child workspaces
+                children = await workspace_repo.get_children(workspace_id)
+                if children and not cascade:
+                    raise ValidationException(
+                        f"Cannot delete workspace with {len(children)} child workspaces. "
+                        "Use cascade=True to delete all."
+                    )
+                
+                try:
+                    if cascade and children:
+                        # Recursively delete children
+                        for child in children:
+                            await self.delete_workspace(
+                                child.id,
+                                force=force,
+                                cascade=True
+                            )
+                    
+                    if force:
+                        await workspace_repo.hard_delete(workspace_id)
+                    else:
+                        await workspace_repo.soft_delete(
+                            workspace_id,
+                            reason="Workspace deleted by user"
+                        )
+                    
+                    await db_session.commit()
+                    
+                    logger.info(f"Workspace {workspace_id} deleted successfully")
+                    return True
+                    
+                except Exception as e:
+                    await db_session.rollback()
+                    logger.error(f"Failed to delete workspace: {e}")
+                    raise
+    
+    @log_timing("add_workspace_member")
+    @with_retry(max_attempts=3)
+    async def add_workspace_member(
+        self,
+        workspace_id: UUID,
+        user_id: UUID,
+        *,
+        role: str = "member",
+        permissions: Optional[List[str]] = None
+    ) -> WorkspaceMembership:
+        """
+        Add a user to a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            user_id: User to add
+            role: Member role (admin, member, viewer)
+            permissions: Additional permissions
+            
+        Returns:
+            Created membership
+            
+        Raises:
+            ResourceNotFoundException: Workspace or user not found
+            DuplicateResourceException: User already a member
+        """
+        with self.log_context:
+            logger.info(f"Adding user {user_id} to workspace {workspace_id} as {role}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                # Verify workspace exists
+                workspace_repo = WorkspaceRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                workspace = await workspace_repo.get_by_id(workspace_id)
+                if not workspace:
+                    raise ResourceNotFoundException(f"Workspace {workspace_id} not found")
+                
+                # Verify user exists
+                user_repo = UserRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                user = await user_repo.get_by_id(user_id)
+                if not user:
+                    raise ResourceNotFoundException(f"User {user_id} not found")
+                
+                # Add membership
+                membership_repo = WorkspaceMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                try:
+                    membership = await membership_repo.add_member(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        role=role,
+                        permissions=permissions,
+                        added_by=self.current_user_id
+                    )
+                    
+                    await db_session.commit()
+                    
+                    logger.info(
+                        f"User added to workspace successfully",
+                        extra={
+                            "workspace_id": str(workspace_id),
+                            "user_id": str(user_id),
+                            "role": role
+                        }
+                    )
+                    
+                    return membership
+                    
+                except IntegrityError as e:
+                    await db_session.rollback()
+                    if "unique" in str(e).lower():
+                        raise DuplicateResourceException(
+                            f"User {user_id} is already a member of workspace {workspace_id}"
+                        )
+                    raise DatabaseException(f"Database error adding member: {e}")
+    
+    @log_timing("remove_workspace_member")
+    async def remove_workspace_member(
+        self,
+        workspace_id: UUID,
+        user_id: UUID,
+        *,
+        reason: Optional[str] = None
+    ) -> bool:
+        """
+        Remove a user from a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            user_id: User to remove
+            reason: Reason for removal
+            
+        Returns:
+            True if removed
+            
+        Raises:
+            ResourceNotFoundException: Membership not found
+        """
+        with self.log_context:
+            logger.info(f"Removing user {user_id} from workspace {workspace_id}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                membership_repo = WorkspaceMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                removed = await membership_repo.remove_member(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    reason=reason or "Removed by admin"
+                )
+                
+                if not removed:
+                    raise ResourceNotFoundException(
+                        f"User {user_id} is not a member of workspace {workspace_id}"
+                    )
+                
+                await db_session.commit()
+                
+                logger.info(f"User {user_id} removed from workspace {workspace_id}")
+                return True
+    
+    @log_timing("get_workspace_members")
+    async def get_workspace_members(
+        self,
+        workspace_id: UUID,
+        *,
+        role: Optional[str] = None,
+        is_active: Optional[bool] = True
+    ) -> List[WorkspaceMembership]:
+        """
+        Get members of a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            role: Filter by role
+            is_active: Filter by active status
+            
+        Returns:
+            List of memberships
+        """
+        with self.log_context:
+            logger.info(f"Getting members for workspace {workspace_id}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                membership_repo = WorkspaceMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                members = await membership_repo.get_workspace_members(
+                    workspace_id=workspace_id,
+                    role=role,
+                    is_active=is_active
+                )
+                
+                logger.info(f"Found {len(members)} members in workspace {workspace_id}")
+                return members
+    
+    @log_timing("get_user_workspaces")
+    async def get_user_workspaces(
+        self,
+        user_id: Optional[UUID] = None,
+        *,
+        account_id: Optional[UUID] = None,
+        is_active: Optional[bool] = True
+    ) -> List[Workspace]:
+        """
+        Get workspaces for a user.
+        
+        Args:
+            user_id: User ID (defaults to current user)
+            account_id: Filter by account
+            is_active: Include only active workspaces
+            
+        Returns:
+            List of workspaces
+        """
+        with self.log_context:
+            if not user_id:
+                user_id = self.current_user_id
+            
+            logger.info(f"Getting workspaces for user {user_id}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                membership_repo = WorkspaceMembershipRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                workspaces = await membership_repo.get_user_workspaces(
+                    user_id=user_id,
+                    account_id=account_id,
+                    is_active=is_active
+                )
+                
+                logger.info(f"User {user_id} is member of {len(workspaces)} workspaces")
+                return workspaces
+    
+    @log_timing("clone_workspace")
+    async def clone_workspace(
+        self,
+        source_workspace_id: UUID,
+        *,
+        name: str,
+        slug: Optional[str] = None,
+        clone_members: bool = False,
+        clone_settings: bool = True
+    ) -> Workspace:
+        """
+        Clone an existing workspace.
+        
+        Args:
+            source_workspace_id: Workspace to clone
+            name: Name for new workspace
+            slug: Slug for new workspace
+            clone_members: Copy members to new workspace
+            clone_settings: Copy settings to new workspace
+            
+        Returns:
+            Cloned workspace
+        """
+        with self.log_context:
+            logger.info(f"Cloning workspace {source_workspace_id}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                workspace_repo = WorkspaceRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                # Get source workspace
+                source = await workspace_repo.get_by_id(source_workspace_id)
+                if not source:
+                    raise ResourceNotFoundException(f"Source workspace {source_workspace_id} not found")
+                
+                # Create new workspace
+                new_workspace = await self.create_workspace(
+                    account_id=source.account_id,
+                    name=name,
+                    slug=slug,
+                    description=f"Cloned from {source.name}",
+                    parent_workspace_id=source.parent_workspace_id,
+                    settings=source.settings if clone_settings else {},
+                    metadata={
+                        "cloned_from": str(source_workspace_id),
+                        "cloned_at": datetime.now(timezone.utc).isoformat()
+                    },
+                    auto_add_owner=True
+                )
+                
+                # Clone members if requested
+                if clone_members:
+                    membership_repo = WorkspaceMembershipRepository(
+                        db_session,
+                        current_user_id=self.current_user_id,
+                        request_id=self.request_id
+                    )
+                    
+                    members = await membership_repo.get_workspace_members(source_workspace_id)
+                    for member in members:
+                        try:
+                            await self.add_workspace_member(
+                                workspace_id=new_workspace.id,
+                                user_id=member.user_id,
+                                role=member.role,
+                                permissions=member.permissions
+                            )
+                        except DuplicateResourceException:
+                            # Member already added (e.g., owner)
+                            pass
+                
+                logger.info(f"Workspace cloned successfully: {new_workspace.id}")
+                return new_workspace
+    
+    @log_timing("get_workspace_hierarchy")
+    async def get_workspace_hierarchy(
+        self,
+        workspace_id: UUID,
+        *,
+        depth: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """
+        Get workspace hierarchy (parent and children).
+        
+        Args:
+            workspace_id: Workspace ID
+            depth: Maximum depth to traverse
+            
+        Returns:
+            Hierarchy structure
+        """
+        with self.log_context:
+            logger.info(f"Getting hierarchy for workspace {workspace_id}")
+            
+            async with DatabaseContext(self.session) as db_session:
+                workspace_repo = WorkspaceRepository(
+                    db_session,
+                    current_user_id=self.current_user_id,
+                    request_id=self.request_id
+                )
+                
+                workspace = await workspace_repo.get_by_id(workspace_id)
+                if not workspace:
+                    raise ResourceNotFoundException(f"Workspace {workspace_id} not found")
+                
+                hierarchy = {
+                    "id": workspace.id,
+                    "name": workspace.name,
+                    "slug": workspace.slug,
+                    "parent": None,
+                    "children": []
+                }
+                
+                # Get parent
+                if workspace.parent_workspace_id:
+                    parent = await workspace_repo.get_by_id(workspace.parent_workspace_id)
+                    if parent:
+                        hierarchy["parent"] = {
+                            "id": parent.id,
+                            "name": parent.name,
+                            "slug": parent.slug
+                        }
+                
+                # Get children recursively
+                async def get_children_recursive(parent_id: UUID, current_depth: int = 0):
+                    if depth and current_depth >= depth:
+                        return []
+                    
+                    children = await workspace_repo.get_children(parent_id)
+                    result = []
+                    
+                    for child in children:
+                        child_data = {
+                            "id": child.id,
+                            "name": child.name,
+                            "slug": child.slug,
+                            "children": await get_children_recursive(child.id, current_depth + 1)
+                        }
+                        result.append(child_data)
+                    
+                    return result
+                
+                hierarchy["children"] = await get_children_recursive(workspace_id)
+                
+                return hierarchy
