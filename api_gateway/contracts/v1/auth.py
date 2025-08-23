@@ -24,8 +24,14 @@ class LoginResponse(BaseResponse):
     token_type: str = "bearer"
     user_id: str
     email: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
     account_id: str
     account_slug: str
+    account_name: Optional[str] = None
+    workspace_id: str  # Mandatory - every user must have a workspace
+    workspace_slug: str  # Mandatory - for workspace-scoped operations
+    workspace_name: Optional[str] = None
 
 
 class RefreshTokenRequest(BaseRequest):

@@ -127,12 +127,39 @@ async def login(
     # Use first active account for now (MVP)
     account = memberships[0].account
     
-    # Create access token
+    # Get workspace for the account
+    from core_platform.entities.workspace import Workspace
+    
+    workspace_stmt = select(Workspace).where(
+        Workspace.account_id == account.id,
+        Workspace.is_default == True
+    )
+    workspace_result = await session.execute(workspace_stmt)
+    workspace = workspace_result.scalar_one_or_none()
+    
+    # If no default workspace, get any workspace for the account
+    if not workspace:
+        workspace_stmt = select(Workspace).where(
+            Workspace.account_id == account.id
+        ).limit(1)
+        workspace_result = await session.execute(workspace_stmt)
+        workspace = workspace_result.scalar_one_or_none()
+    
+    if not workspace:
+        logger.error(f"No workspace for account: {account.slug}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Account has no workspace configured"
+        )
+    
+    # Create access token with workspace info
     token_data = {
         "sub": str(user.id),
         "email": user.email,
         "account_id": str(account.id),
-        "account_slug": account.slug
+        "account_slug": account.slug,
+        "workspace_id": str(workspace.id),
+        "workspace_slug": workspace.slug
     }
     
     access_token = create_access_token(token_data)
@@ -148,8 +175,14 @@ async def login(
         token_type="bearer",
         user_id=str(user.id),
         email=user.email,
+        first_name=user.first_name,
+        last_name=user.last_name,
         account_id=str(account.id),
-        account_slug=account.slug
+        account_slug=account.slug,
+        account_name=account.name,
+        workspace_id=str(workspace.id),
+        workspace_slug=workspace.slug,
+        workspace_name=workspace.name
     )
 
 
@@ -275,7 +308,7 @@ async def get_test_token(
             detail="Test user password incorrect. Run 'task db:reset' to reset test data."
         )
     
-    # Get test user's account
+    # Get test user's account and workspace memberships
     stmt = select(AccountMembership).where(
         AccountMembership.user_id == user.id,
         AccountMembership.status == "ACTIVE"
@@ -293,12 +326,41 @@ async def get_test_token(
     
     account = membership.account
     
-    # Create access token
+    # Get user's workspace membership (using default workspace for the account)
+    from core_platform.entities.workspace import Workspace
+    from core_platform.entities.memberships import WorkspaceMembership
+    
+    # Get default workspace for the account
+    workspace_stmt = select(Workspace).where(
+        Workspace.account_id == account.id,
+        Workspace.is_default == True
+    )
+    workspace_result = await session.execute(workspace_stmt)
+    workspace = workspace_result.scalar_one_or_none()
+    
+    # If no default workspace, get any workspace for the account
+    if not workspace:
+        workspace_stmt = select(Workspace).where(
+            Workspace.account_id == account.id
+        ).limit(1)
+        workspace_result = await session.execute(workspace_stmt)
+        workspace = workspace_result.scalar_one_or_none()
+    
+    if not workspace:
+        logger.error(f"No workspace for account: {account.slug}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Account has no workspace. Run 'task db:reset' to fix test data."
+        )
+    
+    # Create access token with workspace info
     token_data = {
         "sub": str(user.id),
         "email": user.email,
         "account_id": str(account.id),
-        "account_slug": account.slug
+        "account_slug": account.slug,
+        "workspace_id": str(workspace.id),
+        "workspace_slug": workspace.slug
     }
     
     access_token = create_access_token(token_data)
@@ -314,8 +376,14 @@ async def get_test_token(
         token_type="bearer",
         user_id=str(user.id),
         email=user.email,
+        first_name=user.first_name,
+        last_name=user.last_name,
         account_id=str(account.id),
-        account_slug=account.slug
+        account_slug=account.slug,
+        account_name=account.name,
+        workspace_id=str(workspace.id),
+        workspace_slug=workspace.slug,
+        workspace_name=workspace.name
     )
 
 
