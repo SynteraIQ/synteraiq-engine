@@ -12,10 +12,10 @@ from core_platform.repositories import (
     WorkflowDefinitionRepository, WorkflowTemplateRepository,
     WorkflowRunRepository
 )
-from core_platform.entities.core.workflow import (
+from core_platform.entities.workflow import (
     WorkflowDefinition, WorkflowTemplate, WorkflowRun
 )
-from core_platform.entities.core.workflow.workflow_run import StepRun
+from core_platform.entities.workflow.workflow_run import StepRun
 from api_gateway.schemas.workflow_run_schemas import WorkflowRunStatus
 from flow.core.models import StepRule
 

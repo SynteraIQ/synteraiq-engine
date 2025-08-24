@@ -17,7 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.core.workflow_types import (
+from core_platform.entities.workflow import (
     WorkflowRun,
     StepRun,
     WorkflowRunStatus,

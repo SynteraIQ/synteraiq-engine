@@ -62,11 +62,6 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         comment="The workflow definition being executed"
     )
     
-    workflow_version = Column(
-        String(20),
-        nullable=False,
-        comment="Version of the workflow definition at start time"
-    )
     
     # ========== Business Entity Reference ==========
     entity_type = Column(
@@ -92,27 +87,20 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
     status = Column(
         String(50),
         nullable=False,
-        default="pending",
-        comment="Current status: pending, running, completed, failed, cancelled, suspended"
+        default="running",
+        comment="Current status: running, completed, failed, cancelled, paused"
     )
     
     current_step = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        comment="Current step number in the workflow (0-based)"
-    )
-    
-    total_steps = Column(
-        Integer,
-        nullable=False,
-        comment="Total number of steps in this workflow"
-    )
-    
-    current_step_name = Column(
-        String(255),
+        String(100),
         nullable=True,
-        comment="Name of the current step for display"
+        comment="Current step identifier"
+    )
+    
+    run_number = Column(
+        String(50),
+        nullable=False,
+        comment="Unique run number within workspace"
     )
     
     # ========== Timing ==========
@@ -128,31 +116,14 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         comment="When the workflow execution completed"
     )
     
-    suspended_at = Column(
-        DateTime,
-        nullable=True,
-        comment="When the workflow was suspended (if applicable)"
-    )
     
     # ========== Execution Context ==========
-    context = Column(
+    workflow_metadata = Column(
+        'metadata',
         JSON,
         nullable=False,
         default=dict,
-        comment="Workflow execution context and variables"
-    )
-    
-    input_data = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Initial input data for the workflow"
-    )
-    
-    output_data = Column(
-        JSON,
-        nullable=True,
-        comment="Final output data from the workflow"
+        comment="Workflow execution metadata, context, input/output data"
     )
     
     # ========== Error Handling ==========
@@ -162,32 +133,20 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         comment="Error message if workflow failed"
     )
     
-    error_step = Column(
-        String(255),
-        nullable=True,
-        comment="Step where the error occurred"
-    )
-    
-    retry_count = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        comment="Number of retry attempts"
-    )
-    
-    max_retries = Column(
-        Integer,
-        nullable=False,
-        default=3,
-        comment="Maximum retry attempts allowed"
-    )
     
     # ========== User Tracking ==========
-    initiated_by = Column(
+    started_by = Column(
+        UUID(as_uuid=True),
+        ForeignKey('users.id', ondelete='SET NULL'),
+        nullable=False,
+        comment="User who started the workflow"
+    )
+    
+    completed_by = Column(
         UUID(as_uuid=True),
         ForeignKey('users.id', ondelete='SET NULL'),
         nullable=True,
-        comment="User who initiated the workflow"
+        comment="User who completed the workflow"
     )
     
     cancelled_by = Column(
@@ -197,18 +156,18 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         comment="User who cancelled the workflow"
     )
     
-    # ========== External Integration ==========
-    external_id = Column(
-        String(255),
+    cancelled_at = Column(
+        DateTime,
         nullable=True,
-        comment="External workflow engine ID (e.g., Temporal, Airflow)"
+        comment="When the workflow was cancelled"
     )
     
-    external_status = Column(
-        String(100),
+    cancel_reason = Column(
+        Text,
         nullable=True,
-        comment="Status from external workflow engine"
+        comment="Reason for cancellation"
     )
+    
     
     # ========== Relationships ==========
     workflow_definition = relationship(
@@ -216,9 +175,14 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         backref="runs"
     )
     
-    initiator = relationship(
+    starter = relationship(
         "User",
-        foreign_keys=[initiated_by]
+        foreign_keys=[started_by]
+    )
+    
+    completer = relationship(
+        "User",
+        foreign_keys=[completed_by]
     )
     
     canceller = relationship(
@@ -235,29 +199,40 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         return None
     
     @property
-    def progress_percentage(self) -> float:
-        """Calculate progress as percentage"""
-        if self.total_steps > 0:
-            return (self.current_step / self.total_steps) * 100
-        return 0.0
+    def context(self) -> dict:
+        """Get context from metadata"""
+        if isinstance(self.workflow_metadata, dict):
+            return self.workflow_metadata.get('context', {})
+        return {}
+    
+    @property
+    def input_data(self) -> dict:
+        """Get input data from metadata"""
+        if isinstance(self.workflow_metadata, dict):
+            return self.workflow_metadata.get('input', {})
+        return {}
+    
+    @property
+    def output_data(self) -> dict:
+        """Get output data from metadata"""
+        if isinstance(self.workflow_metadata, dict):
+            return self.workflow_metadata.get('output', {})
+        return {}
     
     @property
     def is_active(self) -> bool:
         """Check if workflow is currently active"""
-        return self.status in ['running', 'pending']
+        return self.status in [RunStatus.RUNNING.value, RunStatus.PENDING.value]
     
     @property
     def is_complete(self) -> bool:
         """Check if workflow has completed (success or failure)"""
-        return self.status in ['completed', 'failed', 'cancelled']
+        return self.status in [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
     
     @property
-    def can_retry(self) -> bool:
-        """Check if workflow can be retried"""
-        return (
-            self.status == 'failed' and 
-            self.retry_count < self.max_retries
-        )
+    def can_resume(self) -> bool:
+        """Check if workflow can be resumed"""
+        return self.status in [RunStatus.SUSPENDED.value, RunStatus.FAILED.value]
     
     def __repr__(self):
         return f"<WorkflowRun(id={self.id}, entity={self.entity_type}:{self.entity_id}, status={self.status})>"

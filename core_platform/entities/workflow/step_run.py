@@ -6,11 +6,11 @@ Tracks approvals, validations, and other step-level operations.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Dict, Any
 from enum import Enum
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    DateTime, Integer, JSON, Index, CheckConstraint
+    DateTime, Integer, JSON, Index, CheckConstraint, Boolean
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -32,6 +32,25 @@ class StepStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+class StepType(str, Enum):
+    """Step type values"""
+    APPROVAL = "approval"
+    VALIDATION = "validation"
+    NOTIFICATION = "notification"
+    ACTION = "action"
+    PARALLEL = "parallel"
+    CONDITIONAL = "conditional"
+    WAIT = "wait"
+
+
+class ApprovalDecision(str, Enum):
+    """Approval decision values"""
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    NEEDS_INFO = "needs_info"
+    ESCALATED = "escalated"
+
+
 class StepRun(BaseEntity, WorkspaceEntityMixin):
     """
     Execution record for an individual workflow step.
@@ -51,10 +70,8 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
     __table_args__ = (
         Index("ix_step_run_workflow", "workflow_run_id"),
         Index("ix_step_run_status", "status"),
-        Index("ix_step_run_assigned", "assigned_to"),
-        Index("ix_step_run_due", "due_at"),
+        Index("ix_step_run_actor", "actor_id"),
         Index("ix_step_run_type_status", "step_type", "status"),
-        CheckConstraint("step_order >= 0", name="ck_step_run_valid_order"),
     )
     
     # ========== Parent Workflow ==========
@@ -81,37 +98,25 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
     step_type = Column(
         String(50),
         nullable=False,
-        comment="Type: approval, validation, notification, action, parallel, conditional"
+        comment="Type of step (approval, validation, notification, action, etc.)"
     )
     
-    step_order = Column(
-        Integer,
-        nullable=False,
-        comment="Execution order within the workflow"
-    )
     
-    # ========== Assignment ==========
-    assigned_to = Column(
+    # ========== Actor/Assignment ==========
+    actor_id = Column(
         UUID(as_uuid=True),
         ForeignKey('users.id', ondelete='SET NULL'),
         nullable=True,
         index=True,
-        comment="User assigned to complete this step"
+        comment="User who performed the action"
     )
     
-    assigned_role = Column(
-        UUID(as_uuid=True),
-        ForeignKey('roles.id', ondelete='SET NULL'),
+    action = Column(
+        String(100),
         nullable=True,
-        comment="Role that can complete this step"
+        comment="Action taken on this step"
     )
     
-    delegated_from = Column(
-        UUID(as_uuid=True),
-        ForeignKey('users.id', ondelete='SET NULL'),
-        nullable=True,
-        comment="Original assignee if step was delegated"
-    )
     
     # ========== Execution State ==========
     status = Column(
@@ -121,30 +126,6 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
         comment="Status: pending, running, completed, failed, skipped, waiting_approval, approved, rejected, cancelled"
     )
     
-    decision = Column(
-        String(50),
-        nullable=True,
-        comment="Decision for approval steps: approved, rejected, needs_info, escalated"
-    )
-    
-    decision_reason = Column(
-        String(100),
-        nullable=True,
-        comment="Categorized reason for the decision"
-    )
-    
-    # ========== Comments and Notes ==========
-    comments = Column(
-        Text,
-        nullable=True,
-        comment="User comments or approval notes"
-    )
-    
-    internal_notes = Column(
-        Text,
-        nullable=True,
-        comment="Internal system notes or error details"
-    )
     
     # ========== Timing ==========
     started_at = Column(
@@ -159,51 +140,20 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
         comment="When step execution completed"
     )
     
-    due_at = Column(
-        DateTime,
+    
+    # ========== Results and Metadata ==========
+    result = Column(
+        JSON,
         nullable=True,
-        index=True,
-        comment="Deadline for step completion"
+        comment="Step execution result data"
     )
     
-    response_time_seconds = Column(
-        Integer,
-        nullable=True,
-        comment="Time taken to complete step in seconds"
-    )
-    
-    # ========== Step Data ==========
-    input_data = Column(
+    step_metadata = Column(
+        'metadata',
         JSON,
         nullable=False,
         default=dict,
-        comment="Input data passed to the step"
-    )
-    
-    output_data = Column(
-        JSON,
-        nullable=True,
-        comment="Output data from step execution"
-    )
-    
-    step_config = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Step configuration from workflow definition"
-    )
-    
-    # ========== Validation Results ==========
-    validation_results = Column(
-        JSON,
-        nullable=True,
-        comment="Results from validation steps"
-    )
-    
-    validation_errors = Column(
-        JSON,
-        nullable=True,
-        comment="Validation errors if any"
+        comment="Step metadata including config, input, output, validation"
     )
     
     # ========== Error Handling ==========
@@ -213,66 +163,17 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
         comment="Error message if step failed"
     )
     
-    error_code = Column(
-        String(100),
-        nullable=True,
-        comment="Structured error code"
-    )
     
-    retry_count = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        comment="Number of retry attempts for this step"
-    )
-    
-    # ========== External Integration ==========
-    external_task_id = Column(
-        String(255),
-        nullable=True,
-        comment="External system task ID (e.g., JIRA, ServiceNow)"
-    )
-    
-    external_status = Column(
-        String(100),
-        nullable=True,
-        comment="Status from external system"
-    )
-    
-    # ========== Notification Tracking ==========
-    notifications_sent = Column(
-        JSON,
-        nullable=True,
-        comment="Record of notifications sent for this step"
-    )
-    
-    reminder_count = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        comment="Number of reminders sent"
-    )
     
     # ========== Relationships ==========
     workflow_run = relationship(
         "WorkflowRun",
-        backref="step_runs"
+        backref="steps"
     )
     
-    assignee = relationship(
+    actor = relationship(
         "User",
-        foreign_keys=[assigned_to],
-        backref="assigned_steps"
-    )
-    
-    delegator = relationship(
-        "User",
-        foreign_keys=[delegated_from]
-    )
-    
-    role = relationship(
-        "Role",
-        foreign_keys=[assigned_role]
+        foreign_keys=[actor_id]
     )
     
     # ========== Properties ==========
@@ -284,26 +185,50 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
         return None
     
     @property
-    def is_overdue(self) -> bool:
-        """Check if step is overdue"""
-        if self.due_at and not self.completed_at:
-            return datetime.utcnow() > self.due_at
-        return False
-    
-    @property
     def is_approval_step(self) -> bool:
         """Check if this is an approval step"""
-        return self.step_type == 'approval'
+        return self.step_type == StepType.APPROVAL.value
+    
+    @property
+    def is_waiting(self) -> bool:
+        """Check if step is waiting for action"""
+        return self.status == StepStatus.WAITING_FOR_APPROVAL.value
     
     @property
     def is_complete(self) -> bool:
-        """Check if step is complete"""
-        return self.status in ['completed', 'approved', 'rejected', 'skipped']
+        """Check if step execution is complete"""
+        return self.status in [
+            StepStatus.COMPLETED.value,
+            StepStatus.APPROVED.value,
+            StepStatus.REJECTED.value,
+            StepStatus.FAILED.value,
+            StepStatus.SKIPPED.value,
+            StepStatus.CANCELLED.value
+        ]
     
     @property
-    def needs_action(self) -> bool:
-        """Check if step needs user action"""
-        return self.status in ['pending', 'waiting_approval', 'running']
+    def has_errors(self) -> bool:
+        """Check if step has errors"""
+        if self.error_message:
+            return True
+        if isinstance(self.step_metadata, dict):
+            validation = self.step_metadata.get('validation', {})
+            return bool(validation.get('errors'))
+        return False
+    
+    @property
+    def decision(self) -> Optional[str]:
+        """Get decision from result for approval steps"""
+        if self.is_approval_step and isinstance(self.result, dict):
+            return self.result.get('decision')
+        return None
+    
+    @property
+    def comments(self) -> Optional[str]:
+        """Get comments from result"""
+        if isinstance(self.result, dict):
+            return self.result.get('comments')
+        return None
     
     def __repr__(self):
         return f"<StepRun(id={self.id}, step={self.step_name}, status={self.status})>"

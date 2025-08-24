@@ -23,8 +23,8 @@ from api_gateway.contracts.v1.workflow.execution import (
     WorkflowRunError
 )
 from core_platform.services.workflow import WorkflowExecutionService, WorkflowAuthoringService
-from core_platform.entities.core.workflow_types import WorkflowRun, StepRun
-from core_platform.entities.core.workflow_types import WorkflowStatus as WorkflowDefinitionStatus
+from core_platform.entities.workflow import WorkflowRun, StepRun
+from core_platform.entities.workflow import WorkflowStatus as WorkflowDefinitionStatus
 from api_gateway.dependencies import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session as get_db_session
 import api_gateway.dependencies as deps

@@ -12,7 +12,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client as TemporalClient
 
-from core_platform.entities.core.workflow_types import (
+from core_platform.entities.workflow import (
     WorkflowDefinition,
     WorkflowStatus as WorkflowDefinitionStatus,
     WorkflowRun

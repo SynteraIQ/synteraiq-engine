@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.core.workflow import WorkflowRun, StepRun
+from core_platform.entities.workflow import WorkflowRun, StepRun
 
 logger = logging.getLogger(__name__)
 

@@ -12,7 +12,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from core_platform.entities.core.workflow import StepRun
+from core_platform.entities.workflow import StepRun
 from core_platform.entities.finance import CapExProposal, ProposalStatus
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.services.workflow.query_service import WorkflowQueryService

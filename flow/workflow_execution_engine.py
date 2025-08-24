@@ -31,7 +31,7 @@ from flow.core.models import (
     ExecutionType
 )
 # Import database entities for persistence
-from core_platform.entities.core.workflow import WorkflowRun as WorkflowRunEntity, StepRun as StepRunEntity
+from core_platform.entities.workflow import WorkflowRun as WorkflowRunEntity, StepRun as StepRunEntity
 from core_platform.repositories.workflow import WorkflowRunRepository
 # Keep in-memory models for compatibility
 from flow.core.models import WorkflowRun, StepRun
@@ -157,7 +157,7 @@ class WorkflowService:
                     workspace_id = result.scalar_one_or_none()
                 
                 # Create a WorkflowDefinition record if it doesn't exist
-                from core_platform.entities.core.workflow import WorkflowDefinition as WorkflowDefinitionEntity
+                from core_platform.entities.workflow import WorkflowDefinition as WorkflowDefinitionEntity
                 # WorkflowTemplate removed for MVP - not needed
                 definition_id = uuid4()
                 
