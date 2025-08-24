@@ -76,7 +76,7 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
     last_login_at = Column(DateTime(timezone=True), nullable=True)
 
     # Bag (avoid reserved name)
-    user_data = Column(JSONB, default=dict, nullable=False, server_default=text("'{}'::jsonb"))
+    settings = Column(JSONB, default=dict, nullable=False, server_default=text("'{}'::jsonb"))
 
     # Relationships (scoped via association tables)
     account_memberships   = relationship("AccountMembership", back_populates="user", cascade="all, delete-orphan", foreign_keys="AccountMembership.user_id")

@@ -118,11 +118,11 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
     
     
     # ========== Execution Context ==========
-    workflow_data = Column(
+    context = Column(
         JSON,
         nullable=False,
         default=dict,
-        comment="Workflow execution data, context, input/output"
+        comment="Workflow execution context and data"
     )
     
     # ========== Error Handling ==========
@@ -200,22 +200,22 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
     @property
     def context(self) -> dict:
         """Get context from metadata"""
-        if isinstance(self.workflow_data, dict):
-            return self.workflow_data.get('context', {})
+        if isinstance(self.context, dict):
+            return self.context.get('context', {})
         return {}
     
     @property
     def input_data(self) -> dict:
         """Get input data from metadata"""
-        if isinstance(self.workflow_data, dict):
-            return self.workflow_data.get('input', {})
+        if isinstance(self.context, dict):
+            return self.context.get('input', {})
         return {}
     
     @property
     def output_data(self) -> dict:
         """Get output data from metadata"""
-        if isinstance(self.workflow_data, dict):
-            return self.workflow_data.get('output', {})
+        if isinstance(self.context, dict):
+            return self.context.get('output', {})
         return {}
     
     @property

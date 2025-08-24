@@ -64,7 +64,7 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
     # ---------- Flexible settings ----------
     ui_labels = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     settings  = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    account_data = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    config = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     # ---------- Indexes & checks ----------
     __table_args__ = (
