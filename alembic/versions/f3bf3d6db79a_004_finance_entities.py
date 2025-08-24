@@ -244,23 +244,15 @@ def upgrade() -> None:
         sa.Column('proposal_id', sa.UUID(), nullable=False, comment='Link to the CapEx proposal'),
         sa.Column('step_sequence', sa.Integer(), nullable=False, comment='Order in the approval chain (1, 2, 3, etc.)'),
         sa.Column('step_name', sa.String(length=255), nullable=False, comment='Name of this approval step'),
-        sa.Column('action', sa.String(length=50), nullable=False, comment='Action taken: approve, reject, hold, etc.'),
+        sa.Column('action', sa.String(length=50), nullable=False, comment='Primary action: approve, reject, hold, etc.'),
+        sa.Column('action_context', postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb"), comment='Structured context for the action'),
         sa.Column('action_by', sa.UUID(), nullable=True, comment='User who took the action'),
         sa.Column('action_at', sa.DateTime(), server_default=sa.text('now()'), nullable=False, comment='When the action was taken'),
         sa.Column('role_required', sa.String(length=100), nullable=False, comment='Role that was required for this approval'),
-        sa.Column('acting_role', sa.String(length=100), nullable=True, comment='Actual role of the person who approved'),
-        sa.Column('delegated_from', sa.UUID(), nullable=True, comment='Original approver if delegated'),
-        sa.Column('delegation_reason', sa.Text(), nullable=True, comment='Reason for delegation'),
-        sa.Column('notes', sa.Text(), nullable=True, comment='Approval/rejection notes'),
-        sa.Column('conditions', sa.Text(), nullable=True, comment='Any conditions attached to the approval'),
-        sa.Column('amount_reviewed', sa.Numeric(precision=15, scale=2), nullable=False, comment='Amount reviewed at this step'),
-        sa.Column('amount_approved', sa.Numeric(precision=15, scale=2), nullable=True, comment='Amount approved'),
-        sa.Column('currency', sa.String(length=3), server_default=sa.text("'INR'"), nullable=False, comment='Currency'),
-        sa.Column('sla_hours', sa.Integer(), server_default=sa.text('0'), nullable=False, comment='Hours taken'),
-        sa.Column('sla_target_hours', sa.Integer(), nullable=True, comment='Target SLA hours'),
-        sa.Column('is_sla_breached', sa.Boolean(), server_default=sa.text('false'), nullable=False, comment='SLA breach flag'),
-        sa.Column('notification_sent', sa.Boolean(), server_default=sa.text('true'), nullable=False, comment='Notification flag'),
-        sa.Column('system_notes', sa.Text(), nullable=True, comment='System-generated notes'),
+        sa.Column('notes', postgresql.JSONB(astext_type=sa.Text()), nullable=False, server_default=sa.text("'{}'::jsonb"), comment='Structured notes: approval_notes, conditions, private_notes, follow_up_actions'),
+        sa.Column('amount_reviewed', sa.Numeric(precision=15, scale=2), nullable=False, comment='Amount reviewed at this step (in account base currency)'),
+        sa.Column('amount_approved', sa.Numeric(precision=15, scale=2), nullable=True, comment='Amount approved (in account base currency)'),
+        sa.Column('is_auto_approved', sa.Boolean(), server_default=sa.text('false'), nullable=False, comment='Whether this was auto-approved by the system'),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -271,14 +263,13 @@ def upgrade() -> None:
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
         sa.CheckConstraint('step_sequence > 0', name='ck_approval_positive_step'),
-        sa.CheckConstraint('sla_hours >= 0', name='ck_approval_non_negative_sla'),
+        sa.CheckConstraint('amount_approved IS NULL OR amount_approved <= amount_reviewed', name='ck_approval_amount_valid'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_capex_approval_history_account', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['action_by'], ['users.id'], name='fk_capex_approval_history_action_by', ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['delegated_from'], ['users.id'], name='fk_capex_approval_history_delegated', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_capex_approval_history_deleted_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['proposal_id'], ['capex_proposals.id'], name='fk_capex_approval_history_proposal', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_capex_approval_history'),
-        comment='Detailed approval history for CapEx proposals'
+        comment='Simplified approval history for CapEx proposals - audit trail only'
     )
     op.create_index('ix_capex_approval_action', 'capex_approval_history', ['action'], unique=False)
     op.create_index('ix_capex_approval_actor', 'capex_approval_history', ['action_by'], unique=False)
@@ -289,6 +280,10 @@ def upgrade() -> None:
     op.create_index('ix_capex_approval_proposal', 'capex_approval_history', ['proposal_id'], unique=False)
     op.create_index('ix_capex_approval_step', 'capex_approval_history', ['proposal_id', 'step_sequence'], unique=False)
     op.create_index('ix_capex_approval_timestamp', 'capex_approval_history', ['action_at'], unique=False)
+    
+    # GIN indexes for JSON fields
+    op.execute("CREATE INDEX ix_capex_approval_action_context_gin ON capex_approval_history USING gin (action_context)")
+    op.execute("CREATE INDEX ix_capex_approval_notes_gin ON capex_approval_history USING gin (notes)")
     
     # Create capex_attachments table (file attachments for proposals)
     op.create_table('capex_attachments',

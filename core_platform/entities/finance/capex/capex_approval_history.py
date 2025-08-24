@@ -4,11 +4,12 @@ CapEx Approval History Entity
 Tracks the complete approval chain and decision history for CapEx proposals.
 """
 
-from datetime import datetime
-from typing import Optional
+import enum
+from datetime import datetime, timezone
+from typing import Optional, List
 from sqlalchemy import (
-    Column, String, Text, ForeignKey, 
-    DateTime, Integer, DECIMAL, Index, CheckConstraint
+    Column, String, ForeignKey, JSON,
+    DateTime, Integer, DECIMAL, Index, CheckConstraint, Boolean
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
@@ -17,16 +18,34 @@ from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin
 
 
-class ApprovalAction(str):
-    """Valid approval actions"""
+class ApprovalAction(str, enum.Enum):
+    """Primary approval actions"""
     APPROVE = "approve"
     REJECT = "reject"
     HOLD = "hold"
-    REQUEST_INFO = "request_info"
-    DELEGATE = "delegate"
-    ESCALATE = "escalate"
     AUTO_APPROVE = "auto_approve"
     SKIP = "skip"
+    
+
+class RejectReason(str, enum.Enum):
+    """Reasons for rejection"""
+    OVER_BUDGET = "over_budget"
+    NOT_JUSTIFIED = "not_justified"
+    DUPLICATE_REQUEST = "duplicate_request"
+    INCORRECT_CATEGORY = "incorrect_category"
+    MISSING_DOCUMENTATION = "missing_documentation"
+    NOT_ALIGNED_STRATEGY = "not_aligned_strategy"
+    OTHER = "other"
+
+
+class HoldReason(str, enum.Enum):
+    """Reasons for putting on hold"""
+    REQUEST_MEETING = "request_meeting"
+    ASK_QUESTION = "ask_question"
+    NEED_MORE_INFO = "need_more_info"
+    PENDING_REVIEW = "pending_review"
+    AWAITING_DOCUMENTS = "awaiting_documents"
+    CLARIFICATION_NEEDED = "clarification_needed"
 
 
 class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
@@ -36,14 +55,9 @@ class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
     Creates an immutable audit trail of the approval workflow including:
     - Who approved/rejected at each step
     - Notes and justifications
-    - Time taken at each step
-    - Delegations and escalations
+    - Required role vs actual approver
     
-    Production Features:
-    - Immutable audit trail (no updates allowed)
-    - SLA tracking for each step
-    - Delegation chain tracking
-    - Multi-currency amount tracking
+    This is a pure audit entity - workflow logic is handled by the workflow engine.
     """
     
     __tablename__ = "capex_approval_history"
@@ -54,7 +68,8 @@ class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
         Index('ix_capex_approval_actor', 'action_by'),
         Index('ix_capex_approval_timestamp', 'action_at'),
         CheckConstraint("step_sequence > 0", name="ck_approval_positive_step"),
-        CheckConstraint("sla_hours >= 0", name="ck_approval_non_negative_sla"),
+        CheckConstraint("amount_approved IS NULL OR amount_approved <= amount_reviewed", 
+                       name="ck_approval_amount_valid"),
     )
     
     # ========== Proposal Link ==========
@@ -82,7 +97,7 @@ class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
     action = Column(
         String(50),
         nullable=False,
-        comment="Action taken: approve, reject, hold, etc."
+        comment="Primary action taken: approve, reject, hold, etc."
     )
     
     action_by = Column(
@@ -95,102 +110,58 @@ class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
     action_at = Column(
         DateTime,
         nullable=False,
-        default=datetime.utcnow,
+        default=lambda: datetime.now(timezone.utc),
         comment="When the action was taken"
     )
     
-    # ========== Role and Delegation ==========
+    # Action context - stores subtype and additional data based on action
+    # For REJECT: {"reason": "over_budget", "details": "Exceeds Q4 budget by 20%"}
+    # For HOLD: {"reason": "request_meeting", "meeting_date": "2024-01-15", "agenda": "..."}
+    # For HOLD: {"reason": "ask_question", "questions": ["Q1", "Q2"], "response_needed_by": "2024-01-10"}
+    action_context = Column(
+        JSON,
+        nullable=False,
+        default=dict,
+        comment="Structured context for the action (reason, details, questions, etc.)"
+    )
+    
+    # ========== Role Information ==========
     role_required = Column(
         String(100),
         nullable=False,
         comment="Role that was required for this approval"
     )
     
-    acting_role = Column(
-        String(100),
-        nullable=True,
-        comment="Actual role of the person who approved (may differ if delegated)"
-    )
-    
-    delegated_from = Column(
-        UUID(as_uuid=True),
-        ForeignKey('users.id', ondelete='SET NULL'),
-        nullable=True,
-        comment="Original approver if this was delegated"
-    )
-    
-    delegation_reason = Column(
-        Text,
-        nullable=True,
-        comment="Reason for delegation"
-    )
-    
     # ========== Notes and Justification ==========
+    # Structured notes for different purposes
+    # {"approval_notes": "Good ROI", "conditions": ["Monthly reporting required"], 
+    #  "private_notes": "Internal comment", "follow_up_actions": ["Review in Q2"]}
     notes = Column(
-        Text,
-        nullable=True,
-        comment="Approval/rejection notes (required for rejections)"
-    )
-    
-    conditions = Column(
-        Text,
-        nullable=True,
-        comment="Any conditions attached to the approval"
+        JSON,
+        nullable=False,
+        default=dict,
+        comment="Structured notes: approval_notes, conditions, private_notes, follow_up_actions"
     )
     
     # ========== Amount Information ==========
     amount_reviewed = Column(
         DECIMAL(15, 2),
         nullable=False,
-        comment="Amount that was reviewed at this step"
+        comment="Amount that was reviewed at this step (in account's base currency)"
     )
     
     amount_approved = Column(
         DECIMAL(15, 2),
         nullable=True,
-        comment="Amount approved (may be less than requested)"
-    )
-    
-    currency = Column(
-        String(3),
-        nullable=False,
-        default="USD",
-        comment="Currency of the amounts"
-    )
-    
-    # ========== SLA Tracking ==========
-    sla_hours = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        comment="Hours taken for this approval step"
-    )
-    
-    sla_target_hours = Column(
-        Integer,
-        nullable=True,
-        comment="Target SLA hours for this step"
-    )
-    
-    is_sla_breached = Column(
-        String(10),
-        nullable=False,
-        default="false",
-        comment="Whether SLA was breached"
+        comment="Amount approved - may be less than requested (in account's base currency)"
     )
     
     # ========== System Fields ==========
-    notification_sent = Column(
-        String(10),
+    is_auto_approved = Column(
+        Boolean,
         nullable=False,
-        default="true",
-        comment="Whether notification was sent"
-    )
-    
-    system_notes = Column(
-        Text,
-        nullable=True,
-        comment="System-generated notes (auto-approvals, escalations)"
+        default=False,
+        comment="Whether this was auto-approved by the system"
     )
     
     # ========== Relationships ==========
@@ -205,57 +176,128 @@ class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
         backref="approval_actions"
     )
     
-    delegator = relationship(
-        "User",
-        foreign_keys=[delegated_from]
-    )
-    
     # ========== Validations ==========
     @validates('action')
     def validate_action(self, key, value):
         """Validate action is from allowed set"""
-        allowed_actions = [
-            ApprovalAction.APPROVE, ApprovalAction.REJECT,
-            ApprovalAction.HOLD, ApprovalAction.REQUEST_INFO,
-            ApprovalAction.DELEGATE, ApprovalAction.ESCALATE,
-            ApprovalAction.AUTO_APPROVE, ApprovalAction.SKIP
-        ]
-        if value not in allowed_actions:
+        allowed_actions = [a.value for a in ApprovalAction]
+        if value and value not in allowed_actions:
             raise ValueError(f"Invalid action: {value}")
         return value
     
-    @validates('notes')
-    def validate_notes_required(self, key, value):
-        """Ensure notes are provided for rejections"""
-        if self.action == ApprovalAction.REJECT and not value:
-            raise ValueError("Notes are required when rejecting")
+    @validates('action_context')
+    def validate_action_context(self, key, value):
+        """Validate action context structure based on action type"""
+        if not value:
+            return {}
+            
+        # Note: During validation, self.action might not be set yet
+        # This validation is best done at the service layer
+        # Here we just ensure the structure is valid if provided
+        
+        if 'reason' in value:
+            # Validate reason is from known enums
+            all_reasons = [r.value for r in RejectReason] + [h.value for h in HoldReason]
+            if value['reason'] not in all_reasons:
+                raise ValueError(f"Invalid reason: {value['reason']}")
+                
+            # Validate specific fields for certain reasons
+            if value['reason'] == HoldReason.REQUEST_MEETING.value:
+                if 'meeting_date' not in value:
+                    raise ValueError("REQUEST_MEETING must include 'meeting_date'")
+            elif value['reason'] == HoldReason.ASK_QUESTION.value:
+                if 'questions' not in value or not value['questions']:
+                    raise ValueError("ASK_QUESTION must include 'questions' list")
+                    
         return value
     
-    @validates('amount_approved')
-    def validate_approved_amount(self, key, value):
-        """Ensure approved amount doesn't exceed reviewed amount"""
-        if value and self.amount_reviewed and value > self.amount_reviewed:
-            raise ValueError("Approved amount cannot exceed reviewed amount")
+    @validates('step_sequence')
+    def validate_step_sequence(self, key, value):
+        """Ensure step sequence is positive"""
+        if value is not None and value <= 0:
+            raise ValueError("Step sequence must be positive")
+        return value
+    
+    @validates('amount_approved', 'amount_reviewed')
+    def validate_amounts(self, key, value):
+        """Ensure amounts are non-negative"""
+        if value is not None and value < 0:
+            raise ValueError(f"{key} must be non-negative")
         return value
     
     # ========== Properties ==========
     @property
-    def is_final_approval(self) -> bool:
-        """Check if this was the final approval"""
-        return self.action == ApprovalAction.APPROVE and not self.conditions
+    def is_approval(self) -> bool:
+        """Check if this was an approval action"""
+        if not isinstance(self.action, str):
+            return False
+        return bool(self.action in [ApprovalAction.APPROVE.value, ApprovalAction.AUTO_APPROVE.value])
     
     @property
-    def turnaround_time_hours(self) -> float:
-        """Calculate actual turnaround time"""
-        if self.action_at and hasattr(self, 'created_at'):
-            delta = self.action_at - self.created_at
-            return delta.total_seconds() / 3600
-        return 0.0
+    def is_rejection(self) -> bool:
+        """Check if this was a rejection"""
+        if not isinstance(self.action, str):
+            return False
+        return bool(self.action == ApprovalAction.REJECT.value)
     
     @property
-    def was_delegated(self) -> bool:
-        """Check if this approval was delegated"""
-        return self.delegated_from is not None
+    def requires_follow_up(self) -> bool:
+        """Check if this action requires follow-up"""
+        if not isinstance(self.action, str):
+            return False
+        return bool(self.action == ApprovalAction.HOLD.value)
+    
+    @property
+    def action_reason(self) -> Optional[str]:
+        """Get the action reason from context"""
+        if isinstance(self.action_context, dict):
+            return self.action_context.get('reason')
+        return None
+    
+    @property
+    def is_meeting_request(self) -> bool:
+        """Check if this is a meeting request"""
+        if not isinstance(self.action, str):
+            return False
+        return bool(
+            self.action == ApprovalAction.HOLD.value and 
+            self.action_reason == HoldReason.REQUEST_MEETING.value
+        )
+    
+    @property
+    def has_questions(self) -> bool:
+        """Check if this has questions that need answering"""
+        if not isinstance(self.action, str):
+            return False
+        return bool(
+            self.action == ApprovalAction.HOLD.value and 
+            self.action_reason == HoldReason.ASK_QUESTION.value
+        )
+    
+    @property
+    def approval_conditions(self) -> List[str]:
+        """Get approval conditions from notes"""
+        if isinstance(self.notes, dict):
+            return self.notes.get('conditions', [])
+        return []
+    
+    @property
+    def action_display(self) -> str:
+        """Get human-readable action description"""
+        if not isinstance(self.action, str):
+            return "Unknown"
+            
+        reason = self.action_reason
+        if self.action == ApprovalAction.REJECT.value and reason:
+            return f"Rejected: {reason.replace('_', ' ').title()}"
+        elif self.action == ApprovalAction.HOLD.value and reason:
+            return f"On Hold: {reason.replace('_', ' ').title()}"
+        else:
+            return self.action.replace('_', ' ').title()
     
     def __repr__(self):
-        return f"<CapExApprovalHistory(step={self.step_sequence}, action={self.action}, by={self.action_by})>"
+        action_str = str(self.action) if self.action else "None"
+        reason = self.action_reason
+        if reason:
+            action_str += f"/{reason}"
+        return f"<CapExApprovalHistory(step={self.step_sequence}, action={action_str}, by={self.action_by})>"
