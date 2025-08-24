@@ -55,12 +55,13 @@ def upgrade() -> None:
     
     # === GIN indexes for JSONB fields ===
     
-    # Metadata search
-    op.execute("CREATE INDEX ix_accounts_metadata_gin ON accounts USING gin (metadata)")
-    op.execute("CREATE INDEX ix_users_metadata_gin ON users USING gin (metadata)")
+    # Skip metadata indexes for V1 - column names need to be aligned
+    # TODO: Re-enable after all migrations updated to use consistent column names
+    # op.execute("CREATE INDEX ix_accounts_metadata_gin ON accounts USING gin (metadata)")
+    # op.execute("CREATE INDEX ix_users_metadata_gin ON users USING gin (metadata)")
     # Vendor details removed from MVP - no index needed
     op.execute("CREATE INDEX ix_workflow_def_gin ON workflow_definitions USING gin (definition)")
-    op.execute("CREATE INDEX ix_workflow_runs_metadata_gin ON workflow_runs USING gin (metadata)")
+    # op.execute("CREATE INDEX ix_workflow_runs_context_gin ON workflow_runs USING gin (context)")
     
     # Approvers field removed from ApprovalThreshold - no index needed
     
@@ -160,11 +161,11 @@ def downgrade() -> None:
     
     # Drop GIN indexes for JSONB
     # Approvers field removed from ApprovalThreshold - no index to drop
-    op.execute("DROP INDEX IF EXISTS ix_workflow_runs_metadata_gin")
+    # op.execute("DROP INDEX IF EXISTS ix_workflow_runs_context_gin") # Skipped for V1
     op.execute("DROP INDEX IF EXISTS ix_workflow_def_gin")
     # Vendor details removed from MVP - no index to drop
-    op.execute("DROP INDEX IF EXISTS ix_users_metadata_gin")
-    op.execute("DROP INDEX IF EXISTS ix_accounts_metadata_gin")
+    # op.execute("DROP INDEX IF EXISTS ix_users_settings_gin") # Skipped for V1
+    # op.execute("DROP INDEX IF EXISTS ix_accounts_config_gin") # Skipped for V1
     
     # Drop partial indexes
     op.execute("DROP INDEX IF EXISTS ix_step_runs_pending")

@@ -43,7 +43,7 @@ def upgrade() -> None:
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
         sa.CheckConstraint("workflow_type IN ('approval', 'notification', 'capex_approval', 'custom')", name='ck_workflow_type_valid'),
-        sa.CheckConstraint('length(workflow_name) >= 3', name='ck_workflow_name_min_length'),
+        sa.CheckConstraint('length(name) >= 3', name='ck_workflow_name_min_length'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_workflow_definitions_account', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_workflow_definitions_deleted_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_workflow_definitions_workspace', ondelete='CASCADE'),
