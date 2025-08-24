@@ -101,7 +101,7 @@ async def login(
         )
     
     # Check if user is active
-    if user.status != "ACTIVE":
+    if user.status != "active":
         logger.warning(f"Login failed - inactive user: {request.email}")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -111,7 +111,7 @@ async def login(
     # Get user's account memberships
     stmt = select(AccountMembership).where(
         AccountMembership.user_id == user.id,
-        AccountMembership.status == "ACTIVE"
+        AccountMembership.status == "active"
     ).options(selectinload(AccountMembership.account))
     
     result = await session.execute(stmt)
@@ -197,7 +197,7 @@ async def refresh_token(
     # Get user's active account (MVP - use first)
     stmt = select(AccountMembership).where(
         AccountMembership.user_id == current_user.id,
-        AccountMembership.status == "ACTIVE"
+        AccountMembership.status == "active"
     ).options(selectinload(AccountMembership.account))
     
     result = await session.execute(stmt)
@@ -234,7 +234,7 @@ async def get_current_user_info(
     # Get account memberships
     stmt = select(AccountMembership).where(
         AccountMembership.user_id == current_user.id,
-        AccountMembership.status == "ACTIVE"
+        AccountMembership.status == "active"
     ).options(selectinload(AccountMembership.account))
     
     result = await session.execute(stmt)
@@ -311,7 +311,7 @@ async def get_test_token(
     # Get test user's account and workspace memberships
     stmt = select(AccountMembership).where(
         AccountMembership.user_id == user.id,
-        AccountMembership.status == "ACTIVE"
+        AccountMembership.status == "active"
     ).options(selectinload(AccountMembership.account))
     
     result = await session.execute(stmt)

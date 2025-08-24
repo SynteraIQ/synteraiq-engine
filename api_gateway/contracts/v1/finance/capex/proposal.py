@@ -621,6 +621,57 @@ class ProposalResponse(TimestampedContract):
         description="Whether proposal can be edited"
     )
     
+    @classmethod
+    def from_entity(cls, entity):
+        """Create response from CapExProposal entity"""
+        from decimal import Decimal
+        
+        return cls(
+            id=entity.id,
+            proposal_no=entity.proposal_no or f"CPX-{entity.id.hex[:8].upper()}",
+            name=entity.name,  # Entity field is 'name' not 'title'
+            description=entity.description,
+            justification=entity.justification,
+            payback_roi=entity.payback_roi,
+            instructions=entity.notes_for_approval,
+            category=entity.category,
+            status=entity.status,
+            priority=entity.priority,
+            workspace_id=entity.workspace_id,
+            workspace_name=None,  # TODO: Load from relationship
+            aop_project_id=entity.aop_project_id,
+            aop_project_name=None,  # TODO: Load from relationship
+            is_budgeted=entity.category == 'budgeted',
+            currency='INR',  # MVP: Single currency
+            budget_requested=entity.amount,  # Entity field is 'amount'
+            exchange_rate=Decimal('1.0'),
+            budget_base=entity.amount,
+            base_currency='INR',
+            cost_breakdown=entity.cost_breakdown if hasattr(entity, 'cost_breakdown') else None,
+            total_capex=entity.amount,  # Simplified for MVP
+            total_opex=Decimal('0'),
+            total_cost=entity.amount,
+            submitted_by=entity.submitted_by if hasattr(entity, 'submitted_by') else None,
+            submitter_name=None,  # TODO: Load from relationship
+            submitted_at=entity.submitted_at if hasattr(entity, 'submitted_at') else None,
+            approved_by=entity.approved_by if hasattr(entity, 'approved_by') else None,
+            approver_name=None,  # TODO: Load from relationship
+            approved_at=entity.approved_at if hasattr(entity, 'approved_at') else None,
+            approval_notes=entity.approval_notes if hasattr(entity, 'approval_notes') else None,
+            rejection_reason=entity.rejection_reason if hasattr(entity, 'rejection_reason') else None,
+            expected_completion_date=None,  # Field doesn't exist in entity
+            vendor_details={},
+            attachment_count=0,
+            has_attachments=False,
+            attachments=[],
+            workflow_instance_id=str(entity.workflow_instance_id) if hasattr(entity, 'workflow_instance_id') and entity.workflow_instance_id else None,
+            workflow_state={},
+            is_approved=entity.status == 'approved',
+            is_editable=entity.status in ['draft', 'pending'],
+            created_at=entity.created_at,
+            updated_at=entity.updated_at
+        )
+    
     class Config:
         title = "Proposal Response"
         description = "Complete proposal data response"

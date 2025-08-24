@@ -113,7 +113,8 @@ async def get_dashboard_metrics(
     """Get dashboard metrics for proposals."""
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, workspace_id)
-    return ProposalContractMapper.dashboard_schema_to_response(metrics)
+    # Direct conversion from metrics to response
+    return DashboardMetricsResponse(**metrics)
 
 @router.get("/{proposal_id}", response_model=ProposalResponse)
 async def get_proposal(
@@ -123,7 +124,7 @@ async def get_proposal(
 ):
     """Get a specific proposal by ID."""
     service = CapExProposalService(session)
-    proposal = await service.get_proposal(proposal_id, current_user.account_id)
+    proposal = await service.get_proposal(proposal_id, current_user.workspace_id)
 
     if not proposal:
         raise HTTPException(
@@ -131,7 +132,8 @@ async def get_proposal(
             detail="Proposal not found"
         )
 
-    return ProposalContractMapper.schema_to_response(proposal)
+    # Direct conversion from entity to response
+    return ProposalResponse.from_entity(proposal)
 
 @router.post("", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
@@ -147,18 +149,24 @@ async def create_proposal(
 
         service = CapExProposalService(session)
 
-        # Convert contract to schema
-        create_schema = ProposalContractMapper.create_request_to_schema(request)
-        logger.info(f"Converted to schema: {create_schema.model_dump()}")
-
-        # Create proposal with account and user context
+        # Direct call to service with request fields (note: entity uses 'name' not 'title')
         proposal = await service.create_proposal(
-            account_id=current_user.account_id,
-            user_id=current_user.id,
-            data=create_schema
+            session=session,
+            name=request.name,  # Entity field is 'name' not 'title'
+            description=request.description,
+            requested_amount=request.amount,
+            category=request.category,
+            priority=request.priority,
+            justification=request.justification,
+            workspace_id=current_user.workspace_id,
+            created_by=current_user.id,
+            aop_project_id=request.aop_project_id,
+            payback_roi=request.payback_roi,
+            notes_for_approval=request.notes_for_approval
         )
 
-        return ProposalContractMapper.schema_to_response(proposal)
+        # Direct conversion from entity to response
+        return ProposalResponse.from_entity(proposal)
     except Exception as e:
         logger.error(f"Error creating proposal: {str(e)}", exc_info=True)
         raise
@@ -173,26 +181,41 @@ async def update_proposal(
     """Update an existing proposal."""
     service = CapExProposalService(session)
 
-    # Check proposal exists and belongs to account
-    existing = await service.get_proposal(proposal_id, current_user.account_id)
+    # Check proposal exists and belongs to workspace
+    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
 
-    # Convert contract to schema
-    update_schema = ProposalContractMapper.update_request_to_schema(request)
+    # Direct update with request fields
+    update_data = {}
+    if request.name is not None:
+        update_data['name'] = request.name  # Entity field is 'name' not 'title'
+    if request.description is not None:
+        update_data['description'] = request.description
+    if request.amount is not None:
+        update_data['amount'] = request.amount  # Entity field is 'amount'
+    if request.category is not None:
+        update_data['category'] = request.category
+    if request.priority is not None:
+        update_data['priority'] = request.priority
+    if request.justification is not None:
+        update_data['justification'] = request.justification
+    if request.expected_completion_date is not None:
+        update_data['expected_completion_date'] = request.expected_completion_date
+    if request.aop_project_id is not None:
+        update_data['aop_project_id'] = request.aop_project_id
 
-    # Update proposal with account and user context
     proposal = await service.update_proposal(
+        session=session,
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        data=update_schema
+        updated_by=current_user.id,
+        **update_data
     )
 
-    return ProposalContractMapper.schema_to_response(proposal)
+    return ProposalResponse.from_entity(proposal)
 
 @router.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_proposal(
@@ -203,19 +226,27 @@ async def delete_proposal(
     """Delete a proposal."""
     service = CapExProposalService(session)
 
-    # Check proposal exists and belongs to account
-    existing = await service.get_proposal(proposal_id, current_user.account_id)
+    # Check proposal exists and belongs to workspace
+    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
 
-    # Delete proposal with account context
-    await service.delete_proposal(
+    # Soft delete or hard delete based on status
+    if existing.status != 'draft':
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only draft proposals can be deleted"
+        )
+    
+    # Update status to deleted
+    await service.update_proposal(
+        session=session,
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id
+        updated_by=current_user.id,
+        status='deleted'
     )
 
 @router.post("/{proposal_id}/submit", response_model=ProposalResponse)
@@ -228,26 +259,27 @@ async def submit_proposal(
     """Submit a proposal for approval."""
     service = CapExProposalService(session)
 
-    # Check proposal exists and belongs to account
-    existing = await service.get_proposal(proposal_id, current_user.account_id)
+    # Check proposal exists and belongs to workspace
+    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
 
-    # Submit proposal with account and user context
-    from core_platform.schemas.finance.capex import CapExProposalSubmit
-    submit_data = CapExProposalSubmit(notes=notes)
-
-    proposal = await service.submit_proposal(
+    # Update proposal status to submitted
+    from datetime import datetime, timezone
+    proposal = await service.update_proposal(
+        session=session,
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        data=submit_data
+        updated_by=current_user.id,
+        status='submitted',
+        submitted_by=current_user.id,
+        submitted_at=datetime.now(timezone.utc),
+        notes_for_approval=notes
     )
 
-    return ProposalContractMapper.schema_to_response(proposal)
+    return ProposalResponse.from_entity(proposal)
 
 @router.post("/{proposal_id}/approve", response_model=ProposalResponse)
 async def approve_proposal(
@@ -259,26 +291,27 @@ async def approve_proposal(
     """Approve a proposal."""
     service = CapExProposalService(session)
 
-    # Check proposal exists and belongs to account
-    existing = await service.get_proposal(proposal_id, current_user.account_id)
+    # Check proposal exists and belongs to workspace
+    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
 
-    # Approve proposal with account and user context
-    from core_platform.schemas.finance.capex import CapExProposalApprove
-    approve_data = CapExProposalApprove(approval_notes=comments)
-
-    proposal = await service.approve_proposal(
+    # Update proposal status to approved
+    from datetime import datetime, timezone
+    proposal = await service.update_proposal(
+        session=session,
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        data=approve_data
+        updated_by=current_user.id,
+        status='approved',
+        approved_by=current_user.id,
+        approved_at=datetime.now(timezone.utc),
+        approval_notes=comments
     )
 
-    return ProposalContractMapper.schema_to_response(proposal)
+    return ProposalResponse.from_entity(proposal)
 
 @router.post("/{proposal_id}/reject", response_model=ProposalResponse)
 async def reject_proposal(
@@ -290,23 +323,24 @@ async def reject_proposal(
     """Reject a proposal."""
     service = CapExProposalService(session)
 
-    # Check proposal exists and belongs to account
-    existing = await service.get_proposal(proposal_id, current_user.account_id)
+    # Check proposal exists and belongs to workspace
+    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
 
-    # Reject proposal with account and user context
-    from core_platform.schemas.finance.capex import CapExProposalReject
-    reject_data = CapExProposalReject(rejection_reason=reason)
-
-    proposal = await service.reject_proposal(
+    # Update proposal status to rejected
+    from datetime import datetime, timezone
+    proposal = await service.update_proposal(
+        session=session,
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        data=reject_data
+        updated_by=current_user.id,
+        status='rejected',
+        rejection_reason=reason,
+        approved_by=current_user.id,  # Track who rejected
+        approved_at=datetime.now(timezone.utc)  # Track when rejected
     )
 
-    return ProposalContractMapper.schema_to_response(proposal)
+    return ProposalResponse.from_entity(proposal)

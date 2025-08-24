@@ -34,7 +34,7 @@ class CapExProposalService(BaseService):
     async def create_proposal(
         self,
         session: AsyncSession,
-        title: str,
+        name: str,  # Entity field is 'name' not 'title'
         description: str,
         requested_amount: Decimal,
         category: str,
@@ -43,24 +43,36 @@ class CapExProposalService(BaseService):
         workspace_id: UUID,
         created_by: UUID,
         aop_project_id: Optional[UUID] = None,
-        expected_completion_date: Optional[str] = None,
         **additional_data
     ) -> CapExProposal:
         """Create a new CapEx proposal"""
         
+        # Generate proposal number if not provided
+        import datetime
+        proposal_no = additional_data.get('proposal_no')
+        if not proposal_no:
+            # Simple generation: CPX-YYYY-MM-XXXX
+            now = datetime.datetime.now()
+            proposal_no = f"CPX-{now.year}-{now.month:02d}-{now.microsecond % 10000:04d}"
+        
+        # Filter out fields that don't exist in the entity
+        filtered_additional = {k: v for k, v in additional_data.items() 
+                             if k not in ['proposal_no', 'expected_completion_date']}
+        
         proposal = CapExProposal(
-            title=title,
+            name=name,  # Correct field name
             description=description,
-            requested_amount=requested_amount,
+            amount=requested_amount,  # Entity field is 'amount'
             category=category,
             priority=priority,
             justification=justification,
             workspace_id=workspace_id,
             aop_project_id=aop_project_id,
-            expected_completion_date=expected_completion_date,
             status="draft",
+            proposal_no=proposal_no,
+            fiscal_year=datetime.datetime.now().year,  # Current year for MVP
             created_by=created_by,
-            **additional_data
+            **filtered_additional
         )
         
         session.add(proposal)
