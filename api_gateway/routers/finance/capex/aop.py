@@ -9,18 +9,18 @@ from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies import get_current_user as get_current_user_from_deps, CurrentUser
-import api_gateway.dependencies as deps
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
-from core_platform.schemas.finance.capex import (
+from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectResponse,
     AOPProjectWithYearsCreate,
     AOPProjectWithYearsUpdate
 )
+
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/aop")
@@ -136,7 +136,6 @@ async def get_project(
 )
 async def list_projects(
     dept_id: Optional[UUID] = Query(None, description="Filter by department ID"),
-    department: Optional[str] = Query(None, description="Filter by department name"),
     status: Optional[str] = Query(None, description="Filter by status"),
     project_type: Optional[str] = Query(None, description="Filter by project type"),
     min_budget: Optional[float] = Query(None, description="Minimum total budget"),
@@ -152,7 +151,6 @@ async def list_projects(
 
     Args:
         dept_id: Optional department UUID filter
-        department: Optional department name filter
         status: Optional status filter
         project_type: Optional project type filter
         min_budget: Optional minimum total budget filter
@@ -176,7 +174,6 @@ async def list_projects(
     projects = await service.list_projects(
         account_id=current_user.account_id,
         dept_id=dept_id,
-        department=department,
         status=status,
         project_type=project_type,
         min_budget=Decimal(str(min_budget)) if min_budget is not None else None,

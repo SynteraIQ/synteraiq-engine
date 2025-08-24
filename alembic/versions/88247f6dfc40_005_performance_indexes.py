@@ -88,7 +88,7 @@ def upgrade() -> None:
     # Full text search on AOP projects
     op.execute("""
         CREATE INDEX ix_aop_projects_search ON aop_projects 
-        USING gin (to_tsvector('english', coalesce(project_name, '') || ' ' || coalesce(description, '')))
+        USING gin (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, '')))
     """)
     
     # === Date range indexes for reporting ===
@@ -106,7 +106,7 @@ def upgrade() -> None:
     
     # Frequently joined tables
     op.create_index('ix_capex_dept_requester', 'capex_proposals', ['department_id', 'requester_id'], unique=False)
-    op.create_index('ix_aop_dept_manager', 'aop_projects', ['department_id', 'project_manager_id'], unique=False)
+    op.create_index('ix_aop_dept', 'aop_projects', ['department_id'], unique=False)
     op.create_index('ix_user_roles_composite', 'user_roles', ['user_id', 'role_id', 'deleted_at'], unique=False)
     
     # === Specialized indexes for business queries ===
@@ -141,7 +141,7 @@ def downgrade() -> None:
     
     # Drop foreign key performance indexes
     op.drop_index('ix_user_roles_composite', 'user_roles')
-    op.drop_index('ix_aop_dept_manager', 'aop_projects')
+    op.drop_index('ix_aop_dept', 'aop_projects')
     op.drop_index('ix_capex_dept_requester', 'capex_proposals')
     
     # Drop audit trail date range indexes

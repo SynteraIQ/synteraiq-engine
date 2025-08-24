@@ -140,11 +140,9 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             )
         ).options(selectinload(AOPProject.years))
         
-        # Department filtering (support both UUID and string)
+        # Department filtering by UUID
         if dept_id:
             stmt = stmt.where(AOPProject.department_id == dept_id)
-        elif department:
-            stmt = stmt.where(AOPProject.department == department)
         
         if status:
             stmt = stmt.where(AOPProject.status == status)
@@ -203,16 +201,17 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         Returns:
             Dictionary with filter options
         """
-        # Get distinct departments
-        dept_stmt = select(AOPProject.department).where(
+        # Get distinct department IDs
+        # Note: To get department names, we'd need to join with Department table
+        dept_stmt = select(AOPProject.department_id).where(
             and_(
                 AOPProject.account_id == account_id,
-                AOPProject.department.is_not(None)
+                AOPProject.department_id.is_not(None)
             )
         ).distinct()
         
         dept_result = await self.session.execute(dept_stmt)
-        departments = [dept for dept in dept_result.scalars().all() if dept]
+        department_ids = [dept_id for dept_id in dept_result.scalars().all() if dept_id]
         
         # Get distinct statuses
         status_stmt = select(AOPProject.status).where(
@@ -253,7 +252,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         budget_row = budget_result.first()
         
         return {
-            "departments": sorted(departments),
+            "department_ids": sorted(str(d) for d in department_ids),
             "statuses": sorted(statuses),
             "project_types": sorted(project_types),
             "budget_range": {

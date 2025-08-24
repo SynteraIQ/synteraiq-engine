@@ -7,7 +7,6 @@ Simplified CapEx proposal management endpoints.
 import logging
 from typing import Optional
 from uuid import UUID
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,15 +24,7 @@ from api_gateway.contracts.v1.finance.capex.proposal import (
     DashboardMetricsResponse
 )
 
-# Import mapper
-# TODO: Create mapper in v1/mappers
-# from api_gateway.contracts.v1.mappers.proposal_mapper import ProposalContractMapper
 
-# Internal schemas for service layer
-from core_platform.schemas.finance.capex import (
-    CapExProposalCreate,
-    CapExProposalUpdate
-)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/proposals", tags=["proposals"])
@@ -160,7 +151,7 @@ async def create_proposal(
         # Log the incoming request
         logger.info(f"Creating proposal - Raw request: {request.model_dump()}")
         logger.info(f"User: {current_user.email}, Account: {current_user.account_id}")
-        
+
         service = CapExProposalService(session)
 
         # Convert contract to schema

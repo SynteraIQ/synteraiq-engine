@@ -44,7 +44,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     """
     
     # Fields to track in audit log
-    __audit_fields__ = ['name', 'status', 'priority', 'department', 'wbs_number', 'fiscal_year']
+    __audit_fields__ = ['name', 'status', 'priority', 'department_id', 'wbs_number', 'fiscal_year']
     
     __tablename__ = "aop_projects"
     __table_args__ = (
@@ -58,11 +58,10 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     )
     
     # Department Association
-    department = Column(String(100), nullable=False)  # Department name as text (kept for backward compatibility)
     department_id = Column(
         UUID(as_uuid=True), 
         ForeignKey('departments.id', ondelete='SET NULL'),
-        nullable=True,
+        nullable=False,
         comment="Link to Department entity"
     )
     

@@ -103,10 +103,10 @@ class CreateAOPProjectRequest(BaseRequest):
         description="Project description"
     )
 
-    department: str = Field(
+    department_id: UUID = Field(
         ...,
-        description="Department name",
-        example="Information Technology"
+        description="Department ID",
+        example="550e8400-e29b-41d4-a716-446655440000"
     )
 
     # Classification
@@ -169,7 +169,7 @@ class CreateAOPProjectRequest(BaseRequest):
             "example": {
                 "name": "IT Infrastructure Upgrade",
                 "description": "Upgrade data center infrastructure",
-                "department": "Information Technology",
+                "department_id": "550e8400-e29b-41d4-a716-446655440000",
                 "type": "GROWTH",
                 "nature": "INFRASTRUCTURE",
                 "priority": "p2",
@@ -202,9 +202,9 @@ class UpdateAOPProjectRequest(BaseRequest):
         description="Updated description"
     )
 
-    department: Optional[str] = Field(
+    department_id: Optional[UUID] = Field(
         None,
-        description="Updated department"
+        description="Updated department ID"
     )
 
     type: Optional[str] = Field(
@@ -256,6 +256,18 @@ class UpdateAOPProjectRequest(BaseRequest):
     class Config:
         title = "Update AOP Project"
         description = "Contract for updating AOP projects"
+
+
+class AOPProjectWithYearsCreate(BaseRequest):
+    """Contract for creating AOP project with year allocations"""
+    project: CreateAOPProjectRequest = Field(..., description="Project data")
+    years: List[AOPProjectYearRequest] = Field(default_factory=list, description="Year allocations")
+
+
+class AOPProjectWithYearsUpdate(BaseRequest):
+    """Contract for updating AOP project with year allocations"""
+    project: Optional[UpdateAOPProjectRequest] = Field(None, description="Project update data")
+    years: Optional[List[AOPProjectYearRequest]] = Field(None, description="Year allocations")
 
 
 class AOPUploadRequest(BaseRequest):
@@ -333,7 +345,7 @@ class AOPProjectResponse(TimestampedContract):
     project_no: str
     name: str
     description: Optional[str] = None
-    department: str
+    department_id: UUID
 
     # Classification
     type: str

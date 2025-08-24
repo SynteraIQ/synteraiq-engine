@@ -31,10 +31,11 @@ def upgrade() -> None:
     # Create aop_projects table
     op.create_table('aop_projects',
         sa.Column('workspace_id', sa.UUID(), nullable=False),
-        sa.Column('project_code', sa.String(length=50), nullable=False),
-        sa.Column('project_name', sa.String(length=255), nullable=False),
+        sa.Column('project_no', sa.String(length=50), nullable=False),
+        sa.Column('name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('project_type', sa.String(length=50), nullable=False),
+        sa.Column('type', sa.String(length=100), nullable=False),
+        sa.Column('nature', sa.String(length=100), nullable=False),
         sa.Column('category', sa.String(length=100), nullable=True),
         sa.Column('priority', sa.String(length=20), nullable=True),
         sa.Column('status', sa.String(length=50), server_default=sa.text("'active'"), nullable=False),
@@ -42,9 +43,11 @@ def upgrade() -> None:
         sa.Column('end_date', sa.Date(), nullable=True),
         sa.Column('total_budget', sa.Numeric(precision=20, scale=2), nullable=True),
         sa.Column('currency', sa.String(length=3), server_default=sa.text("'INR'"), nullable=False),
-        sa.Column('department_id', sa.UUID(), nullable=True),
-        sa.Column('project_manager_id', sa.UUID(), nullable=True),
-        sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.Column('department_id', sa.UUID(), nullable=False),
+        sa.Column('io_wbs_issued', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('wbs_number', sa.String(length=100), nullable=True),
+        sa.Column('covered_in_mytp', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('fiscal_year', sa.Integer(), nullable=True),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -54,16 +57,14 @@ def upgrade() -> None:
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True, comment='Soft delete timestamp'),
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
-        sa.CheckConstraint("project_type IN ('capex', 'opex', 'mixed')", name='ck_aop_project_type_valid'),
-        sa.CheckConstraint("status IN ('active', 'planned', 'completed', 'cancelled', 'on_hold')", name='ck_aop_project_status_valid'),
+        sa.CheckConstraint('fiscal_year IS NULL OR fiscal_year >= 2020', name='ck_aop_project_valid_fiscal_year'),
         sa.CheckConstraint('total_budget >= 0', name='ck_aop_budget_nonnegative'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_aop_projects_account', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_aop_projects_deleted_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['department_id'], ['departments.id'], name='fk_aop_projects_department', ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['project_manager_id'], ['users.id'], name='fk_aop_projects_manager', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_aop_projects_workspace', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_aop_projects'),
-        sa.UniqueConstraint('workspace_id', 'project_code', name='uq_aop_project_workspace_code'),
+        sa.UniqueConstraint('account_id', 'workspace_id', 'project_no', name='uq_aop_project_tenant_workspace_no'),
         comment='Annual Operating Plan projects for budget tracking'
     )
     op.create_index('ix_aop_projects_account_id', 'aop_projects', ['account_id'], unique=False)
@@ -72,21 +73,26 @@ def upgrade() -> None:
     op.create_index('ix_aop_projects_created_by', 'aop_projects', ['created_by'], unique=False)
     op.create_index('ix_aop_projects_deleted_at', 'aop_projects', ['deleted_at'], unique=False)
     op.create_index('ix_aop_projects_department_id', 'aop_projects', ['department_id'], unique=False)
-    op.create_index('ix_aop_projects_project_code', 'aop_projects', ['project_code'], unique=False)
-    op.create_index('ix_aop_projects_project_manager_id', 'aop_projects', ['project_manager_id'], unique=False)
+    op.create_index('ix_aop_projects_project_no', 'aop_projects', ['project_no'], unique=False)
+    op.create_index('ix_aop_projects_fiscal_year', 'aop_projects', ['fiscal_year'], unique=False)
+    op.create_index('ix_aop_projects_account_workspace', 'aop_projects', ['account_id', 'workspace_id'], unique=False)
     op.create_index('ix_aop_projects_status', 'aop_projects', ['status'], unique=False)
     op.create_index('ix_aop_projects_updated_by', 'aop_projects', ['updated_by'], unique=False)
     op.create_index('ix_aop_projects_workspace_id', 'aop_projects', ['workspace_id'], unique=False)
     
     # Create aop_project_years table
     op.create_table('aop_project_years',
-        sa.Column('aop_project_id', sa.UUID(), nullable=False),
+        sa.Column('project_id', sa.UUID(), nullable=False),
         sa.Column('fiscal_year', sa.Integer(), nullable=False),
-        sa.Column('allocated_budget', sa.Numeric(precision=20, scale=2), nullable=False),
-        sa.Column('consumed_budget', sa.Numeric(precision=20, scale=2), server_default=sa.text('0'), nullable=False),
-        sa.Column('committed_budget', sa.Numeric(precision=20, scale=2), server_default=sa.text('0'), nullable=False),
-        sa.Column('forecast_budget', sa.Numeric(precision=20, scale=2), nullable=True),
-        sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.Column('currency', sa.String(length=3), server_default=sa.text("'USD'"), nullable=False),
+        sa.Column('exchange_rate', sa.Numeric(precision=10, scale=6), server_default=sa.text('1.0'), nullable=False),
+        sa.Column('amount_in_currency', sa.Numeric(precision=15, scale=2), nullable=True),
+        sa.Column('amount_in_base', sa.Numeric(precision=15, scale=2), nullable=True),
+        sa.Column('planned', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
+        sa.Column('actuals_till_date', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
+        sa.Column('estimate', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
+        sa.Column('likely', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
+        sa.Column('approved', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -96,23 +102,24 @@ def upgrade() -> None:
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True, comment='Soft delete timestamp'),
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
-        sa.CheckConstraint('allocated_budget >= 0', name='ck_aop_year_allocated_nonnegative'),
-        sa.CheckConstraint('committed_budget >= 0', name='ck_aop_year_committed_nonnegative'),
-        sa.CheckConstraint('consumed_budget >= 0', name='ck_aop_year_consumed_nonnegative'),
-        sa.CheckConstraint('fiscal_year >= 2020 AND fiscal_year <= 2100', name='ck_aop_year_valid_range'),
+        sa.CheckConstraint('fiscal_year >= 2020 AND fiscal_year <= 2100', name='ck_project_year_valid_fiscal'),
+        sa.CheckConstraint('exchange_rate > 0', name='ck_project_year_positive_exchange_rate'),
+        sa.CheckConstraint('planned >= 0', name='ck_project_year_non_negative_planned'),
+        sa.CheckConstraint('actuals_till_date >= 0', name='ck_project_year_non_negative_actuals'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_aop_project_years_account', ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['aop_project_id'], ['aop_projects.id'], name='fk_aop_project_years_project', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['project_id'], ['aop_projects.id'], name='fk_aop_project_years_project', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_aop_project_years_deleted_by', ondelete='SET NULL'),
         sa.PrimaryKeyConstraint('id', name='pk_aop_project_years'),
-        sa.UniqueConstraint('aop_project_id', 'fiscal_year', name='uq_aop_project_year'),
+        sa.UniqueConstraint('project_id', 'fiscal_year', name='uq_project_year'),
         comment='Yearly budget allocations for AOP projects'
     )
     op.create_index('ix_aop_project_years_account_id', 'aop_project_years', ['account_id'], unique=False)
-    op.create_index('ix_aop_project_years_aop_project_id', 'aop_project_years', ['aop_project_id'], unique=False)
+    op.create_index('ix_project_year_project', 'aop_project_years', ['project_id'], unique=False)
+    op.create_index('ix_project_year_currency', 'aop_project_years', ['currency'], unique=False)
     op.create_index('ix_aop_project_years_created_at', 'aop_project_years', ['created_at'], unique=False)
     op.create_index('ix_aop_project_years_created_by', 'aop_project_years', ['created_by'], unique=False)
     op.create_index('ix_aop_project_years_deleted_at', 'aop_project_years', ['deleted_at'], unique=False)
-    op.create_index('ix_aop_project_years_fiscal_year', 'aop_project_years', ['fiscal_year'], unique=False)
+    op.create_index('ix_project_year_fiscal', 'aop_project_years', ['fiscal_year'], unique=False)
     op.create_index('ix_aop_project_years_updated_by', 'aop_project_years', ['updated_by'], unique=False)
     
     # Create capex_proposals table
