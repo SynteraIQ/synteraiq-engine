@@ -11,8 +11,8 @@ from sqlalchemy import (
     DateTime, Integer, Index
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
-from datetime import datetime
+from sqlalchemy.orm import relationship, validates
+from datetime import datetime, timezone
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin
@@ -93,7 +93,7 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
     uploaded_at = Column(
         DateTime,
         nullable=False,
-        default=datetime.utcnow,
+        default=lambda: datetime.now(timezone.utc),
         comment="Timestamp when file was uploaded"
     )
     
@@ -145,6 +145,33 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
             'text/csv'
         ]
         return self.file_type in doc_types
+    
+    @property
+    def is_valid_type(self) -> bool:
+        """Check if file type is acceptable for CapEx"""
+        return self.is_document or self.is_image
+    
+    # ========== Validations ==========
+    @validates('file_size')
+    def validate_file_size(self, key, value):
+        """Ensure file size is positive and within limits"""
+        if value is not None:
+            if value <= 0:
+                raise ValueError("File size must be positive")
+            # 100MB limit
+            if value > 100 * 1024 * 1024:
+                raise ValueError("File size exceeds 100MB limit")
+        return value
+    
+    @validates('attachment_type')
+    def validate_attachment_type(self, key, value):
+        """Validate attachment type"""
+        valid_types = [t.value for t in AttachmentType]
+        if value and value not in valid_types:
+            # Allow custom types but log warning
+            import logging
+            logging.warning(f"Non-standard attachment type: {value}")
+        return value
     
     def __repr__(self):
         return f"<CapExAttachment(file_name={self.file_name}, proposal_id={self.proposal_id})>"

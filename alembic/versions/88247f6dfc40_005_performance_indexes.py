@@ -62,8 +62,7 @@ def upgrade() -> None:
     op.execute("CREATE INDEX ix_workflow_def_gin ON workflow_definitions USING gin (definition)")
     op.execute("CREATE INDEX ix_workflow_runs_metadata_gin ON workflow_runs USING gin (metadata)")
     
-    # Approvers JSONB in approval thresholds
-    op.execute("CREATE INDEX ix_approval_approvers_gin ON approval_thresholds USING gin (approvers)")
+    # Approvers field removed from ApprovalThreshold - no index needed
     
     # === Text search indexes ===
     
@@ -160,7 +159,7 @@ def downgrade() -> None:
     op.execute("DROP INDEX IF EXISTS ix_accounts_search")
     
     # Drop GIN indexes for JSONB
-    op.execute("DROP INDEX IF EXISTS ix_approval_approvers_gin")
+    # Approvers field removed from ApprovalThreshold - no index to drop
     op.execute("DROP INDEX IF EXISTS ix_workflow_runs_metadata_gin")
     op.execute("DROP INDEX IF EXISTS ix_workflow_def_gin")
     # Vendor details removed from MVP - no index to drop

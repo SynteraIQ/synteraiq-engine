@@ -330,20 +330,28 @@ def upgrade() -> None:
     # === Create Sample Approval Thresholds ===
     
     op.execute(f"""
-        INSERT INTO approval_thresholds (id, workspace_id, name, description, min_amount, max_amount,
-                                        currency, approval_levels, approvers, is_active, 
+        INSERT INTO approval_thresholds (id, workspace_id, min_amount, max_amount,
+                                        approval_role, approval_level, approval_title,
+                                        auto_approve_below, skip_if_budgeted, skip_if_recurring,
+                                        is_active, description,
                                         created_by, updated_by, account_id)
         VALUES 
-        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 'Level 1 - Small', 'Small purchases', 0, 100000,
-         'INR', 1, '{{"levels": [{{"approvers": ["{TEST_USER_ID}"]}}]}}'::jsonb, true,
+        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 0, 100000,
+         'manager', 1, 'Manager Approval',
+         10000, false, false,
+         true, 'Small purchases requiring manager approval',
          '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}'),
         
-        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 'Level 2 - Medium', 'Medium purchases', 100001, 500000,
-         'INR', 2, '{{"levels": [{{"approvers": ["{TEST_USER_ID}"]}}, {{"approvers": ["{TEST_USER_ID}"]}}]}}'::jsonb, true,
+        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 100001, 500000,
+         'director', 2, 'Director Approval',
+         NULL, false, false,
+         true, 'Medium purchases requiring director approval',
          '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}'),
         
-        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 'Level 3 - Large', 'Large purchases', 500001, NULL,
-         'INR', 3, '{{"levels": [{{"approvers": ["{TEST_USER_ID}"]}}, {{"approvers": ["{TEST_USER_ID}"]}}, {{"approvers": ["{TEST_USER_ID}"]}}]}}'::jsonb, true,
+        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 500001, NULL,
+         'vp', 3, 'VP Approval',
+         NULL, true, false,
+         true, 'Large purchases requiring VP approval',
          '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}')
     """)
 

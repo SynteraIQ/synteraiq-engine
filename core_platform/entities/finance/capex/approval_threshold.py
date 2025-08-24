@@ -6,7 +6,7 @@ Each workspace can define thresholds that determine approval requirements.
 """
 
 from decimal import Decimal
-from typing import Optional, Dict, Any
+from typing import Optional
 from sqlalchemy import (
     Column, String, DECIMAL, Integer, Boolean, 
     Index, CheckConstraint, UniqueConstraint
@@ -34,11 +34,9 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     
     Production Features:
     - No overlapping ranges within workspace
-    - Automatic SLA assignment per level
-    - Delegation configuration
     - Auto-approval rules for small amounts
     - Skip conditions for budgeted items
-    - Notification template configuration
+    - Simple role-based approval requirements
     """
     
     __tablename__ = "approval_thresholds"
@@ -56,8 +54,6 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
                        name="ck_threshold_valid_range"),
         CheckConstraint("approval_level > 0 AND approval_level <= 10", 
                        name="ck_threshold_valid_level"),
-        CheckConstraint("sla_hours > 0 AND sla_hours <= 720", 
-                       name="ck_threshold_valid_sla"),
         # Indexes for performance
         Index("ix_threshold_workspace_amount", "workspace_id", "min_amount", "max_amount"),
         Index("ix_threshold_active", "is_active"),
@@ -75,13 +71,6 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         DECIMAL(15, 2),
         nullable=True,  # NULL means no upper limit
         comment="Maximum amount for this threshold (inclusive), NULL = unlimited"
-    )
-    
-    currency = Column(
-        String(3),
-        nullable=False,
-        default="USD",
-        comment="Currency for the threshold amounts"
     )
     
     # ========== Approval Requirements ==========
@@ -103,53 +92,6 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         comment="Display title for approval step (e.g., 'Department Manager Approval')"
     )
     
-    # Additional approvers (optional)
-    requires_additional = Column(
-        String(255),
-        nullable=True,
-        comment="Additional roles required (comma-separated, e.g., 'legal,finance')"
-    )
-    
-    # ========== SLA Configuration ==========
-    sla_hours = Column(
-        Integer,
-        nullable=False,
-        default=48,
-        comment="SLA for approval in hours"
-    )
-    
-    escalation_hours = Column(
-        Integer,
-        nullable=True,
-        comment="Hours before escalation (must be less than sla_hours)"
-    )
-    
-    escalation_role = Column(
-        String(50),
-        nullable=True,
-        comment="Role to escalate to if SLA is approaching"
-    )
-    
-    # ========== Delegation Rules ==========
-    can_delegate = Column(
-        Boolean,
-        nullable=False,
-        default=True,
-        comment="Whether this approval can be delegated"
-    )
-    
-    delegate_to_role = Column(
-        String(50),
-        nullable=True,
-        comment="Default role that can receive delegations"
-    )
-    
-    max_delegation_chain = Column(
-        Integer,
-        nullable=False,
-        default=1,
-        comment="Maximum delegation depth (1 = can delegate once)"
-    )
     
     # ========== Auto-Approval Rules ==========
     auto_approve_below = Column(
@@ -172,21 +114,8 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         comment="Skip if similar proposal was approved recently"
     )
     
-    # ========== Parallel Approval ==========
-    parallel_approval = Column(
-        Boolean,
-        nullable=False,
-        default=False,
-        comment="Whether this level can be approved in parallel with same level"
-    )
     
-    parallel_group = Column(
-        String(50),
-        nullable=True,
-        comment="Group identifier for parallel approvals"
-    )
-    
-    # ========== Status and Validity ==========
+    # ========== Status ==========
     is_active = Column(
         Boolean,
         nullable=False,
@@ -194,43 +123,12 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         comment="Whether this threshold is currently active"
     )
     
-    effective_from = Column(
-        String(20),
-        nullable=True,
-        comment="Date from which this threshold is effective (YYYY-MM-DD)"
-    )
-    
-    effective_to = Column(
-        String(20),
-        nullable=True,
-        comment="Date until which this threshold is effective (YYYY-MM-DD)"
-    )
-    
-    # ========== Notification Configuration ==========
-    notification_template = Column(
-        String(50),
-        nullable=True,
-        comment="Email template to use for notifications"
-    )
-    
-    reminder_frequency_hours = Column(
-        Integer,
-        nullable=False,
-        default=24,
-        comment="How often to send reminders (in hours)"
-    )
     
     # ========== Metadata ==========
     description = Column(
         String(500),
         nullable=True,
         comment="Description of this approval level"
-    )
-    
-    conditions = Column(
-        String(1000),
-        nullable=True,
-        comment="Additional conditions or notes (JSON format)"
     )
     
     # ========== Validations ==========
@@ -255,22 +153,6 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
             raise ValueError(f"{key} must be non-negative")
         return value
     
-    @validates('sla_hours')
-    def validate_sla(self, key, value):
-        """Ensure SLA is reasonable (between 1 hour and 30 days)"""
-        if value is not None:
-            if value < 1:
-                raise ValueError("SLA must be at least 1 hour")
-            if value > 720:  # 30 days
-                raise ValueError("SLA cannot exceed 720 hours (30 days)")
-        return value
-    
-    @validates('escalation_hours')
-    def validate_escalation(self, key, value):
-        """Ensure escalation happens before SLA breach"""
-        if value is not None and self.sla_hours and value >= self.sla_hours:
-            raise ValueError("Escalation must happen before SLA breach")
-        return value
     
     @validates('approval_level')
     def validate_level(self, key, value):
@@ -293,11 +175,14 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         if not self.is_active:
             return False
             
-        if amount < self.min_amount:
+        min_amount = Decimal(str(self.min_amount or 0))
+        if amount < min_amount:
             return False
             
-        if self.max_amount is not None and amount > self.max_amount:
-            return False
+        if self.max_amount is not None:
+            max_amount = Decimal(str(self.max_amount))
+            if amount > max_amount:
+                return False
             
         return True
     
@@ -314,8 +199,10 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
             True if should auto-approve
         """
         # Check auto-approve amount threshold
-        if self.auto_approve_below and amount < self.auto_approve_below:
-            return True
+        if self.auto_approve_below:
+            auto_approve_limit = Decimal(str(self.auto_approve_below))
+            if amount < auto_approve_limit:
+                return True
             
         # Check skip conditions
         if self.skip_if_budgeted and is_budgeted:
@@ -326,51 +213,13 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
             
         return False
     
-    def to_workflow_step(self) -> Dict[str, Any]:
-        """
-        Convert threshold to workflow step configuration.
-        
-        Returns:
-            Dict with workflow step configuration
-        """
-        step_config = {
-            "id": f"approval_level_{self.approval_level}",
-            "name": self.approval_title,
-            "type": "approval",
-            "assignee": {
-                "role": self.approval_role,
-                "additional_roles": self.requires_additional.split(",") if self.requires_additional else []
-            },
-            "timeout_hours": self.sla_hours,
-            "escalation": {
-                "hours": self.escalation_hours,
-                "role": self.escalation_role
-            } if self.escalation_hours else None,
-            "delegation": {
-                "allowed": self.can_delegate,
-                "default_role": self.delegate_to_role,
-                "max_chain": self.max_delegation_chain
-            },
-            "parallel": {
-                "enabled": self.parallel_approval,
-                "group": self.parallel_group
-            } if self.parallel_approval else None,
-            "notification": {
-                "template": self.notification_template,
-                "reminder_hours": self.reminder_frequency_hours
-            },
-            "approval_level": self.approval_level,
-            "min_amount": float(self.min_amount),
-            "max_amount": float(self.max_amount) if self.max_amount else None
-        }
-        
-        return step_config
     
     @property
     def amount_range_display(self) -> str:
         """Get human-readable amount range"""
-        max_str = f"{self.currency} {self.max_amount:,.2f}" if self.max_amount else "unlimited"
-        return f"{self.currency} {self.min_amount:,.2f} - {max_str}"
+        if self.max_amount:
+            return f"${self.min_amount:,.2f} - ${self.max_amount:,.2f}"
+        return f"${self.min_amount:,.2f}+"
     
     @property
     def is_final_approval(self) -> bool:
@@ -378,5 +227,5 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         return self.approval_role in ['board', 'ceo'] or self.approval_level >= 5
     
     def __repr__(self):
-        max_str = f"${self.max_amount:,.2f}" if self.max_amount else "unlimited"
-        return f"<ApprovalThreshold ${self.min_amount:,.2f}-{max_str}: {self.approval_role} (level {self.approval_level})>"
+        range_str = self.amount_range_display
+        return f"<ApprovalThreshold {range_str}: {self.approval_role} (level {self.approval_level})>"
