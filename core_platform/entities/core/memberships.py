@@ -33,7 +33,7 @@ class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
 
     role_hint = Column(String(64))  # optional display-only hint
     status    = Column(String(32), nullable=False, server_default=text("'ACTIVE'"))
-    meta      = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    membership_data = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
         # Unique constraints
@@ -88,7 +88,7 @@ class WorkspaceMembership(Base):
                         comment="User ID who updated this record (no FK constraint)")
 
     status = Column(String(32), nullable=False, server_default=text("'ACTIVE'"))
-    meta   = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    workspace_data = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
         # Performance indexes
