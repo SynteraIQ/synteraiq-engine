@@ -13,8 +13,8 @@ from typing import Optional, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
-from core_platform.repositories.base_repository import BaseRepository
-from core_platform.repositories.cached_repository import CachedRepository
+from core_platform.repositories import BaseRepository
+from core_platform.repositories import CachedRepository
 from core_platform.repositories.repository_factory import RepositoryFactory
 from core_platform.utils.query_builder import QueryBuilder, AggregateBuilder
 

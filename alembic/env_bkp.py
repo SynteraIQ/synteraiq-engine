@@ -10,7 +10,7 @@ from sqlalchemy import engine_from_config, pool
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
 # --- Import your Base + register all models for autogenerate ---
-from core_platform.entities.core.base import Base
+from core_platform.entities.base import Base
 
 # Import all entity classes so they register with SQLAlchemy metadata
 from core_platform.entities.core import (

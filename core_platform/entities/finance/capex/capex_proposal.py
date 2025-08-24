@@ -13,7 +13,8 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    DateTime, DECIMAL, JSON, Index, UniqueConstraint, Boolean
+    DateTime, DECIMAL, JSON, Index, UniqueConstraint, Boolean,
+    CheckConstraint, text, Integer
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship, validates
@@ -60,11 +61,62 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     
     __tablename__ = "capex_proposals"
     __table_args__ = (
+        # Unique constraints
+        UniqueConstraint('workspace_id', 'proposal_no', name='uq_capex_proposal_workspace_no'),
+        
+        # Check constraints for data integrity
+        CheckConstraint('budget_requested > 0', name='ck_capex_positive_budget'),
+        CheckConstraint('exchange_rate > 0', name='ck_capex_positive_exchange'),
+        CheckConstraint('budget_base > 0', name='ck_capex_positive_base'),
+        CheckConstraint(
+            "status IN ('draft', 'submitted', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled')",
+            name='ck_capex_valid_status'
+        ),
+        CheckConstraint(
+            "priority IN ('low', 'medium', 'high', 'critical')",
+            name='ck_capex_valid_priority'
+        ),
+        CheckConstraint(
+            "category IN ('budgeted', 'unbudgeted')",
+            name='ck_capex_valid_category'
+        ),
+        CheckConstraint(
+            "(status = 'draft' AND is_locked = false) OR (status != 'draft')",
+            name='ck_capex_draft_not_locked'
+        ),
+        CheckConstraint(
+            "(status IN ('approved', 'cancelled') AND is_locked = true) OR (status NOT IN ('approved', 'cancelled'))",
+            name='ck_capex_final_locked'
+        ),
+        CheckConstraint(
+            "submission_count >= 0",
+            name='ck_capex_non_negative_submission'
+        ),
+        CheckConstraint(
+            "(current_approval_step IS NULL AND total_approval_steps IS NULL) OR "
+            "(current_approval_step IS NOT NULL AND total_approval_steps IS NOT NULL AND "
+            "current_approval_step > 0 AND current_approval_step <= total_approval_steps)",
+            name='ck_capex_valid_approval_progress'
+        ),
+        
+        # Performance indexes
         Index('ix_capex_proposals_account_status', 'account_id', 'status'),
         Index('ix_capex_proposals_aop_project', 'aop_project_id'),
         Index('ix_capex_proposals_submitted_by', 'submitted_by'),
         Index('ix_capex_proposals_proposal_no', 'proposal_no'),
         Index('ix_capex_proposals_workspace', 'workspace_id'),
+        
+        # Partial indexes for common queries
+        Index('ix_capex_pending_approval', 'workspace_id', 'status', 'priority',
+              postgresql_where=text("status = 'pending_approval'")),
+        Index('ix_capex_draft', 'workspace_id', 'created_by',
+              postgresql_where=text("status = 'draft'")),
+        Index('ix_capex_approved', 'workspace_id', 'approved_at',
+              postgresql_where=text("status = 'approved'")),
+        
+        # Covering index for dashboard queries
+        Index('ix_capex_dashboard', 'workspace_id', 'status', 'priority', 'budget_base',
+              postgresql_include=['name', 'submitted_by', 'current_approval_step', 'proposal_no']),
     )
     
     # ========== Identification ==========
@@ -146,6 +198,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         Integer,
         nullable=False,
         default=0,
+        server_default="0",
         comment="Number of times proposal has been submitted"
     )
     
@@ -269,6 +322,64 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         nullable=False,
         default=dict,
         comment="Current workflow state and metadata"
+    )
+    
+    # ========== Audit & Compliance ==========
+    audit_metadata = Column(
+        JSON,
+        nullable=False,
+        default=dict,
+        comment="Audit metadata: IP, user agent, session ID, request ID"
+    )
+    
+    changes_history = Column(
+        JSON,
+        nullable=False,
+        default=list,
+        comment="Complete history of all changes made to this record"
+    )
+    
+    data_classification = Column(
+        String(50),
+        nullable=False,
+        default="internal",
+        server_default="internal",
+        comment="Data classification: public, internal, confidential, restricted"
+    )
+    
+    # ========== Monitoring & Observability ==========
+    trace_id = Column(
+        String(64),
+        nullable=True,
+        comment="Distributed trace ID for request tracking"
+    )
+    
+    performance_metrics = Column(
+        JSON,
+        nullable=False,
+        default=dict,
+        comment="Performance metrics: processing time, validation time, etc."
+    )
+    
+    # ========== Error Handling ==========
+    retry_count = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="Number of retry attempts for failed operations"
+    )
+    
+    last_error = Column(
+        Text,
+        nullable=True,
+        comment="Last error message if any operation failed"
+    )
+    
+    last_error_at = Column(
+        DateTime,
+        nullable=True,
+        comment="Timestamp of last error"
     )
     
     # ========== Relationships ==========

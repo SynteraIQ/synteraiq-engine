@@ -14,8 +14,8 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
 from core_platform.entities import Account, User, Workspace, AuditLog
-from core_platform.entities.memberships import AccountMembership
-from core_platform.repositories.account_repository import AccountRepository
+from core_platform.entities.core.memberships import AccountMembership
+from core_platform.repositories import AccountRepository
 
 
 class TestAuditSoftDelete:

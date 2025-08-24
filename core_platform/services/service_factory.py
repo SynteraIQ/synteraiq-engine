@@ -13,17 +13,17 @@ import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base_service import BaseService
-from .account_service import AccountService
-from .user_service import UserService
-from .workspace_service import WorkspaceService
-from .rbac_service import RbacService
-from .permission_service import PermissionService
-from .membership_service import MembershipService
+from .core.account_service import AccountService
+from .core.user_service import UserService
+from .core.workspace_service import WorkspaceService
+from .core.rbac_service import RbacService
+from .core.permission_service import PermissionService
+from .core.membership_service import MembershipService
 from .audit_service import AuditService
 from .health_check_service import HealthCheckService
-from .cleanup_service import CleanupService
-from ..utils.logging import get_logger
-from ..exceptions import ValidationException
+# from .cleanup_service import CleanupService  # Removed
+from core_platform.utils.logging import get_logger
+from core_platform.exceptions import ValidationException
 
 logger = get_logger(__name__)
 
@@ -64,7 +64,7 @@ class ServiceFactory:
         'MembershipService': MembershipService,
         'AuditService': AuditService,
         'HealthCheckService': HealthCheckService,
-        'CleanupService': CleanupService,
+        # 'CleanupService': CleanupService,  # Removed
     }
     
     # Service configuration defaults

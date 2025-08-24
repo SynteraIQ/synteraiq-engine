@@ -15,7 +15,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, validator
 from pydantic.types import SecretStr
 
-from ..utils.logging import get_logger
+from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
 

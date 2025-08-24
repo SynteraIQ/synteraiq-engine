@@ -38,7 +38,7 @@ from .enums import (
 )
 
 # Account contracts
-from .account import (
+from .core.account import (
     AccountResponse,
     CreateAccountRequest,
     CreateAccountResponse,
@@ -47,7 +47,7 @@ from .account import (
 )
 
 # Workspace contracts
-from .workspace import (
+from .core.workspace import (
     WorkspaceResponse,
     CreateWorkspaceRequest,
     CreateWorkspaceResponse,
@@ -65,7 +65,7 @@ from .workspace import (
 )
 
 # User contracts
-from .user import (
+from .core.user import (
     UserResponse,
     CreateUserRequest,
     CreateUserResponse,
@@ -78,7 +78,7 @@ from .user import (
 )
 
 # Auth contracts
-from .auth import (
+from .core.auth import (
     LoginRequest,
     LoginResponse,
     RefreshTokenRequest,
@@ -88,7 +88,7 @@ from .auth import (
 )
 
 # RBAC contracts
-from .rbac import (
+from .core.rbac import (
     RoleResponse,
     AssignRoleRequest,
     AssignRoleResponse,
@@ -108,7 +108,7 @@ from .health import (
 )
 
 # File contracts
-from .file import (
+from .core.file import (
     FileStatus,
     FileCategory,
     StorageProvider,
@@ -141,7 +141,7 @@ from .file import (
 )
 
 # Notification contracts
-from .notification import (
+from .core.notification import (
     NotificationType,
     NotificationChannel,
     NotificationPriority,
@@ -173,7 +173,7 @@ from .notification import (
 )
 
 # Audit contracts
-from .audit import (
+from .core.audit import (
     AuditLogEntry,
     ListAuditLogsRequest,
     ListAuditLogsResponse,
@@ -182,7 +182,7 @@ from .audit import (
 )
 
 # Export/Import contracts
-from .export import (
+from .core.export import (
     ExportFormat,
     ExportStatus,
     ExportScope,

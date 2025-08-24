@@ -21,15 +21,15 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
-from ..dependencies import get_db_session
+from core_platform.db.async_session import get_async_session
 from ..contracts.v1.health import (
     HealthCheckResponse,
     ComponentStatus,
     DetailedHealthResponse,
 )
-from core_platform.repositories.account_repository import AccountRepository
-from core_platform.repositories.user_repository import UserRepository
-from core_platform.repositories.workspace_repository import WorkspaceRepository
+from core_platform.repositories import AccountRepository
+from core_platform.repositories import UserRepository
+from core_platform.repositories import WorkspaceRepository
 from core_platform.repositories.monitoring import get_monitor
 from core_platform.config import settings
 
@@ -86,7 +86,7 @@ SERVICE_START_TIME = datetime.now()
 )
 async def health_check(
     check_db: bool = Query(False, description="Include database check"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_async_session)
 ) -> HealthCheckResponse:
     """
     Basic health check endpoint.
@@ -229,7 +229,7 @@ async def liveness_probe() -> HealthCheckResponse:
     }
 )
 async def readiness_probe(
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_async_session)
 ) -> HealthCheckResponse:
     """
     Kubernetes readiness probe endpoint.
@@ -363,7 +363,7 @@ async def readiness_probe(
 async def get_metrics(
     include_slow_queries: bool = Query(False, description="Include slow query details"),
     include_errors: bool = Query(False, description="Include error details"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get comprehensive application metrics.
@@ -534,7 +534,7 @@ async def clear_cache(
         description="Specific repositories to clear (all if not specified)"
     ),
     reset_metrics: bool = Query(False, description="Also reset performance metrics"),
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Clear repository caches and optionally reset metrics.
@@ -707,7 +707,7 @@ async def get_service_info() -> Dict[str, Any]:
     include_in_schema=False  # Hide from public docs
 )
 async def check_dependencies(
-    session: AsyncSession = Depends(get_db_session)
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Check connectivity to external dependencies.

@@ -7,86 +7,43 @@ Provides base classes, mixins, and entity definitions.
 from .base import Base, BaseEntity, MinimalEntity
 from .enums import AccountType, AccountStatus, UserStatus, Currency, validate_enum
 
-# Import models so metadata is populated (important for Alembic autogenerate)
-# These imports are wrapped in try/except to allow gradual entity development
-_all_entities = []
+# Core entities
+from .core.account import Account
+from .core.user import User
+from .core.workspace import Workspace
+from .core.department import Department
 
-try:
-    from .account import Account
-    _all_entities.append("Account")
-except ImportError:
-    pass
+# Membership entities
+from .core.memberships import AccountMembership, WorkspaceMembership
 
-try:
-    from .user import User
-    _all_entities.append("User")
-except ImportError:
-    pass
+# RBAC entities
+from .core.rbac import Role, Permission, RolePermission, UserRole
 
-try:
-    from .workspace import Workspace
-    _all_entities.append("Workspace")
-except ImportError:
-    pass
+# Workflow entities  
+from .workflow import WorkflowDefinition, WorkflowRun, StepRun
 
-try:
-    from .memberships import AccountMembership, WorkspaceMembership
-    _all_entities.extend(["AccountMembership", "WorkspaceMembership"])
-except ImportError:
-    pass
+# Finance entities
+from .finance.capex import (
+    AOPProject, AOPProjectYear,
+    CapExProposal, CapExAttachment,
+    CapExApprovalHistory, ApprovalThreshold
+)
 
-try:
-    from .rbac import Role, Permission, RolePermission, UserRole
-    _all_entities.extend(["Role", "Permission", "RolePermission", "UserRole"])
-except ImportError:
-    pass
-
-try:
-    from .department import Department
-    _all_entities.append("Department")
-except ImportError:
-    pass
-
-try:
-    from .workflow import WorkflowDefinition, WorkflowInstance
-    _all_entities.extend(["WorkflowDefinition", "WorkflowInstance"])
-except ImportError:
-    pass
-
-try:
-    from .audit_log import AuditLog
-    _all_entities.append("AuditLog")
-except ImportError:
-    pass
-
-try:
-    from .audit import (
-        AccountAuditLog, UserAuditLog, WorkspaceAuditLog, 
-        RoleAuditLog
-    )
-    _all_entities.extend([
-        "AccountAuditLog", "UserAuditLog", "WorkspaceAuditLog",
-        "RoleAuditLog"
-    ])
-except ImportError:
-    pass
-
-try:
-    from .finance.capex import (
-        AOPProject, AOPProjectYear,
-        CapExProposal, CapExAttachment,
-        CapExApprovalHistory, ApprovalThreshold
-    )
-    _all_entities.extend([
-        "AOPProject", "AOPProjectYear",
-        "CapExProposal", "CapExAttachment",
-        "CapExApprovalHistory", "ApprovalThreshold"
-    ])
-except ImportError:
-    pass
-
-# Build __all__ dynamically based on what's available
 __all__ = [
+    # Base classes
     "Base", "BaseEntity", "MinimalEntity",
+    # Enums
     "AccountType", "AccountStatus", "UserStatus", "Currency", "validate_enum",
-] + _all_entities
+    # Core entities
+    "Account", "User", "Workspace", "Department",
+    # Memberships
+    "AccountMembership", "WorkspaceMembership",
+    # RBAC
+    "Role", "Permission", "RolePermission", "UserRole",
+    # Workflow
+    "WorkflowDefinition", "WorkflowRun", "StepRun",
+    # Finance
+    "AOPProject", "AOPProjectYear",
+    "CapExProposal", "CapExAttachment",
+    "CapExApprovalHistory", "ApprovalThreshold",
+]

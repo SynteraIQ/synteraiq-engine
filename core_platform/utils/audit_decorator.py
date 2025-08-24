@@ -14,8 +14,8 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..services.audit_service import AuditService, AuditSeverity
-from ..entities.base import BaseEntity
-from ..utils.logging import get_logger
+from core_platform.entities.base import BaseEntity
+from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
 

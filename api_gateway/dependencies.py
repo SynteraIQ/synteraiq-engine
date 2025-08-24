@@ -14,13 +14,13 @@ from sqlalchemy import select
 from pydantic import BaseModel
 
 from core_platform.db.async_session import get_async_session
-from api_gateway.services.core.token_service import decode_token
-from core_platform.entities.user import User
-from core_platform.entities.account import Account
+from core_platform.services.token_service import decode_token
+from core_platform.entities.core.user import User
+from core_platform.entities.core.account import Account
 from core_platform.services.account_service import AccountService
-from core_platform.repositories.account_repository import AccountRepository
-from core_platform.repositories.user_repository import UserRepository
-from core_platform.repositories.workspace_repository import WorkspaceRepository
+from core_platform.repositories import AccountRepository
+from core_platform.repositories import UserRepository
+from core_platform.repositories import WorkspaceRepository
 from core_platform.utils.email_service import EmailService
 
 

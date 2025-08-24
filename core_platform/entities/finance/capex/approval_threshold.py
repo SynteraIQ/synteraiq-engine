@@ -15,10 +15,10 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import validates, relationship
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import WorkspaceEntityMixin
+from core_platform.entities.mixins import WorkspaceEntityMixin, AuditMixin
 
 
-class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin):
+class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     """
     Configures approval requirements based on proposal amounts.
     

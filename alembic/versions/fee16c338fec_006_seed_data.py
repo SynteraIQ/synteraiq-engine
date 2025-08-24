@@ -1,0 +1,387 @@
+"""006_seed_data
+
+Revision ID: fee16c338fec
+Revises: 88247f6dfc40
+Create Date: 2025-08-24 22:25:00.734511
+
+Initial seed data for bootstrap:
+- Test account and workspace
+- Default permissions
+- Default roles
+- Test user for development
+
+"""
+from typing import Sequence, Union
+from uuid import uuid4
+from datetime import datetime
+
+from alembic import op
+import sqlalchemy as sa
+from sqlalchemy import text
+from sqlalchemy.sql import table, column
+from sqlalchemy.dialects import postgresql
+
+# revision identifiers, used by Alembic.
+revision: str = 'fee16c338fec'
+down_revision: Union[str, None] = '88247f6dfc40'
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+# Generate consistent UUIDs for references
+SYSTEM_USER_ID = '00000000-0000-0000-0000-000000000000'
+TEST_USER_ID = str(uuid4())
+TEST_ACCOUNT_ID = str(uuid4())
+TEST_WORKSPACE_ID = str(uuid4())
+TEST_DEPT_ID = str(uuid4())
+
+# Role IDs
+SUPER_ADMIN_ROLE_ID = str(uuid4())
+ACCOUNT_ADMIN_ROLE_ID = str(uuid4())
+WORKSPACE_ADMIN_ROLE_ID = str(uuid4())
+FINANCE_MANAGER_ROLE_ID = str(uuid4())
+EMPLOYEE_ROLE_ID = str(uuid4())
+VIEWER_ROLE_ID = str(uuid4())
+
+# Permission IDs
+PERM_ACCOUNT_CREATE = str(uuid4())
+PERM_ACCOUNT_READ = str(uuid4())
+PERM_ACCOUNT_UPDATE = str(uuid4())
+PERM_ACCOUNT_DELETE = str(uuid4())
+
+PERM_USER_CREATE = str(uuid4())
+PERM_USER_READ = str(uuid4())
+PERM_USER_UPDATE = str(uuid4())
+PERM_USER_DELETE = str(uuid4())
+
+PERM_WORKSPACE_CREATE = str(uuid4())
+PERM_WORKSPACE_READ = str(uuid4())
+PERM_WORKSPACE_UPDATE = str(uuid4())
+PERM_WORKSPACE_DELETE = str(uuid4())
+
+PERM_CAPEX_CREATE = str(uuid4())
+PERM_CAPEX_READ = str(uuid4())
+PERM_CAPEX_UPDATE = str(uuid4())
+PERM_CAPEX_DELETE = str(uuid4())
+PERM_CAPEX_APPROVE = str(uuid4())
+
+PERM_WORKFLOW_CREATE = str(uuid4())
+PERM_WORKFLOW_READ = str(uuid4())
+PERM_WORKFLOW_EXECUTE = str(uuid4())
+
+
+def upgrade() -> None:
+    # Create test user with pre-hashed password for Test@123
+    op.execute(f"""
+        INSERT INTO users (id, email, password_hash, first_name, last_name, display_name, 
+                          status, email_verified, created_by, updated_by)
+        VALUES (
+            '{TEST_USER_ID}',
+            'test@example.com',
+            '$2b$12$Oo/PBTKfglb0Ur0NyBOPuO/Y1gh2YusFwtlWZr.Q/1v41mgIl2I8y',
+            'Test',
+            'User',
+            'Test User',
+            'ACTIVE',
+            true,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Create test account
+    op.execute(f"""
+        INSERT INTO accounts (id, name, slug, display_name, description, type, status,
+                             country, currency, timezone, language, subscription_tier,
+                             max_workspaces, max_users, created_by, updated_by)
+        VALUES (
+            '{TEST_ACCOUNT_ID}',
+            'Example Corporation',
+            'example-corp',
+            'Example Corporation',
+            'Test account for development and testing',
+            'BUSINESS',
+            'ACTIVE',
+            'IND',
+            'INR',
+            'Asia/Kolkata',
+            'en-IN',
+            'enterprise',
+            100,
+            500,
+            '{TEST_USER_ID}',
+            '{TEST_USER_ID}'
+        )
+    """)
+    
+    # Create default workspace
+    op.execute(f"""
+        INSERT INTO workspaces (id, account_id, name, slug, description, is_default,
+                               created_by, updated_by)
+        VALUES (
+            '{TEST_WORKSPACE_ID}',
+            '{TEST_ACCOUNT_ID}',
+            'Default Workspace',
+            'default',
+            'Default workspace for Example Corporation',
+            true,
+            '{TEST_USER_ID}',
+            '{TEST_USER_ID}'
+        )
+    """)
+    
+    # Create test department
+    op.execute(f"""
+        INSERT INTO departments (id, account_id, code, name, description, currency, 
+                               is_active, created_by, updated_by)
+        VALUES (
+            '{TEST_DEPT_ID}',
+            '{TEST_ACCOUNT_ID}',
+            'IT',
+            'Information Technology',
+            'IT Department',
+            'INR',
+            true,
+            '{TEST_USER_ID}',
+            '{TEST_USER_ID}'
+        )
+    """)
+    
+    # === Create Permissions ===
+    
+    # Account permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        VALUES 
+        ('{PERM_ACCOUNT_CREATE}', 'account.create', 'Create new accounts', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ACCOUNT_READ}', 'account.read', 'View account details', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ACCOUNT_UPDATE}', 'account.update', 'Update account information', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ACCOUNT_DELETE}', 'account.delete', 'Delete accounts', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # User permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        VALUES 
+        ('{PERM_USER_CREATE}', 'user.create', 'Create new users', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_USER_READ}', 'user.read', 'View user details', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_USER_UPDATE}', 'user.update', 'Update user information', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_USER_DELETE}', 'user.delete', 'Delete users', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Workspace permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        VALUES 
+        ('{PERM_WORKSPACE_CREATE}', 'workspace.create', 'Create new workspaces', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKSPACE_READ}', 'workspace.read', 'View workspace details', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKSPACE_UPDATE}', 'workspace.update', 'Update workspace information', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKSPACE_DELETE}', 'workspace.delete', 'Delete workspaces', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # CapEx permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        VALUES 
+        ('{PERM_CAPEX_CREATE}', 'capex.create', 'Create CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_READ}', 'capex.read', 'View CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_UPDATE}', 'capex.update', 'Update CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_DELETE}', 'capex.delete', 'Delete CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_APPROVE}', 'capex.approve', 'Approve CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Workflow permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        VALUES 
+        ('{PERM_WORKFLOW_CREATE}', 'workflow.create', 'Create workflow definitions', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKFLOW_READ}', 'workflow.read', 'View workflow definitions', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKFLOW_EXECUTE}', 'workflow.execute', 'Execute workflows', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # === Create Roles ===
+    
+    op.execute(f"""
+        INSERT INTO roles (id, name, slug, description, created_by, updated_by)
+        VALUES 
+        ('{SUPER_ADMIN_ROLE_ID}', 'Super Admin', 'super-admin', 'Full system access', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', 'Account Admin', 'account-admin', 'Account-level administration', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{WORKSPACE_ADMIN_ROLE_ID}', 'Workspace Admin', 'workspace-admin', 'Workspace-level administration', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', 'Finance Manager', 'finance-manager', 'Finance and CapEx management', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', 'Employee', 'employee', 'Standard employee access', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', 'Viewer', 'viewer', 'Read-only access', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # === Assign Permissions to Roles ===
+    
+    # Super Admin gets everything
+    op.execute(f"""
+        INSERT INTO role_permissions (role_id, permission_id, created_by)
+        SELECT '{SUPER_ADMIN_ROLE_ID}', id, '{SYSTEM_USER_ID}'
+        FROM permissions
+    """)
+    
+    # Account Admin gets account/user/workspace management
+    op.execute(f"""
+        INSERT INTO role_permissions (role_id, permission_id, created_by)
+        VALUES 
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_ACCOUNT_READ}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_ACCOUNT_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_USER_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_USER_READ}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_USER_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_USER_DELETE}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_WORKSPACE_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_WORKSPACE_READ}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_WORKSPACE_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_WORKSPACE_DELETE}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Finance Manager gets CapEx and workflow permissions
+    op.execute(f"""
+        INSERT INTO role_permissions (role_id, permission_id, created_by)
+        VALUES 
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_READ}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_DELETE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_APPROVE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_WORKFLOW_EXECUTE}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Employee gets basic CapEx permissions
+    op.execute(f"""
+        INSERT INTO role_permissions (role_id, permission_id, created_by)
+        VALUES 
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_CAPEX_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_CAPEX_READ}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_CAPEX_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_WORKFLOW_EXECUTE}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Viewer gets read-only permissions
+    op.execute(f"""
+        INSERT INTO role_permissions (role_id, permission_id, created_by)
+        VALUES 
+        ('{VIEWER_ROLE_ID}', '{PERM_ACCOUNT_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_USER_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_WORKSPACE_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_CAPEX_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # === Create Memberships ===
+    
+    # Add test user to account
+    op.execute(f"""
+        INSERT INTO account_memberships (id, account_id, user_id, username, status, created_by, updated_by)
+        VALUES (
+            '{uuid4()}',
+            '{TEST_ACCOUNT_ID}',
+            '{TEST_USER_ID}',
+            'test',
+            'ACTIVE',
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Add test user to workspace
+    op.execute(f"""
+        INSERT INTO workspace_memberships (workspace_id, user_id, status, created_by, updated_by)
+        VALUES (
+            '{TEST_WORKSPACE_ID}',
+            '{TEST_USER_ID}',
+            'ACTIVE',
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # === Assign Roles to Test User ===
+    
+    # Make test user Account Admin for test account
+    op.execute(f"""
+        INSERT INTO user_roles (id, user_id, role_id, account_id, created_by, updated_by)
+        VALUES (
+            '{uuid4()}',
+            '{TEST_USER_ID}',
+            '{ACCOUNT_ADMIN_ROLE_ID}',
+            '{TEST_ACCOUNT_ID}',
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Also make test user Finance Manager
+    op.execute(f"""
+        INSERT INTO user_roles (id, user_id, role_id, account_id, created_by, updated_by)
+        VALUES (
+            '{uuid4()}',
+            '{TEST_USER_ID}',
+            '{FINANCE_MANAGER_ROLE_ID}',
+            '{TEST_ACCOUNT_ID}',
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # === Create Sample Approval Thresholds ===
+    
+    op.execute(f"""
+        INSERT INTO approval_thresholds (id, workspace_id, name, description, min_amount, max_amount,
+                                        currency, approval_levels, approvers, is_active, 
+                                        created_by, updated_by, account_id)
+        VALUES 
+        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 'Level 1 - Small', 'Small purchases', 0, 100000,
+         'INR', 1, '{{"levels": [{{"approvers": ["{TEST_USER_ID}"]}}]}}'::jsonb, true,
+         '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}'),
+        
+        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 'Level 2 - Medium', 'Medium purchases', 100001, 500000,
+         'INR', 2, '{{"levels": [{{"approvers": ["{TEST_USER_ID}"]}}, {{"approvers": ["{TEST_USER_ID}"]}}]}}'::jsonb, true,
+         '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}'),
+        
+        ('{uuid4()}', '{TEST_WORKSPACE_ID}', 'Level 3 - Large', 'Large purchases', 500001, NULL,
+         'INR', 3, '{{"levels": [{{"approvers": ["{TEST_USER_ID}"]}}, {{"approvers": ["{TEST_USER_ID}"]}}, {{"approvers": ["{TEST_USER_ID}"]}}]}}'::jsonb, true,
+         '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}')
+    """)
+
+
+def downgrade() -> None:
+    # Delete in reverse order due to foreign key constraints
+    
+    # Delete approval thresholds
+    op.execute(f"DELETE FROM approval_thresholds WHERE workspace_id = '{TEST_WORKSPACE_ID}'")
+    
+    # Delete user roles
+    op.execute(f"DELETE FROM user_roles WHERE user_id = '{TEST_USER_ID}'")
+    
+    # Delete memberships
+    op.execute(f"DELETE FROM workspace_memberships WHERE user_id = '{TEST_USER_ID}'")
+    op.execute(f"DELETE FROM account_memberships WHERE user_id = '{TEST_USER_ID}'")
+    
+    # Delete role permissions
+    op.execute(f"""
+        DELETE FROM role_permissions 
+        WHERE role_id IN ('{SUPER_ADMIN_ROLE_ID}', '{ACCOUNT_ADMIN_ROLE_ID}', 
+                         '{WORKSPACE_ADMIN_ROLE_ID}', '{FINANCE_MANAGER_ROLE_ID}',
+                         '{EMPLOYEE_ROLE_ID}', '{VIEWER_ROLE_ID}')
+    """)
+    
+    # Delete roles
+    op.execute(f"""
+        DELETE FROM roles 
+        WHERE id IN ('{SUPER_ADMIN_ROLE_ID}', '{ACCOUNT_ADMIN_ROLE_ID}', 
+                    '{WORKSPACE_ADMIN_ROLE_ID}', '{FINANCE_MANAGER_ROLE_ID}',
+                    '{EMPLOYEE_ROLE_ID}', '{VIEWER_ROLE_ID}')
+    """)
+    
+    # Delete permissions
+    op.execute("DELETE FROM permissions WHERE created_by = '{}'".format(SYSTEM_USER_ID))
+    
+    # Delete test data
+    op.execute(f"DELETE FROM departments WHERE id = '{TEST_DEPT_ID}'")
+    op.execute(f"DELETE FROM workspaces WHERE id = '{TEST_WORKSPACE_ID}'")
+    op.execute(f"DELETE FROM accounts WHERE id = '{TEST_ACCOUNT_ID}'")
+    op.execute(f"DELETE FROM users WHERE id = '{TEST_USER_ID}'")

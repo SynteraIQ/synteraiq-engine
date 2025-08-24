@@ -5,7 +5,7 @@ Auth Engine Core - Core authentication and authorization components
 # Avoid circular imports - these will be imported when needed
 # from ...services.auth_service import AuthService
 # from ...services.token_service import TokenService
-from ..exceptions import (
+from core_platform.exceptions import (
     AuthEngineError,
     AuthenticationError,
     AuthorizationError,

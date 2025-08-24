@@ -7,8 +7,8 @@ Provides centralized repository creation and management.
 from typing import TypeVar, Type, Dict, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.repositories.base_repository import BaseRepository
-from core_platform.repositories.cached_repository import CachedRepository
+from core_platform.repositories import BaseRepository
+from core_platform.repositories import CachedRepository
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)

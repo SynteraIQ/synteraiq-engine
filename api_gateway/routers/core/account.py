@@ -7,6 +7,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status, Response, Query
 from fastapi.responses import JSONResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...contracts.v1 import (
     CreateAccountRequest,
@@ -14,9 +15,10 @@ from ...contracts.v1 import (
     UpdateAccountRequest,
     AccountResponse,
 )
-from ...dependencies import get_account_service, get_current_user
-from core_platform.services.account_service import AccountService
-from core_platform.entities.user import User
+from api_gateway.dependencies import get_current_user
+from core_platform.db.async_session import get_async_session
+from core_platform.services.core.account_service import AccountService
+from core_platform.entities.core.user import User
 from core_platform.exceptions.business import (
     ResourceNotFoundException,
     DuplicateResourceException,
@@ -24,7 +26,7 @@ from core_platform.exceptions.business import (
 )
 from core_platform.config import settings
 from core_platform.db.async_session import AsyncSessionLocal
-from core_platform.repositories.user_repository import UserRepository
+from core_platform.repositories import UserRepository
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +129,7 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
 async def public_signup(
     request: CreateAccountRequest,
     response: Response,
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
 ) -> CreateAccountResponse:
     """
     Public signup endpoint for on-premise customers.
@@ -152,6 +154,9 @@ async def public_signup(
         
         # Generate slug from organization name
         from core_platform.utils.slugify import slugify
+        
+        # Create service instance
+        service = AccountService(session)
         
         # Prepare account data
         account_data = {
@@ -304,7 +309,7 @@ async def public_signup(
 async def check_availability(
     organization_name: Optional[str] = Query(None, description="Organization name to check"),
     email: Optional[str] = Query(None, description="Email address to check"),
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
 ) -> Dict[str, Any]:
     """
     Check availability before signup.
@@ -313,6 +318,9 @@ async def check_availability(
     Returns availability status and suggestions for alternatives if not available.
     """
     try:
+        # Create service instance
+        service = AccountService(session)
+        
         result = {"success": True}
         
         if organization_name:
@@ -484,7 +492,7 @@ async def get_signup_config() -> Dict[str, Any]:
 @router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_account(
     request: CreateAccountRequest,
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -523,7 +531,7 @@ async def create_account(
 @router.get("/{account_id}")
 async def get_account(
     account_id: UUID,
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Get account details by ID."""
@@ -542,7 +550,7 @@ async def get_account(
 async def update_account(
     account_id: UUID,
     request: UpdateAccountRequest,
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Update account details."""
@@ -567,7 +575,7 @@ async def delete_account(
     reason: str = Query("Deleted by admin", description="Reason for deletion"),
     cascade_workspaces: bool = Query(True, description="Also delete workspaces"),
     cascade_memberships: bool = Query(True, description="Also deactivate memberships"),
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -616,7 +624,7 @@ async def restore_account(
     reason: str = Query("Restored by admin", description="Reason for restoration"),
     restore_workspaces: bool = Query(True, description="Also restore workspaces"),
     restore_memberships: bool = Query(True, description="Also restore memberships"),
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -663,7 +671,7 @@ async def restore_account(
 @router.get("/{account_id}/deletion-impact")
 async def get_deletion_impact(
     account_id: UUID,
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -689,7 +697,7 @@ async def get_deletion_impact(
 async def get_account_audit_trail(
     account_id: UUID,
     limit: int = Query(100, ge=1, le=1000, description="Maximum audit logs to return"),
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -733,7 +741,7 @@ async def list_accounts(
     search: Optional[str] = Query(None, description="Search in name, slug, email"),
     status: Optional[str] = Query(None, description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by type"),
-    service: AccountService = Depends(get_account_service),
+    session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """List accounts with pagination and search."""

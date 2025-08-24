@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import StandardEntityMixin, WorkspaceEntityMixin
+from core_platform.entities.mixins import StandardEntityMixin, WorkspaceEntityMixin, AuditMixin
 
 
 class ProjectPriority(str, enum.Enum):
@@ -26,7 +26,7 @@ class ProjectPriority(str, enum.Enum):
     LOW = "low"
 
 
-class AOPProject(BaseEntity, WorkspaceEntityMixin):
+class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     """
     AOP Project entity - represents a budgeted project line item.
     
@@ -179,7 +179,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
         return f"<AOPProject(project_no={self.project_no}, name={self.name}, status={self.status})>"
 
 
-class AOPProjectYear(BaseEntity, StandardEntityMixin):
+class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
     """
     AOP Project Year - represents financial allocation for a specific fiscal year.
     

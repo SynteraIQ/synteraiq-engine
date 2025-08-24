@@ -9,25 +9,25 @@ Provides a clean abstraction over database operations with:
 """
 
 from .base_repository import BaseRepository
-from .audited_repository import AuditedRepository
+from .core.audited import AuditedRepository
 from .cached_repository import CachedRepository
 from .cache_mixin import CacheMixin
 from .monitoring import RepositoryMonitor
 from .repository_factory import RepositoryFactory
 
 # Core repositories
-from .account_repository import AccountRepository
-from .user_repository import UserRepository
-from .workspace_repository import WorkspaceRepository
+from .core.account import AccountRepository
+from .core.user import UserRepository
+from .core.workspace import WorkspaceRepository
 
 # Membership repositories
-from .account_membership_repository import AccountMembershipRepository
-from .workspace_membership_repository import WorkspaceMembershipRepository
+from .core.account_membership import AccountMembershipRepository
+from .core.workspace_membership import WorkspaceMembershipRepository
 
 # RBAC repositories
-from .role_repository import RoleRepository
-from .permission_repository import PermissionRepository
-from .user_role_repository import UserRoleRepository
+from .core.role import RoleRepository
+from .core.permission import PermissionRepository
+from .core.user_role import UserRoleRepository
 
 __all__ = [
     # Base classes

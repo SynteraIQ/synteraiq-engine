@@ -36,17 +36,17 @@ Usage:
 
 # Core service imports
 from .base_service import BaseService
-from .account_service import AccountService
-from .rbac_service import RbacService
-from .user_service import UserService
-from .workspace_service import WorkspaceService
-from .membership_service import MembershipService
-from .permission_service import PermissionService
+from .core.account_service import AccountService
+from .core.rbac_service import RbacService
+from .core.user_service import UserService
+from .core.workspace_service import WorkspaceService
+from .core.membership_service import MembershipService
+from .core.permission_service import PermissionService
 
 # System service imports
 from .audit_service import AuditService, AuditSeverity, AuditMaintenanceService
-from .cleanup_service import CleanupService
-from .health_check_service import HealthCheckService, HealthStatus, ComponentHealth
+# from .cleanup_service import CleanupService  # Removed - will implement with entity-specific audit tables
+from .health_check_service import HealthCheckService
 
 # Service infrastructure imports
 from .service_factory import ServiceFactory, get_service_factory
@@ -84,10 +84,10 @@ __all__ = [
     "AuditService",
     "AuditSeverity",
     "AuditMaintenanceService",
-    "CleanupService",
+    # "CleanupService",  # Removed - will implement with entity-specific audit tables
     "HealthCheckService",
-    "HealthStatus",
-    "ComponentHealth",
+    # "HealthStatus",  # May not exist
+    # "ComponentHealth",  # May not exist
     
     # Service infrastructure
     "ServiceFactory",

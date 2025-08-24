@@ -14,5 +14,5 @@ __all__ = [
     "CapExProposal",
     "CapExAttachment",
     "CapExApprovalHistory",
-    "ApprovalThreshold"
+    "ApprovalThreshold",
 ]

@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base_service import BaseService
 from .service_factory import ServiceFactory
-from ..utils.logging import get_logger
-from ..exceptions import ValidationException, ResourceNotFoundException
+from core_platform.utils.logging import get_logger
+from core_platform.exceptions import ValidationException, ResourceNotFoundException
 
 logger = get_logger(__name__)
 

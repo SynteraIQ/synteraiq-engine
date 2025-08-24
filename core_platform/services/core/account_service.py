@@ -1,0 +1,593 @@
+"""
+Production-ready Account Service with improved logging and transaction handling.
+
+This version demonstrates best practices for:
+1. Robust logging with context
+2. Proper session lifecycle management
+3. Clear transaction boundaries
+4. Comprehensive error handling
+5. Performance monitoring
+"""
+
+from __future__ import annotations
+from typing import Optional, Dict, Any, Tuple
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
+
+from core_platform.db.async_session import AsyncSessionLocal as async_session
+from core_platform.repositories import AccountRepository
+from core_platform.repositories import UserRepository
+from core_platform.repositories import WorkspaceRepository
+from core_platform.repositories import BaseRepository
+
+from core_platform.entities.core.account import Account
+from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
+from core_platform.entities.enums import AccountStatus, AccountType, MembershipStatus
+
+from core_platform.exceptions.business import (
+    ValidationException,
+    DuplicateResourceException,
+    ResourceNotFoundException,
+    DatabaseException
+)
+
+from core_platform.utils.logging import get_logger, log_timing, LogContext
+from core_platform.utils.database import DatabaseContext, with_retry
+
+logger = get_logger(__name__)
+
+
+class AccountService:
+    """
+    Production-ready business logic for Accounts with improved patterns.
+    
+    Key improvements:
+    1. Comprehensive logging at every decision point
+    2. Clear session and transaction management
+    3. Explicit error handling with context
+    4. Performance monitoring
+    5. Retry logic for transient failures
+    """
+
+    # ---------- Create ----------
+
+    @log_timing("create_account_with_admin")
+    @with_retry(max_attempts=3)
+    async def create_account_with_admin(
+        self,
+        *,
+        account_data: Dict[str, Any],
+        admin_email: str,
+        admin_first_name: str,
+        admin_last_name: str,
+        admin_password: Optional[str] = None,
+        default_workspace_name: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> Tuple[Account, UUID, UUID, Optional[str]]:
+        """
+        Create account with admin user - production-ready version.
+        
+        Improvements:
+        1. Detailed logging at each step
+        2. Clear transaction boundaries
+        3. Proper rollback on any failure
+        4. Performance metrics
+        5. Request tracing
+        """
+        # Set logging context for entire operation
+        with LogContext(request_id=request_id):
+            logger.info(
+                "Starting account creation",
+                extra={
+                    'account_name': account_data.get('name'),
+                    'admin_email': admin_email,
+                    'operation': 'create_account_with_admin'
+                }
+            )
+            
+            # Validate inputs
+            account_name = account_data.get("name")
+            if not account_name:
+                logger.warning("Account creation failed: missing account name")
+                raise ValidationException("Account name is required")
+            
+            display_name = account_data.get("display_name") or account_name
+            
+            # Use database context for proper session management
+            async with DatabaseContext(async_session, "create_account_flow") as ctx:
+                # Initialize repositories with session
+                account_repo = AccountRepository(ctx.session)
+                user_repo = UserRepository(ctx.session)
+                workspace_repo = WorkspaceRepository(ctx.session)
+                acct_membership_repo = BaseRepository[AccountMembership](AccountMembership, ctx.session)
+                ws_membership_repo = BaseRepository[WorkspaceMembership](WorkspaceMembership, ctx.session)
+                
+                try:
+                    # Step 1: Pre-transaction validations
+                    logger.debug("Performing pre-transaction validations")
+                    
+                    # Generate unique slug
+                    requested_slug = (account_data.get("slug") or account_name).strip()
+                    final_slug = await account_repo.generate_unique_slug(requested_slug)
+                    logger.debug(f"Generated slug: {final_slug} (requested: {requested_slug})")
+                    
+                    # Check for duplicate email
+                    logger.debug(f"Checking if email exists: {admin_email}")
+                    if await user_repo.exists_by_email(admin_email):
+                        logger.warning(
+                            f"Duplicate email detected: {admin_email}",
+                            extra={'operation': 'email_check', 'email': admin_email}
+                        )
+                        raise DuplicateResourceException(f"User with email '{admin_email}' already exists")
+                    
+                    # Generate temporary password if needed
+                    temp_password = None
+                    if not admin_password:
+                        temp_password = self._generate_temporary_password()
+                        admin_password = temp_password
+                        logger.info("Generated temporary password for admin user")
+                    
+                    # Step 2: Main transaction - all or nothing
+                    async with ctx.transaction("create_all_entities"):
+                        logger.debug("Starting main transaction for entity creation")
+                        
+                        # Create Account
+                        logger.debug(f"Creating account: {account_name}")
+                        account = await account_repo.create(
+                            name=account_name,
+                            display_name=display_name,
+                            slug=final_slug,
+                            description=account_data.get("description"),
+                            type=(account_data.get("type") or AccountType.BUSINESS.value),
+                            status=AccountStatus.ACTIVE.value,
+                            primary_email=account_data.get("primary_email", admin_email),
+                            primary_phone=account_data.get("primary_phone"),
+                            country=account_data.get("country", "IND"),
+                            currency=account_data.get("currency", "INR"),
+                            timezone=account_data.get("timezone", "Asia/Kolkata"),
+                            language=account_data.get("language", "en-IN"),
+                            subscription_tier=account_data.get("subscription_tier", "trial"),
+                            max_workspaces=account_data.get("max_workspaces", 10),
+                            max_users=account_data.get("max_users", 50),
+                            ui_labels=account_data.get("ui_labels") or {},
+                            settings=account_data.get("settings") or {},
+                            meta_data=account_data.get("metadata") or {},
+                        )
+                        logger.info(
+                            f"Account created successfully",
+                            extra={'account_id': str(account.id), 'account_slug': account.slug}
+                        )
+                        
+                        # Create Default Workspace
+                        ws_name = default_workspace_name or "Default"
+                        ws_slug = await self._unique_workspace_slug(workspace_repo, account.id, ws_name)
+                        logger.debug(f"Creating default workspace: {ws_name} (slug: {ws_slug})")
+                        
+                        workspace = await workspace_repo.create(
+                            account_id=account.id,
+                            name=ws_name,
+                            slug=ws_slug,
+                            description="Default workspace",
+                            is_default=True,
+                        )
+                        logger.info(
+                            f"Default workspace created",
+                            extra={'workspace_id': str(workspace.id), 'workspace_slug': workspace.slug}
+                        )
+                        
+                        # Create Admin User
+                        logger.debug(f"Creating admin user: {admin_email}")
+                        user = await user_repo.create(
+                            email=admin_email.lower(),
+                            first_name=admin_first_name,
+                            last_name=admin_last_name,
+                            display_name=f"{admin_first_name} {admin_last_name}",
+                            status="ACTIVE",
+                            email_verified=False,
+                            meta_data={"created_as": "account_admin", "account_id": str(account.id)},
+                        )
+                        
+                        if admin_password:
+                            user.set_password(admin_password)
+                            await user_repo.flush()
+                            logger.debug("Admin user password set")
+                        
+                        logger.info(
+                            f"Admin user created",
+                            extra={'user_id': str(user.id), 'user_email': user.email}
+                        )
+                        
+                        # Create Account Membership
+                        logger.debug("Creating account membership")
+                        account_membership = await acct_membership_repo.create(
+                            account_id=account.id,
+                            user_id=user.id,
+                            status=MembershipStatus.ACTIVE.value,
+                            meta={
+                                "role": "admin",
+                                "created_during": "account_signup"
+                            },
+                        )
+                        logger.debug(f"Account membership created")
+                        
+                        # Create Workspace Membership
+                        logger.debug("Creating workspace membership")
+                        workspace_membership = await ws_membership_repo.create(
+                            workspace_id=workspace.id,
+                            user_id=user.id,
+                            status=MembershipStatus.ACTIVE.value,
+                            meta={
+                                "role": "admin",
+                                "created_during": "account_signup"
+                            },
+                        )
+                        logger.debug(f"Workspace membership created")
+                        
+                        # All entities created successfully within transaction
+                        logger.info(
+                            "All entities created successfully in transaction",
+                            extra={
+                                'account_id': str(account.id),
+                                'workspace_id': str(workspace.id),
+                                'user_id': str(user.id),
+                                'transaction': 'create_all_entities'
+                            }
+                        )
+                    
+                    # Step 3: Commit the session (outside transaction context)
+                    await ctx.commit()
+                    
+                    logger.info(
+                        "Account creation completed successfully",
+                        extra={
+                            'account_id': str(account.id),
+                            'account_name': account.name,
+                            'workspace_id': str(workspace.id),
+                            'admin_user_id': str(user.id),
+                            'admin_email': admin_email,
+                            'has_temp_password': temp_password is not None
+                        }
+                    )
+                    
+                    return account, workspace.id, user.id, temp_password
+                
+                except IntegrityError as e:
+                    # This shouldn't happen due to pre-checks, but handle it
+                    logger.error(
+                        f"Integrity error during account creation: {str(e)}",
+                        extra={'error_type': 'integrity_error', 'detail': str(e.orig)}
+                    )
+                    await ctx.rollback()
+                    
+                    # Provide specific error message based on constraint
+                    if "email" in str(e).lower():
+                        raise DuplicateResourceException(f"Email '{admin_email}' is already registered")
+                    elif "slug" in str(e).lower():
+                        raise DuplicateResourceException(f"Account slug '{final_slug}' already exists")
+                    else:
+                        raise DatabaseException(f"Database constraint violation: {str(e.orig)}")
+                
+                except DuplicateResourceException:
+                    # Re-raise business exceptions
+                    await ctx.rollback()
+                    raise
+                
+                except Exception as e:
+                    # Unexpected error - log with full context
+                    logger.error(
+                        f"Unexpected error during account creation",
+                        extra={
+                            'error_type': type(e).__name__,
+                            'error_message': str(e),
+                            'account_name': account_name,
+                            'admin_email': admin_email
+                        }
+                    )
+                    await ctx.rollback()
+                    raise DatabaseException(f"Failed to create account: {str(e)}")
+
+    # ---------- Read ----------
+
+    @log_timing("get_account")
+    async def get_account(self, account_id: UUID, request_id: Optional[str] = None) -> Account:
+        """Get account with proper logging."""
+        with LogContext(request_id=request_id):
+            logger.debug(f"Fetching account: {account_id}")
+            
+            async with async_session() as session:
+                repo = AccountRepository(session)
+                account = await repo.get_by_id(account_id)
+                
+                if not account:
+                    logger.warning(f"Account not found: {account_id}")
+                    raise ResourceNotFoundException(f"Account {account_id} not found")
+                
+                logger.debug(f"Account retrieved: {account.name} ({account.status})")
+                return account
+
+    @log_timing("get_account_by_slug")
+    async def get_account_by_slug(self, slug: str, request_id: Optional[str] = None) -> Account:
+        """Get account by slug with proper logging."""
+        with LogContext(request_id=request_id):
+            logger.debug(f"Fetching account by slug: {slug}")
+            
+            async with async_session() as session:
+                repo = AccountRepository(session)
+                account = await repo.get_by_slug(slug)
+                
+                if not account:
+                    logger.warning(f"Account not found with slug: {slug}")
+                    raise ResourceNotFoundException(f"Account with slug '{slug}' not found")
+                
+                logger.debug(f"Account retrieved: {account.name} (ID: {account.id})")
+                return account
+
+    # ---------- Update ----------
+
+    @log_timing("update_account")
+    async def update_account(
+        self,
+        account_id: UUID,
+        update_data: Dict[str, Any],
+        request_id: Optional[str] = None
+    ) -> Account:
+        """Update account with proper logging and transaction handling."""
+        with LogContext(request_id=request_id):
+            logger.info(
+                f"Updating account",
+                extra={'account_id': str(account_id), 'fields': list(update_data.keys())}
+            )
+            
+            # Remove protected fields
+            protected = {"id", "slug", "created_at", "type", "deleted_at"}
+            for field in protected:
+                if field in update_data:
+                    logger.debug(f"Removing protected field from update: {field}")
+                    update_data.pop(field, None)
+            
+            async with DatabaseContext(async_session, "update_account") as ctx:
+                repo = AccountRepository(ctx.session)
+                
+                async with ctx.transaction("update_account_transaction"):
+                    updated = await repo.update_by_id(account_id, **update_data)
+                    
+                    if not updated:
+                        logger.warning(f"Account not found for update: {account_id}")
+                        raise ResourceNotFoundException(f"Account {account_id} not found")
+                    
+                    logger.info(
+                        f"Account updated successfully",
+                        extra={'account_id': str(account_id), 'updated_fields': list(update_data.keys())}
+                    )
+                
+                await ctx.commit()
+                return updated
+
+    # ---------- Helpers ----------
+
+    def _generate_temporary_password(self, length: int = 12) -> str:
+        """Generate a secure temporary password."""
+        import secrets
+        import string
+        alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
+        password = ''.join(secrets.choice(alphabet) for _ in range(length))
+        logger.debug("Generated temporary password")
+        return password
+
+    async def _unique_workspace_slug(
+        self,
+        ws_repo: WorkspaceRepository,
+        account_id: UUID,
+        base_name: str
+    ) -> str:
+        """Generate unique workspace slug."""
+        import re
+        base = re.sub(r"[^a-z0-9-]", "-", base_name.lower()).strip("-")
+        candidate = base or "default"
+        
+        if not await ws_repo.exists_by_slug(account_id, candidate):
+            return candidate
+        
+        # Try numeric suffixes
+        for i in range(1, 11):
+            cand = f"{candidate}-{i}"
+            if not await ws_repo.exists_by_slug(account_id, cand):
+                logger.debug(f"Generated unique workspace slug: {cand}")
+                return cand
+        
+        # Fallback to timestamp
+        from datetime import datetime, timezone
+        slug = f"{candidate}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+        logger.debug(f"Generated timestamp-based workspace slug: {slug}")
+        return slug
+    
+    async def soft_delete_account(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        reason: str,
+        cascade_workspaces: bool = True,
+        cascade_memberships: bool = True,
+        request_id: Optional[str] = None
+    ) -> Optional[Account]:
+        """
+        Soft delete account with optional cascade.
+        
+        Args:
+            account_id: Account to delete
+            user_id: User performing deletion
+            reason: Reason for deletion
+            cascade_workspaces: Also soft delete workspaces
+            cascade_memberships: Also deactivate memberships
+            request_id: Request correlation ID
+            
+        Returns:
+            Deleted account or None
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.info(f"Soft deleting account {account_id}")
+            
+            async with async_session() as session:
+                # Use audited repository for automatic audit trail
+                from core_platform.repositories import AuditedRepository
+                from core_platform.repositories import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    current_user_id=user_id,
+                    request_id=request_id
+                )
+                
+                try:
+                    # Perform soft delete with cascade
+                    deleted_account = await repo.soft_delete_account(
+                        account_id=account_id,
+                        reason=reason,
+                        cascade_workspaces=cascade_workspaces,
+                        cascade_memberships=cascade_memberships
+                    )
+                    
+                    await session.commit()
+                    
+                    if deleted_account:
+                        logger.info(f"Successfully soft deleted account {account_id}")
+                    else:
+                        logger.warning(f"Account {account_id} not found for deletion")
+                    
+                    return deleted_account
+                    
+                except Exception as e:
+                    await session.rollback()
+                    logger.error(f"Failed to soft delete account: {str(e)}")
+                    raise DatabaseException(f"Failed to soft delete account: {str(e)}")
+    
+    async def restore_account(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        reason: str,
+        restore_workspaces: bool = True,
+        restore_memberships: bool = True,
+        request_id: Optional[str] = None
+    ) -> Optional[Account]:
+        """
+        Restore a soft-deleted account.
+        
+        Args:
+            account_id: Account to restore
+            user_id: User performing restoration
+            reason: Reason for restoration
+            restore_workspaces: Also restore workspaces
+            restore_memberships: Also restore memberships
+            request_id: Request correlation ID
+            
+        Returns:
+            Restored account or None
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.info(f"Restoring account {account_id}")
+            
+            async with async_session() as session:
+                from core_platform.repositories import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    current_user_id=user_id,
+                    request_id=request_id
+                )
+                
+                try:
+                    # Restore account with cascade
+                    restored_account = await repo.restore_account(
+                        account_id=account_id,
+                        reason=reason,
+                        restore_workspaces=restore_workspaces,
+                        restore_memberships=restore_memberships
+                    )
+                    
+                    await session.commit()
+                    
+                    if restored_account:
+                        logger.info(f"Successfully restored account {account_id}")
+                    else:
+                        logger.warning(f"Account {account_id} not found or not deleted")
+                    
+                    return restored_account
+                    
+                except Exception as e:
+                    await session.rollback()
+                    logger.error(f"Failed to restore account: {str(e)}")
+                    raise DatabaseException(f"Failed to restore account: {str(e)}")
+    
+    async def get_deletion_impact(
+        self,
+        account_id: UUID,
+        request_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Get impact analysis for account deletion.
+        
+        Args:
+            account_id: Account to analyze
+            request_id: Request correlation ID
+            
+        Returns:
+            Dictionary with impact analysis
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.debug(f"Getting deletion impact for account {account_id}")
+            
+            async with async_session() as session:
+                from core_platform.repositories import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    request_id=request_id
+                )
+                
+                try:
+                    impact = await repo.get_deletion_impact(account_id)
+                    logger.debug(f"Deletion impact: {impact}")
+                    return impact
+                    
+                except Exception as e:
+                    logger.error(f"Failed to get deletion impact: {str(e)}")
+                    raise DatabaseException(f"Failed to get deletion impact: {str(e)}")
+    
+    async def get_audit_history(
+        self,
+        account_id: UUID,
+        limit: int = 100,
+        request_id: Optional[str] = None
+    ) -> list:
+        """
+        Get audit history for an account.
+        
+        Args:
+            account_id: Account to get history for
+            limit: Maximum number of audit logs
+            request_id: Request correlation ID
+            
+        Returns:
+            List of audit log entries
+        """
+        with LogContext(request_id=request_id, account_id=str(account_id)):
+            logger.debug(f"Getting audit history for account {account_id}")
+            
+            async with async_session() as session:
+                from core_platform.repositories import AccountRepository
+                
+                repo = AccountRepository(
+                    session=session,
+                    request_id=request_id
+                )
+                
+                try:
+                    audit_logs = await repo.get_audit_history(account_id, limit)
+                    logger.debug(f"Retrieved {len(audit_logs)} audit logs")
+                    return audit_logs
+                    
+                except Exception as e:
+                    logger.error(f"Failed to get audit history: {str(e)}")
+                    raise DatabaseException(f"Failed to get audit history: {str(e)}")

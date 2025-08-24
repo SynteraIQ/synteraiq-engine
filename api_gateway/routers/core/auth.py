@@ -15,12 +15,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from api_gateway.contracts.v1.auth import LoginRequest, LoginResponse, TokenResponse
-from api_gateway.services.core.token_service import create_access_token, decode_token
+from api_gateway.contracts.v1.core.auth import LoginRequest, LoginResponse, TokenResponse
+from core_platform.services.token_service import create_access_token, decode_token
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.user import User
-from core_platform.entities.account import Account
-from core_platform.entities.memberships import AccountMembership
+from core_platform.entities.core.user import User
+from core_platform.entities.core.account import Account
+from core_platform.entities.core.memberships import AccountMembership
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -128,7 +128,7 @@ async def login(
     account = memberships[0].account
     
     # Get workspace for the account
-    from core_platform.entities.workspace import Workspace
+    from core_platform.entities.core.workspace import Workspace
     
     workspace_stmt = select(Workspace).where(
         Workspace.account_id == account.id,
@@ -327,8 +327,8 @@ async def get_test_token(
     account = membership.account
     
     # Get user's workspace membership (using default workspace for the account)
-    from core_platform.entities.workspace import Workspace
-    from core_platform.entities.memberships import WorkspaceMembership
+    from core_platform.entities.core.workspace import Workspace
+    from core_platform.entities.core.memberships import WorkspaceMembership
     
     # Get default workspace for the account
     workspace_stmt = select(Workspace).where(

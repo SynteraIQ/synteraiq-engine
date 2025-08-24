@@ -5,9 +5,11 @@ Generic workflow engine entities that can be used across different business doma
 """
 
 from .workflow_definition import WorkflowDefinition
-from .workflow_instance import WorkflowInstance
+from .workflow_run import WorkflowRun
+from .step_run import StepRun
 
 __all__ = [
     "WorkflowDefinition",
-    "WorkflowInstance",
+    "WorkflowRun",
+    "StepRun",
 ]

@@ -11,7 +11,7 @@ from datetime import datetime
 
 from core_platform.db.async_session import AsyncSessionLocal
 from core_platform.services.account_service import AccountService
-from core_platform.repositories.account_repository import AccountRepository
+from core_platform.repositories import AccountRepository
 from core_platform.entities import User
 
 
