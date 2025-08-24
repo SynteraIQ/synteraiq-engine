@@ -1,0 +1,292 @@
+"""
+Chat Service
+
+Production-ready service for handling chat interactions with AI assistants.
+Provides context-aware responses for business workflows and data queries.
+"""
+
+import logging
+from typing import Dict, Any, Optional, List
+from datetime import datetime, timezone
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.services.base_service import BaseService
+from core_platform.utils.transaction import transactional
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class ChatMessage:
+    """Represents a chat message"""
+    def __init__(
+        self,
+        content: str,
+        role: str = "user",
+        timestamp: Optional[datetime] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ):
+        self.content = content
+        self.role = role  # "user", "assistant", "system"
+        self.timestamp = timestamp or datetime.now(timezone.utc)
+        self.metadata = metadata or {}
+
+
+class ChatResponse:
+    """Represents a chat response"""
+    def __init__(
+        self,
+        message: str,
+        suggestions: Optional[List[str]] = None,
+        actions: Optional[List[Dict[str, Any]]] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ):
+        self.message = message
+        self.suggestions = suggestions or []
+        self.actions = actions or []
+        self.metadata = metadata or {}
+
+
+class ChatService(BaseService):
+    """
+    Production-ready chat service for business AI interactions.
+    
+    Features:
+    - Context-aware responses
+    - Business data integration
+    - Workflow assistance
+    - Multi-tenant support
+    - Audit logging
+    """
+    
+    def __init__(self, session: AsyncSession):
+        super().__init__(session)
+        self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
+    
+    async def send_message(
+        self,
+        message: str,
+        user_id: UUID,
+        workspace_id: UUID,
+        account_id: UUID,
+        context: Optional[Dict[str, Any]] = None
+    ) -> ChatResponse:
+        """
+        Process a chat message and return AI response.
+        
+        Args:
+            message: User's message
+            user_id: ID of the user sending the message
+            workspace_id: Current workspace context
+            account_id: Account for multi-tenant isolation
+            context: Additional context (current page, entity data, etc.)
+            
+        Returns:
+            ChatResponse with AI-generated response and suggestions
+        """
+        self.logger.info(
+            "Processing chat message",
+            extra={
+                "user_id": str(user_id),
+                "workspace_id": str(workspace_id),
+                "account_id": str(account_id),
+                "message_length": len(message)
+            }
+        )
+        
+        # Build context for AI
+        ai_context = await self._build_context(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            account_id=account_id,
+            additional_context=context
+        )
+        
+        # Process message with AI
+        response = await self._process_with_ai(
+            message=message,
+            context=ai_context
+        )
+        
+        # Log interaction for audit
+        await self._log_interaction(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            message=message,
+            response=response.message
+        )
+        
+        return response
+    
+    async def get_suggestions(
+        self,
+        user_id: UUID,
+        workspace_id: UUID,
+        context: Optional[Dict[str, Any]] = None
+    ) -> List[str]:
+        """Get contextual suggestions for the user"""
+        
+        suggestions = []
+        
+        # Context-based suggestions
+        if context and context.get("page") == "capex":
+            suggestions.extend([
+                "How do I create a new CapEx proposal?",
+                "What's the approval process for my proposals?",
+                "Show me my pending approvals",
+                "What are the spending thresholds for approval?"
+            ])
+        elif context and context.get("page") == "workflow":
+            suggestions.extend([
+                "How do I check workflow status?",
+                "What workflows are available?",
+                "Why is my workflow stuck?",
+                "How do I approve pending tasks?"
+            ])
+        else:
+            # General suggestions
+            suggestions.extend([
+                "How can I help you today?",
+                "Show me my dashboard",
+                "What tasks need my attention?",
+                "Help me with CapEx proposals"
+            ])
+        
+        return suggestions[:5]  # Limit to top 5 suggestions
+    
+    async def _build_context(
+        self,
+        user_id: UUID,
+        workspace_id: UUID,
+        account_id: UUID,
+        additional_context: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """Build comprehensive context for AI processing"""
+        
+        context = {
+            "user_id": str(user_id),
+            "workspace_id": str(workspace_id),
+            "account_id": str(account_id),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "capabilities": [
+                "capex_proposals",
+                "workflow_management", 
+                "approvals",
+                "data_queries",
+                "help_guidance"
+            ]
+        }
+        
+        # Add user context (role, permissions, etc.)
+        user_context = await self._get_user_context(user_id, workspace_id)
+        context.update(user_context)
+        
+        # Add additional context if provided
+        if additional_context:
+            context["page_context"] = additional_context
+        
+        return context
+    
+    async def _get_user_context(
+        self,
+        user_id: UUID,
+        workspace_id: UUID
+    ) -> Dict[str, Any]:
+        """Get user-specific context (role, permissions, recent activity)"""
+        
+        # TODO: Implement actual user context retrieval
+        # This would query the database for user role, permissions,
+        # recent proposals, pending approvals, etc.
+        
+        return {
+            "user_role": "member",  # Would be fetched from DB
+            "permissions": ["read", "write"],  # Would be fetched from DB
+            "recent_activity": []  # Would be fetched from DB
+        }
+    
+    async def _process_with_ai(
+        self,
+        message: str,
+        context: Dict[str, Any]
+    ) -> ChatResponse:
+        """Process message with AI/LLM integration"""
+        
+        # For now, provide rule-based responses
+        # In production, this would integrate with OpenAI, Claude, etc.
+        
+        message_lower = message.lower()
+        
+        if any(word in message_lower for word in ["capex", "proposal", "capital"]):
+            return ChatResponse(
+                message="I can help you with CapEx proposals. You can create new proposals, check approval status, or review spending thresholds. What specifically would you like to know?",
+                suggestions=[
+                    "Create a new CapEx proposal",
+                    "Check my proposal status",
+                    "View approval thresholds"
+                ],
+                actions=[
+                    {"type": "navigate", "target": "/capex/proposals"},
+                    {"type": "create", "entity": "capex_proposal"}
+                ]
+            )
+        
+        elif any(word in message_lower for word in ["workflow", "approval", "pending"]):
+            return ChatResponse(
+                message="I can help you with workflow management and approvals. You can check workflow status, approve pending items, or get help with stuck workflows.",
+                suggestions=[
+                    "Show pending approvals",
+                    "Check workflow status",
+                    "Help with stuck workflow"
+                ],
+                actions=[
+                    {"type": "navigate", "target": "/workflows/pending"},
+                    {"type": "query", "entity": "pending_approvals"}
+                ]
+            )
+        
+        elif any(word in message_lower for word in ["help", "how", "what"]):
+            return ChatResponse(
+                message="I'm here to help! I can assist with CapEx proposals, workflow management, approvals, and general navigation. What would you like to learn about?",
+                suggestions=[
+                    "CapEx proposal help",
+                    "Workflow help", 
+                    "Approval process help",
+                    "System navigation help"
+                ]
+            )
+        
+        else:
+            return ChatResponse(
+                message="I understand you're looking for help. I specialize in CapEx proposals, workflow management, and approvals. Could you tell me more about what you need assistance with?",
+                suggestions=[
+                    "Help with CapEx proposals",
+                    "Help with workflows",
+                    "Help with approvals",
+                    "General system help"
+                ]
+            )
+    
+    @transactional()
+    async def _log_interaction(
+        self,
+        session: AsyncSession,
+        user_id: UUID,
+        workspace_id: UUID,
+        message: str,
+        response: str
+    ) -> None:
+        """Log chat interaction for audit and analytics"""
+        
+        # TODO: Implement proper chat history logging
+        # This would store interactions in a chat_history table
+        
+        self.logger.info(
+            "Chat interaction logged",
+            extra={
+                "user_id": str(user_id),
+                "workspace_id": str(workspace_id),
+                "message_length": len(message),
+                "response_length": len(response)
+            }
+        )

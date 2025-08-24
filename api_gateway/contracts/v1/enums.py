@@ -147,10 +147,69 @@ class ActivityAction(str, Enum):
     DELETED = "deleted"
     ARCHIVED = "archived"
     RESTORED = "restored"
-    ADDED_MEMBER = "added_member"
-    REMOVED_MEMBER = "removed_member"
-    CHANGED_ROLE = "changed_role"
-    INVITED_USER = "invited_user"
+
+
+# ---------- CapEx/Finance Enums ----------
+
+class Status(str, Enum):
+    """Generic status enumeration for proposals and workflows"""
+    DRAFT = "draft"
+    SUBMITTED = "submitted" 
+    PENDING_APPROVAL = "pending_approval"
     APPROVED = "approved"
     REJECTED = "rejected"
-    COMMENTED = "commented"
+    ON_HOLD = "on_hold"
+    CANCELLED = "cancelled"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+
+
+class Priority(str, Enum):
+    """Priority levels for proposals and projects"""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class ApprovalAction(str, Enum):
+    """Actions that can be taken during approval workflow"""
+    APPROVE = "approve"
+    REJECT = "reject"
+    REQUEST_INFO = "request_info"
+    DELEGATE = "delegate"
+    SKIP = "skip"
+
+
+class ProposalType(str, Enum):
+    """CapEx proposal types"""
+    BUDGETED = "budgeted"
+    UNBUDGETED = "unbudgeted"
+
+
+class ProposalCategory(str, Enum):
+    """CapEx proposal categories"""
+    MAINTENANCE = "maintenance"
+    EXPANSION = "expansion"
+    NEW_PROJECT = "new_project"
+    TECHNOLOGY = "technology"
+    REGULATORY = "regulatory"
+    IT_INFRASTRUCTURE = "it_infrastructure"
+    EQUIPMENT = "equipment"
+    FACILITIES = "facilities"
+    SOFTWARE = "software"
+    VEHICLES = "vehicles"
+    RESEARCH = "research"
+    OTHER = "other"
+
+
+
+class ProposalStatus(str, Enum):
+    """CapEx proposal status"""
+    DRAFT = "draft"
+    SUBMITTED = "submitted"
+    UNDER_REVIEW = "under_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    RETURNED = "returned"
+    CANCELLED = "cancelled"

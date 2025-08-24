@@ -7,6 +7,7 @@ Tracks the current state and progress of a workflow execution.
 
 from datetime import datetime
 from typing import Dict, Any, Optional
+from enum import Enum
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, JSON, Index, CheckConstraint
@@ -16,6 +17,16 @@ from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
+
+
+class RunStatus(str, Enum):
+    """Workflow run status values"""
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    SUSPENDED = "suspended"
 
 
 class WorkflowRun(BaseEntity, WorkspaceEntityMixin):

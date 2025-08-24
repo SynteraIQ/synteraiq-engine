@@ -12,7 +12,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from api_gateway.contracts.v1.base import BaseContract, TimestampedContract
+from api_gateway.contracts.v1.base import BaseRequest, BaseResponse, TimestampedContract
 from api_gateway.contracts.v1.enums import Status, Priority, ApprovalAction, Currency
 
 
@@ -20,7 +20,7 @@ from api_gateway.contracts.v1.enums import Status, Priority, ApprovalAction, Cur
 # Request Contracts
 # ============================================================================
 
-class CreateProposalRequest(BaseContract):
+class CreateProposalRequest(BaseRequest):
     """Contract for creating a new CapEx proposal"""
     
     # Basic Information
@@ -187,7 +187,7 @@ class CreateProposalRequest(BaseContract):
         }
 
 
-class UpdateProposalRequest(BaseContract):
+class UpdateProposalRequest(BaseRequest):
     """Contract for updating an existing proposal"""
     
     # All fields optional for partial updates
@@ -280,7 +280,7 @@ class UpdateProposalRequest(BaseContract):
         description = "Contract for updating existing proposals"
 
 
-class ProposalListRequest(BaseContract):
+class ProposalListRequest(BaseRequest):
     """Contract for listing proposals with filters"""
     
     # Pagination
@@ -361,7 +361,7 @@ class ProposalListRequest(BaseContract):
         description = "Contract for listing proposals with filters"
 
 
-class ProposalSubmitRequest(BaseContract):
+class ProposalSubmitRequest(BaseRequest):
     """Contract for submitting a proposal for approval"""
     
     comments: Optional[str] = Field(
@@ -380,7 +380,7 @@ class ProposalSubmitRequest(BaseContract):
         description = "Contract for submitting proposals for approval"
 
 
-class ProposalApprovalRequest(BaseContract):
+class ProposalApprovalRequest(BaseRequest):
     """Contract for approval actions on proposals"""
     
     action: str = Field(
@@ -411,7 +411,7 @@ class ProposalApprovalRequest(BaseContract):
         description = "Contract for approval actions"
 
 
-class AttachmentUploadRequest(BaseContract):
+class AttachmentUploadRequest(BaseRequest):
     """Contract for uploading attachments"""
     
     attachment_type: str = Field(
@@ -660,7 +660,7 @@ class ProposalResponse(TimestampedContract):
         description = "Complete proposal data response"
 
 
-class ProposalListItemResponse(BaseContract):
+class ProposalListItemResponse(BaseRequest):
     """Contract for proposal list item (lightweight)"""
     
     # Core Fields
@@ -719,7 +719,7 @@ class ProposalListItemResponse(BaseContract):
         description = "Lightweight proposal for list views"
 
 
-class ProposalListResponse(BaseContract):
+class ProposalListResponse(BaseRequest):
     """Contract for paginated proposal list"""
     
     items: List[ProposalListItemResponse] = Field(
@@ -762,7 +762,7 @@ class ProposalListResponse(BaseContract):
         description = "Paginated list of proposals"
 
 
-class DashboardMetricsResponse(BaseContract):
+class DashboardMetricsResponse(BaseRequest):
     """Contract for dashboard metrics"""
     
     # Currency Info
@@ -856,7 +856,7 @@ class DashboardMetricsResponse(BaseContract):
         description = "Dashboard summary metrics"
 
 
-class AttachmentResponse(BaseContract):
+class AttachmentResponse(BaseRequest):
     """Contract for attachment response"""
     
     id: UUID = Field(
@@ -943,7 +943,7 @@ class AttachmentResponse(BaseContract):
 # Error Response Contracts
 # ============================================================================
 
-class ErrorResponse(BaseContract):
+class ErrorResponse(BaseRequest):
     """Standard error response"""
     
     detail: str = Field(
@@ -966,7 +966,7 @@ class ErrorResponse(BaseContract):
         description = "Standard error response format"
 
 
-class ValidationErrorResponse(BaseContract):
+class ValidationErrorResponse(BaseRequest):
     """Validation error response"""
     
     detail: str = Field(

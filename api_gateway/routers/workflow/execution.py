@@ -11,7 +11,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.schemas.workflow_run_schemas import (
+from api_gateway.contracts.v1.workflow.execution import (
     StartWorkflowRunRequest,
     ResubmitWorkflowRunRequest,
     StartWorkflowRunResponse,
@@ -25,7 +25,9 @@ from api_gateway.schemas.workflow_run_schemas import (
 from core_platform.services.workflow import WorkflowExecutionService, WorkflowAuthoringService
 from core_platform.entities.core.workflow_types import WorkflowRun, StepRun
 from core_platform.entities.core.workflow_types import WorkflowStatus as WorkflowDefinitionStatus
-from api_gateway.dependencies import get_db_session, get_current_user, CurrentUser
+from api_gateway.dependencies import get_current_user, CurrentUser
+from core_platform.db.async_session import get_async_session as get_db_session
+import api_gateway.dependencies as deps
 from core_platform.services.finance.capex import CapExProposalService
 
 router = APIRouter(

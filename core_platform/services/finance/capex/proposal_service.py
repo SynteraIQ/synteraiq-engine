@@ -1,0 +1,219 @@
+"""
+CapEx Proposal Service
+
+Service for managing Capital Expenditure proposals.
+"""
+
+from typing import Dict, Any, Optional, List
+from uuid import UUID
+from decimal import Decimal
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, and_, or_
+
+from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+from core_platform.services.base_service import BaseService
+from core_platform.utils.transaction import transactional
+
+
+class CapExProposalService(BaseService):
+    """
+    Service for managing CapEx proposals.
+    
+    Handles creation, updates, approvals, and workflow integration
+    for Capital Expenditure proposals.
+    """
+    
+    def __init__(self, session: AsyncSession):
+        super().__init__(session)
+    
+    @transactional()
+    async def create_proposal(
+        self,
+        session: AsyncSession,
+        title: str,
+        description: str,
+        requested_amount: Decimal,
+        category: str,
+        priority: str,
+        justification: str,
+        workspace_id: UUID,
+        created_by: UUID,
+        aop_project_id: Optional[UUID] = None,
+        expected_completion_date: Optional[str] = None,
+        **additional_data
+    ) -> CapExProposal:
+        """Create a new CapEx proposal"""
+        
+        proposal = CapExProposal(
+            title=title,
+            description=description,
+            requested_amount=requested_amount,
+            category=category,
+            priority=priority,
+            justification=justification,
+            workspace_id=workspace_id,
+            aop_project_id=aop_project_id,
+            expected_completion_date=expected_completion_date,
+            status="draft",
+            created_by=created_by,
+            **additional_data
+        )
+        
+        session.add(proposal)
+        return proposal
+    
+    async def get_proposal(
+        self,
+        proposal_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> Optional[CapExProposal]:
+        """Get a CapEx proposal by ID"""
+        
+        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+        
+        if workspace_id:
+            stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def list_proposals(
+        self,
+        workspace_id: UUID,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        created_by: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[CapExProposal]:
+        """List CapEx proposals with filters"""
+        
+        stmt = select(CapExProposal).where(
+            CapExProposal.workspace_id == workspace_id
+        )
+        
+        if status:
+            stmt = stmt.where(CapExProposal.status == status)
+        if category:
+            stmt = stmt.where(CapExProposal.category == category)
+        if created_by:
+            stmt = stmt.where(CapExProposal.created_by == created_by)
+        
+        stmt = stmt.limit(limit).offset(offset).order_by(CapExProposal.created_at.desc())
+        
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+    
+    @transactional()
+    async def update_proposal(
+        self,
+        session: AsyncSession,
+        proposal_id: UUID,
+        updated_by: UUID,
+        **updates
+    ) -> Optional[CapExProposal]:
+        """Update a CapEx proposal"""
+        
+        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+        result = await session.execute(stmt)
+        proposal = result.scalar_one_or_none()
+        
+        if not proposal:
+            return None
+        
+        # Only allow updates if proposal is in draft or returned status
+        if proposal.status not in ["draft", "returned"]:
+            raise ValueError(f"Cannot update proposal in {proposal.status} status")
+        
+        # Update fields
+        for key, value in updates.items():
+            if hasattr(proposal, key) and value is not None:
+                setattr(proposal, key, value)
+        
+        proposal.updated_by = updated_by
+        return proposal
+    
+    @transactional()
+    async def submit_for_approval(
+        self,
+        session: AsyncSession,
+        proposal_id: UUID,
+        submitted_by: UUID
+    ) -> Optional[CapExProposal]:
+        """Submit a proposal for approval workflow"""
+        
+        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+        result = await session.execute(stmt)
+        proposal = result.scalar_one_or_none()
+        
+        if not proposal:
+            return None
+        
+        if proposal.status != "draft":
+            raise ValueError(f"Can only submit draft proposals. Current status: {proposal.status}")
+        
+        # Validate required fields
+        if not all([proposal.title, proposal.description, proposal.requested_amount]):
+            raise ValueError("Missing required fields for submission")
+        
+        proposal.status = "submitted"
+        proposal.submitted_at = None  # Will be set by database trigger
+        proposal.updated_by = submitted_by
+        
+        return proposal
+    
+    @transactional()
+    async def approve_proposal(
+        self,
+        session: AsyncSession,
+        proposal_id: UUID,
+        approved_amount: Optional[Decimal],
+        comments: Optional[str],
+        approved_by: UUID
+    ) -> Optional[CapExProposal]:
+        """Approve a CapEx proposal"""
+        
+        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+        result = await session.execute(stmt)
+        proposal = result.scalar_one_or_none()
+        
+        if not proposal:
+            return None
+        
+        if proposal.status not in ["submitted", "under_review"]:
+            raise ValueError(f"Cannot approve proposal in {proposal.status} status")
+        
+        proposal.status = "approved"
+        proposal.approved_amount = approved_amount or proposal.requested_amount
+        proposal.approval_comments = comments
+        proposal.approved_at = None  # Will be set by database trigger
+        proposal.updated_by = approved_by
+        
+        return proposal
+    
+    @transactional()
+    async def reject_proposal(
+        self,
+        session: AsyncSession,
+        proposal_id: UUID,
+        rejection_reason: str,
+        rejected_by: UUID
+    ) -> Optional[CapExProposal]:
+        """Reject a CapEx proposal"""
+        
+        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+        result = await session.execute(stmt)
+        proposal = result.scalar_one_or_none()
+        
+        if not proposal:
+            return None
+        
+        if proposal.status not in ["submitted", "under_review"]:
+            raise ValueError(f"Cannot reject proposal in {proposal.status} status")
+        
+        proposal.status = "rejected"
+        proposal.rejection_reason = rejection_reason
+        proposal.rejected_at = None  # Will be set by database trigger
+        proposal.updated_by = rejected_by
+        
+        return proposal

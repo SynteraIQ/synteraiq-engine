@@ -18,7 +18,7 @@ from core_platform.services.token_service import decode_token
 from core_platform.entities.core.user import User
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.memberships import AccountMembership
-from core_platform.services.account_service import AccountService
+from core_platform.services.core.account_service import AccountService
 from core_platform.repositories import AccountRepository
 from core_platform.repositories import UserRepository
 from core_platform.repositories import WorkspaceRepository

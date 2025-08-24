@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies import get_current_user as get_current_user_from_deps, CurrentUser
+import api_gateway.dependencies as deps
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.schemas.finance.capex import (
     AOPProjectResponse,

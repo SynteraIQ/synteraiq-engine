@@ -97,6 +97,23 @@ class PaginatedResponse(BaseResponse, Generic[T]):
         return v
 
 
+# ---------- Timestamped Contract ----------
+
+class TimestampedContract(BaseModel):
+    """
+    Contract that includes standard timestamp fields.
+    Useful for entities that track creation and modification times.
+    """
+    created_at: datetime = Field(..., description="When the entity was created")
+    updated_at: Optional[datetime] = Field(None, description="When the entity was last updated")
+    
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        use_enum_values=True,
+        extra="forbid",
+    )
+
+
 # ---------- Optional: a typed envelope ----------
 
 class Envelope(BaseResponse, Generic[T]):
@@ -106,3 +123,21 @@ class Envelope(BaseResponse, Generic[T]):
         return Envelope[PublicSignupResponse](data=payload_obj)
     """
     data: Optional[T] = None
+
+
+# ---------- User Context ----------
+
+class UserContext(BaseModel):
+    """User context information for processing requests"""
+    user_id: Optional[str] = Field(None, description="User ID")
+    account_id: Optional[str] = Field(None, description="Account ID")
+    workspace_id: Optional[str] = Field(None, description="Workspace ID")
+    department: Optional[str] = Field(None, description="User department")
+    role: Optional[str] = Field(None, description="User role")
+    permissions: List[str] = Field(default_factory=list, description="User permissions")
+    
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        use_enum_values=True,
+        extra="forbid",
+    )

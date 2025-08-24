@@ -5,6 +5,7 @@ Represents file attachments for CapEx proposals.
 Supports multiple file types and tracks upload metadata.
 """
 
+import enum
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, Index
@@ -15,6 +16,15 @@ from datetime import datetime
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin
+
+
+class AttachmentType(str, enum.Enum):
+    """Attachment type enumeration"""
+    JUSTIFICATION = "justification"
+    QUOTE = "quote"  
+    SPECIFICATION = "specification"
+    APPROVAL_DOCUMENT = "approval_document"
+    OTHER = "other"
 
 
 class CapExAttachment(BaseEntity, StandardEntityMixin):

@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.schemas.workflow_definition_schemas import (
+from api_gateway.contracts.v1.workflow.definition import (
     CreateWorkflowDefinitionRequest,
     UpdateWorkflowDefinitionRequest,
     PublishWorkflowDefinitionRequest,
@@ -21,10 +21,11 @@ from api_gateway.schemas.workflow_definition_schemas import (
     WorkflowError,
     WorkflowDefinitionStatus
 )
-from core_platform.services.workflow_authoring_service import WorkflowAuthoringService
-from core_platform.services.workflow_execution_service import WorkflowExecutionService
+from core_platform.services.workflow import WorkflowAuthoringService, WorkflowExecutionService
 from core_platform.entities.core.workflow_types import WorkflowDefinition
-from api_gateway.dependencies import get_db_session, get_current_user, CurrentUser
+from api_gateway.dependencies import get_current_user, CurrentUser
+from core_platform.db.async_session import get_async_session as get_db_session
+import api_gateway.dependencies as deps
 
 router = APIRouter(
     prefix="/api/workflows/definitions",

@@ -29,12 +29,17 @@ from api_gateway.routers.core.auth import router as auth_router
 from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
 from api_gateway.routers.core.role import router as role_router
-# from api_gateway.routers.finance.capex import capex_router
-# from api_gateway.routers.workflow.flow import router as flow_router
-# from api_gateway.routers.workflow.status import router as workflow_status_router
+# Finance routers
+from api_gateway.routers.finance.capex import capex_router
 
-# from api_gateway.routers.analytics import router as analytics_router
-# from api_gateway.routers.chat import router as chat_router
+# Workflow routers  
+from api_gateway.routers.workflow.execution import router as workflow_execution_router
+from api_gateway.routers.workflow.definition import router as workflow_definition_router
+from api_gateway.routers.workflow.approval import router as workflow_approval_router
+
+# Other routers
+from api_gateway.routers.analytics import router as analytics_router
+from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
 
 from core_platform.config import settings
@@ -237,11 +242,17 @@ app.include_router(account_router,    prefix=f"{settings.API_V1_STR}/core")
 app.include_router(workspace_router,  prefix=f"{settings.API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{settings.API_V1_STR}/core")
 app.include_router(role_router,       prefix=f"{settings.API_V1_STR}/core")
-#app.include_router(capex_router,      prefix=f"{settings.API_V1_STR}/finance", tags=["CapEx"])
-#app.include_router(flow_router,       prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflows"])
-#app.include_router(workflow_status_router)
-#app.include_router(analytics_router,  prefix=settings.API_V1_STR)
-#app.include_router(chat_router,       prefix=settings.API_V1_STR, tags=["Chat"])
+# Finance routers
+app.include_router(capex_router,      prefix=f"{settings.API_V1_STR}/finance", tags=["CapEx"])
+
+# Workflow routers
+app.include_router(workflow_execution_router,  prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflow Execution"])
+app.include_router(workflow_definition_router, prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflow Definition"])
+app.include_router(workflow_approval_router,   prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflow Approval"])
+
+# Other routers
+app.include_router(analytics_router,  prefix=settings.API_V1_STR, tags=["Analytics"])
+app.include_router(chat_router,       prefix=settings.API_V1_STR, tags=["Chat"])
 
 
 # ----------------------------------------------------------------------------

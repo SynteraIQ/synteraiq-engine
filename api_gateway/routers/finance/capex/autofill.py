@@ -14,10 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db import get_async_db as get_async_session
 from api_gateway.dependencies import get_current_user
 from core_platform.entities.core import User
-from core_platform.services.finance.capex_autofill_service_simple import (
-    CapExAutofillService,
-    CapExForm
-)
+from core_platform.services.finance.capex import CapExAutofillService
 
 # Import contracts
 from api_gateway.contracts.v1.finance.capex.autofill import (

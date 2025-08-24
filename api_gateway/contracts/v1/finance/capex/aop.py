@@ -11,14 +11,14 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from api_gateway.contracts.v1.base import BaseContract, TimestampedContract
+from api_gateway.contracts.v1.base import BaseRequest, BaseResponse, TimestampedContract
 
 
 # ============================================================================
 # Request Contracts
 # ============================================================================
 
-class AOPProjectYearRequest(BaseContract):
+class AOPProjectYearRequest(BaseRequest):
     """Contract for year allocation data"""
 
     fiscal_year: int = Field(
@@ -78,7 +78,7 @@ class AOPProjectYearRequest(BaseContract):
         description = "Year allocation for AOP project"
 
 
-class CreateAOPProjectRequest(BaseContract):
+class CreateAOPProjectRequest(BaseRequest):
     """Contract for creating a new AOP project"""
 
     # Basic Information
@@ -185,7 +185,7 @@ class CreateAOPProjectRequest(BaseContract):
         }
 
 
-class UpdateAOPProjectRequest(BaseContract):
+class UpdateAOPProjectRequest(BaseRequest):
     """Contract for updating an AOP project"""
 
     # All fields optional for partial updates
@@ -258,7 +258,7 @@ class UpdateAOPProjectRequest(BaseContract):
         description = "Contract for updating AOP projects"
 
 
-class AOPUploadRequest(BaseContract):
+class AOPUploadRequest(BaseRequest):
     """Contract for uploading AOP data from Excel/CSV"""
 
     fiscal_year: Optional[int] = Field(
@@ -286,7 +286,7 @@ class AOPUploadRequest(BaseContract):
 # Response Contracts
 # ============================================================================
 
-class AOPProjectYearResponse(BaseContract):
+class AOPProjectYearResponse(BaseRequest):
     """Response contract for year allocation"""
 
     id: UUID
@@ -384,7 +384,7 @@ class AOPProjectResponse(TimestampedContract):
         description = "Complete AOP project with year allocations"
 
 
-class AOPProjectListResponse(BaseContract):
+class AOPProjectListResponse(BaseRequest):
     """Response contract for paginated AOP project list"""
 
     items: List[AOPProjectResponse] = Field(
@@ -427,7 +427,7 @@ class AOPProjectListResponse(BaseContract):
         description = "Paginated list of AOP projects"
 
 
-class AOPUploadResponse(BaseContract):
+class AOPUploadResponse(BaseRequest):
     """Response contract for AOP upload"""
 
     success: bool
@@ -443,7 +443,7 @@ class AOPUploadResponse(BaseContract):
         description = "Result of AOP data upload"
 
 
-class AOPDashboardMetricsResponse(BaseContract):
+class AOPDashboardMetricsResponse(BaseRequest):
     """Response contract for AOP dashboard metrics"""
 
     # Currency

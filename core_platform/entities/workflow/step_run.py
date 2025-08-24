@@ -7,6 +7,7 @@ Tracks approvals, validations, and other step-level operations.
 
 from datetime import datetime
 from typing import Optional
+from enum import Enum
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, JSON, Index, CheckConstraint
@@ -16,6 +17,19 @@ from sqlalchemy.orm import relationship
 
 from ..base import BaseEntity
 from ..mixins import WorkspaceEntityMixin
+
+
+class StepStatus(str, Enum):
+    """Step execution status values"""
+    PENDING = "pending"
+    RUNNING = "running"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    CANCELLED = "cancelled"
 
 
 class StepRun(BaseEntity, WorkspaceEntityMixin):

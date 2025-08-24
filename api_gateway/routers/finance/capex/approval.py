@@ -17,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.finance import ProposalStatus
-from core_platform.services.core.token_service import decode_token
+from core_platform.services.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.workflow.approval_service import ApprovalService
-from core_platform.services.workflow.workflow_query_service import WorkflowQueryService
+from core_platform.services.workflow.query_service import WorkflowQueryService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])

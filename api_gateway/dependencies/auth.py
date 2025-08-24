@@ -2,10 +2,27 @@
 Authentication dependencies for API Gateway
 """
 
+from typing import Optional
+from uuid import UUID
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel
 
 from core_platform.services.token_service import decode_token
+
+
+class CurrentUser(BaseModel):
+    """Current user context from JWT token."""
+    id: UUID
+    email: str
+    username: Optional[str]
+    first_name: str
+    last_name: str
+    account_id: Optional[UUID]
+    workspace_id: Optional[UUID]
+    role: Optional[str]  # Primary role
+    roles: list[str] = []
+    permissions: list[str] = []
 
 security = HTTPBearer()
 

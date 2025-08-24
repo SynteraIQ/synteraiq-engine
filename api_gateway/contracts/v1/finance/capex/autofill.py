@@ -6,11 +6,11 @@ AutoFill Contracts for CapEx API
 from pydantic import Field, validator
 from typing import Optional, List, Dict, Any
 
-from api_gateway.contracts.v1.base import BaseContract
+from api_gateway.contracts.v1.base import BaseRequest, BaseResponse
 from api_gateway.contracts.v1.enums import ProposalType, ProposalCategory, Priority
 
 
-class AutoFillRequest(BaseContract):
+class AutoFillRequest(BaseRequest):
     """Auto-fill request data from frontend"""
 
     # Required fields
@@ -70,7 +70,7 @@ class AutoFillRequest(BaseContract):
             ]
         }
 
-class AutoFillResponse(BaseContract):
+class AutoFillResponse(BaseRequest):
     """Flattened auto-fill response for MVP"""
     
     # Core extracted data (flat fields)
