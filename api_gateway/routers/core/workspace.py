@@ -6,19 +6,14 @@ import logging
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from api_gateway.dependencies.auth import get_current_user
+from api_gateway.dependencies import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core.workspace import Workspace
-from core_platform.exceptions import (
-    ResourceNotFoundException,
-    DuplicateResourceException,
-    ValidationException
-)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
@@ -47,15 +42,15 @@ class WorkspaceResponse(BaseModel):
 # Endpoints
 # ============================================================================
 
-@router.get("/", response_model=List[WorkspaceResponse])
+@router.get("", response_model=List[WorkspaceResponse])
 async def list_workspaces(
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """List all workspaces for the current account."""
     try:
-        account_id = UUID(current_user["account_id"])
-        
+        account_id = current_user.account_id
+
         # Query workspaces directly
         stmt = select(Workspace).where(
             Workspace.account_id == account_id,
@@ -63,7 +58,7 @@ async def list_workspaces(
         )
         result = await session.execute(stmt)
         workspaces = result.scalars().all()
-        
+
         return [
             WorkspaceResponse(
                 id=ws.id,
@@ -85,7 +80,7 @@ async def list_workspaces(
 async def get_workspace(
     workspace_id: UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """Get a specific workspace by ID."""
     try:
@@ -96,20 +91,20 @@ async def get_workspace(
         )
         result = await session.execute(stmt)
         workspace = result.scalar_one_or_none()
-        
+
         if not workspace:
             raise HTTPException(
                 status_code=404,
                 detail=f"Workspace {workspace_id} not found"
             )
-        
+
         # Check if user has access to this workspace
-        if str(workspace.account_id) != current_user["account_id"]:
+        if workspace.account_id != current_user.account_id:
             raise HTTPException(
                 status_code=403,
                 detail="Access denied to this workspace"
             )
-        
+
         return WorkspaceResponse(
             id=workspace.id,
             account_id=workspace.account_id,
@@ -130,26 +125,26 @@ async def get_workspace(
 async def create_workspace(
     workspace_data: WorkspaceCreate,
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """Create a new workspace."""
     try:
         # Create workspace directly
         workspace = Workspace(
-            account_id=UUID(current_user["account_id"]),
+            account_id=current_user.account_id,
             name=workspace_data.name,
             slug=workspace_data.slug,
             description=workspace_data.description,
             metadata=workspace_data.metadata or {},
             is_active=True,
-            created_by=UUID(current_user["user_id"]),
-            updated_by=UUID(current_user["user_id"])
+            created_by=current_user.id,
+            updated_by=current_user.id
         )
-        
+
         session.add(workspace)
         await session.commit()
         await session.refresh(workspace)
-        
+
         return WorkspaceResponse(
             id=workspace.id,
             account_id=workspace.account_id,

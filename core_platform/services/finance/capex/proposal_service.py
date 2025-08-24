@@ -59,6 +59,14 @@ class CapExProposalService(BaseService):
         filtered_additional = {k: v for k, v in additional_data.items() 
                              if k not in ['proposal_no', 'expected_completion_date']}
         
+        # Get account_id from workspace
+        from sqlalchemy import select
+        from core_platform.entities.core.workspace import Workspace
+        
+        stmt = select(Workspace.account_id).where(Workspace.id == workspace_id)
+        result = await session.execute(stmt)
+        account_id = result.scalar_one()
+        
         proposal = CapExProposal(
             name=name,  # Correct field name
             description=description,
@@ -66,6 +74,7 @@ class CapExProposalService(BaseService):
             category=category,
             priority=priority,
             justification=justification,
+            account_id=account_id,  # Add account_id
             workspace_id=workspace_id,
             aop_project_id=aop_project_id,
             status="draft",

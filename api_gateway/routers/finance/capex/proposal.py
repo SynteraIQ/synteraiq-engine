@@ -54,8 +54,16 @@ async def list_proposals(
     # Calculate offset from page
     offset = (page - 1) * page_size
 
+    # Use provided workspace_id or current user's workspace
+    ws_id = workspace_id if workspace_id else current_user.workspace_id
+    if not ws_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace ID is required"
+        )
+    
     result = await service.list_proposals(
-        account_id=current_user.account_id,
+        workspace_id=ws_id,
         status=proposal_status,
         category=proposal_category,
         limit=page_size,
@@ -267,13 +275,13 @@ async def submit_proposal(
             detail="Proposal not found"
         )
 
-    # Update proposal status to submitted
+    # Update proposal status to pending_approval
     from datetime import datetime, timezone
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
         updated_by=current_user.id,
-        status='submitted',
+        status='pending_approval',  # Correct status value
         submitted_by=current_user.id,
         submitted_at=datetime.now(timezone.utc),
         notes_for_approval=notes
