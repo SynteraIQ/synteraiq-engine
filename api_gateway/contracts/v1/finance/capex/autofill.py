@@ -6,8 +6,8 @@ AutoFill Contracts for CapEx API
 from pydantic import Field, validator
 from typing import Optional, List, Dict, Any
 
-from api_gateway.contracts.base import BaseContract
-from api_gateway.contracts.enums import ProposalType, ProposalCategory, Priority
+from api_gateway.contracts.v1.base import BaseContract
+from api_gateway.contracts.v1.enums import ProposalType, ProposalCategory, Priority
 
 
 class AutoFillRequest(BaseContract):

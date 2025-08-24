@@ -17,7 +17,7 @@ from core_platform.services.finance.capex import CapExProposalService
 from api_gateway.dependencies import get_current_user, CurrentUser
 
 # Import contracts
-from api_gateway.contracts.finance.capex.proposal import (
+from api_gateway.contracts.v1.finance.capex.proposal import (
     CreateProposalRequest,
     UpdateProposalRequest,
     ProposalResponse,
@@ -26,7 +26,8 @@ from api_gateway.contracts.finance.capex.proposal import (
 )
 
 # Import mapper
-from api_gateway.contracts.mappers.proposal_mapper import ProposalContractMapper
+# TODO: Create mapper in v1/mappers
+# from api_gateway.contracts.v1.mappers.proposal_mapper import ProposalContractMapper
 
 # Internal schemas for service layer
 from core_platform.schemas.finance.capex import (
@@ -79,7 +80,7 @@ async def list_proposals(
 
     # The service should return a properly formatted result with all needed data
     # For now, create a simple response
-    from api_gateway.contracts.finance.capex.proposal import ProposalListResponse, ProposalListItemResponse
+    from api_gateway.contracts.v1.finance.capex.proposal import ProposalListResponse, ProposalListItemResponse
 
     # Map proposals to list items (simplified view)
     items = []

@@ -20,13 +20,13 @@ from core_platform.services.finance.capex_autofill_service_simple import (
 )
 
 # Import contracts
-from api_gateway.contracts.finance.capex.autofill import (
+from api_gateway.contracts.v1.finance.capex.autofill import (
     AutoFillRequest,
     AutoFillResponse
 )
-from api_gateway.contracts.base import UserContext
-from api_gateway.contracts.enums import ProposalType
-from api_gateway.contracts.errors import ErrorResponse
+from api_gateway.contracts.v1.base import UserContext
+from api_gateway.contracts.v1.enums import ProposalType
+from api_gateway.contracts.v1.base import ErrorResponse
 
 logger = logging.getLogger(__name__)
 
