@@ -1,7 +1,7 @@
 """
 CapEx Proposal Repository
 
-Data access layer for CapEx proposals with multi-currency support.
+Data access layer for CapEx proposals.
 """
 
 from typing import List, Optional, Dict, Any
@@ -51,8 +51,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             )
         ).options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver)
+            selectinload(CapExProposal.submitter)
         )
         
         if account_id:
@@ -112,8 +111,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             )
         ).options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver)
+            selectinload(CapExProposal.submitter)
         )
         
         result = await self.session.execute(stmt)
@@ -192,8 +190,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         # Include relationships
         stmt = stmt.options(
             selectinload(CapExProposal.aop_project),
-            selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver)
+            selectinload(CapExProposal.submitter)
         )
         
         result = await self.session.execute(stmt)
@@ -280,8 +277,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.account_id == account_id
             )
         ).options(
-            selectinload(CapExProposal.submitter),
-            selectinload(CapExProposal.approver)
+            selectinload(CapExProposal.submitter)
         )
         
         result = await self.session.execute(stmt)

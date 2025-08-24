@@ -2,8 +2,8 @@
 """
 CapEx Proposal Contracts
 
-API contracts for CapEx proposal management with multi-currency support.
-All monetary values in responses are in account's base currency unless specified.
+API contracts for CapEx proposal management.
+All monetary values are in the account's base currency.
 """
 
 from pydantic import Field, field_validator, model_validator
@@ -59,10 +59,10 @@ class CreateProposalRequest(BaseRequest):
         description="Payback period and ROI details"
     )
     
-    instructions: Optional[str] = Field(
+    notes_for_approval: Optional[str] = Field(
         None,
         max_length=5000,
-        description="Implementation instructions and notes for approval"
+        description="Notes and instructions for approvers"
     )
     
     # Category and Linking
@@ -82,25 +82,12 @@ class CreateProposalRequest(BaseRequest):
         description="Workspace ID (auto-determined if not provided)"
     )
     
-    # Multi-Currency Budget
-    currency: Optional[str] = Field(
-        None,
-        max_length=3,
-        description="Currency code (defaults to account base currency)",
-        example="USD"
-    )
-    
-    budget_requested: Decimal = Field(
+    # Budget Amount (single currency - MVP approach)
+    amount: Decimal = Field(
         ..., 
         gt=0,
-        description="Total estimated cost in specified currency",
+        description="Total estimated cost in base currency",
         example=500000.00
-    )
-    
-    exchange_rate: Optional[Decimal] = Field(
-        None,
-        gt=0,
-        description="Exchange rate to base currency (required for foreign currency)"
     )
     
     # Cost Breakdown - can be string or dict
@@ -121,10 +108,6 @@ class CreateProposalRequest(BaseRequest):
         description="Expected project completion date"
     )
     
-    vendor_details: Optional[Dict[str, Any]] = Field(
-        None,
-        description="Vendor information and details"
-    )
     
     @field_validator('proposal_no')
     @classmethod
@@ -176,8 +159,7 @@ class CreateProposalRequest(BaseRequest):
                 "justification": "Current capacity at 85%, need to expand before reaching limit",
                 "category": "budgeted",
                 "aop_project_id": "550e8400-e29b-41d4-a716-446655440000",
-                "currency": "USD",
-                "budget_requested": 500000.00,
+                "amount": 500000.00,
                 "priority": "high",
                 "cost_breakdown": {
                     "capex": {"FY26": 400000},
@@ -218,10 +200,10 @@ class UpdateProposalRequest(BaseRequest):
         description="Updated ROI details"
     )
     
-    instructions: Optional[str] = Field(
+    notes_for_approval: Optional[str] = Field(
         None,
         max_length=5000,
-        description="Updated instructions and notes"
+        description="Updated notes for approvers"
     )
     
     # Category and Linking
@@ -235,23 +217,11 @@ class UpdateProposalRequest(BaseRequest):
         description="Updated AOP link"
     )
     
-    # Budget Updates
-    currency: Optional[str] = Field(
-        None,
-        max_length=3,
-        description="Updated currency"
-    )
-    
-    budget_requested: Optional[Decimal] = Field(
+    # Budget Update (single currency - MVP approach)
+    amount: Optional[Decimal] = Field(
         None, 
         gt=0,
-        description="Updated cost estimate"
-    )
-    
-    exchange_rate: Optional[Decimal] = Field(
-        None,
-        gt=0,
-        description="Updated exchange rate"
+        description="Updated cost estimate in base currency"
     )
     
     cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
@@ -270,10 +240,6 @@ class UpdateProposalRequest(BaseRequest):
         description="Updated completion date"
     )
     
-    vendor_details: Optional[Dict[str, Any]] = Field(
-        None,
-        description="Updated vendor details"
-    )
     
     class Config:
         title = "Update Proposal Request"
