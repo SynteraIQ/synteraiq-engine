@@ -5,8 +5,9 @@ Capital Expenditure proposal entity with multi-currency support and workflow int
 Supports both budgeted (linked to AOP) and unbudgeted proposals.
 """
 
-import enum
 from decimal import Decimal
+from datetime import datetime
+from typing import Optional
 
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
@@ -20,22 +21,18 @@ from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
 from core_platform.entities.mixins.locked_mixin import LockedMixin
 
+# Using string constants instead of enums for better compatibility
+PROPOSAL_STATUS_DRAFT = "draft"
+PROPOSAL_STATUS_PENDING_APPROVAL = "pending_approval"
+PROPOSAL_STATUS_APPROVED = "approved"
+PROPOSAL_STATUS_REJECTED = "rejected"
+PROPOSAL_STATUS_ON_HOLD = "on_hold"
+PROPOSAL_STATUS_CANCELLED = "cancelled"
 
-class ProposalCategory(str, enum.Enum):
-    """Category of CapEx proposal"""
-    BUDGETED = "budgeted"      # Linked to AOP project
-    UNBUDGETED = "unbudgeted"  # Not in AOP
-
-
-class ProposalStatus(str, enum.Enum):
-    """Workflow status of the proposal"""
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    PENDING_APPROVAL = "pending_approval"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    ON_HOLD = "on_hold"
-    CANCELLED = "cancelled"
+PROPOSAL_PRIORITY_LOW = "low"
+PROPOSAL_PRIORITY_MEDIUM = "medium"
+PROPOSAL_PRIORITY_HIGH = "high"
+PROPOSAL_PRIORITY_CRITICAL = "critical"
 
 
 class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
@@ -119,7 +116,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     category = Column(
         String(50),
         nullable=False,
-        default=ProposalCategory.BUDGETED.value,
+        default="budgeted",
         comment="Budgeted (linked to AOP) or Unbudgeted"
     )
     
@@ -182,7 +179,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     status = Column(
         String(50),
         nullable=False,
-        default=ProposalStatus.DRAFT.value,
+        default=PROPOSAL_STATUS_DRAFT,
         comment="Current workflow status"
     )
     
