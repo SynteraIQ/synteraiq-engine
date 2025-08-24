@@ -22,29 +22,29 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
     def __init__(self, session: AsyncSession):
         super().__init__(WorkflowDefinition, session)
     
-    async def create_draft(
+    async def create_definition(
         self,
         account_id: UUID,
         workspace_id: Optional[UUID],
         name: str,
-        slug: str,
-        version: str,
-        schema_json: Dict[str, Any],
+        workflow_type: str,
+        definition: Dict[str, Any],
         created_by: UUID,
+        is_active: bool = False,
         **kwargs
     ) -> WorkflowDefinition:
         """
-        Create a new draft workflow definition.
+        Create a new workflow definition.
         
         Args:
             account_id: Account ID for multi-tenancy
             workspace_id: Optional workspace ID
             name: Workflow name
-            slug: URL-friendly identifier
-            version: Semantic version
-            schema_json: Workflow schema definition
+            workflow_type: Type of workflow
+            definition: Workflow definition structure
             created_by: User creating the definition
-            **kwargs: Additional fields (category, tags, metadata, etc.)
+            is_active: Whether workflow is active
+            **kwargs: Additional fields (settings, etc.)
         
         Returns:
             Created WorkflowDefinition
@@ -63,55 +63,52 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
             metadata['audit']['created_from_parent'] = str(parent_version_id)
             kwargs['metadata'] = metadata
         
-        definition = WorkflowDefinition(
+        workflow = WorkflowDefinition(
             account_id=account_id,
             workspace_id=workspace_id,
-            name=name,
-            slug=slug,
-            version=version,
-            status=WorkflowDefinitionStatus.DRAFT.value,
-            schema_json=schema_json,
+            workflow_name=name,  # Column mapping
+            workflow_type=workflow_type,
+            definition=definition,
+            is_active=is_active,
             created_by=created_by,
-            parent_version_id=parent_version_id,
-            **kwargs
+            settings=kwargs.get('settings', {}),
+            workflow_description=kwargs.get('description')
         )
         
-        self.session.add(definition)
+        self.session.add(workflow)
         await self.session.flush()
-        return definition
+        return workflow
     
-    async def update_draft(
+    async def update_definition(
         self,
         definition_id: UUID,
-        schema_json: Optional[Dict[str, Any]] = None,
+        definition_data: Optional[Dict[str, Any]] = None,
         updated_by: Optional[UUID] = None,
         **kwargs
     ) -> Optional[WorkflowDefinition]:
         """
-        Update a draft workflow definition.
+        Update a workflow definition.
         
         Args:
             definition_id: ID of the definition to update
-            schema_json: Updated schema (optional)
+            definition_data: Updated definition (optional)
             updated_by: User making the update
             **kwargs: Other fields to update
         
         Returns:
-            Updated WorkflowDefinition or None if not found/not draft
-        
-        Raises:
-            ValueError: If definition is not in DRAFT status
+            Updated WorkflowDefinition or None if not found
         """
         definition = await self.get(definition_id)
         if not definition:
             return None
         
-        if definition.status != WorkflowDefinitionStatus.DRAFT.value:
-            raise ValueError(f"Cannot update {definition.status.value} workflow. Only DRAFT workflows can be updated.")
+        # Only inactive workflows can be updated
+        if definition.is_active:
+            raise ValueError("Cannot update active workflow. Deactivate it first.")
         
         # Update fields
-        if schema_json is not None:
-            definition.schema_json = schema_json
+        if definition_data is not None:
+            definition.definition = definition_data
         
         for key, value in kwargs.items():
             if hasattr(definition, key):
@@ -126,7 +123,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
-        status: Optional[WorkflowDefinitionStatus] = None,
+        is_active: Optional[bool] = None,
         category: Optional[str] = None,
         tags: Optional[List[str]] = None,
         search: Optional[str] = None,
@@ -139,7 +136,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         Args:
             account_id: Account ID
             workspace_id: Filter by workspace (optional)
-            status: Filter by status (optional)
+            is_active: Filter by active status (optional)
             category: Filter by category (optional)
             tags: Filter by tags - OR condition (optional)
             search: Search in name and description (optional)
@@ -163,8 +160,8 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
                 )
             )
         
-        if status:
-            query = query.where(WorkflowDefinition.status == status)
+        if is_active is not None:
+            query = query.where(WorkflowDefinition.is_active == is_active)
         
         if category:
             query = query.where(WorkflowDefinition.category == category)
@@ -186,8 +183,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
             query = query.where(
                 or_(
                     WorkflowDefinition.name.ilike(search_pattern),
-                    WorkflowDefinition.description.ilike(search_pattern),
-                    WorkflowDefinition.slug.ilike(search_pattern)
+                    WorkflowDefinition.description.ilike(search_pattern)
                 )
             )
         
@@ -206,20 +202,20 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         
         return definitions, total
     
-    async def get_by_slug_and_version(
+    async def get_by_name_and_type(
         self,
         account_id: UUID,
-        slug: str,
-        version: Optional[str] = None,
+        name: str,
+        workflow_type: str,
         workspace_id: Optional[UUID] = None
     ) -> Optional[WorkflowDefinition]:
         """
-        Get workflow definition by slug and version.
+        Get workflow definition by name and type.
         
         Args:
             account_id: Account ID
-            slug: Workflow slug
-            version: Specific version (None for latest published)
+            name: Workflow name
+            workflow_type: Type of workflow
             workspace_id: Workspace ID (optional)
         
         Returns:
@@ -228,7 +224,8 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         query = select(WorkflowDefinition).where(
             and_(
                 WorkflowDefinition.account_id == account_id,
-                WorkflowDefinition.slug == slug
+                WorkflowDefinition.workflow_name == name,
+                WorkflowDefinition.workflow_type == workflow_type
             )
         )
         
@@ -240,140 +237,134 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
                 )
             )
         
-        if version:
-            query = query.where(WorkflowDefinition.version == version)
-        else:
-            # Get latest published version
-            query = query.where(
-                WorkflowDefinition.status == WorkflowDefinitionStatus.PUBLISHED.value
-            ).order_by(WorkflowDefinition.published_at.desc())
+        # Get the first active one, or any if none are active
+        query = query.order_by(WorkflowDefinition.is_active.desc(), WorkflowDefinition.updated_at.desc())
         
         result = await self.session.execute(query.limit(1))
         return result.scalar_one_or_none()
     
-    async def publish(
+    async def activate(
         self,
         definition_id: UUID,
-        published_by: UUID,
-        publish_message: Optional[str] = None
+        activated_by: UUID
     ) -> WorkflowDefinition:
         """
-        Publish a workflow definition.
+        Activate a workflow definition.
         
         Args:
-            definition_id: ID of definition to publish
-            published_by: User publishing the definition
-            publish_message: Optional message for audit
+            definition_id: ID of definition to activate
+            activated_by: User activating the definition
         
         Returns:
-            Published WorkflowDefinition
+            Activated WorkflowDefinition
         
         Raises:
-            ValueError: If definition not found or already published
-            IntegrityError: If published version already exists
+            ValueError: If definition not found or already active
         """
         definition = await self.get(definition_id)
         if not definition:
             raise ValueError(f"Workflow definition {definition_id} not found")
         
-        if definition.status == WorkflowDefinitionStatus.PUBLISHED.value:
-            raise ValueError("Workflow is already published")
+        if definition.is_active:
+            raise ValueError("Workflow is already active")
         
-        if definition.status == WorkflowDefinitionStatus.DEPRECATED.value:
-            raise ValueError("Cannot publish deprecated workflow")
-        
-        # Check if this version is already published for this account/slug
-        existing = await self.get_by_slug_and_version(
+        # Deactivate other workflows of same type in the workspace
+        await self._deactivate_similar_workflows(
             account_id=definition.account_id,
-            slug=definition.slug,
-            version=definition.version,
-            workspace_id=definition.workspace_id
+            workspace_id=definition.workspace_id,
+            workflow_type=definition.workflow_type,
+            exclude_id=definition_id
         )
         
-        if existing and existing.id != definition_id and existing.status == WorkflowDefinitionStatus.PUBLISHED.value:
-            raise IntegrityError(
-                f"Version {definition.version} already published for {definition.slug}",
-                None, None
-            )
-        
-        # Update status
-        definition.status = WorkflowDefinitionStatus.PUBLISHED.value
-        definition.published_at = datetime.utcnow()
-        definition.published_by = published_by
+        # Activate this workflow
+        definition.is_active = True
+        definition.updated_by = activated_by
         
         # Add audit metadata
-        if not definition.metadata:
-            definition.metadata = {}
+        if not definition.settings:
+            definition.settings = {}
         
-        if 'audit' not in definition.metadata:
-            definition.metadata['audit'] = {}
+        if 'audit' not in definition.settings:
+            definition.settings['audit'] = {}
             
-        definition.metadata['audit']['publish_event'] = {
-            'published_at': datetime.utcnow().isoformat(),
-            'published_by': str(published_by),
-            'publish_message': publish_message if publish_message else 'Published',
-            'previous_status': 'draft'
+        definition.settings['audit']['last_activation'] = {
+            'activated_at': datetime.utcnow().isoformat(),
+            'activated_by': str(activated_by)
         }
-        
-        # Track version history
-        if 'version_history' not in definition.metadata:
-            definition.metadata['version_history'] = []
-        
-        definition.metadata['version_history'].append({
-            'version': definition.version,
-            'action': 'published',
-            'timestamp': datetime.utcnow().isoformat(),
-            'by': str(published_by)
-        })
         
         await self.session.flush()
         return definition
     
-    async def deprecate(
+    async def deactivate(
         self,
         definition_id: UUID,
-        deprecated_by: UUID,
-        reason: str,
-        replacement_id: Optional[UUID] = None
+        deactivated_by: UUID,
+        reason: Optional[str] = None
     ) -> WorkflowDefinition:
         """
-        Deprecate a workflow definition.
+        Deactivate a workflow definition.
         
         Args:
-            definition_id: ID of definition to deprecate
-            deprecated_by: User deprecating the definition
-            reason: Reason for deprecation
-            replacement_id: Optional ID of replacement definition
+            definition_id: ID of definition to deactivate
+            deactivated_by: User deactivating the definition
+            reason: Optional reason for deactivation
         
         Returns:
-            Deprecated WorkflowDefinition
+            Deactivated WorkflowDefinition
         
         Raises:
-            ValueError: If definition not found or already deprecated
+            ValueError: If definition not found or already inactive
         """
         definition = await self.get(definition_id)
         if not definition:
             raise ValueError(f"Workflow definition {definition_id} not found")
         
-        if definition.status == WorkflowDefinitionStatus.DEPRECATED.value:
-            raise ValueError("Workflow is already deprecated")
+        if not definition.is_active:
+            raise ValueError("Workflow is already inactive")
         
-        # Update status
-        definition.status = WorkflowDefinitionStatus.DEPRECATED.value
-        definition.archived_at = datetime.utcnow()
-        definition.archived_by = deprecated_by
+        # Deactivate the workflow
+        definition.is_active = False
+        definition.updated_by = deactivated_by
         
-        # Store deprecation info in metadata
-        if not definition.metadata:
-            definition.metadata = {}
-        definition.metadata['deprecation'] = {
-            'reason': reason,
-            'replacement_id': str(replacement_id) if replacement_id else None,
-            'deprecated_at': datetime.utcnow().isoformat()
+        # Store deactivation info in settings
+        if not definition.settings:
+            definition.settings = {}
+        if 'audit' not in definition.settings:
+            definition.settings['audit'] = {}
+            
+        definition.settings['audit']['last_deactivation'] = {
+            'deactivated_at': datetime.utcnow().isoformat(),
+            'deactivated_by': str(deactivated_by),
+            'reason': reason if reason else 'Manual deactivation'
         }
         
         await self.session.flush()
         return definition
+    
+    async def _deactivate_similar_workflows(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        workflow_type: str,
+        exclude_id: Optional[UUID] = None
+    ) -> None:
+        """
+        Deactivate similar workflows in the same workspace.
+        """
+        query = update(WorkflowDefinition).where(
+            and_(
+                WorkflowDefinition.account_id == account_id,
+                WorkflowDefinition.workspace_id == workspace_id,
+                WorkflowDefinition.workflow_type == workflow_type,
+                WorkflowDefinition.is_active == True
+            )
+        )
+        
+        if exclude_id:
+            query = query.where(WorkflowDefinition.id != exclude_id)
+        
+        query = query.values(is_active=False)
+        await self.session.execute(query)
     
     async def get_with_versions(
         self,
@@ -390,31 +381,42 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         """
         return await self.get(definition_id)
     
-    async def get_version_history(
+    async def list_by_type(
         self,
         account_id: UUID,
-        slug: str
+        workflow_type: str,
+        workspace_id: Optional[UUID] = None,
+        active_only: bool = False
     ) -> List[WorkflowDefinition]:
         """
-        Get version history for a workflow by slug.
+        List workflow definitions by type.
         
         Args:
             account_id: Account ID
-            slug: Workflow slug
+            workflow_type: Type of workflow
+            workspace_id: Optional workspace filter
+            active_only: Only return active workflows
         
         Returns:
-            List of WorkflowDefinition versions
+            List of WorkflowDefinition
         """
         query = (
             select(WorkflowDefinition)
             .where(
                 and_(
                     WorkflowDefinition.account_id == account_id,
-                    WorkflowDefinition.slug == slug
+                    WorkflowDefinition.workflow_type == workflow_type
                 )
             )
-            .order_by(WorkflowDefinition.created_at.desc())
         )
+        
+        if workspace_id:
+            query = query.where(WorkflowDefinition.workspace_id == workspace_id)
+        
+        if active_only:
+            query = query.where(WorkflowDefinition.is_active == True)
+        
+        query = query.order_by(WorkflowDefinition.updated_at.desc())
         
         result = await self.session.execute(query)
         return list(result.scalars().all())
