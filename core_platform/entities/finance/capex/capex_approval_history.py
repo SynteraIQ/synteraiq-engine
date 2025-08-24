@@ -287,13 +287,21 @@ class CapExApprovalHistory(BaseEntity, StandardEntityMixin):
         if not isinstance(self.action, str):
             return "Unknown"
             
+        # Format the base action
+        action_text = self.action.replace('_', ' ').title()
+        
+        # Add reason details if available
         reason = self.action_reason
-        if self.action == ApprovalAction.REJECT.value and reason:
-            return f"Rejected: {reason.replace('_', ' ').title()}"
-        elif self.action == ApprovalAction.HOLD.value and reason:
-            return f"On Hold: {reason.replace('_', ' ').title()}"
-        else:
-            return self.action.replace('_', ' ').title()
+        if reason:
+            reason_text = reason.replace('_', ' ').title()
+            
+            if self.action == ApprovalAction.REJECT.value:
+                return f"Rejected: {reason_text}"
+            elif self.action == ApprovalAction.HOLD.value:
+                return f"On Hold: {reason_text}"
+        
+        # Return formatted action (works for all actions including APPROVE, AUTO_APPROVE, SKIP)
+        return action_text
     
     def __repr__(self):
         action_str = str(self.action) if self.action else "None"
