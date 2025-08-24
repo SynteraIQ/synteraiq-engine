@@ -148,12 +148,11 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
         comment="Step execution result data"
     )
     
-    step_metadata = Column(
-        'metadata',
+    step_data = Column(
         JSON,
         nullable=False,
         default=dict,
-        comment="Step metadata including config, input, output, validation"
+        comment="Step data including config, input, output, validation"
     )
     
     # ========== Error Handling ==========

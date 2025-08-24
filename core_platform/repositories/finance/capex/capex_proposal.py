@@ -170,10 +170,10 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             stmt = stmt.where(CapExProposal.submitted_by == submitted_by)
         
         if min_budget is not None:
-            stmt = stmt.where(CapExProposal.budget_base >= min_budget)
+            stmt = stmt.where(CapExProposal.amount >= min_budget)
         
         if max_budget is not None:
-            stmt = stmt.where(CapExProposal.budget_base <= max_budget)
+            stmt = stmt.where(CapExProposal.amount <= max_budget)
         
         if from_date:
             stmt = stmt.where(CapExProposal.submitted_at >= from_date)
@@ -235,7 +235,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     ) -> Decimal:
         """
         Get total budget for proposals with specific status.
-        Uses budget_base for multi-currency consistency.
+        Uses amount for multi-currency consistency.
         
         Args:
             account_id: Account UUID
@@ -245,7 +245,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             Total budget in base currency
         """
         stmt = select(
-            func.sum(CapExProposal.budget_base)
+            func.sum(CapExProposal.amount)
         ).where(
             and_(
                 CapExProposal.account_id == account_id,
@@ -334,7 +334,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         status_stmt = select(
             CapExProposal.status,
             func.count(CapExProposal.id),
-            func.sum(CapExProposal.budget_base)
+            func.sum(CapExProposal.amount)
         ).where(base_condition).group_by(CapExProposal.status)
         
         status_result = await self.session.execute(status_stmt)
@@ -350,7 +350,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         category_stmt = select(
             CapExProposal.category,
             func.count(CapExProposal.id),
-            func.sum(CapExProposal.budget_base)
+            func.sum(CapExProposal.amount)
         ).where(base_condition).group_by(CapExProposal.category)
         
         category_result = await self.session.execute(category_stmt)
@@ -364,7 +364,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         # Total budget
         total_stmt = select(
             func.count(CapExProposal.id),
-            func.sum(CapExProposal.budget_base)
+            func.sum(CapExProposal.amount)
         ).where(base_condition)
         
         total_result = await self.session.execute(total_stmt)

@@ -87,10 +87,10 @@ async def list_proposals(
             aop_project_id=proposal.aop_project_id,
             aop_project_name=None,  # TODO: Load from relationship
             is_budgeted=proposal.category == 'BUDGETED',
-            budget_base=proposal.budget_base or proposal.budget_requested,
+            budget_base=proposal.amount,
             base_currency='INR',  # Should come from account config
-            original_currency=proposal.currency,
-            total_cost=proposal.budget_base or proposal.budget_requested,  # Simplified for now
+            original_currency='INR',  # Single currency for MVP
+            total_cost=proposal.amount,
             submitter_name=None,  # TODO: Load from user relationship
             submitted_at=proposal.submitted_at,
             workflow_instance_id=getattr(proposal, 'workflow_instance_id', None),  # Include workflow ID
