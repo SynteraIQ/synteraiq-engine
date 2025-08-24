@@ -24,7 +24,7 @@ from api_gateway.contracts.v1.workflow.execution import (
 )
 from core_platform.services.workflow import WorkflowExecutionService, WorkflowAuthoringService
 from core_platform.entities.workflow import WorkflowRun, StepRun
-from core_platform.entities.workflow import WorkflowStatus as WorkflowDefinitionStatus
+# WorkflowStatus enum removed - using is_active boolean instead
 from api_gateway.dependencies import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session as get_db_session
 import api_gateway.dependencies as deps

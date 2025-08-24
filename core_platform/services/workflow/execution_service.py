@@ -14,7 +14,6 @@ from temporalio.client import Client as TemporalClient
 
 from core_platform.entities.workflow import (
     WorkflowDefinition,
-    WorkflowStatus as WorkflowDefinitionStatus,
     WorkflowRun
 )
 from core_platform.repositories import (
@@ -86,7 +85,7 @@ class WorkflowExecutionService:
         if not definition:
             raise ValueError(f"Workflow definition not found")
 
-        if definition.status != WorkflowDefinitionStatus.PUBLISHED:
+        if not definition.is_active:
             raise ValueError(f"Workflow definition is not published (status: {definition.status})")
 
         # Apply dynamic tweaks based on context

@@ -13,10 +13,7 @@ import re
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
-from core_platform.entities.workflow import (
-    WorkflowDefinition,
-    WorkflowStatus as WorkflowDefinitionStatus
-)
+from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.repositories import WorkflowDefinitionRepository
 from flow.core.validator import validate_and_normalize, ValidationError
 
@@ -362,7 +359,7 @@ class WorkflowAuthoringService:
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
-        status: Optional[WorkflowDefinitionStatus] = None,
+        is_active: Optional[bool] = None,
         category: Optional[str] = None,
         tags: Optional[List[str]] = None,
         search: Optional[str] = None,
@@ -390,7 +387,7 @@ class WorkflowAuthoringService:
         definitions, total = await self.repository.list_by_account(
             account_id=account_id,
             workspace_id=workspace_id,
-            status=status,
+            is_active=is_active,
             category=category,
             tags=tags,
             search=search,
