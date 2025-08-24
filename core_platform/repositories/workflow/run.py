@@ -12,13 +12,13 @@ from sqlalchemy import select, and_, or_, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.core.workflow_types import (
+from core_platform.entities.workflow import (
     WorkflowRun,
     StepRun,
     RunStatus as WorkflowRunStatus,
     StepStatus as StepRunStatus
 )
-from core_platform.repositories.base import BaseRepository
+from core_platform.repositories.base_repository import BaseRepository
 
 class WorkflowRunRepository(BaseRepository[WorkflowRun]):
     """Repository for workflow run operations."""

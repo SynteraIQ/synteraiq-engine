@@ -19,9 +19,9 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
-from core_platform.repositories import RoleRepository
 from core_platform.repositories import PermissionRepository
 from core_platform.repositories import UserRoleRepository
+# RoleRepository not needed - using UserRoleRepository for role operations
 from core_platform.repositories import UserRepository
 
 from core_platform.entities.core.rbac import Role, Permission, UserRole

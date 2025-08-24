@@ -13,11 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
-from core_platform.entities.core.workflow_types import (
+from core_platform.entities.workflow import (
     WorkflowDefinition,
     WorkflowStatus as WorkflowDefinitionStatus
 )
-from core_platform.repositories.base import BaseRepository
+from core_platform.repositories.base_repository import BaseRepository
 
 class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
     """Repository for workflow definition operations."""

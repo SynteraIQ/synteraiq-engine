@@ -1,230 +1,414 @@
-# core_platform/repositories/workspace_repository.py
+"""
+Workspace Repository - Data access layer for workspace entities
+"""
 
-from __future__ import annotations
-from typing import Optional, List, Tuple
+from typing import List, Optional, Dict, Any
 from uuid import UUID
+from datetime import datetime, timezone
 
-from sqlalchemy import select, exists, and_, or_, func, desc, update, delete
+from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, joinedload
 
-from ..base_repository import BaseRepository
 from core_platform.entities.core.workspace import Workspace
-from core_platform.entities.core.memberships import WorkspaceMembership
-from core_platform.entities.enums import MembershipStatus  # ACTIVE, INVITED, SUSPENDED, etc.
-
+from core_platform.entities.core.account import Account
+from core_platform.repositories.base_repository import BaseRepository
 
 class WorkspaceRepository(BaseRepository[Workspace]):
-    """Repository for workspace data operations."""
-
+    """Repository for workspace data operations"""
+    
     def __init__(self, session: AsyncSession):
-        super().__init__(Workspace, session)
-
-    # ========== Unique lookups ==========
-
-    async def get_by_slug(self, account_id: UUID, slug: str) -> Optional[Workspace]:
-        """Get a workspace by (account_id, slug), case-insensitive, excluding soft-deleted."""
-        stmt = (
-            select(Workspace)
-            .where(
-                and_(
-                    Workspace.account_id == account_id,
-                    func.lower(Workspace.slug) == func.lower(func.cast(slug, Workspace.slug.type)),
-                )
-            )
-        )
-        res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
-
-    async def exists_by_slug(self, account_id: UUID, slug: str) -> bool:
-        """Check if a workspace slug exists in an account (case-insensitive)."""
-        stmt = select(
-            exists().where(
-                and_(
-                    Workspace.account_id == account_id,
-                    func.lower(Workspace.slug) == func.lower(func.cast(slug, Workspace.slug.type)),
-                )
-            )
-        )
-        res = await self.session.execute(stmt)
-        return bool(res.scalar_one())
-
-    # ========== Lists & counts ==========
-
-    async def list_by_account(self, account_id: UUID, offset: int = 0, limit: int = 20) -> List[Workspace]:
-        """List workspaces under an account (default first, newest first), excluding soft-deleted."""
-        stmt = (
-            select(Workspace)
-            .where(Workspace.account_id == account_id)
-            .order_by(desc(Workspace.is_default), desc(Workspace.created_at))
-            .offset(offset)
-            .limit(limit)
-        )
-        res = await self.session.execute(stmt)
-        return list(res.scalars().all())
-
-    async def count_by_account(self, account_id: UUID) -> int:
-        """Count non-deleted workspaces in an account."""
-        stmt = select(func.count(Workspace.id)).where(
-            Workspace.account_id == account_id
-        )
-        res = await self.session.execute(stmt)
-        return int(res.scalar_one() or 0)
-
-    async def get_default_workspace(self, account_id: UUID) -> Optional[Workspace]:
-        """Get the default workspace for an account."""
+        super().__init__(session, Workspace)
+    
+    async def get_by_id(self, workspace_id: UUID) -> Optional[Workspace]:
+        """
+        Get workspace by ID.
+        
+        Args:
+            workspace_id: Workspace ID
+            
+        Returns:
+            Workspace if found, None otherwise
+        """
         stmt = select(Workspace).where(
-            and_(Workspace.account_id == account_id, Workspace.is_default.is_(True))
+            and_(
+                Workspace.id == workspace_id
+            )
         )
-        res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
-
-    # ========== Membership operations ==========
-
-    async def add_member(
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_by_slug(self, slug: str, account_id: UUID) -> Optional[Workspace]:
+        """
+        Get workspace by slug within an account.
+        
+        Args:
+            slug: Workspace slug
+            account_id: Account ID
+            
+        Returns:
+            Workspace if found, None otherwise
+        """
+        stmt = select(Workspace).where(
+            and_(
+                Workspace.slug == slug,
+                Workspace.account_id == account_id
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_by_account(
+        self,
+        account_id: UUID,
+        workspace_type: Optional[str] = None,
+        include_children: bool = False
+    ) -> List[Workspace]:
+        """
+        Get all workspaces for an account.
+        
+        Args:
+            account_id: Account ID
+            workspace_type: Optional filter by workspace type
+            include_children: Whether to include child workspaces
+            
+        Returns:
+            List of workspaces
+        """
+        stmt = select(Workspace).where(
+            and_(
+                Workspace.account_id == account_id
+            )
+        )
+        
+        if workspace_type:
+            stmt = stmt.where(Workspace.type == workspace_type)
+        
+        if include_children:
+            stmt = stmt.options(selectinload(Workspace.children))
+        
+        stmt = stmt.options(selectinload(Workspace.account))
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def get_hierarchy(self, workspace_id: UUID) -> Dict[str, Any]:
+        """
+        Get the full hierarchy of a workspace (parents and children).
+        
+        Args:
+            workspace_id: Workspace ID
+            
+        Returns:
+            Dictionary with workspace hierarchy
+        """
+        # Get workspace with parent and children
+        stmt = select(Workspace).where(
+            and_(
+                Workspace.id == workspace_id
+            )
+        ).options(
+            selectinload(Workspace.parent),
+            selectinload(Workspace.children),
+            selectinload(Workspace.account)
+        )
+        
+        result = await self.session.execute(stmt)
+        workspace = result.scalar_one_or_none()
+        
+        if not workspace:
+            return {}
+        
+        # Build hierarchy
+        hierarchy = {
+            "workspace": workspace,
+            "parent": workspace.parent,
+            "children": workspace.children,
+            "path": await self._get_workspace_path(workspace)
+        }
+        
+        return hierarchy
+    
+    async def _get_workspace_path(self, workspace: Workspace) -> List[Workspace]:
+        """
+        Get the full path from root to this workspace.
+        
+        Args:
+            workspace: Current workspace
+            
+        Returns:
+            List of workspaces from root to current
+        """
+        path = []
+        current = workspace
+        
+        while current:
+            path.insert(0, current)
+            if current.parent_id:
+                stmt = select(Workspace).where(Workspace.id == current.parent_id)
+                result = await self.session.execute(stmt)
+                current = result.scalar_one_or_none()
+            else:
+                current = None
+        
+        return path
+    
+    async def create_workspace(
+        self,
+        account_id: UUID,
+        name: str,
+        slug: str,
+        workspace_type: str = 'TEAM',
+        description: Optional[str] = None,
+        parent_id: Optional[UUID] = None,
+        display_name_override: Optional[str] = None,
+        meta_data: Optional[Dict[str, Any]] = None
+    ) -> Workspace:
+        """
+        Create a new workspace.
+        
+        Args:
+            account_id: Account ID
+            name: Workspace name
+            slug: Workspace slug (must be unique within account)
+            workspace_type: Type of workspace
+            description: Optional description
+            parent_id: Optional parent workspace ID
+            display_name_override: Optional display name override
+            meta_data: Optional metadata
+            
+        Returns:
+            Created workspace
+        """
+        # Check if slug already exists in account
+        existing = await self.get_by_slug(slug, account_id)
+        if existing:
+            raise ValueError(f"Workspace with slug '{slug}' already exists in this account")
+        
+        # Validate parent workspace if provided
+        if parent_id:
+            parent = await self.get_by_id(parent_id)
+            if not parent or parent.account_id != account_id:
+                raise ValueError("Invalid parent workspace")
+        
+        workspace = Workspace(
+            account_id=account_id,
+            name=name,
+            slug=slug,
+            type=workspace_type,
+            description=description,
+            parent_id=parent_id,
+            display_name_override=display_name_override
+        )
+        
+        return await super().create(workspace)
+    
+    async def update_workspace(
         self,
         workspace_id: UUID,
-        user_id: UUID,
-        status: MembershipStatus = MembershipStatus.ACTIVE,
-        meta: Optional[dict] = None,
-    ) -> WorkspaceMembership:
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        display_name_override: Optional[str] = None,
+        meta_data: Optional[Dict[str, Any]] = None
+    ) -> Optional[Workspace]:
         """
-        Ensure a WorkspaceMembership exists; create if missing.
-        Does not assign RBAC roles (that’s via UserRole). Returns the membership row.
-        """
-        # Try existing membership
-        stmt = select(WorkspaceMembership).where(
-            and_(WorkspaceMembership.workspace_id == workspace_id, WorkspaceMembership.user_id == user_id)
-        )
-        res = await self.session.execute(stmt)
-        wm = res.scalar_one_or_none()
-        if wm:
-            # Optionally revive/update status
-            if wm.status != status:
-                wm.status = status.value if hasattr(status, "value") else status
-            if meta:
-                wm.meta = meta
-            await self.flush()
-            return wm
-
-        # Create new membership
-        wm = WorkspaceMembership(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            status=status.value if hasattr(status, "value") else status,
-            meta=meta or {},
-        )
-        self.session.add(wm)
-        await self.flush()
-        return wm
-
-    async def remove_member(self, workspace_id: UUID, user_id: UUID, soft: bool = True) -> bool:
-        """
-        Remove a member from a workspace.
-        Soft remove = set status SUSPENDED (or DEACTIVATED) if your enum supports it.
-        Hard remove = delete row.
-        """
-        if soft:
-            stmt = (
-                update(WorkspaceMembership)
-                .where(and_(WorkspaceMembership.workspace_id == workspace_id, WorkspaceMembership.user_id == user_id))
-                .values(status=MembershipStatus.SUSPENDED.value if hasattr(MembershipStatus, "SUSPENDED") else "SUSPENDED")
-            )
-            res = await self.session.execute(stmt)
-            await self.flush()
-            return bool(res.rowcount)
-        else:
-            stmt = delete(WorkspaceMembership).where(
-                and_(WorkspaceMembership.workspace_id == workspace_id, WorkspaceMembership.user_id == user_id)
-            )
-            res = await self.session.execute(stmt)
-            await self.flush()
-            return bool(res.rowcount)
-
-    async def get_health_check(self) -> dict:
-        """Get repository health check data for monitoring."""
-        # Get basic counts
-        total_workspaces = await self.count()
+        Update a workspace.
         
-        # Get cache stats if available
-        cache_stats = self.get_cache_stats() if hasattr(self, 'get_cache_stats') else {}
+        Args:
+            workspace_id: Workspace ID
+            name: Optional new name
+            description: Optional new description
+            display_name_override: Optional new display name
+            meta_data: Optional new metadata
+            
+        Returns:
+            Updated workspace if found
+        """
+        workspace = await self.get_by_id(workspace_id)
+        if not workspace:
+            return None
+        
+        if name is not None:
+            workspace.name = name
+        if description is not None:
+            workspace.description = description
+        if display_name_override is not None:
+            workspace.display_name_override = display_name_override
+        if meta_data is not None:
+            workspace.meta_data = meta_data
+        
+        workspace.updated_at = datetime.now(timezone.utc)
+        
+        await self.session.commit()
+        await self.session.refresh(workspace)
+        
+        return workspace
+    
+    async def soft_delete_workspace(
+        self,
+        workspace_id: UUID,
+        cascade_children: bool = False
+    ) -> bool:
+        """
+        Soft delete a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            cascade_children: Whether to also delete child workspaces
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        workspace = await self.get_by_id(workspace_id)
+        if not workspace:
+            return False
+        
+        # Delete children if requested
+        if cascade_children and workspace.children:
+            for child in workspace.children:
+                await self.soft_delete_workspace(child.id, cascade_children=True)
+        
+        # Use base soft delete
+        return await super().soft_delete(workspace_id)
+    
+    async def delete(self, workspace_id: UUID) -> bool:
+        """
+        Hard delete a workspace from the database.
+        
+        Args:
+            workspace_id: Workspace ID
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        # Use base delete for hard delete
+        return await super().delete(workspace_id)
+    
+    async def get_workspace_stats(self, workspace_id: UUID) -> Dict[str, Any]:
+        """
+        Get statistics for a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            
+        Returns:
+            Dictionary with workspace statistics
+        """
+        workspace = await self.get_by_id(workspace_id)
+        if not workspace:
+            return {}
+        
+        # Count child workspaces
+        child_count_stmt = select(func.count(Workspace.id)).where(
+            and_(
+                Workspace.parent_id == workspace_id
+            )
+        )
+        child_count_result = await self.session.execute(child_count_stmt)
+        child_count = child_count_result.scalar() or 0
+        
+        # TODO: Add more statistics (users, projects, etc.)
         
         return {
-            "repository": "WorkspaceRepository",
-            "total_records": total_workspaces,
-            "active_records": total_workspaces,  # Workspaces don't have status field
-            "cache": cache_stats
+            "workspace_id": str(workspace_id),
+            "name": workspace.name,
+            "type": workspace.type.value,
+            "child_workspaces": child_count,
+            "created_at": workspace.created_at,
+            "updated_at": workspace.updated_at
         }
-
-    async def count_members(self, workspace_id: UUID, active_only: bool = True) -> int:
-        """Count members in a workspace (optionally only ACTIVE)."""
-        cond = [WorkspaceMembership.workspace_id == workspace_id]
-        if active_only:
-            cond.append(
-                WorkspaceMembership.status
-                == (MembershipStatus.ACTIVE.value if hasattr(MembershipStatus, "ACTIVE") else "ACTIVE")
+    
+    async def count_workspaces(
+        self,
+        account_id: UUID,
+        search_term: Optional[str] = None,
+        workspace_type: Optional[str] = None,
+        parent_id: Optional[UUID] = None
+    ) -> int:
+        """
+        Count workspaces with filters.
+        
+        Args:
+            account_id: Account ID
+            search_term: Optional search term for name/slug
+            workspace_type: Optional workspace type filter
+            parent_id: Optional parent workspace filter
+            
+        Returns:
+            Count of matching workspaces
+        """
+        stmt = select(func.count(Workspace.id)).where(
+            and_(
+                Workspace.account_id == account_id
             )
-        stmt = select(func.count(WorkspaceMembership.user_id)).where(and_(*cond))
-        res = await self.session.execute(stmt)
-        return int(res.scalar_one() or 0)
-
-    async def get_member(self, workspace_id: UUID, user_id: UUID) -> Optional[WorkspaceMembership]:
-        """Fetch a specific workspace membership row."""
-        stmt = select(WorkspaceMembership).where(
-            and_(WorkspaceMembership.workspace_id == workspace_id, WorkspaceMembership.user_id == user_id)
         )
-        res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
-
-    async def list_user_workspaces(self, user_id: UUID, account_id: Optional[UUID] = None) -> List[Workspace]:
-        """List workspaces a user belongs to, optionally scoped to an account."""
-        stmt = (
-            select(Workspace)
-            .join(WorkspaceMembership, WorkspaceMembership.workspace_id == Workspace.id)
-            .where(
-                WorkspaceMembership.user_id == user_id
+        
+        if search_term:
+            search_pattern = f"%{search_term}%"
+            stmt = stmt.where(
+                or_(
+                    Workspace.name.ilike(search_pattern),
+                    Workspace.slug.ilike(search_pattern),
+                    Workspace.description.ilike(search_pattern)
+                )
             )
-            .order_by(desc(Workspace.is_default), desc(Workspace.created_at))
-        )
-        if account_id:
-            stmt = stmt.where(Workspace.account_id == account_id)
-
-        res = await self.session.execute(stmt)
-        return list(res.scalars().all())
-
-    # ========== Search & pagination (optional helper) ==========
-
+        
+        if workspace_type:
+            stmt = stmt.where(Workspace.type == workspace_type)
+        
+        if parent_id is not None:
+            stmt = stmt.where(Workspace.parent_id == parent_id)
+        
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+    
     async def search_workspaces(
         self,
         account_id: UUID,
-        search: Optional[str] = None,
-        page: int = 1,
-        page_size: int = 20,
-        order_by: str = "created_at",
-        order_desc: bool = True,
-    ) -> Tuple[List[Workspace], int, int]:
+        search_term: Optional[str] = None,
+        workspace_type: Optional[str] = None,
+        parent_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[Workspace]:
         """
-        Text search within an account’s workspaces. Returns (items, total, pages).
+        Search workspaces with filters.
+        
+        Args:
+            account_id: Account ID
+            search_term: Optional search term for name/slug
+            workspace_type: Optional workspace type filter
+            parent_id: Optional parent workspace filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of matching workspaces
         """
-        page = max(1, page)
-        page_size = max(1, page_size)
-
-        base = select(Workspace).where(Workspace.account_id == account_id)
-        count = select(func.count(Workspace.id)).where(Workspace.account_id == account_id)
-
-        if search:
-            like = f"%{search}%"
-            cond = or_(Workspace.name.ilike(like), Workspace.slug.ilike(like), Workspace.description.ilike(like))
-            base = base.where(cond)
-            count = count.where(cond)
-
-        total = int((await self.session.execute(count)).scalar_one() or 0)
-
-        if hasattr(Workspace, order_by):
-            col = getattr(Workspace, order_by)
-            base = base.order_by(col.desc() if order_desc else col.asc())
-
-        base = base.offset((page - 1) * page_size).limit(page_size)
-        items = list((await self.session.execute(base)).scalars().all())
-        pages = (total + page_size - 1) // page_size
-        return items, total, pages
+        stmt = select(Workspace).where(
+            and_(
+                Workspace.account_id == account_id
+            )
+        )
+        
+        if search_term:
+            search_pattern = f"%{search_term}%"
+            stmt = stmt.where(
+                or_(
+                    Workspace.name.ilike(search_pattern),
+                    Workspace.slug.ilike(search_pattern),
+                    Workspace.description.ilike(search_pattern)
+                )
+            )
+        
+        if workspace_type:
+            stmt = stmt.where(Workspace.type == workspace_type)
+        
+        if parent_id is not None:
+            stmt = stmt.where(Workspace.parent_id == parent_id)
+        
+        stmt = stmt.limit(limit).offset(offset)
+        stmt = stmt.order_by(Workspace.name)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())

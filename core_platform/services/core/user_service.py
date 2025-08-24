@@ -642,8 +642,8 @@ class UserService:
                         
                         if user.status == UserStatus.SUSPENDED.value:
                             raise AuthenticationException("User account is suspended")
-                        elif user.status == UserStatus.PENDING.value:
-                            raise AuthenticationException("User account is pending activation")
+                        elif user.status == UserStatus.INACTIVE.value:
+                            raise AuthenticationException("User account is inactive")
                         else:
                             raise AuthenticationException("User account is not active")
                 

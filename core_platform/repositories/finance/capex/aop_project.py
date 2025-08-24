@@ -12,8 +12,8 @@ from sqlalchemy import select, and_, update, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.finance import AOPProject, AOPProjectYear
-from core_platform.repositories.base import BaseRepository
+from core_platform.entities.finance.capex import AOPProject, AOPProjectYear
+from core_platform.repositories.base_repository import BaseRepository
 
 class AOPProjectRepository(BaseRepository[AOPProject]):
     """Repository for AOP Project data operations"""

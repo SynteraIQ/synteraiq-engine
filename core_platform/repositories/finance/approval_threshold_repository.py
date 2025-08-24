@@ -13,7 +13,7 @@ from sqlalchemy import select, and_, or_
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.finance.capex import ApprovalThreshold
-from core_platform.repositories.base import BaseRepository
+from core_platform.repositories.base_repository import BaseRepository
 
 class ApprovalThresholdRepository(BaseRepository[ApprovalThreshold]):
     """Repository for ApprovalThreshold entities."""

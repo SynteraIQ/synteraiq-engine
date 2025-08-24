@@ -16,7 +16,7 @@ from core_platform.entities.core.rbac import Permission, Role, RolePermission, U
 from core_platform.entities.core.user import User
 from core_platform.repositories import PermissionRepository
 from core_platform.repositories import UserRoleRepository
-from core_platform.repositories import RoleRepository
+# RoleRepository not needed - using UserRoleRepository for role operations
 from core_platform.exceptions import (
     ResourceNotFoundException,
     UnauthorizedException,

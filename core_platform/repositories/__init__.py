@@ -25,9 +25,16 @@ from .core.account_membership import AccountMembershipRepository
 from .core.workspace_membership import WorkspaceMembershipRepository
 
 # RBAC repositories
-from .core.role import RoleRepository
 from .core.permission import PermissionRepository
 from .core.user_role import UserRoleRepository
+
+# Finance repositories
+from .finance.capex.capex_proposal import CapExProposalRepository
+
+# Workflow repositories
+from .workflow.definition import WorkflowDefinitionRepository
+from .workflow.run import WorkflowRunRepository
+from .workflow.step_run import StepRunRepository
 
 __all__ = [
     # Base classes
@@ -48,7 +55,14 @@ __all__ = [
     "WorkspaceMembershipRepository",
     
     # RBAC repositories
-    "RoleRepository",
     "PermissionRepository",
     "UserRoleRepository",
+    
+    # Finance repositories
+    "CapExProposalRepository",
+    
+    # Workflow repositories
+    "WorkflowDefinitionRepository",
+    "WorkflowRunRepository",
+    "StepRunRepository",
 ]

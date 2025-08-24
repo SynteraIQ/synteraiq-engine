@@ -11,8 +11,8 @@ from sqlalchemy import select, and_, update, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert
 
-from core_platform.entities.finance import AOPProjectYear
-from core_platform.repositories.base import BaseRepository
+from core_platform.entities.finance.capex import AOPProjectYear
+from core_platform.repositories.base_repository import BaseRepository
 
 class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     """Repository for AOP Project Year data operations"""

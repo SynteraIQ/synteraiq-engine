@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, update
 from datetime import datetime
 
-from core_platform.entities.core.workflow import StepRun
-from core_platform.repositories.base import BaseRepository
+from core_platform.entities.workflow import StepRun
+from core_platform.repositories.base_repository import BaseRepository
 
 class StepRunRepository(BaseRepository[StepRun]):
     """Repository for StepRun entities."""

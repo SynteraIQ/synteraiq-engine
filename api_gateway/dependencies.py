@@ -17,6 +17,7 @@ from core_platform.db.async_session import get_async_session
 from core_platform.services.token_service import decode_token
 from core_platform.entities.core.user import User
 from core_platform.entities.core.account import Account
+from core_platform.entities.core.memberships import AccountMembership
 from core_platform.services.account_service import AccountService
 from core_platform.repositories import AccountRepository
 from core_platform.repositories import UserRepository
@@ -99,10 +100,19 @@ async def get_current_user_with_db(
                 detail="User not found"
             )
         
-        # Get user's account
+        # Get user's primary account through membership
         account = None
-        if user.account_id:
-            stmt = select(Account).where(Account.id == user.account_id)
+        account_id = None
+        membership_stmt = select(AccountMembership).where(
+            AccountMembership.user_id == user.id,
+            AccountMembership.status == 'ACTIVE'
+        ).limit(1)
+        membership_result = await session.execute(membership_stmt)
+        membership = membership_result.scalar_one_or_none()
+        
+        if membership:
+            account_id = membership.account_id
+            stmt = select(Account).where(Account.id == account_id)
             result = await session.execute(stmt)
             account = result.scalar_one_or_none()
         
@@ -118,10 +128,10 @@ async def get_current_user_with_db(
         return CurrentUser(
             id=user.id,
             email=user.email,
-            username=user.username,
+            username=getattr(user, 'username', user.email),  # Use email if username not available
             first_name=user.first_name,
             last_name=user.last_name,
-            account_id=account.id if account else None,
+            account_id=account_id,
             workspace_id=UUID(workspace_id) if workspace_id else None,
             role=primary_role,
             roles=roles,

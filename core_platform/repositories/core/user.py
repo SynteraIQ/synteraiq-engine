@@ -1,211 +1,562 @@
-# core_platform/repositories/user_repository.py
+"""
+User Repository - Data access layer for user entities
+"""
 
-from __future__ import annotations
-from typing import Optional, List, Tuple
+from typing import List, Optional, Dict, Any
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sqlalchemy import select, exists, and_, or_, func
-from sqlalchemy.orm import selectinload
+from sqlalchemy import select, and_, or_, func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload, joinedload
 
-from ..base_repository import BaseRepository
-from core_platform.entities.core.user import User
-from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
-from core_platform.entities.enums import UserStatus
-
+from core_platform.entities.core.user import User, UserStatus
+from core_platform.entities.core.rbac import UserRole
+from core_platform.entities.core.account import Account
+from core_platform.entities.core.workspace import Workspace
+from core_platform.repositories.base_repository import BaseRepository
 
 class UserRepository(BaseRepository[User]):
-    """Repository for user data operations (users are global; memberships grant scope)."""
-
-    def __init__(self, session):
-        super().__init__(User, session)
-
-    # ========== Unique Lookups ==========
-
+    """Repository for user data operations"""
+    
+    def __init__(self, session: AsyncSession):
+        super().__init__(session, User)
+    
+    async def get_by_id(self, user_id: UUID) -> Optional[User]:
+        """
+        Get user by ID.
+        
+        Args:
+            user_id: User ID
+            
+        Returns:
+            User if found, None otherwise
+        """
+        stmt = select(User).where(
+            and_(
+                User.id == user_id
+            )
+        ).options(selectinload(User.user_roles))
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
     async def get_by_email(self, email: str) -> Optional[User]:
-        """Get a user by email (case-insensitive)."""
-        stmt = (
-            select(User)
-            .where(
-                func.lower(User.email) == func.lower(func.cast(email, User.email.type))
+        """
+        Get user by email.
+        
+        Args:
+            email: User email
+            
+        Returns:
+            User if found, None otherwise
+        """
+        stmt = select(User).where(
+            and_(
+                User.email == email.lower()
+            )
+        ).options(selectinload(User.user_roles))
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_by_username(self, username: str) -> Optional[User]:
+        """
+        Get user by username.
+        
+        Args:
+            username: Username
+            
+        Returns:
+            User if found, None otherwise
+        """
+        stmt = select(User).where(
+            and_(
+                User.username == username
             )
         )
-        res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
-
-    async def exists_by_email(self, email: str, include_deleted: bool = False) -> bool:
-        """Check if a user exists by email (case-insensitive)."""
-        cond = func.lower(User.email) == func.lower(func.cast(email, User.email.type))
-        if include_deleted:
-            stmt = select(exists().where(cond))
-        else:
-            stmt = select(exists().where(cond))
-        res = await self.session.execute(stmt)
-        return bool(res.scalar_one())
-
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
     async def get_by_sso(self, provider: str, sso_id: str) -> Optional[User]:
-        """Lookup a user by SSO identity."""
-        stmt = (
-            select(User)
-            .where(
-                and_(
-                    User.sso_provider == provider,
-                    User.sso_id == sso_id,
-                )
+        """
+        Get user by SSO provider and ID.
+        
+        Args:
+            provider: SSO provider name
+            sso_id: SSO user ID
+            
+        Returns:
+            User if found, None otherwise
+        """
+        stmt = select(User).where(
+            and_(
+                User.sso_provider == provider,
+                User.sso_id == sso_id
             )
         )
-        res = await self.session.execute(stmt)
-        return res.scalar_one_or_none()
-
-    # ========== Membership Scopes ==========
-
-    async def list_for_account(self, account_id: UUID) -> List[User]:
-        """All users that belong to an account (via AccountMembership)."""
-        stmt = (
-            select(User)
-            .join(AccountMembership, AccountMembership.user_id == User.id)
-            .where(
-                AccountMembership.account_id == account_id
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_users_by_account(
+        self,
+        account_id: UUID,
+        status: Optional[UserStatus] = None,
+        role_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[User]:
+        """
+        Get all users in an account.
+        
+        Args:
+            account_id: Account ID
+            status: Optional user status filter
+            role_id: Optional role filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of users
+        """
+        stmt = select(User).join(UserRole).where(
+            and_(
+                UserRole.account_id == account_id
             )
-            .options(selectinload(User.user_roles))  # optional: eager-load roles if defined
-        )
-        res = await self.session.execute(stmt)
-        return list(res.scalars().all())
-
-    async def list_for_workspace(self, workspace_id: UUID) -> List[User]:
-        """All users that belong to a workspace (via WorkspaceMembership)."""
-        stmt = (
-            select(User)
-            .join(WorkspaceMembership, WorkspaceMembership.user_id == User.id)
-            .where(
-                WorkspaceMembership.workspace_id == workspace_id
+        ).distinct()
+        
+        if status:
+            stmt = stmt.where(User.status == status)
+        
+        if role_id:
+            stmt = stmt.where(UserRole.role_id == role_id)
+        
+        stmt = stmt.options(selectinload(User.user_roles))
+        stmt = stmt.limit(limit).offset(offset)
+        stmt = stmt.order_by(User.created_at.desc())
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def get_users_by_workspace(
+        self,
+        workspace_id: UUID,
+        status: Optional[UserStatus] = None,
+        role_id: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[User]:
+        """
+        Get all users in a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            status: Optional user status filter
+            role_id: Optional role filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of users
+        """
+        stmt = select(User).join(UserRole).where(
+            and_(
+                UserRole.workspace_id == workspace_id
             )
-            .options(selectinload(User.user_roles))  # optional
+        ).distinct()
+        
+        if status:
+            stmt = stmt.where(User.status == status)
+        
+        if role_id:
+            stmt = stmt.where(UserRole.role_id == role_id)
+        
+        stmt = stmt.options(selectinload(User.user_roles))
+        stmt = stmt.limit(limit).offset(offset)
+        stmt = stmt.order_by(User.created_at.desc())
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def create_user(
+        self,
+        email: str,
+        first_name: str,
+        last_name: str,
+        password_hash: Optional[str] = None,
+        username: Optional[str] = None,
+        display_name: Optional[str] = None,
+        avatar_url: Optional[str] = None,
+        status: UserStatus = UserStatus.ACTIVE,
+        sso_provider: Optional[str] = None,
+        sso_id: Optional[str] = None,
+        preferences: Optional[Dict[str, Any]] = None,
+        notification_settings: Optional[Dict[str, Any]] = None,
+        meta_data: Optional[Dict[str, Any]] = None
+    ) -> User:
+        """
+        Create a new user.
+        
+        Args:
+            email: User email (will be lowercased)
+            first_name: First name
+            last_name: Last name
+            password_hash: Optional password hash (null for SSO users)
+            username: Optional username
+            display_name: Optional display name
+            avatar_url: Optional avatar URL
+            status: User status
+            sso_provider: Optional SSO provider
+            sso_id: Optional SSO ID
+            preferences: Optional user preferences
+            notification_settings: Optional notification settings
+            meta_data: Optional metadata
+            
+        Returns:
+            Created user
+        """
+        # Check if email already exists
+        existing = await self.get_by_email(email)
+        if existing:
+            raise ValueError(f"User with email '{email}' already exists")
+        
+        # Check if username already exists
+        if username:
+            existing_username = await self.get_by_username(username)
+            if existing_username:
+                raise ValueError(f"Username '{username}' is already taken")
+        
+        user = User(
+            email=email.lower(),
+            first_name=first_name,
+            last_name=last_name,
+            password_hash=password_hash,
+            username=username,
+            display_name=display_name or f"{first_name} {last_name}",
+            avatar_url=avatar_url,
+            status=status,
+            sso_provider=sso_provider,
+            sso_id=sso_id,
+            preferences=preferences or {},
+            notification_settings=notification_settings or {},
+            meta_data=meta_data or {}
         )
-        res = await self.session.execute(stmt)
-        return list(res.scalars().all())
-
-    # ========== Search & Pagination ==========
-
+        
+        self.session.add(user)
+        await self.session.commit()
+        await self.session.refresh(user)
+        
+        return user
+    
+    async def update_user(
+        self,
+        user_id: UUID,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        display_name: Optional[str] = None,
+        avatar_url: Optional[str] = None,
+        username: Optional[str] = None,
+        preferences: Optional[Dict[str, Any]] = None,
+        notification_settings: Optional[Dict[str, Any]] = None,
+        meta_data: Optional[Dict[str, Any]] = None
+    ) -> Optional[User]:
+        """
+        Update a user.
+        
+        Args:
+            user_id: User ID
+            first_name: Optional new first name
+            last_name: Optional new last name
+            display_name: Optional new display name
+            avatar_url: Optional new avatar URL
+            username: Optional new username
+            preferences: Optional new preferences
+            notification_settings: Optional new notification settings
+            meta_data: Optional new metadata
+            
+        Returns:
+            Updated user if found
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return None
+        
+        # Check username uniqueness if changing
+        if username and username != user.username:
+            existing = await self.get_by_username(username)
+            if existing:
+                raise ValueError(f"Username '{username}' is already taken")
+        
+        if first_name is not None:
+            user.first_name = first_name
+        if last_name is not None:
+            user.last_name = last_name
+        if display_name is not None:
+            user.display_name = display_name
+        if avatar_url is not None:
+            user.avatar_url = avatar_url
+        if username is not None:
+            user.username = username
+        if preferences is not None:
+            user.preferences = preferences
+        if notification_settings is not None:
+            user.notification_settings = notification_settings
+        if meta_data is not None:
+            user.meta_data = meta_data
+        
+        user.updated_at = datetime.now(timezone.utc)
+        
+        await self.session.commit()
+        await self.session.refresh(user)
+        
+        return user
+    
+    async def update_user_status(
+        self,
+        user_id: UUID,
+        status: UserStatus
+    ) -> Optional[User]:
+        """
+        Update user status.
+        
+        Args:
+            user_id: User ID
+            status: New status
+            
+        Returns:
+            Updated user if found
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return None
+        
+        user.status = status
+        user.updated_at = datetime.now(timezone.utc)
+        
+        await self.session.commit()
+        await self.session.refresh(user)
+        
+        return user
+    
+    async def update_login_info(
+        self,
+        user_id: UUID,
+        login_ip: str,
+        reset_failed_attempts: bool = True
+    ) -> Optional[User]:
+        """
+        Update user login information.
+        
+        Args:
+            user_id: User ID
+            login_ip: Login IP address
+            reset_failed_attempts: Whether to reset failed login attempts
+            
+        Returns:
+            Updated user if found
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return None
+        
+        user.last_login_at = datetime.now(timezone.utc)
+        user.last_login_ip = login_ip
+        
+        if reset_failed_attempts:
+            user.failed_login_attempts = 0
+            user.locked_until = None
+        
+        await self.session.commit()
+        await self.session.refresh(user)
+        
+        return user
+    
+    async def increment_failed_login(
+        self,
+        user_id: UUID,
+        lock_after_attempts: int = 5,
+        lock_duration_minutes: int = 30
+    ) -> Optional[User]:
+        """
+        Increment failed login attempts and optionally lock the account.
+        
+        Args:
+            user_id: User ID
+            lock_after_attempts: Number of attempts before locking
+            lock_duration_minutes: Lock duration in minutes
+            
+        Returns:
+            Updated user if found
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return None
+        
+        user.failed_login_attempts += 1
+        
+        if user.failed_login_attempts >= lock_after_attempts:
+            from datetime import timedelta
+            user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=lock_duration_minutes)
+        
+        await self.session.commit()
+        await self.session.refresh(user)
+        
+        return user
+    
+    async def verify_email(self, user_id: UUID) -> Optional[User]:
+        """
+        Mark user email as verified.
+        
+        Args:
+            user_id: User ID
+            
+        Returns:
+            Updated user if found
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return None
+        
+        user.email_verified = True
+        user.updated_at = datetime.now(timezone.utc)
+        
+        await self.session.commit()
+        await self.session.refresh(user)
+        
+        return user
+    
+    async def soft_delete_user(self, user_id: UUID) -> bool:
+        """
+        Soft delete a user.
+        
+        Args:
+            user_id: User ID
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        # First update status to INACTIVE
+        await super().update(user_id, {'status': UserStatus.INACTIVE})
+        # Then use base soft delete
+        return await super().soft_delete(user_id)
+    
+    async def delete(self, user_id: UUID) -> bool:
+        """
+        Hard delete a user from the database.
+        
+        Args:
+            user_id: User ID
+            
+        Returns:
+            True if deleted, False if not found
+        """
+        # Use base delete for hard delete
+        return await super().delete(user_id)
+    
     async def search_users(
         self,
-        search: Optional[str] = None,
+        search_term: Optional[str] = None,
         status: Optional[UserStatus] = None,
-        created_after: Optional[datetime] = None,
-        created_before: Optional[datetime] = None,
-        page: int = 1,
-        page_size: int = 20,
-        order_by: str = "created_at",
-        order_desc: bool = True,
-    ) -> Tuple[List[User], int, int]:
+        email_verified: Optional[bool] = None,
+        sso_provider: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[User]:
         """
-        Search users with filters & pagination.
-        Returns (items, total, pages).
+        Search users with filters.
+        
+        Args:
+            search_term: Optional search term for email/name/username
+            status: Optional status filter
+            email_verified: Optional email verification filter
+            sso_provider: Optional SSO provider filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of matching users
         """
-        page = max(1, page)
-        page_size = max(1, page_size)
-
-        base = select(User)
-        count = select(func.count(User.id))
-
-        # Text search (email, display_name, first/last)
-        if search:
-            like = f"%{search}%"
-            cond = or_(
-                User.email.ilike(like),
-                User.display_name.ilike(like),
-                User.first_name.ilike(like),
-                User.last_name.ilike(like),
+        stmt = select(User).where()
+        
+        if search_term:
+            search_pattern = f"%{search_term}%"
+            stmt = stmt.where(
+                or_(
+                    User.email.ilike(search_pattern),
+                    User.username.ilike(search_pattern),
+                    User.first_name.ilike(search_pattern),
+                    User.last_name.ilike(search_pattern),
+                    User.display_name.ilike(search_pattern)
+                )
             )
-            base = base.where(cond)
-            count = count.where(cond)
-
-        # Filters
+        
         if status:
-            base = base.where(User.status == status)
-            count = count.where(User.status == status)
-        if created_after:
-            base = base.where(User.created_at >= created_after)
-            count = count.where(User.created_at >= created_after)
-        if created_before:
-            base = base.where(User.created_at <= created_before)
-            count = count.where(User.created_at <= created_before)
-
-        # Count
-        total = int((await self.session.execute(count)).scalar_one() or 0)
-
-        # Order
-        if hasattr(User, order_by):
-            col = getattr(User, order_by)
-            base = base.order_by(col.desc() if order_desc else col.asc())
-
-        # Page
-        base = base.offset((page - 1) * page_size).limit(page_size)
-
-        items = list((await self.session.execute(base)).scalars().all())
-        pages = (total + page_size - 1) // page_size
-        return items, total, pages
-
-    # ========== Health Check ==========
+            stmt = stmt.where(User.status == status)
+        
+        if email_verified is not None:
+            stmt = stmt.where(User.email_verified == email_verified)
+        
+        if sso_provider:
+            stmt = stmt.where(User.sso_provider == sso_provider)
+        
+        stmt = stmt.limit(limit).offset(offset)
+        stmt = stmt.order_by(User.created_at.desc())
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
     
-    async def get_health_check(self) -> dict:
-        """Get repository health check data for monitoring."""
-        from typing import Dict, Any
+    async def get_user_stats(self, user_id: UUID) -> Dict[str, Any]:
+        """
+        Get statistics for a user.
         
-        # Get basic counts
-        total_users = await self.count()
-        active_users = await self.count(status=UserStatus.ACTIVE)
+        Args:
+            user_id: User ID
+            
+        Returns:
+            Dictionary with user statistics
+        """
+        user = await self.get_by_id(user_id)
+        if not user:
+            return {}
         
-        # Get cache stats if available
-        cache_stats = self.get_cache_stats() if hasattr(self, 'get_cache_stats') else {}
+        # Count user roles
+        role_count_stmt = select(func.count(UserRole.id)).where(
+            UserRole.user_id == user_id
+        )
+        role_count_result = await self.session.execute(role_count_stmt)
+        role_count = role_count_result.scalar() or 0
+        
+        # Get accounts user belongs to
+        accounts_stmt = select(Account).join(UserRole).where(
+            and_(
+                UserRole.user_id == user_id,
+                UserRole.account_id.isnot(None)
+            )
+        ).distinct()
+        accounts_result = await self.session.execute(accounts_stmt)
+        accounts = list(accounts_result.scalars().all())
+        
+        # Get workspaces user belongs to
+        workspaces_stmt = select(Workspace).join(UserRole).where(
+            and_(
+                UserRole.user_id == user_id,
+                UserRole.workspace_id.isnot(None)
+            )
+        ).distinct()
+        workspaces_result = await self.session.execute(workspaces_stmt)
+        workspaces = list(workspaces_result.scalars().all())
         
         return {
-            "repository": "UserRepository",
-            "total_records": total_users,
-            "active_records": active_users,
-            "cache": cache_stats
+            "user_id": str(user_id),
+            "email": user.email,
+            "full_name": user.full_name,
+            "status": user.status,
+            "email_verified": user.email_verified,
+            "role_count": role_count,
+            "account_count": len(accounts),
+            "workspace_count": len(workspaces),
+            "accounts": [{"id": str(a.id), "name": a.name} for a in accounts],
+            "workspaces": [{"id": str(w.id), "name": w.name} for w in workspaces],
+            "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+            "created_at": user.created_at.isoformat() if user.created_at else None
         }
-
-    # ========== Utilities ==========
-
-    async def suggest_unique_username(self, base: str, max_attempts: int = 25) -> str:
-        """
-        Create a URL/handle-safe username suggestion that doesn't collide (case-insensitive).
-        Prefers base, then base-1, base-2, ..., then random suffix.
-        """
-        import re, random, string
-
-        slug = re.sub(r"[^a-z0-9._-]", "", (base or "").lower())
-        slug = re.sub(r"[-._]{2,}", "-", slug).strip("-._") or "user"
-
-        if not await self._username_exists(slug):
-            return slug
-
-        for i in range(1, max_attempts + 1):
-            candidate = f"{slug}-{i}"
-            if not await self._username_exists(candidate):
-                return candidate
-
-        # random suffix fallback
-        for _ in range(10):
-            suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=4))
-            candidate = f"{slug}-{suffix}"
-            if not await self._username_exists(candidate):
-                return candidate
-
-        # last resort: timestamp
-        from datetime import datetime, timezone
-        ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-        return f"{slug}-{ts}"
-
-    async def _username_exists(self, username: str) -> bool:
-        """Case-insensitive username existence check (if your model has username)."""
-        if not self._has_attr("username"):
-            return False
-        stmt = select(
-            exists().where(
-                func.lower(User.username) == func.lower(func.cast(username, User.username.type))
-            )
-        )
-        res = await self.session.execute(stmt)
-        return bool(res.scalar_one())

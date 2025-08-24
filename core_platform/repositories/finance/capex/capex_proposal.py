@@ -13,10 +13,10 @@ from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.finance import (
+from core_platform.entities.finance.capex import (
     CapExProposal, ProposalCategory, ProposalStatus
 )
-from core_platform.repositories.base import BaseRepository
+from core_platform.repositories.base_repository import BaseRepository
 
 class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
