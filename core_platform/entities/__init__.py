@@ -74,11 +74,13 @@ except ImportError:
 try:
     from .finance.capex import (
         AOPProject, AOPProjectYear,
-        CapExProposal, CapExAttachment
+        CapExProposal, CapExAttachment,
+        CapExApprovalHistory
     )
     _all_entities.extend([
         "AOPProject", "AOPProjectYear",
-        "CapExProposal", "CapExAttachment"
+        "CapExProposal", "CapExAttachment",
+        "CapExApprovalHistory"
     ])
 except ImportError:
     pass

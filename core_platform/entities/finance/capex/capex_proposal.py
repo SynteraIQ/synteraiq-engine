@@ -20,6 +20,7 @@ from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
+from core_platform.entities.mixins.locked_mixin import LockedMixin
 
 
 class ProposalCategory(str, enum.Enum):
@@ -39,7 +40,7 @@ class ProposalStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
-class CapExProposal(BaseEntity, WorkspaceEntityMixin):
+class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     """
     Capital Expenditure Proposal Entity
     
@@ -47,7 +48,15 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin):
     Can be linked to AOP projects (budgeted) or standalone (unbudgeted).
     - Tracks complete history of changes
     - Supports draft/published/archived lifecycle
+    - Locks automatically when submitted for approval
     """
+    
+    # Fields that can be modified even when locked (by system/workflow)
+    __allowed_when_locked__ = [
+        'status', 'workflow_state', 'workflow_instance_id',
+        'approved_by', 'approved_at', 'approval_notes', 'rejection_reason',
+        'current_approval_step', 'next_approver_role'
+    ]
     
     __tablename__ = "capex_proposals"
     __table_args__ = (
@@ -131,6 +140,32 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin):
         DateTime,
         nullable=True,
         comment="Timestamp when proposal was submitted"
+    )
+    
+    submission_count = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        comment="Number of times proposal has been submitted"
+    )
+    
+    # ========== Approval Progress Tracking ==========
+    current_approval_step = Column(
+        Integer,
+        nullable=True,
+        comment="Current step in approval workflow (1-based)"
+    )
+    
+    total_approval_steps = Column(
+        Integer,
+        nullable=True,
+        comment="Total number of approval steps required"
+    )
+    
+    next_approver_role = Column(
+        String(100),
+        nullable=True,
+        comment="Role required for next approval"
     )
     
     # ========== Multi-Currency Fields ==========
@@ -283,7 +318,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin):
     
     @validates('status')
     def validate_status_transition(self, key, value):
-        """Validate status transitions"""
+        """Validate status transitions and handle locking"""
         if not hasattr(self, '_original_status'):
             # New record, any status is valid
             return value
@@ -302,6 +337,38 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin):
         current_status = self._original_status if hasattr(self, '_original_status') else self.status
         if current_status and value not in valid_transitions.get(current_status, []):
             raise ValueError(f"Invalid status transition from {current_status} to {value}")
+        
+        # Handle locking/unlocking based on status changes
+        if value == ProposalStatus.PENDING_APPROVAL and current_status == ProposalStatus.DRAFT:
+            # Lock when submitting for approval
+            if not self.is_locked:
+                self.lock(
+                    user_id=self.submitted_by or self.updated_by,
+                    reason="submitted_for_approval"
+                )
+            # Increment submission count
+            self.submission_count = (self.submission_count or 0) + 1
+            self.current_approval_step = 1
+            
+        elif value == ProposalStatus.DRAFT and current_status == ProposalStatus.REJECTED:
+            # Unlock when going back to draft after rejection
+            if self.is_locked:
+                self.unlock(
+                    user_id=self.updated_by,
+                    force=True  # Allow unlock even if locked by different user
+                )
+            # Reset approval tracking
+            self.current_approval_step = None
+            self.total_approval_steps = None
+            self.next_approver_role = None
+            
+        elif value in [ProposalStatus.APPROVED, ProposalStatus.CANCELLED]:
+            # Ensure locked for final states
+            if not self.is_locked:
+                self.lock(
+                    user_id=self.updated_by,
+                    reason=f"finalized_as_{value}"
+                )
         
         return value
     
@@ -325,8 +392,15 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin):
     
     @property
     def is_editable(self) -> bool:
-        """Check if proposal can be edited (only DRAFT)"""
-        return self.status == ProposalStatus.DRAFT
+        """Check if proposal can be edited (only DRAFT and not locked)"""
+        return self.status == ProposalStatus.DRAFT and not self.is_locked
+    
+    @property
+    def approval_progress_percentage(self) -> float:
+        """Calculate approval progress as percentage"""
+        if not self.total_approval_steps or not self.current_approval_step:
+            return 0.0
+        return (self.current_approval_step / self.total_approval_steps) * 100
     
     @property
     def total_capex(self) -> Decimal:
