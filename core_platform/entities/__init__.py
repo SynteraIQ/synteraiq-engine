@@ -48,8 +48,8 @@ except ImportError:
     pass
 
 try:
-    from .workflow import WorkflowDefinition
-    _all_entities.append("WorkflowDefinition")
+    from .workflow import WorkflowDefinition, WorkflowInstance
+    _all_entities.extend(["WorkflowDefinition", "WorkflowInstance"])
 except ImportError:
     pass
 
@@ -75,12 +75,12 @@ try:
     from .finance.capex import (
         AOPProject, AOPProjectYear,
         CapExProposal, CapExAttachment,
-        CapExApprovalHistory
+        CapExApprovalHistory, ApprovalThreshold
     )
     _all_entities.extend([
         "AOPProject", "AOPProjectYear",
         "CapExProposal", "CapExAttachment",
-        "CapExApprovalHistory"
+        "CapExApprovalHistory", "ApprovalThreshold"
     ])
 except ImportError:
     pass
