@@ -30,7 +30,7 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
     
     __tablename__ = "workflow_definitions"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "workflow_name", name="uq_workflow_definitions_workspace_name"),
+        UniqueConstraint("workspace_id", "name", name="uq_workflow_definitions_workspace_name"),
         Index("ix_workflow_def_workspace", "workspace_id"),
         Index("ix_workflow_def_active", "workspace_id", "is_active"),
         Index("ix_workflow_def_type", "workflow_type"),
@@ -38,19 +38,16 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
     
     # Identification
     name = Column(
-        'workflow_name',
         String(255),
         nullable=False,
         comment="Workflow definition name"
     )
     
     description = Column(
-        'workflow_description',
         Text,
         nullable=True,
         comment="Detailed description of the workflow"
     )
-    
     
     # Workflow Type and Category
     workflow_type = Column(

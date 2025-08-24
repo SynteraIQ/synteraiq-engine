@@ -27,9 +27,9 @@ def upgrade() -> None:
     # Create workflow_definitions table
     op.create_table('workflow_definitions',
         sa.Column('workspace_id', sa.UUID(), nullable=False),
-        sa.Column('workflow_name', sa.String(length=255), nullable=False),
-        sa.Column('workflow_description', sa.Text(), nullable=True),
-        sa.Column('workflow_type', sa.String(length=50), nullable=False),
+        sa.Column('name', sa.String(length=255), nullable=False),
+        sa.Column('description', sa.Text(), nullable=True),
+        sa.Column('workflow_type', sa.String(length=100), nullable=False),
         sa.Column('definition', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column('settings', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
         sa.Column('is_active', sa.Boolean(), server_default=sa.text('true'), nullable=False),
@@ -48,7 +48,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_workflow_definitions_deleted_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_workflow_definitions_workspace', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_workflow_definitions'),
-        sa.UniqueConstraint('workspace_id', 'workflow_name', name='uq_workflow_definitions_workspace_name'),
+        sa.UniqueConstraint('workspace_id', 'name', name='uq_workflow_definitions_workspace_name'),
         comment='Workflow definitions and templates for business processes'
     )
     op.create_index('ix_workflow_definitions_account_id', 'workflow_definitions', ['account_id'], unique=False)

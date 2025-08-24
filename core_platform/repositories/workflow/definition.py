@@ -66,13 +66,13 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         workflow = WorkflowDefinition(
             account_id=account_id,
             workspace_id=workspace_id,
-            workflow_name=name,  # Column mapping
+            name=name,
             workflow_type=workflow_type,
             definition=definition,
             is_active=is_active,
             created_by=created_by,
             settings=kwargs.get('settings', {}),
-            workflow_description=kwargs.get('description')
+            description=kwargs.get('description')
         )
         
         self.session.add(workflow)
@@ -224,7 +224,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         query = select(WorkflowDefinition).where(
             and_(
                 WorkflowDefinition.account_id == account_id,
-                WorkflowDefinition.workflow_name == name,
+                WorkflowDefinition.name == name,
                 WorkflowDefinition.workflow_type == workflow_type
             )
         )
