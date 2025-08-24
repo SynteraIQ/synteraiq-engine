@@ -38,7 +38,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     - Soft delete support via WorkspaceEntityMixin
     - Audit trail via BaseEntity (created_by/updated_by)
     - Unique project numbers within account/workspace
-    - Currency-agnostic with multi-year allocations
+    - Multi-year budget allocations
     - Department hierarchical structure support
     - Data validation with check constraints
     """
@@ -185,24 +185,21 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
     Contains planned, actual, and estimated amounts for a project in a given year.
     
     Production Features:
-    - Multi-currency support with exchange rates
-    - Automatic currency conversion validation
     - Financial planning fields with balance calculation
     - Audit trail for budget changes
     - Data integrity with check constraints
+    - Multi-year budget tracking
     """
     
     # Fields to track in audit log
-    __audit_fields__ = ['planned', 'actuals_till_date', 'estimate', 'approved', 'currency', 'exchange_rate']
+    __audit_fields__ = ['planned', 'actuals_till_date', 'estimate', 'approved']
     
     __tablename__ = "aop_project_years"
     __table_args__ = (
         UniqueConstraint("project_id", "fiscal_year", name="uq_project_year"),
         Index("ix_project_year_fiscal", "fiscal_year"),
         Index("ix_project_year_project", "project_id"),
-        Index("ix_project_year_currency", "currency"),
         CheckConstraint("fiscal_year >= 2020 AND fiscal_year <= 2100", name="ck_project_year_valid_fiscal"),
-        CheckConstraint("exchange_rate > 0", name="ck_project_year_positive_exchange_rate"),
         CheckConstraint("planned >= 0", name="ck_project_year_non_negative_planned"),
         CheckConstraint("actuals_till_date >= 0", name="ck_project_year_non_negative_actuals"),
     )
@@ -213,17 +210,7 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
     # Fiscal Year
     fiscal_year = Column(Integer, nullable=False)  # e.g., 2025, 2026
     
-    # Currency Information
-    currency = Column(String(3), nullable=False, default="USD")  # Original currency code
-    exchange_rate = Column(DECIMAL(10, 6), nullable=False, default=1.0)  # Rate to base currency
-    
-    # Amounts in Original Currency
-    amount_in_currency = Column(DECIMAL(15, 2), nullable=True)  # Raw amount in original currency
-    
-    # Amounts in Base Currency (converted)
-    amount_in_base = Column(DECIMAL(15, 2), nullable=True)  # Converted to account base currency
-    
-    # Financial Planning Fields
+    # Financial Planning Fields (in account's base currency)
     planned = Column(DECIMAL(15, 2), nullable=False, default=0)  # Planned budget
     actuals_till_date = Column(DECIMAL(15, 2), nullable=False, default=0)  # Actual spend
     estimate = Column(DECIMAL(15, 2), nullable=False, default=0)  # Estimated remaining
@@ -238,43 +225,12 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
         """Calculate remaining balance: planned - actuals - estimate"""
         return Decimal(str(self.planned or 0)) - Decimal(str(self.actuals_till_date or 0)) - Decimal(str(self.estimate or 0))
     
-    @property
-    def computed_base_amount(self) -> Decimal:
-        """Compute base amount from currency amount and exchange rate."""
-        if self.amount_in_currency and self.exchange_rate:
-            return Decimal(str(self.amount_in_currency)) * Decimal(str(self.exchange_rate))
-        return Decimal('0')
-    
-    def validate_currency_conversion(self) -> bool:
-        """Validate that currency conversion is properly set."""
-        if self.amount_in_currency and not self.exchange_rate:
-            raise ValueError("Exchange rate required when amount_in_currency is provided")
-        if self.amount_in_currency and self.exchange_rate:
-            computed = self.computed_base_amount
-            if self.amount_in_base and abs(computed - Decimal(str(self.amount_in_base))) > Decimal('0.01'):
-                raise ValueError(f"Amount mismatch: computed {computed} != stored {self.amount_in_base}")
-        return True
-    
     # ========== Validations ==========
     @validates('fiscal_year')
     def validate_fiscal_year(self, key, value):
         """Validate fiscal year is reasonable"""
         if value < 2020 or value > 2100:
             raise ValueError(f"Invalid fiscal year: {value}")
-        return value
-    
-    @validates('currency')
-    def validate_currency(self, key, value):
-        """Validate currency code is 3 characters"""
-        if value and len(value) != 3:
-            raise ValueError(f"Currency code must be 3 characters: {value}")
-        return value.upper() if value else value
-    
-    @validates('exchange_rate')
-    def validate_exchange_rate(self, key, value):
-        """Ensure exchange rate is positive"""
-        if value is not None and value <= 0:
-            raise ValueError("Exchange rate must be positive")
         return value
     
     @validates('planned', 'actuals_till_date', 'estimate', 'likely', 'approved')
@@ -293,14 +249,17 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
     @property
     def variance_percentage(self) -> float:
         """Calculate variance percentage"""
-        if self.planned and self.planned > 0:
-            return float(self.variance / Decimal(str(self.planned)) * 100)
+        planned_value = Decimal(str(self.planned or 0))
+        if planned_value > 0:
+            return float((self.variance / planned_value) * 100)
         return 0.0
     
     @property
     def is_over_budget(self) -> bool:
         """Check if actuals exceed planned budget"""
-        return self.actuals_till_date > self.planned if self.planned else False
+        actuals = Decimal(str(self.actuals_till_date or 0))
+        planned = Decimal(str(self.planned or 0))
+        return actuals > planned
     
     def __repr__(self):
-        return f"<AOPProjectYear(fiscal_year={self.fiscal_year}, planned={self.planned}, currency={self.currency})>"
+        return f"<AOPProjectYear(fiscal_year={self.fiscal_year}, planned={self.planned})>"

@@ -84,10 +84,6 @@ def upgrade() -> None:
     op.create_table('aop_project_years',
         sa.Column('project_id', sa.UUID(), nullable=False),
         sa.Column('fiscal_year', sa.Integer(), nullable=False),
-        sa.Column('currency', sa.String(length=3), server_default=sa.text("'USD'"), nullable=False),
-        sa.Column('exchange_rate', sa.Numeric(precision=10, scale=6), server_default=sa.text('1.0'), nullable=False),
-        sa.Column('amount_in_currency', sa.Numeric(precision=15, scale=2), nullable=True),
-        sa.Column('amount_in_base', sa.Numeric(precision=15, scale=2), nullable=True),
         sa.Column('planned', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
         sa.Column('actuals_till_date', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
         sa.Column('estimate', sa.Numeric(precision=15, scale=2), server_default=sa.text('0'), nullable=False),
@@ -103,7 +99,6 @@ def upgrade() -> None:
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
         sa.CheckConstraint('fiscal_year >= 2020 AND fiscal_year <= 2100', name='ck_project_year_valid_fiscal'),
-        sa.CheckConstraint('exchange_rate > 0', name='ck_project_year_positive_exchange_rate'),
         sa.CheckConstraint('planned >= 0', name='ck_project_year_non_negative_planned'),
         sa.CheckConstraint('actuals_till_date >= 0', name='ck_project_year_non_negative_actuals'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_aop_project_years_account', ondelete='CASCADE'),
@@ -115,7 +110,6 @@ def upgrade() -> None:
     )
     op.create_index('ix_aop_project_years_account_id', 'aop_project_years', ['account_id'], unique=False)
     op.create_index('ix_project_year_project', 'aop_project_years', ['project_id'], unique=False)
-    op.create_index('ix_project_year_currency', 'aop_project_years', ['currency'], unique=False)
     op.create_index('ix_aop_project_years_created_at', 'aop_project_years', ['created_at'], unique=False)
     op.create_index('ix_aop_project_years_created_by', 'aop_project_years', ['created_by'], unique=False)
     op.create_index('ix_aop_project_years_deleted_at', 'aop_project_years', ['deleted_at'], unique=False)
@@ -126,26 +120,33 @@ def upgrade() -> None:
     op.create_table('capex_proposals',
         sa.Column('workspace_id', sa.UUID(), nullable=False),
         sa.Column('proposal_no', sa.String(length=50), nullable=False),
-        sa.Column('title', sa.String(length=255), nullable=False),
+        sa.Column('name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
         sa.Column('justification', sa.Text(), nullable=True),
         sa.Column('priority', sa.String(length=20), server_default=sa.text("'medium'"), nullable=False),
         sa.Column('status', sa.String(length=50), server_default=sa.text("'draft'"), nullable=False),
-        sa.Column('budget_requested', sa.Numeric(precision=20, scale=2), nullable=False),
-        sa.Column('currency', sa.String(length=3), server_default=sa.text("'INR'"), nullable=False),
-        sa.Column('exchange_rate', sa.Numeric(precision=10, scale=4), server_default=sa.text('1.0'), nullable=False),
+        sa.Column('category', sa.String(length=50), server_default=sa.text("'budgeted'"), nullable=False),
+        sa.Column('payback_roi', sa.Text(), nullable=True),
+        sa.Column('notes_for_approval', sa.Text(), nullable=True),
+        sa.Column('amount', sa.Numeric(precision=15, scale=2), nullable=False),
+        sa.Column('cost_breakdown', postgresql.JSON(astext_type=sa.Text()), server_default=sa.text("'{}'"), nullable=False),
         sa.Column('department_id', sa.UUID(), nullable=True),
-        sa.Column('requester_id', sa.UUID(), nullable=False),
+        sa.Column('submitted_by', sa.UUID(), nullable=True),
         sa.Column('aop_project_id', sa.UUID(), nullable=True),
         sa.Column('fiscal_year', sa.Integer(), nullable=False),
-        sa.Column('workflow_run_id', sa.UUID(), nullable=True),
+        sa.Column('submission_count', sa.Integer(), server_default=sa.text('0'), nullable=False),
+        sa.Column('workflow_definition_id', sa.UUID(), nullable=True),
+        sa.Column('workflow_instance_id', sa.String(length=100), nullable=True),
+        sa.Column('workflow_state', postgresql.JSON(astext_type=sa.Text()), server_default=sa.text("'{}'"), nullable=False),
         sa.Column('submitted_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('approved_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('approved_by', sa.UUID(), nullable=True),
-        sa.Column('rejected_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('rejected_by', sa.UUID(), nullable=True),
+        sa.Column('approval_notes', sa.Text(), nullable=True),
         sa.Column('rejection_reason', sa.Text(), nullable=True),
-        sa.Column('proposal_metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
+        sa.Column('is_locked', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('locked_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('locked_by', sa.UUID(), nullable=True),
+        sa.Column('lock_reason', sa.String(length=200), nullable=True),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -155,19 +156,22 @@ def upgrade() -> None:
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True, comment='Soft delete timestamp'),
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
-        sa.CheckConstraint('budget_requested > 0', name='ck_capex_positive_budget'),
-        sa.CheckConstraint('exchange_rate > 0', name='ck_capex_positive_exchange'),
+        sa.CheckConstraint('amount > 0', name='ck_capex_positive_amount'),
+        sa.CheckConstraint("category IN ('budgeted', 'unbudgeted')", name='ck_capex_valid_category'),
         sa.CheckConstraint('fiscal_year >= 2020 AND fiscal_year <= 2100', name='ck_capex_valid_year'),
         sa.CheckConstraint("priority IN ('low', 'medium', 'high', 'critical')", name='ck_capex_priority_valid'),
         sa.CheckConstraint("status IN ('draft', 'submitted', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled')", name='ck_capex_valid_status'),
+        sa.CheckConstraint("(status = 'draft' AND is_locked = false) OR (status != 'draft')", name='ck_capex_draft_not_locked'),
+        sa.CheckConstraint("(status IN ('approved', 'cancelled') AND is_locked = true) OR (status NOT IN ('approved', 'cancelled'))", name='ck_capex_final_locked'),
+        sa.CheckConstraint('submission_count >= 0', name='ck_capex_non_negative_submission'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_capex_proposals_account', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['aop_project_id'], ['aop_projects.id'], name='fk_capex_proposals_aop_project', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['approved_by'], ['users.id'], name='fk_capex_proposals_approved_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_capex_proposals_deleted_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['department_id'], ['departments.id'], name='fk_capex_proposals_department', ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['rejected_by'], ['users.id'], name='fk_capex_proposals_rejected_by', ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['requester_id'], ['users.id'], name='fk_capex_proposals_requester', ondelete='RESTRICT'),
-        sa.ForeignKeyConstraint(['workflow_run_id'], ['workflow_runs.id'], name='fk_capex_proposals_workflow_run', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['submitted_by'], ['users.id'], name='fk_capex_proposals_submitted_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['workflow_definition_id'], ['workflow_definitions.id'], name='fk_capex_proposals_workflow_def', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['locked_by'], ['users.id'], name='fk_capex_proposals_locked_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_capex_proposals_workspace', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_capex_proposals'),
         sa.UniqueConstraint('workspace_id', 'proposal_no', name='uq_capex_proposal_workspace_no'),
@@ -184,10 +188,15 @@ def upgrade() -> None:
     op.create_index('ix_capex_pending_approval', 'capex_proposals', ['workspace_id', 'status', 'priority'],
                    postgresql_where=sa.text("status = 'pending_approval'"), unique=False)
     op.create_index('ix_capex_proposal_no', 'capex_proposals', ['proposal_no'], unique=False)
-    op.create_index('ix_capex_requester', 'capex_proposals', ['requester_id'], unique=False)
+    op.create_index('ix_capex_submitted_by', 'capex_proposals', ['submitted_by'], unique=False)
     op.create_index('ix_capex_status', 'capex_proposals', ['status'], unique=False)
     op.create_index('ix_capex_updated_by', 'capex_proposals', ['updated_by'], unique=False)
-    op.create_index('ix_capex_workflow_run', 'capex_proposals', ['workflow_run_id'], unique=False)
+    op.create_index('ix_capex_workflow_definition', 'capex_proposals', ['workflow_definition_id'], unique=False)
+    op.create_index('ix_capex_account_status', 'capex_proposals', ['account_id', 'status'], unique=False)
+    op.create_index('ix_capex_draft', 'capex_proposals', ['workspace_id', 'created_by'],
+                   postgresql_where=sa.text("status = 'draft'"), unique=False)
+    op.create_index('ix_capex_approved', 'capex_proposals', ['workspace_id', 'approved_at'],
+                   postgresql_where=sa.text("status = 'approved'"), unique=False)
     op.create_index('ix_capex_workspace', 'capex_proposals', ['workspace_id'], unique=False)
     
     # Create approval_thresholds table

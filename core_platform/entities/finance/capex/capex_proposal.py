@@ -6,17 +6,14 @@ Supports both budgeted (linked to AOP) and unbudgeted proposals.
 """
 
 import enum
-from typing import Optional, Dict, Any
 from decimal import Decimal
-from datetime import datetime
-from uuid import uuid4
 
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
-    DateTime, DECIMAL, JSON, Index, UniqueConstraint, Boolean,
+    DateTime, DECIMAL, JSON, Index, UniqueConstraint,
     CheckConstraint, text, Integer
 )
-from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
@@ -55,8 +52,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     # Fields that can be modified even when locked (by system/workflow)
     __allowed_when_locked__ = [
         'status', 'workflow_state', 'workflow_instance_id',
-        'approved_by', 'approved_at', 'approval_notes', 'rejection_reason',
-        'current_approval_step', 'next_approver_role'
+        'approved_by', 'approved_at', 'approval_notes', 'rejection_reason'
     ]
     
     __tablename__ = "capex_proposals"
@@ -65,9 +61,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         UniqueConstraint('workspace_id', 'proposal_no', name='uq_capex_proposal_workspace_no'),
         
         # Check constraints for data integrity
-        CheckConstraint('budget_requested > 0', name='ck_capex_positive_budget'),
-        CheckConstraint('exchange_rate > 0', name='ck_capex_positive_exchange'),
-        CheckConstraint('budget_base > 0', name='ck_capex_positive_base'),
+        CheckConstraint('amount > 0', name='ck_capex_positive_amount'),
         CheckConstraint(
             "status IN ('draft', 'submitted', 'pending_approval', 'approved', 'rejected', 'on_hold', 'cancelled')",
             name='ck_capex_valid_status'
@@ -92,16 +86,12 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
             "submission_count >= 0",
             name='ck_capex_non_negative_submission'
         ),
-        CheckConstraint(
-            "(current_approval_step IS NULL AND total_approval_steps IS NULL) OR "
-            "(current_approval_step IS NOT NULL AND total_approval_steps IS NOT NULL AND "
-            "current_approval_step > 0 AND current_approval_step <= total_approval_steps)",
-            name='ck_capex_valid_approval_progress'
-        ),
         
         # Performance indexes
         Index('ix_capex_proposals_account_status', 'account_id', 'status'),
         Index('ix_capex_proposals_aop_project', 'aop_project_id'),
+        Index('ix_capex_proposals_department', 'department_id'),
+        Index('ix_capex_proposals_fiscal_year', 'fiscal_year'),
         Index('ix_capex_proposals_submitted_by', 'submitted_by'),
         Index('ix_capex_proposals_proposal_no', 'proposal_no'),
         Index('ix_capex_proposals_workspace', 'workspace_id'),
@@ -115,8 +105,8 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
               postgresql_where=text("status = 'approved'")),
         
         # Covering index for dashboard queries
-        Index('ix_capex_dashboard', 'workspace_id', 'status', 'priority', 'budget_base',
-              postgresql_include=['name', 'submitted_by', 'current_approval_step', 'proposal_no']),
+        Index('ix_capex_dashboard', 'workspace_id', 'status', 'priority', 'amount',
+              postgresql_include=['name', 'submitted_by', 'proposal_no']),
     )
     
     # ========== Identification ==========
@@ -141,11 +131,26 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Reference to AOP project if budgeted"
     )
     
+    # Department that initiated the proposal
+    department_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey('departments.id', ondelete='SET NULL'),
+        nullable=True,
+        comment="Department initiating the proposal"
+    )
+    
+    # Fiscal year for the proposal
+    fiscal_year = Column(
+        Integer,
+        nullable=False,
+        comment="Fiscal year for this proposal"
+    )
+    
     # ========== Basic Information ==========
     name = Column(
         String(255),
         nullable=False,
-        comment="Proposal name/title"
+        comment="Proposal name"
     )
     
     description = Column(
@@ -166,11 +171,11 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Payback period and ROI details"
     )
     
-    # ========== Instructions ==========
-    instructions = Column(
+    # ========== Notes for Approval ==========
+    notes_for_approval = Column(
         Text,
         nullable=True,
-        comment="Implementation instructions and notes for approval"
+        comment="Special notes or instructions for approvers"
     )
     
     # ========== Workflow Status ==========
@@ -202,50 +207,11 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Number of times proposal has been submitted"
     )
     
-    # ========== Approval Progress Tracking ==========
-    current_approval_step = Column(
-        Integer,
-        nullable=True,
-        comment="Current step in approval workflow (1-based)"
-    )
-    
-    total_approval_steps = Column(
-        Integer,
-        nullable=True,
-        comment="Total number of approval steps required"
-    )
-    
-    next_approver_role = Column(
-        String(100),
-        nullable=True,
-        comment="Role required for next approval"
-    )
-    
-    # ========== Multi-Currency Fields ==========
-    currency = Column(
-        String(3),
-        nullable=False,
-        default="USD",
-        comment="Currency code for requested budget (ISO 4217)"
-    )
-    
-    budget_requested = Column(
+    # ========== Budget Fields ==========
+    amount = Column(
         DECIMAL(15, 2),
         nullable=False,
-        comment="Budget amount in original currency"
-    )
-    
-    exchange_rate = Column(
-        DECIMAL(10, 6),
-        nullable=False,
-        default=Decimal("1.0"),
-        comment="Exchange rate to account base currency"
-    )
-    
-    budget_base = Column(
-        DECIMAL(15, 2),
-        nullable=False,
-        comment="Budget amount converted to account base currency"
+        comment="Budget amount requested (in account's base currency)"
     )
     
     # ========== Cost Breakdown ==========
@@ -290,18 +256,6 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Priority level: low, medium, high, critical"
     )
     
-    expected_completion_date = Column(
-        DateTime,
-        nullable=True,
-        comment="Expected date for project completion"
-    )
-    
-    vendor_details = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Vendor information if applicable"
-    )
     
     # ========== Workflow Integration ==========
     workflow_definition_id = Column(
@@ -324,69 +278,16 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Current workflow state and metadata"
     )
     
-    # ========== Audit & Compliance ==========
-    audit_metadata = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Audit metadata: IP, user agent, session ID, request ID"
-    )
-    
-    changes_history = Column(
-        JSON,
-        nullable=False,
-        default=list,
-        comment="Complete history of all changes made to this record"
-    )
-    
-    data_classification = Column(
-        String(50),
-        nullable=False,
-        default="internal",
-        server_default="internal",
-        comment="Data classification: public, internal, confidential, restricted"
-    )
-    
-    # ========== Monitoring & Observability ==========
-    trace_id = Column(
-        String(64),
-        nullable=True,
-        comment="Distributed trace ID for request tracking"
-    )
-    
-    performance_metrics = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Performance metrics: processing time, validation time, etc."
-    )
-    
-    # ========== Error Handling ==========
-    retry_count = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default="0",
-        comment="Number of retry attempts for failed operations"
-    )
-    
-    last_error = Column(
-        Text,
-        nullable=True,
-        comment="Last error message if any operation failed"
-    )
-    
-    last_error_at = Column(
-        DateTime,
-        nullable=True,
-        comment="Timestamp of last error"
-    )
-    
     # ========== Relationships ==========
     aop_project = relationship(
         "AOPProject",
         back_populates="capex_proposals",
         foreign_keys=[aop_project_id]
+    )
+    
+    department = relationship(
+        "Department",
+        foreign_keys=[department_id]
     )
     
     workflow_definition = relationship(
@@ -413,119 +314,80 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     )
     
     # ========== Validations ==========
-    @validates('budget_requested')
-    def validate_budget_amount(self, key, value):
-        """Ensure budget amount is positive"""
+    @validates('amount')
+    def validate_amount(self, key, value):
+        """Ensure amount is positive"""
         if value is not None and value <= 0:
-            raise ValueError("Budget requested must be greater than 0")
-        return value
-    
-    @validates('exchange_rate')
-    def validate_exchange_rate(self, key, value):
-        """Ensure exchange rate is positive"""
-        if value is not None and value <= 0:
-            raise ValueError("Exchange rate must be greater than 0")
+            raise ValueError("Amount must be greater than 0")
         return value
     
     @validates('status')
-    def validate_status_transition(self, key, value):
-        """Validate status transitions and handle locking"""
-        if not hasattr(self, '_original_status'):
-            # New record, any status is valid
-            return value
-        
-        # Define valid transitions
-        valid_transitions = {
-            ProposalStatus.DRAFT: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.CANCELLED],
-            ProposalStatus.SUBMITTED: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.DRAFT, ProposalStatus.CANCELLED],
-            ProposalStatus.PENDING_APPROVAL: [ProposalStatus.APPROVED, ProposalStatus.REJECTED, ProposalStatus.ON_HOLD],
-            ProposalStatus.ON_HOLD: [ProposalStatus.PENDING_APPROVAL, ProposalStatus.REJECTED, ProposalStatus.CANCELLED],
-            ProposalStatus.APPROVED: [],  # Final state
-            ProposalStatus.REJECTED: [ProposalStatus.DRAFT],  # Can be revised
-            ProposalStatus.CANCELLED: []  # Final state
-        }
-        
-        current_status = self._original_status if hasattr(self, '_original_status') else self.status
-        if current_status and value not in valid_transitions.get(current_status, []):
-            raise ValueError(f"Invalid status transition from {current_status} to {value}")
-        
-        # Handle locking/unlocking based on status changes
-        if value == ProposalStatus.PENDING_APPROVAL and current_status == ProposalStatus.DRAFT:
-            # Lock when submitting for approval
-            if not self.is_locked:
-                self.lock(
-                    user_id=self.submitted_by or self.updated_by,
-                    reason="submitted_for_approval"
-                )
-            # Increment submission count
-            self.submission_count = (self.submission_count or 0) + 1
-            self.current_approval_step = 1
-            
-        elif value == ProposalStatus.DRAFT and current_status == ProposalStatus.REJECTED:
-            # Unlock when going back to draft after rejection
-            if self.is_locked:
-                self.unlock(
-                    user_id=self.updated_by,
-                    force=True  # Allow unlock even if locked by different user
-                )
-            # Reset approval tracking
-            self.current_approval_step = None
-            self.total_approval_steps = None
-            self.next_approver_role = None
-            
-        elif value in [ProposalStatus.APPROVED, ProposalStatus.CANCELLED]:
-            # Ensure locked for final states
-            if not self.is_locked:
-                self.lock(
-                    user_id=self.updated_by,
-                    reason=f"finalized_as_{value}"
-                )
-        
+    def validate_status(self, key, value):
+        """Ensure status is valid"""
+        valid_statuses = [s.value for s in ProposalStatus]
+        if value and value not in valid_statuses:
+            raise ValueError(f"Invalid status: {value}")
+        return value
+    
+    @validates('priority')
+    def validate_priority(self, key, value):
+        """Ensure priority is valid"""
+        valid_priorities = ['low', 'medium', 'high', 'critical']
+        if value and value not in valid_priorities:
+            raise ValueError(f"Invalid priority: {value}")
+        return value
+    
+    @validates('category')
+    def validate_category(self, key, value):
+        """Ensure category is valid"""
+        valid_categories = [c.value for c in ProposalCategory]
+        if value and value not in valid_categories:
+            raise ValueError(f"Invalid category: {value}")
+        return value
+    
+    @validates('fiscal_year')
+    def validate_fiscal_year(self, key, value):
+        """Ensure fiscal year is reasonable"""
+        if value is not None:
+            if value < 2020 or value > 2100:
+                raise ValueError(f"Fiscal year must be between 2020 and 2100: {value}")
         return value
     
     # ========== Computed Properties ==========
-    @property
-    def computed_base_amount(self) -> Decimal:
-        """Compute base amount from currency amount and exchange rate"""
-        if self.budget_requested and self.exchange_rate:
-            return self.budget_requested * self.exchange_rate
-        return Decimal("0")
     
     @property
     def is_budgeted(self) -> bool:
         """Check if proposal is budgeted (linked to AOP)"""
-        return self.category == ProposalCategory.BUDGETED and self.aop_project_id is not None
+        return bool(self.category == ProposalCategory.BUDGETED.value and self.aop_project_id is not None)
     
     @property
     def is_approved(self) -> bool:
         """Check if proposal is approved"""
-        return self.status == ProposalStatus.APPROVED
+        return bool(self.status == ProposalStatus.APPROVED.value)
     
     @property
     def is_editable(self) -> bool:
         """Check if proposal can be edited (only DRAFT and not locked)"""
-        return self.status == ProposalStatus.DRAFT and not self.is_locked
+        return bool(self.status == ProposalStatus.DRAFT.value and self.is_locked is False)
     
-    @property
-    def approval_progress_percentage(self) -> float:
-        """Calculate approval progress as percentage"""
-        if not self.total_approval_steps or not self.current_approval_step:
-            return 0.0
-        return (self.current_approval_step / self.total_approval_steps) * 100
     
     @property
     def total_capex(self) -> Decimal:
         """Calculate total CapEx from cost breakdown"""
-        if self.cost_breakdown and 'capex' in self.cost_breakdown:
-            return sum(Decimal(str(v)) for v in self.cost_breakdown['capex'].values())
-        return Decimal("0")
+        if self.cost_breakdown and isinstance(self.cost_breakdown, dict):
+            capex_data = self.cost_breakdown.get('capex', {})
+            if isinstance(capex_data, dict):
+                return sum(Decimal(str(v)) for v in capex_data.values() if v is not None)
+        return Decimal(0)
     
     @property
     def total_opex(self) -> Decimal:
         """Calculate total OpEx from cost breakdown"""
-        if self.cost_breakdown and 'opex' in self.cost_breakdown:
-            return sum(Decimal(str(v)) for v in self.cost_breakdown['opex'].values())
-        return Decimal("0")
+        if self.cost_breakdown and isinstance(self.cost_breakdown, dict):
+            opex_data = self.cost_breakdown.get('opex', {})
+            if isinstance(opex_data, dict):
+                return sum(Decimal(str(v)) for v in opex_data.values() if v is not None)
+        return Decimal(0)
     
     @property
     def total_cost(self) -> Decimal:
@@ -533,22 +395,24 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         return self.total_capex + self.total_opex
     
     # ========== Methods ==========
-    def validate_currency_conversion(self) -> bool:
+    def can_transition_to(self, new_status: str) -> bool:
         """
-        Validate that currency conversion is accurate.
-        Returns True if valid, raises ValueError if not.
+        Check if transition to new status is allowed.
+        This is just validation - actual transition logic should be in service.
         """
-        computed = self.computed_base_amount
-        if self.budget_base:
-            # Allow small tolerance for rounding
-            tolerance = Decimal("0.01")
-            if abs(computed - self.budget_base) > tolerance:
-                raise ValueError(
-                    f"Currency conversion mismatch: "
-                    f"{self.budget_requested} * {self.exchange_rate} = {computed}, "
-                    f"but budget_base is {self.budget_base}"
-                )
-        return True
+        valid_transitions = {
+            ProposalStatus.DRAFT.value: [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.CANCELLED.value],
+            ProposalStatus.SUBMITTED.value: [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.DRAFT.value, ProposalStatus.CANCELLED.value],
+            ProposalStatus.PENDING_APPROVAL.value: [ProposalStatus.APPROVED.value, ProposalStatus.REJECTED.value, ProposalStatus.ON_HOLD.value],
+            ProposalStatus.ON_HOLD.value: [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.REJECTED.value, ProposalStatus.CANCELLED.value],
+            ProposalStatus.APPROVED.value: [],  # Final state
+            ProposalStatus.REJECTED.value: [ProposalStatus.DRAFT.value],  # Can be revised
+            ProposalStatus.CANCELLED.value: []  # Final state
+        }
+        
+        current = self.status if isinstance(self.status, str) else self.status.value
+        allowed = valid_transitions.get(current, [])
+        return new_status in allowed
     
     def generate_proposal_no(self, prefix: str = "CPX") -> str:
         """

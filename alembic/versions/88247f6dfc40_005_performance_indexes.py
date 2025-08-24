@@ -58,7 +58,7 @@ def upgrade() -> None:
     # Metadata search
     op.execute("CREATE INDEX ix_accounts_metadata_gin ON accounts USING gin (metadata)")
     op.execute("CREATE INDEX ix_users_metadata_gin ON users USING gin (metadata)")
-    op.execute("CREATE INDEX ix_capex_metadata_gin ON capex_proposals USING gin (proposal_metadata)")
+    # Vendor details removed from MVP - no index needed
     op.execute("CREATE INDEX ix_workflow_def_gin ON workflow_definitions USING gin (definition)")
     op.execute("CREATE INDEX ix_workflow_runs_metadata_gin ON workflow_runs USING gin (metadata)")
     
@@ -82,7 +82,7 @@ def upgrade() -> None:
     # Full text search on CapEx proposals
     op.execute("""
         CREATE INDEX ix_capex_search ON capex_proposals 
-        USING gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '') || ' ' || coalesce(justification, '')))
+        USING gin (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, '') || ' ' || coalesce(justification, '')))
     """)
     
     # Full text search on AOP projects
@@ -95,7 +95,7 @@ def upgrade() -> None:
     
     # Financial year queries
     op.create_index('ix_capex_fiscal_range', 'capex_proposals', ['fiscal_year', 'status', 'created_at'], unique=False)
-    op.create_index('ix_aop_year_fiscal', 'aop_project_years', ['fiscal_year', 'aop_project_id'], unique=False)
+    op.create_index('ix_aop_year_fiscal', 'aop_project_years', ['fiscal_year', 'project_id'], unique=False)
     
     # Audit trail date ranges
     op.create_index('ix_account_audit_range', 'account_audit_logs', ['entity_id', 'changed_at', 'action'], unique=False)
@@ -105,7 +105,7 @@ def upgrade() -> None:
     # === Foreign key performance indexes ===
     
     # Frequently joined tables
-    op.create_index('ix_capex_dept_requester', 'capex_proposals', ['department_id', 'requester_id'], unique=False)
+    op.create_index('ix_capex_dept_requester', 'capex_proposals', ['department_id', 'submitted_by'], unique=False)
     op.create_index('ix_aop_dept', 'aop_projects', ['department_id'], unique=False)
     op.create_index('ix_user_roles_composite', 'user_roles', ['user_id', 'role_id', 'deleted_at'], unique=False)
     
@@ -114,7 +114,7 @@ def upgrade() -> None:
     # Budget tracking
     op.execute("""
         CREATE INDEX ix_aop_budget_tracking ON aop_project_years 
-        USING btree (fiscal_year, allocated_budget, consumed_budget) 
+        USING btree (fiscal_year, planned, actuals_till_date) 
         WHERE deleted_at IS NULL
     """)
     
@@ -163,7 +163,7 @@ def downgrade() -> None:
     op.execute("DROP INDEX IF EXISTS ix_approval_approvers_gin")
     op.execute("DROP INDEX IF EXISTS ix_workflow_runs_metadata_gin")
     op.execute("DROP INDEX IF EXISTS ix_workflow_def_gin")
-    op.execute("DROP INDEX IF EXISTS ix_capex_metadata_gin")
+    # Vendor details removed from MVP - no index to drop
     op.execute("DROP INDEX IF EXISTS ix_users_metadata_gin")
     op.execute("DROP INDEX IF EXISTS ix_accounts_metadata_gin")
     
