@@ -4,7 +4,6 @@ CapEx Approval History Entity
 Tracks the complete approval chain and decision history for CapEx proposals.
 """
 
-import enum
 from datetime import datetime, timezone
 from typing import Optional, List
 from sqlalchemy import (
@@ -16,36 +15,37 @@ from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin
+from core_platform.constants import (
+    APPROVAL_ACTION_APPROVE,
+    APPROVAL_ACTION_REJECT,
+    APPROVAL_ACTION_HOLD,
+    ApprovalAction,
+    REJECT_REASON_BUDGET,
+    REJECT_REASON_NOT_ALIGNED,
+    REJECT_REASON_DUPLICATE,
+    REJECT_REASON_INCOMPLETE,
+    REJECT_REASON_OTHER,
+    RejectReason,
+    validate_value
+)
 
+# Additional approval-specific constants
+APPROVAL_ACTION_AUTO_APPROVE = "auto_approve"
+APPROVAL_ACTION_SKIP = "skip"
 
-class ApprovalAction(str, enum.Enum):
-    """Primary approval actions"""
-    APPROVE = "approve"
-    REJECT = "reject"
-    HOLD = "hold"
-    AUTO_APPROVE = "auto_approve"
-    SKIP = "skip"
-    
+# Additional reject reasons
+REJECT_REASON_OVER_BUDGET = "over_budget"
+REJECT_REASON_NOT_JUSTIFIED = "not_justified"
+REJECT_REASON_INCORRECT_CATEGORY = "incorrect_category"
+REJECT_REASON_MISSING_DOCUMENTATION = "missing_documentation"
 
-class RejectReason(str, enum.Enum):
-    """Reasons for rejection"""
-    OVER_BUDGET = "over_budget"
-    NOT_JUSTIFIED = "not_justified"
-    DUPLICATE_REQUEST = "duplicate_request"
-    INCORRECT_CATEGORY = "incorrect_category"
-    MISSING_DOCUMENTATION = "missing_documentation"
-    NOT_ALIGNED_STRATEGY = "not_aligned_strategy"
-    OTHER = "other"
-
-
-class HoldReason(str, enum.Enum):
-    """Reasons for putting on hold"""
-    REQUEST_MEETING = "request_meeting"
-    ASK_QUESTION = "ask_question"
-    NEED_MORE_INFO = "need_more_info"
-    PENDING_REVIEW = "pending_review"
-    AWAITING_DOCUMENTS = "awaiting_documents"
-    CLARIFICATION_NEEDED = "clarification_needed"
+# Hold reasons (not in central constants yet)
+HOLD_REASON_REQUEST_MEETING = "request_meeting"
+HOLD_REASON_ASK_QUESTION = "ask_question"
+HOLD_REASON_NEED_MORE_INFO = "need_more_info"
+HOLD_REASON_PENDING_REVIEW = "pending_review"
+HOLD_REASON_AWAITING_DOCUMENTS = "awaiting_documents"
+HOLD_REASON_CLARIFICATION_NEEDED = "clarification_needed"
 
 
 class CapExApprovalHistory(BaseEntity, StandardEntityMixin):

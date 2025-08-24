@@ -4,7 +4,6 @@ AOP Project Entities
 Annual Operating Plan (AOP) project entities for CapEx planning.
 """
 
-import enum
 from decimal import Decimal
 from typing import Optional, List
 from sqlalchemy import (
@@ -16,14 +15,14 @@ from sqlalchemy.orm import relationship, validates
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import StandardEntityMixin, WorkspaceEntityMixin, AuditMixin
-
-
-class ProjectPriority(str, enum.Enum):
-    """Project priority levels"""
-    CRITICAL = "critical"
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
+from core_platform.constants import (
+    PROPOSAL_PRIORITY_LOW,
+    PROPOSAL_PRIORITY_MEDIUM,
+    PROPOSAL_PRIORITY_HIGH,
+    PROPOSAL_PRIORITY_CRITICAL,
+    ProposalPriority,
+    validate_value
+)
 
 
 class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
@@ -73,7 +72,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     # Project Classification - Free text fields from Excel
     type = Column(String(100), nullable=False, default="")  # Free text from Excel
     nature = Column(String(100), nullable=False, default="")  # Free text from Excel
-    priority = Column(String(50), nullable=False, default=ProjectPriority.MEDIUM.value)
+    priority = Column(String(50), nullable=False, default=PROPOSAL_PRIORITY_MEDIUM)
     category = Column(String(100), nullable=True)  # Custom category
     
     # WBS Information

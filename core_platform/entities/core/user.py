@@ -8,7 +8,16 @@ from sqlalchemy.sql import func
 
 from ..base import BaseEntity
 from ..mixins import SoftDeleteMixin, AuditMixin
-from ..enums import UserStatus, validate_enum
+from core_platform.constants import (
+    USER_STATUS_ACTIVE,
+    USER_STATUS_INACTIVE,
+    USER_STATUS_SUSPENDED,
+    USER_STATUS_DELETED,
+    UserStatus,
+    validate_value
+)
+
+# User status constants are imported from core_platform.constants
 
 
 def _norm_email(v: str) -> str:
@@ -50,7 +59,7 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_users_unverified", "email_verified", "created_at"),
         
         # Check constraints
-        CheckConstraint("status in ('ACTIVE','INACTIVE','SUSPENDED','DELETED')", name="ck_users_status_known"),
+        CheckConstraint("status in ('active','inactive','suspended','deleted')", name="ck_users_status_known"),
         CheckConstraint("length(email) >= 3", name="ck_users_email_min_length"),
         CheckConstraint("email LIKE '%@%'", name="ck_users_email_format"),
         
@@ -69,7 +78,7 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
     avatar_url = Column(String(500), nullable=True)
 
     # Status
-    status = Column(String(20), default=UserStatus.ACTIVE.value, nullable=False, server_default=text("'ACTIVE'"))
+    status = Column(String(20), default=USER_STATUS_ACTIVE, nullable=False, server_default=text("'active'"))
     email_verified = Column(Boolean, default=False, nullable=False, server_default=text("false"))
 
     # Minimal tracking
@@ -89,7 +98,7 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
 
     @validates("status")
     def _v_status(self, _, value: str) -> str:
-        return validate_enum(UserStatus, value)
+        return validate_value(value, UserStatus, "status")
 
     @validates("email")
     def _v_email(self, _, value: str) -> str:

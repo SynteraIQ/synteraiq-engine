@@ -7,7 +7,6 @@ Tracks approvals, validations, and other step-level operations.
 
 from datetime import datetime
 from typing import Optional, Dict, Any
-from enum import Enum
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, JSON, Index, CheckConstraint, Boolean
@@ -17,38 +16,28 @@ from sqlalchemy.orm import relationship
 
 from ..base import BaseEntity
 from ..mixins import WorkspaceEntityMixin
-
-
-class StepStatus(str, Enum):
-    """Step execution status values"""
-    PENDING = "pending"
-    RUNNING = "running"
-    WAITING_FOR_APPROVAL = "waiting_for_approval"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    SKIPPED = "skipped"
-    CANCELLED = "cancelled"
-
-
-class StepType(str, Enum):
-    """Step type values"""
-    APPROVAL = "approval"
-    VALIDATION = "validation"
-    NOTIFICATION = "notification"
-    ACTION = "action"
-    PARALLEL = "parallel"
-    CONDITIONAL = "conditional"
-    WAIT = "wait"
-
-
-class ApprovalDecision(str, Enum):
-    """Approval decision values"""
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    NEEDS_INFO = "needs_info"
-    ESCALATED = "escalated"
+from core_platform.constants import (
+    STEP_STATUS_PENDING,
+    STEP_STATUS_RUNNING,
+    STEP_STATUS_COMPLETED,
+    STEP_STATUS_FAILED,
+    STEP_STATUS_SKIPPED,
+    STEP_STATUS_WAITING,
+    StepStatus,
+    STEP_TYPE_APPROVAL,
+    STEP_TYPE_NOTIFICATION,
+    STEP_TYPE_CONDITION,
+    STEP_TYPE_ACTION,
+    STEP_TYPE_PARALLEL,
+    STEP_TYPE_WAIT,
+    StepType,
+    APPROVAL_ACTION_APPROVE,
+    APPROVAL_ACTION_REJECT,
+    APPROVAL_ACTION_REQUEST_INFO,
+    APPROVAL_ACTION_ESCALATE,
+    ApprovalAction,
+    validate_value
+)
 
 
 class StepRun(BaseEntity, WorkspaceEntityMixin):
@@ -122,8 +111,8 @@ class StepRun(BaseEntity, WorkspaceEntityMixin):
     status = Column(
         String(50),
         nullable=False,
-        default="pending",
-        comment="Status: pending, running, completed, failed, skipped, waiting_approval, approved, rejected, cancelled"
+        default=STEP_STATUS_PENDING,
+        comment="Status: pending, running, completed, failed, skipped, waiting"
     )
     
     

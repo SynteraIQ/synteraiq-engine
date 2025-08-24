@@ -4,6 +4,13 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from ..base import BaseEntity, Base
 from ..mixins import SoftDeleteMixin, AuditMixin
+from core_platform.constants import (
+    MEMBERSHIP_STATUS_ACTIVE,
+    MEMBERSHIP_STATUS_INVITED,
+    MEMBERSHIP_STATUS_SUSPENDED,
+    MembershipStatus,
+    validate_value
+)
 
 
 class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
@@ -32,7 +39,7 @@ class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
     display_name_override = Column(String(255), nullable=True)
 
     role_hint = Column(String(64))  # optional display-only hint
-    status    = Column(String(32), nullable=False, server_default=text("'ACTIVE'"))
+    status    = Column(String(32), nullable=False, server_default=text("'active'"))
     attributes = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
@@ -51,7 +58,7 @@ class AccountMembership(BaseEntity, SoftDeleteMixin, AuditMixin):
         Index("ix_account_memberships_active", "account_id", "status", "deleted_at"),
         
         # Check constraints
-        CheckConstraint("status in ('ACTIVE','INVITED','SUSPENDED')", name="ck_account_memberships_status_known"),
+        CheckConstraint("status in ('active','invited','suspended')", name="ck_account_memberships_status_known"),
         
         # Table comment
         {'comment': 'Maps users to accounts with membership metadata'},
@@ -87,7 +94,7 @@ class WorkspaceMembership(Base):
     updated_by = Column(UUID(as_uuid=True), nullable=True, index=True,
                         comment="User ID who updated this record (no FK constraint)")
 
-    status = Column(String(32), nullable=False, server_default=text("'ACTIVE'"))
+    status = Column(String(32), nullable=False, server_default=text("'active'"))
     attributes = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
 
     __table_args__ = (
@@ -101,7 +108,7 @@ class WorkspaceMembership(Base):
         Index("ix_ws_memberships_active", "workspace_id", "status"),
         
         # Check constraints
-        CheckConstraint("status in ('ACTIVE','INVITED','SUSPENDED')", name="ck_ws_memberships_status_known"),
+        CheckConstraint("status in ('active','invited','suspended')", name="ck_ws_memberships_status_known"),
         
         # Table comment
         {'comment': 'Maps users to workspaces within accounts'},

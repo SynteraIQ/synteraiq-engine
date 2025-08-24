@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
+# Create service instance (AccountService manages its own session)
+service = AccountService()
+
 
 # ============================================================================
 # PUBLIC SIGNUP ENDPOINT (No Authentication Required)
@@ -155,9 +158,6 @@ async def public_signup(
         # Generate slug from organization name
         from core_platform.utils.slugify import slugify
         
-        # Create service instance
-        service = AccountService(session)
-        
         # Prepare account data
         account_data = {
             "name": request.account_name,
@@ -224,7 +224,7 @@ async def public_signup(
         elif "slug" in error_msg or "name" in error_msg:
             # Generate suggestions for alternative names
             from core_platform.utils.slugify import slugify
-            base_slug = slugify(request.name)
+            base_slug = slugify(request.account_name)
             suggestions = [
                 f"{base_slug}-1",
                 f"{base_slug}-2024",
@@ -234,7 +234,7 @@ async def public_signup(
             error_detail.update({
                 "field": "name",
                 "code": "DUPLICATE_NAME",
-                "message": f"Organization name '{request.name}' is already taken.",
+                "message": f"Organization name '{request.account_name}' is already taken.",
                 "suggestions": suggestions[:3]  # Provide top 3 suggestions
             })
         
@@ -318,9 +318,6 @@ async def check_availability(
     Returns availability status and suggestions for alternatives if not available.
     """
     try:
-        # Create service instance
-        service = AccountService(session)
-        
         result = {"success": True}
         
         if organization_name:

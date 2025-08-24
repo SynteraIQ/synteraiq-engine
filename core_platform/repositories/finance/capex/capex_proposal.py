@@ -13,9 +13,8 @@ from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.finance.capex import (
-    CapExProposal, ProposalCategory, ProposalStatus
-)
+from core_platform.entities.finance.capex import CapExProposal
+from core_platform.constants import PROPOSAL_STATUS_PENDING_APPROVAL
 from core_platform.repositories.base_repository import BaseRepository
 
 class CapExProposalRepository(BaseRepository[CapExProposal]):
@@ -26,7 +25,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
     
     def __init__(self, session: AsyncSession):
-        super().__init__(session, CapExProposal)
+        super().__init__(CapExProposal, session)
     
     # create method inherited from BaseRepository
     
@@ -120,8 +119,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     async def list_by_account(
         self,
         account_id: UUID,
-        status: Optional[ProposalStatus] = None,
-        category: Optional[ProposalCategory] = None,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
         aop_project_id: Optional[UUID] = None,
         submitted_by: Optional[UUID] = None,
         min_budget: Optional[Decimal] = None,
@@ -199,8 +198,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     async def count_by_account(
         self,
         account_id: UUID,
-        status: Optional[ProposalStatus] = None,
-        category: Optional[ProposalCategory] = None
+        status: Optional[str] = None,
+        category: Optional[str] = None
     ) -> int:
         """
         Count proposals for an account with optional filters.
@@ -231,7 +230,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
     async def get_total_budget_by_status(
         self,
         account_id: UUID,
-        status: ProposalStatus
+        status: str
     ) -> Decimal:
         """
         Get total budget for proposals with specific status.
@@ -301,7 +300,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         stmt = select(CapExProposal).where(
             and_(
                 CapExProposal.account_id == account_id,
-                CapExProposal.status == ProposalStatus.PENDING_APPROVAL
+                CapExProposal.status == PROPOSAL_STATUS_PENDING_APPROVAL
             )
         ).options(
             selectinload(CapExProposal.aop_project),

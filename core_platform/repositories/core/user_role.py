@@ -41,12 +41,12 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         """Initialize user role repository with audit context."""
         super().__init__(
             model=UserRole,
-            session=session,
-            audit_enabled=True,  # Always audit role assignments
-            current_user_id=current_user_id,
-            request_id=request_id,
-            session_id=session_id
+            session=session
         )
+        # Store audit context for later use
+        self.current_user_id = current_user_id
+        self.request_id = request_id
+        self.session_id = session_id
     
     async def assign_role(
         self,

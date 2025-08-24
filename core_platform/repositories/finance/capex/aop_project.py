@@ -19,7 +19,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     """Repository for AOP Project data operations"""
     
     def __init__(self, session: AsyncSession):
-        super().__init__(session, AOPProject)
+        super().__init__(AOPProject, session)
     
     # create method inherited from BaseRepository
     

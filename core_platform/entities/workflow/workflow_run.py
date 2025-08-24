@@ -7,7 +7,6 @@ Tracks the current state and progress of a workflow execution.
 
 from datetime import datetime
 from typing import Dict, Any, Optional
-from enum import Enum
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, JSON, Index, CheckConstraint
@@ -17,16 +16,16 @@ from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
-
-
-class RunStatus(str, Enum):
-    """Workflow run status values"""
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    SUSPENDED = "suspended"
+from core_platform.constants import (
+    RUN_STATUS_PENDING,
+    RUN_STATUS_RUNNING,
+    RUN_STATUS_COMPLETED,
+    RUN_STATUS_FAILED,
+    RUN_STATUS_CANCELLED,
+    RUN_STATUS_PAUSED,
+    RunStatus,
+    validate_value
+)
 
 
 class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
@@ -87,8 +86,8 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
     status = Column(
         String(50),
         nullable=False,
-        default="running",
-        comment="Current status: running, completed, failed, cancelled, paused"
+        default=RUN_STATUS_RUNNING,
+        comment="Current status: pending, running, completed, failed, cancelled, paused, expired"
     )
     
     current_step = Column(
@@ -221,17 +220,17 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
     @property
     def is_active(self) -> bool:
         """Check if workflow is currently active"""
-        return self.status in [RunStatus.RUNNING.value, RunStatus.PENDING.value]
+        return self.status in [RUN_STATUS_RUNNING, RUN_STATUS_PENDING]
     
     @property
     def is_complete(self) -> bool:
         """Check if workflow has completed (success or failure)"""
-        return self.status in [RunStatus.COMPLETED.value, RunStatus.FAILED.value, RunStatus.CANCELLED.value]
+        return self.status in [RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_CANCELLED]
     
     @property
     def can_resume(self) -> bool:
         """Check if workflow can be resumed"""
-        return self.status in [RunStatus.SUSPENDED.value, RunStatus.FAILED.value]
+        return self.status in [RUN_STATUS_PAUSED, RUN_STATUS_FAILED]
     
     def __repr__(self):
         return f"<WorkflowRun(id={self.id}, entity={self.entity_type}:{self.entity_id}, status={self.status})>"

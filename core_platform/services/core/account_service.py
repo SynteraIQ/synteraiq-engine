@@ -23,7 +23,11 @@ from core_platform.repositories import BaseRepository
 
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
-from core_platform.entities.enums import AccountStatus, AccountType, MembershipStatus
+from core_platform.constants import (
+    ACCOUNT_TYPE_BUSINESS,
+    ACCOUNT_STATUS_ACTIVE,
+    MEMBERSHIP_STATUS_ACTIVE
+)
 
 from core_platform.exceptions.business import (
     ValidationException,
@@ -100,8 +104,8 @@ class AccountService:
                 account_repo = AccountRepository(ctx.session)
                 user_repo = UserRepository(ctx.session)
                 workspace_repo = WorkspaceRepository(ctx.session)
-                acct_membership_repo = BaseRepository[AccountMembership](AccountMembership, ctx.session)
-                ws_membership_repo = BaseRepository[WorkspaceMembership](WorkspaceMembership, ctx.session)
+                acct_membership_repo = BaseRepository(AccountMembership, ctx.session)
+                ws_membership_repo = BaseRepository(WorkspaceMembership, ctx.session)
                 
                 try:
                     # Step 1: Pre-transaction validations
@@ -139,8 +143,8 @@ class AccountService:
                             display_name=display_name,
                             slug=final_slug,
                             description=account_data.get("description"),
-                            type=(account_data.get("type") or AccountType.BUSINESS.value),
-                            status=AccountStatus.ACTIVE.value,
+                            type=(account_data.get("type") or ACCOUNT_TYPE_BUSINESS),
+                            status=ACCOUNT_STATUS_ACTIVE,
                             primary_email=account_data.get("primary_email", admin_email),
                             primary_phone=account_data.get("primary_phone"),
                             country=account_data.get("country", "IND"),
@@ -152,7 +156,7 @@ class AccountService:
                             max_users=account_data.get("max_users", 50),
                             ui_labels=account_data.get("ui_labels") or {},
                             settings=account_data.get("settings") or {},
-                            meta_data=account_data.get("metadata") or {},
+                            config=account_data.get("metadata") or {},
                         )
                         logger.info(
                             f"Account created successfully",
@@ -178,13 +182,12 @@ class AccountService:
                         
                         # Create Admin User
                         logger.debug(f"Creating admin user: {admin_email}")
-                        user = await user_repo.create(
+                        user = await user_repo.create_user(
                             email=admin_email.lower(),
                             first_name=admin_first_name,
                             last_name=admin_last_name,
                             display_name=f"{admin_first_name} {admin_last_name}",
-                            status="ACTIVE",
-                            email_verified=False,
+                            status="active",
                             meta_data={"created_as": "account_admin", "account_id": str(account.id)},
                         )
                         
@@ -203,8 +206,8 @@ class AccountService:
                         account_membership = await acct_membership_repo.create(
                             account_id=account.id,
                             user_id=user.id,
-                            status=MembershipStatus.ACTIVE.value,
-                            meta={
+                            status=MEMBERSHIP_STATUS_ACTIVE,
+                            attributes={
                                 "role": "admin",
                                 "created_during": "account_signup"
                             },
@@ -216,8 +219,8 @@ class AccountService:
                         workspace_membership = await ws_membership_repo.create(
                             workspace_id=workspace.id,
                             user_id=user.id,
-                            status=MembershipStatus.ACTIVE.value,
-                            meta={
+                            status=MEMBERSHIP_STATUS_ACTIVE,
+                            attributes={
                                 "role": "admin",
                                 "created_during": "account_signup"
                             },

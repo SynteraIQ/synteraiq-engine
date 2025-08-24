@@ -81,7 +81,7 @@ def upgrade() -> None:
             'Test',
             'User',
             'Test User',
-            'ACTIVE',
+            'active',
             true,
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
@@ -100,7 +100,7 @@ def upgrade() -> None:
             'Example Corporation',
             'Test account for development and testing',
             'BUSINESS',
-            'ACTIVE',
+            'active',
             'IND',
             'INR',
             'Asia/Kolkata',
@@ -281,7 +281,7 @@ def upgrade() -> None:
             '{TEST_ACCOUNT_ID}',
             '{TEST_USER_ID}',
             'test',
-            'ACTIVE',
+            'active',
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )
@@ -293,7 +293,7 @@ def upgrade() -> None:
         VALUES (
             '{TEST_WORKSPACE_ID}',
             '{TEST_USER_ID}',
-            'ACTIVE',
+            'active',
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )

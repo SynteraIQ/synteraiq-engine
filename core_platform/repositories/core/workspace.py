@@ -18,7 +18,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
     """Repository for workspace data operations"""
     
     def __init__(self, session: AsyncSession):
-        super().__init__(session, Workspace)
+        super().__init__(Workspace, session)
     
     async def get_by_id(self, workspace_id: UUID) -> Optional[Workspace]:
         """
@@ -57,6 +57,20 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         )
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+    
+    async def exists_by_slug(self, account_id: UUID, slug: str) -> bool:
+        """
+        Check if a workspace with the given slug exists in the account.
+        
+        Args:
+            account_id: Account ID
+            slug: Workspace slug to check
+            
+        Returns:
+            True if workspace exists, False otherwise
+        """
+        workspace = await self.get_by_slug(slug, account_id)
+        return workspace is not None
     
     async def get_by_account(
         self,

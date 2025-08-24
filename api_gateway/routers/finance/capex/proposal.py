@@ -47,16 +47,9 @@ async def list_proposals(
     """List proposals with filters and pagination."""
     service = CapExProposalService(session)
 
-    # Convert string status/category to enums if needed
-    from core_platform.entities.finance import ProposalStatus, ProposalCategory
-
-    proposal_status = None
-    if status:
-        proposal_status = ProposalStatus[status.upper()]
-
-    proposal_category = None
-    if category:
-        proposal_category = ProposalCategory.BUDGETED if category.lower() == "budgeted" else ProposalCategory.UNBUDGETED
+    # Status and category are now string literals
+    proposal_status = status
+    proposal_category = category
 
     # Calculate offset from page
     offset = (page - 1) * page_size

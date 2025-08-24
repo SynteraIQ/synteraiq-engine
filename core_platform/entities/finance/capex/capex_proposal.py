@@ -20,19 +20,25 @@ from sqlalchemy.orm import relationship, validates
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
 from core_platform.entities.mixins.locked_mixin import LockedMixin
+from core_platform.constants import (
+    ProposalStatus,
+    ProposalPriority,
+    validate_value
+)
 
-# Using string constants instead of enums for better compatibility
-PROPOSAL_STATUS_DRAFT = "draft"
-PROPOSAL_STATUS_PENDING_APPROVAL = "pending_approval"
-PROPOSAL_STATUS_APPROVED = "approved"
-PROPOSAL_STATUS_REJECTED = "rejected"
-PROPOSAL_STATUS_ON_HOLD = "on_hold"
-PROPOSAL_STATUS_CANCELLED = "cancelled"
-
-PROPOSAL_PRIORITY_LOW = "low"
-PROPOSAL_PRIORITY_MEDIUM = "medium"
-PROPOSAL_PRIORITY_HIGH = "high"
-PROPOSAL_PRIORITY_CRITICAL = "critical"
+# Import string constants from core_platform.constants
+from core_platform.constants import (
+    PROPOSAL_STATUS_DRAFT,
+    PROPOSAL_STATUS_PENDING_APPROVAL,
+    PROPOSAL_STATUS_APPROVED,
+    PROPOSAL_STATUS_REJECTED,
+    PROPOSAL_STATUS_ON_HOLD,
+    PROPOSAL_STATUS_CANCELLED,
+    PROPOSAL_PRIORITY_LOW,
+    PROPOSAL_PRIORITY_MEDIUM,
+    PROPOSAL_PRIORITY_HIGH,
+    PROPOSAL_PRIORITY_CRITICAL
+)
 
 
 class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
@@ -321,23 +327,17 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     @validates('status')
     def validate_status(self, key, value):
         """Ensure status is valid"""
-        valid_statuses = [s.value for s in ProposalStatus]
-        if value and value not in valid_statuses:
-            raise ValueError(f"Invalid status: {value}")
-        return value
+        return validate_value(value, ProposalStatus, "status")
     
     @validates('priority')
     def validate_priority(self, key, value):
         """Ensure priority is valid"""
-        valid_priorities = ['low', 'medium', 'high', 'critical']
-        if value and value not in valid_priorities:
-            raise ValueError(f"Invalid priority: {value}")
-        return value
+        return validate_value(value, ProposalPriority, "priority")
     
     @validates('category')
     def validate_category(self, key, value):
         """Ensure category is valid"""
-        valid_categories = [c.value for c in ProposalCategory]
+        valid_categories = ['budgeted', 'unbudgeted']
         if value and value not in valid_categories:
             raise ValueError(f"Invalid category: {value}")
         return value
@@ -355,17 +355,17 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     @property
     def is_budgeted(self) -> bool:
         """Check if proposal is budgeted (linked to AOP)"""
-        return bool(self.category == ProposalCategory.BUDGETED.value and self.aop_project_id is not None)
+        return bool(self.category == 'budgeted' and self.aop_project_id is not None)
     
     @property
     def is_approved(self) -> bool:
         """Check if proposal is approved"""
-        return bool(self.status == ProposalStatus.APPROVED.value)
+        return bool(self.status == PROPOSAL_STATUS_APPROVED)
     
     @property
     def is_editable(self) -> bool:
         """Check if proposal can be edited (only DRAFT and not locked)"""
-        return bool(self.status == ProposalStatus.DRAFT.value and self.is_locked is False)
+        return bool(self.status == PROPOSAL_STATUS_DRAFT and self.is_locked is False)
     
     
     @property
@@ -398,13 +398,13 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         This is just validation - actual transition logic should be in service.
         """
         valid_transitions = {
-            ProposalStatus.DRAFT.value: [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.CANCELLED.value],
-            ProposalStatus.SUBMITTED.value: [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.DRAFT.value, ProposalStatus.CANCELLED.value],
-            ProposalStatus.PENDING_APPROVAL.value: [ProposalStatus.APPROVED.value, ProposalStatus.REJECTED.value, ProposalStatus.ON_HOLD.value],
-            ProposalStatus.ON_HOLD.value: [ProposalStatus.PENDING_APPROVAL.value, ProposalStatus.REJECTED.value, ProposalStatus.CANCELLED.value],
-            ProposalStatus.APPROVED.value: [],  # Final state
-            ProposalStatus.REJECTED.value: [ProposalStatus.DRAFT.value],  # Can be revised
-            ProposalStatus.CANCELLED.value: []  # Final state
+            PROPOSAL_STATUS_DRAFT: [PROPOSAL_STATUS_PENDING_APPROVAL, PROPOSAL_STATUS_CANCELLED],
+            'submitted': [PROPOSAL_STATUS_PENDING_APPROVAL, PROPOSAL_STATUS_DRAFT, PROPOSAL_STATUS_CANCELLED],
+            PROPOSAL_STATUS_PENDING_APPROVAL: [PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_REJECTED, PROPOSAL_STATUS_ON_HOLD],
+            PROPOSAL_STATUS_ON_HOLD: [PROPOSAL_STATUS_PENDING_APPROVAL, PROPOSAL_STATUS_REJECTED, PROPOSAL_STATUS_CANCELLED],
+            PROPOSAL_STATUS_APPROVED: [],  # Final state
+            PROPOSAL_STATUS_REJECTED: [PROPOSAL_STATUS_DRAFT],  # Can be revised
+            PROPOSAL_STATUS_CANCELLED: []  # Final state
         }
         
         current = self.status if isinstance(self.status, str) else self.status.value

@@ -16,7 +16,14 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.finance import ProposalStatus
+from core_platform.constants import (
+    PROPOSAL_STATUS_DRAFT,
+    PROPOSAL_STATUS_PENDING_APPROVAL,
+    PROPOSAL_STATUS_APPROVED,
+    PROPOSAL_STATUS_REJECTED,
+    PROPOSAL_STATUS_ON_HOLD,
+    PROPOSAL_STATUS_CANCELLED
+)
 from core_platform.services.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.workflow.approval_service import ApprovalService
@@ -128,16 +135,16 @@ async def get_approval_requests(
         
         # Get CapEx proposals that need approval (SUBMITTED, PENDING_APPROVAL, ON_HOLD)
         approval_statuses = [
-            ProposalStatus.SUBMITTED,
-            ProposalStatus.PENDING_APPROVAL, 
-            ProposalStatus.ON_HOLD
+            'submitted',
+            PROPOSAL_STATUS_PENDING_APPROVAL, 
+            PROPOSAL_STATUS_ON_HOLD
         ]
         
         # Also include completed ones for historical view
         if not status_filter:
             approval_statuses.extend([
-                ProposalStatus.APPROVED,
-                ProposalStatus.REJECTED
+                PROPOSAL_STATUS_APPROVED,
+                PROPOSAL_STATUS_REJECTED
             ])
         
         # Get proposals by status
@@ -222,16 +229,16 @@ async def get_approval_requests(
             
             # Fallback if no real workflow data available
             if not approval_workflow:
-                if proposal.status == ProposalStatus.SUBMITTED:
+                if proposal.status == 'submitted':
                     current_step = 1
                     workflow_status = "in_progress"
-                elif proposal.status == ProposalStatus.PENDING_APPROVAL:
+                elif proposal.status == PROPOSAL_STATUS_PENDING_APPROVAL:
                     current_step = 2
                     workflow_status = "in_progress"
-                elif proposal.status == ProposalStatus.APPROVED:
+                elif proposal.status == PROPOSAL_STATUS_APPROVED:
                     current_step = 3
                     workflow_status = "completed"
-                elif proposal.status == ProposalStatus.REJECTED:
+                elif proposal.status == PROPOSAL_STATUS_REJECTED:
                     current_step = 2  # Rejected at current step
                     workflow_status = "rejected"
                 else:
@@ -271,7 +278,7 @@ async def get_approval_requests(
                 # Step 2: Finance Review (if amount > 10000)
                 if proposal.budget_base > 10000:
                     step2_status = "completed" if current_step > 2 else ("in_progress" if current_step == 2 else "pending")
-                    if proposal.status == ProposalStatus.REJECTED and current_step == 2:
+                    if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 2:
                         step2_status = "rejected"
                         
                     steps.append({
@@ -302,7 +309,7 @@ async def get_approval_requests(
                 # Step 3: Executive Approval (if amount > 50000)
                 if proposal.budget_base > 50000:
                     step3_status = "completed" if current_step > 3 else ("in_progress" if current_step == 3 else "pending")
-                    if proposal.status == ProposalStatus.REJECTED and current_step == 3:
+                    if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 3:
                         step3_status = "rejected"
                         
                     steps.append({
@@ -340,7 +347,7 @@ async def get_approval_requests(
                     "auto_approved": False,
                     "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
                     "expected_completion": None,
-                    "completed_at": proposal.approved_at.isoformat() if proposal.status in [ProposalStatus.APPROVED, ProposalStatus.REJECTED] and proposal.approved_at else None,
+                    "completed_at": proposal.approved_at.isoformat() if proposal.status in [PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_REJECTED] and proposal.approved_at else None,
                     "steps": steps
                 }
             

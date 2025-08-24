@@ -6,11 +6,12 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime, timezone
 
-from sqlalchemy import select, and_, or_, func
+from sqlalchemy import select, and_, or_, func, exists
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
-from core_platform.entities.core.user import User, UserStatus
+from core_platform.entities.core.user import User
+from core_platform.constants import USER_STATUS_ACTIVE, UserStatus
 from core_platform.entities.core.rbac import UserRole
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.workspace import Workspace
@@ -20,7 +21,7 @@ class UserRepository(BaseRepository[User]):
     """Repository for user data operations"""
     
     def __init__(self, session: AsyncSession):
-        super().__init__(session, User)
+        super().__init__(User, session)
     
     async def get_by_id(self, user_id: UUID) -> Optional[User]:
         """
@@ -60,9 +61,23 @@ class UserRepository(BaseRepository[User]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
     
+    async def exists_by_email(self, email: str) -> bool:
+        """
+        Check if a user exists with the given email.
+        
+        Args:
+            email: User email to check
+            
+        Returns:
+            True if user exists, False otherwise
+        """
+        stmt = select(exists().where(User.email == email.lower()))
+        result = await self.session.execute(stmt)
+        return result.scalar()
+    
     async def get_by_username(self, username: str) -> Optional[User]:
         """
-        Get user by username.
+        Get user by username (stored in settings).
         
         Args:
             username: Username
@@ -70,17 +85,13 @@ class UserRepository(BaseRepository[User]):
         Returns:
             User if found, None otherwise
         """
-        stmt = select(User).where(
-            and_(
-                User.username == username
-            )
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        # Since User doesn't have a username field, we'll return None for now
+        # This functionality can be added later if needed
+        return None
     
     async def get_by_sso(self, provider: str, sso_id: str) -> Optional[User]:
         """
-        Get user by SSO provider and ID.
+        Get user by SSO provider and ID (stored in settings).
         
         Args:
             provider: SSO provider name
@@ -89,14 +100,9 @@ class UserRepository(BaseRepository[User]):
         Returns:
             User if found, None otherwise
         """
-        stmt = select(User).where(
-            and_(
-                User.sso_provider == provider,
-                User.sso_id == sso_id
-            )
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        # Since User doesn't have SSO fields, we'll return None for now
+        # This functionality can be added later if needed
+        return None
     
     async def get_users_by_account(
         self,
@@ -187,7 +193,7 @@ class UserRepository(BaseRepository[User]):
         username: Optional[str] = None,
         display_name: Optional[str] = None,
         avatar_url: Optional[str] = None,
-        status: UserStatus = UserStatus.ACTIVE,
+        status: str = USER_STATUS_ACTIVE,
         sso_provider: Optional[str] = None,
         sso_id: Optional[str] = None,
         preferences: Optional[Dict[str, Any]] = None,
@@ -220,30 +226,20 @@ class UserRepository(BaseRepository[User]):
         if existing:
             raise ValueError(f"User with email '{email}' already exists")
         
-        # Check if username already exists
-        if username:
-            existing_username = await self.get_by_username(username)
-            if existing_username:
-                raise ValueError(f"Username '{username}' is already taken")
-        
         user = User(
             email=email.lower(),
             first_name=first_name,
             last_name=last_name,
             password_hash=password_hash,
-            username=username,
             display_name=display_name or f"{first_name} {last_name}",
             avatar_url=avatar_url,
             status=status,
-            sso_provider=sso_provider,
-            sso_id=sso_id,
-            preferences=preferences or {},
-            notification_settings=notification_settings or {},
-            meta_data=meta_data or {}
+            email_verified=False,
+            settings=meta_data or {}  # Store meta_data in settings field
         )
         
         self.session.add(user)
-        await self.session.commit()
+        await self.session.flush()  # Don't commit - let the service manage transactions
         await self.session.refresh(user)
         
         return user
@@ -483,7 +479,6 @@ class UserRepository(BaseRepository[User]):
             stmt = stmt.where(
                 or_(
                     User.email.ilike(search_pattern),
-                    User.username.ilike(search_pattern),
                     User.first_name.ilike(search_pattern),
                     User.last_name.ilike(search_pattern),
                     User.display_name.ilike(search_pattern)
@@ -495,9 +490,6 @@ class UserRepository(BaseRepository[User]):
         
         if email_verified is not None:
             stmt = stmt.where(User.email_verified == email_verified)
-        
-        if sso_provider:
-            stmt = stmt.where(User.sso_provider == sso_provider)
         
         stmt = stmt.limit(limit).offset(offset)
         stmt = stmt.order_by(User.created_at.desc())

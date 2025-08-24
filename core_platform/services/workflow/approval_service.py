@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from core_platform.entities.workflow import StepRun
-from core_platform.entities.finance import CapExProposal, ProposalStatus
+from core_platform.entities.finance import CapExProposal
+from core_platform.constants import PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_REJECTED
 from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.services.workflow.query_service import WorkflowQueryService
 
@@ -150,7 +151,7 @@ class ApprovalService:
                         proposal = result.scalar_one_or_none()
 
                         if proposal:
-                            proposal.status = ProposalStatus.APPROVED.value
+                            proposal.status = PROPOSAL_STATUS_APPROVED
                             proposal.approved_by = user_id
                             proposal.approved_at = datetime.utcnow()
                             proposal.approval_notes = comment
@@ -245,7 +246,7 @@ class ApprovalService:
                     proposal = result.scalar_one_or_none()
 
                     if proposal:
-                        proposal.status = ProposalStatus.REJECTED.value
+                        proposal.status = PROPOSAL_STATUS_REJECTED
                         proposal.rejection_reason = reason
                         proposal.workflow_state = proposal.workflow_state or {}
                         proposal.workflow_state['rejected_by'] = str(user_id)

@@ -18,7 +18,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
     """Repository for AOP Project Year data operations"""
     
     def __init__(self, session: AsyncSession):
-        super().__init__(session, AOPProjectYear)
+        super().__init__(AOPProjectYear, session)
     
     # create method inherited from BaseRepository
     

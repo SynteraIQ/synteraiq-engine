@@ -8,7 +8,26 @@ from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 from ..base import BaseEntity
 from ..mixins import SoftDeleteMixin, AuditMixin
-from core_platform.entities.enums import AccountType, AccountStatus, Currency, validate_enum
+from core_platform.constants import (
+    ACCOUNT_TYPE_BUSINESS,
+    ACCOUNT_STATUS_ACTIVE,
+    AccountType,
+    AccountStatus,
+    Currency,
+    validate_value
+)
+
+# String constants for account
+ACCOUNT_TYPE_INDIVIDUAL = "individual"
+ACCOUNT_TYPE_BUSINESS = "business"
+ACCOUNT_TYPE_ENTERPRISE = "enterprise"
+ACCOUNT_TYPE_DEMO = "demo"
+
+ACCOUNT_STATUS_TRIAL = "trial"
+ACCOUNT_STATUS_ACTIVE = "active"
+ACCOUNT_STATUS_SUSPENDED = "suspended"
+ACCOUNT_STATUS_INACTIVE = "inactive"
+ACCOUNT_STATUS_CANCELLED = "cancelled"
 
 _RESERVED_SLUGS = {"www", "admin", "api", "app", "static"}
 
@@ -37,8 +56,8 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
     display_name = Column(String(255), nullable=False)
     description  = Column(String(500))
 
-    type   = Column(String(50),  nullable=False, default=AccountType.BUSINESS.value, server_default=text("'BUSINESS'"))
-    status = Column(String(50),  nullable=False, default=AccountStatus.ACTIVE.value, server_default=text("'ACTIVE'"))
+    type   = Column(String(50),  nullable=False, default=ACCOUNT_TYPE_BUSINESS, server_default=text("'business'"))
+    status = Column(String(50),  nullable=False, default=ACCOUNT_STATUS_ACTIVE, server_default=text("'active'"))
 
     # ---------- (Optional) Enterprise metadata ----------
     tax_id            = Column(String(50), unique=True)                 # GST/EIN/VAT
@@ -99,13 +118,16 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
 
     # ---------- Validators ----------
     @validates("type")
-    def _v_type(self, _, value): return validate_enum(AccountType, value)
+    def _v_type(self, _, value): 
+        return validate_value(value, AccountType, "type")
 
     @validates("status")
-    def _v_status(self, _, value): return validate_enum(AccountStatus, value)
+    def _v_status(self, _, value): 
+        return validate_value(value, AccountStatus, "status")
 
     @validates("currency")
-    def _v_currency(self, _, value): return validate_enum(Currency, value)
+    def _v_currency(self, _, value): 
+        return validate_value(value, Currency, "currency")
 
     @validates("slug")
     def _v_slug(self, _, value: str):

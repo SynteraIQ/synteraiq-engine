@@ -501,7 +501,8 @@ class WorkflowService:
                             workflow_run = result.scalar_one_or_none()
                             
                             if workflow_run and workflow_run.target_type == "CapExProposal":
-                                from core_platform.entities.finance import CapExProposal, ProposalStatus
+                                from core_platform.entities.finance import CapExProposal
+                                from core_platform.constants import PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_REJECTED
                                 
                                 # Build rejection reason if rejected
                                 rejection_reason = None
@@ -518,7 +519,7 @@ class WorkflowService:
                                 update_stmt = update(CapExProposal).where(
                                     CapExProposal.id == workflow_run.target_id
                                 ).values(
-                                    status=ProposalStatus.APPROVED if all_approved else ProposalStatus.REJECTED,
+                                    status=PROPOSAL_STATUS_APPROVED if all_approved else PROPOSAL_STATUS_REJECTED,
                                     approved_by=UUID(user_id) if all_approved else None,
                                     approved_at=datetime.utcnow() if all_approved else None,
                                     rejection_reason=rejection_reason,

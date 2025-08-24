@@ -12,11 +12,18 @@ from sqlalchemy import select, and_, or_, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core_platform.entities.workflow import (
-    WorkflowRun,
-    StepRun,
-    RunStatus as WorkflowRunStatus,
-    StepStatus as StepRunStatus
+from core_platform.entities.workflow import WorkflowRun, StepRun
+from core_platform.constants import (
+    RUN_STATUS_PENDING,
+    RUN_STATUS_RUNNING,
+    RUN_STATUS_COMPLETED,
+    RUN_STATUS_FAILED,
+    STEP_STATUS_PENDING,
+    STEP_STATUS_RUNNING,
+    STEP_STATUS_COMPLETED,
+    STEP_STATUS_FAILED,
+    RunStatus,
+    StepStatus
 )
 from core_platform.repositories.base_repository import BaseRepository
 
@@ -84,7 +91,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             definition_snapshot=definition_snapshot,  # Immutable snapshot
             target_entity_type=target_entity_type,
             target_entity_id=target_entity_id,
-            status=WorkflowRunStatus.PENDING.value,
+            status=RUN_STATUS_PENDING,
             context=enhanced_context,
             created_at=now,
             timeout_at=timeout_at,
@@ -118,7 +125,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
                 id=uuid4(),
                 workflow_run_id=workflow_run_id,
                 step_id=step_def['id'],
-                status=StepRunStatus.PENDING.value,
+                status=STEP_STATUS_PENDING,
                 assigned_to=[],  # Will be populated by assignment logic
                 approvals_received=[],
                 created_at=datetime.utcnow()
@@ -133,7 +140,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
     async def update_run_status(
         self,
         workflow_run_id: UUID,
-        status: WorkflowRunStatus,
+        status: str,
         completed_at: Optional[datetime] = None
     ) -> Optional[WorkflowRun]:
         """
@@ -155,8 +162,8 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         workflow_run.updated_at = datetime.utcnow()
         
         # Set completion time for terminal states
-        if status in [WorkflowRunStatus.APPROVED, WorkflowRunStatus.REJECTED, 
-                      WorkflowRunStatus.COMPLETED, WorkflowRunStatus.FAILED]:
+        if status in ['approved', 'rejected', 
+                      RUN_STATUS_COMPLETED, RUN_STATUS_FAILED]:
             workflow_run.completed_at = completed_at or datetime.utcnow()
         
         await self.session.flush()
@@ -235,7 +242,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
     async def update_step_run(
         self,
         step_run_id: UUID,
-        status: Optional[StepRunStatus] = None,
+        status: Optional[str] = None,
         assigned_to: Optional[List[str]] = None,
         approvals_received: Optional[List[str]] = None,
         started_at: Optional[datetime] = None,
@@ -286,7 +293,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         self,
         workflow_run_id: UUID,
         step_id: str,
-        status: StepRunStatus = StepRunStatus.PENDING,
+        status: str = STEP_STATUS_PENDING,
         assigned_to: Optional[List[str]] = None
     ) -> StepRun:
         """
@@ -375,7 +382,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             definition_snapshot=original_run.definition_snapshot,
             target_entity_type=original_run.target_entity_type,
             target_entity_id=original_run.target_entity_id,
-            status=WorkflowRunStatus.PENDING.value,
+            status=RUN_STATUS_PENDING,
             context=updated_context,
             created_at=datetime.utcnow(),
             timeout_at=original_run.timeout_at,
@@ -405,8 +412,8 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         query = select(WorkflowRun).where(
             and_(
                 WorkflowRun.status.in_([
-                    WorkflowRunStatus.PENDING,
-                    WorkflowRunStatus.RUNNING
+                    RUN_STATUS_PENDING,
+                    RUN_STATUS_RUNNING
                 ]),
                 WorkflowRun.timeout_at.isnot(None),
                 WorkflowRun.timeout_at <= datetime.utcnow()
@@ -488,7 +495,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             definition_snapshot=original_run.definition_snapshot,  # Same snapshot
             target_entity_type=original_run.target_entity_type,
             target_entity_id=original_run.target_entity_id,
-            status=WorkflowRunStatus.RESUBMITTED,
+            status='resubmitted',
             context=updated_context,
             resubmitted_from=original_run_id,
             revision_comment=revision_comment,
@@ -499,7 +506,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         self.session.add(resubmitted_run)
         
         # Update original run status
-        original_run.status = WorkflowRunStatus.RESUBMITTED
+        original_run.status = 'resubmitted'
         
         await self.session.flush()
         return resubmitted_run

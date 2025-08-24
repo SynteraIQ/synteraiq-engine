@@ -42,12 +42,12 @@ class AccountRepository(AuditedRepository[Account]):
         """Initialize account repository with audit context."""
         super().__init__(
             model=Account,
-            session=session,
-            audit_enabled=True,  # Always audit accounts
-            current_user_id=current_user_id,
-            request_id=request_id,
-            session_id=session_id
+            session=session
         )
+        # Store audit context for later use
+        self.current_user_id = current_user_id
+        self.request_id = request_id
+        self.session_id = session_id
     
     async def get_by_slug(
         self,
