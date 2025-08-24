@@ -26,6 +26,10 @@ class CapExProposalService(BaseService):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
     
+    def get_service_name(self) -> str:
+        """Get service name for logging and identification."""
+        return "CapExProposalService"
+    
     @transactional()
     async def create_proposal(
         self,

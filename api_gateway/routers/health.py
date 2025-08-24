@@ -107,16 +107,19 @@ async def health_check(
         status_val = "healthy"
         message = "Service is healthy"
         
-        # Optional database check
+        # Database connectivity check
+        database_healthy = True
         if check_db and session:
             try:
                 result = await session.execute(text("SELECT 1"))
                 result.scalar()
                 logger.debug("Database connectivity check passed")
+                database_healthy = True
             except Exception as e:
                 logger.warning(f"Database check failed: {str(e)}")
                 status_val = "degraded"
                 message = "Service degraded: database connectivity issues"
+                database_healthy = False
         
         return HealthCheckResponse(
             success=status_val != "unhealthy",
@@ -125,7 +128,8 @@ async def health_check(
             service="SynteraIQ API Gateway",
             version=getattr(settings, 'APP_VERSION', '1.0.0'),
             uptime_seconds=int(uptime),
-            environment=getattr(settings, 'ENVIRONMENT', 'development')
+            environment=getattr(settings, 'ENVIRONMENT', 'development'),
+            database=database_healthy
         )
         
     except Exception as e:
@@ -155,8 +159,14 @@ async def health_check(
             "content": {
                 "application/json": {
                     "example": {
-                        "alive": True,
-                        "timestamp": "2024-01-01T12:00:00Z"
+                        "success": True,
+                        "message": "Service is alive",
+                        "status": "healthy",
+                        "version": "1.0.0",
+                        "uptime_seconds": 3600,
+                        "environment": "development",
+                        "database": True,
+                        "cache": True
                     }
                 }
             }
@@ -172,9 +182,19 @@ async def liveness_probe() -> HealthCheckResponse:
     
     Kubernetes will restart the container if this fails.
     """
+    uptime = (datetime.now() - SERVICE_START_TIME).total_seconds()
+    
     return HealthCheckResponse(
-        alive=True,
-        timestamp=datetime.now()
+        success=True,
+        message="Service is alive",
+        status="healthy",
+        version=getattr(settings, 'APP_VERSION', '1.0.0'),
+        environment=getattr(settings, 'ENVIRONMENT', 'development'),
+        uptime_seconds=int(uptime),
+        database=True,  # Liveness probe doesn't check DB, just assumes alive
+        cache=True,
+        active_users=0,
+        total_requests_today=0
     )
 
 

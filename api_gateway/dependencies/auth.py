@@ -28,11 +28,11 @@ security = HTTPBearer()
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security)
-) -> dict:
+) -> CurrentUser:
     """
     Get current user from JWT token.
     
-    Returns dict with user information from token payload.
+    Returns CurrentUser object with user information from token payload.
     """
     try:
         token = credentials.credentials
@@ -45,8 +45,19 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
-        # Check if token is expired (decode_token handles this)
-        return payload
+        # Convert payload dict to CurrentUser object
+        return CurrentUser(
+            id=UUID(payload.get("sub") or payload.get("user_id")),
+            email=payload.get("email", ""),
+            username=payload.get("username"),
+            first_name=payload.get("first_name", ""),
+            last_name=payload.get("last_name", ""),
+            account_id=UUID(payload["account_id"]) if payload.get("account_id") else None,
+            workspace_id=UUID(payload["workspace_id"]) if payload.get("workspace_id") else None,
+            role=payload.get("role"),
+            roles=payload.get("roles", []),
+            permissions=payload.get("permissions", [])
+        )
         
     except Exception as e:
         raise HTTPException(
@@ -56,8 +67,8 @@ async def get_current_user(
         )
 
 async def require_admin(
-    current_user: dict = Depends(get_current_user)
-) -> dict:
+    current_user: CurrentUser = Depends(get_current_user)
+) -> CurrentUser:
     """
     Require admin role for the current user.
     
