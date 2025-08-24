@@ -34,7 +34,7 @@ from api_gateway.routers.core.auth import router as auth_router
 # from api_gateway.routers.workflow.status import router as workflow_status_router
 
 # from api_gateway.routers.analytics import router as analytics_router
-# from api_gateway.routers.chat import router as chat_router
+from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
 
 from core_platform.config import settings
@@ -241,7 +241,7 @@ app.include_router(account_router,    prefix=f"{settings.API_V1_STR}/core")
 #app.include_router(flow_router,       prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflows"])
 #app.include_router(workflow_status_router)
 #app.include_router(analytics_router,  prefix=settings.API_V1_STR)
-#app.include_router(chat_router,       prefix=settings.API_V1_STR, tags=["Chat"])
+app.include_router(chat_router,       prefix=settings.API_V1_STR, tags=["Chat"])
 
 
 # ----------------------------------------------------------------------------

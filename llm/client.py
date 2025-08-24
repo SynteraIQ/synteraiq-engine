@@ -75,12 +75,18 @@ class EnhancedLLMClient:
         self.config = config or {}
         self.providers: Dict[str, BaseLLMProvider] = {}
         self.router: Optional[IntelligentRouter] = None
-        self.memory_manager = MemoryManager()
+        self.memory_managers: Dict[str, MemoryManager] = {}  # Store per conversation
         self.cost_tracker = CostTracker()
         self.performance_monitor = PerformanceMonitor()
         self.output_parser = OutputParser()
         self._cache: Dict[str, Any] = {}
         self._setup_providers()
+    
+    def _get_or_create_memory(self, conversation_id: str) -> MemoryManager:
+        """Get or create a memory manager for a conversation"""
+        if conversation_id not in self.memory_managers:
+            self.memory_managers[conversation_id] = MemoryManager(conversation_id)
+        return self.memory_managers[conversation_id]
     
     def _setup_providers(self):
         """Setup configured providers"""
@@ -141,7 +147,7 @@ class EnhancedLLMClient:
             messages: List[LLMMessage] = []
             
             if request.conversation_id:
-                memory = self.memory_manager.get_or_create(request.conversation_id)
+                memory = self._get_or_create_memory(request.conversation_id)
                 # Get memory context and normalize to LLMMessage
                 for msg in memory.get_context(system_prompt):
                     messages.append(LLMMessage(
@@ -250,7 +256,7 @@ class EnhancedLLMClient:
             
             # Update conversation memory with assistant response
             if request.conversation_id:
-                memory = self.memory_manager.get_or_create(request.conversation_id)
+                memory = self._get_or_create_memory(request.conversation_id)
                 memory.add_message(MessageRole.ASSISTANT, response.content)
             
             # Build result
@@ -426,7 +432,7 @@ class EnhancedLLMClient:
         return {
             "costs": self.cost_tracker.get_metrics(user_id=user_id),
             "routing": self.router.get_routing_stats() if self.router else {},
-            "memory": self.memory_manager.get_stats(),
+            "memory": {"conversations": len(self.memory_managers)},
             "cache": {
                 "size": len(self._cache),
                 "hit_rate": self.router.cache.hit_rate if self.router else 0.0
@@ -446,7 +452,9 @@ class EnhancedLLMClient:
     
     def export_conversation(self, conversation_id: str) -> Optional[str]:
         """Export conversation history"""
-        return self.memory_manager.export_conversation(conversation_id)
+        if conversation_id in self.memory_managers:
+            return self.memory_managers[conversation_id].export_conversation(conversation_id)
+        return None
     
     async def start(self):
         """Start background tasks"""
