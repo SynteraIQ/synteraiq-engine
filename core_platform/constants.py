@@ -1,0 +1,443 @@
+"""
+Application constants using string literals for better compatibility.
+
+Using string literals instead of enums for:
+- Better database migration compatibility
+- Easier backward compatibility
+- Simpler TypeScript generation
+- No enum constraints in database
+"""
+
+from typing import Literal, get_args
+
+# ============================================================================
+# ACCOUNT CONSTANTS
+# ============================================================================
+
+# Account Types
+ACCOUNT_TYPE_INDIVIDUAL = "individual"
+ACCOUNT_TYPE_BUSINESS = "business"
+ACCOUNT_TYPE_ENTERPRISE = "enterprise"
+ACCOUNT_TYPE_DEMO = "demo"
+ACCOUNT_TYPE_INTERNAL = "internal"
+
+AccountType = Literal[
+    "individual",
+    "business", 
+    "enterprise",
+    "demo",
+    "internal"
+]
+
+# Account Status
+ACCOUNT_STATUS_TRIAL = "trial"
+ACCOUNT_STATUS_ACTIVE = "active"
+ACCOUNT_STATUS_SUSPENDED = "suspended"
+ACCOUNT_STATUS_INACTIVE = "inactive"
+ACCOUNT_STATUS_CANCELLED = "cancelled"
+
+AccountStatus = Literal[
+    "trial",
+    "active",
+    "suspended",
+    "inactive",
+    "cancelled"
+]
+
+# ============================================================================
+# USER CONSTANTS
+# ============================================================================
+
+# User Status
+USER_STATUS_ACTIVE = "active"
+USER_STATUS_INACTIVE = "inactive"
+USER_STATUS_SUSPENDED = "suspended"
+USER_STATUS_DELETED = "deleted"
+
+UserStatus = Literal[
+    "active",
+    "inactive",
+    "suspended",
+    "deleted"
+]
+
+# Membership Status
+MEMBERSHIP_STATUS_ACTIVE = "active"
+MEMBERSHIP_STATUS_PENDING = "pending"
+MEMBERSHIP_STATUS_INVITED = "invited"
+MEMBERSHIP_STATUS_SUSPENDED = "suspended"
+
+MembershipStatus = Literal[
+    "active",
+    "pending",
+    "invited",
+    "suspended"
+]
+
+# User Roles
+USER_ROLE_ADMIN = "admin"
+USER_ROLE_MANAGER = "manager"
+USER_ROLE_USER = "user"
+USER_ROLE_VIEWER = "viewer"
+
+UserRole = Literal[
+    "admin",
+    "manager",
+    "user",
+    "viewer"
+]
+
+# ============================================================================
+# SUBSCRIPTION CONSTANTS
+# ============================================================================
+
+# Subscription Tiers
+SUBSCRIPTION_TRIAL = "trial"
+SUBSCRIPTION_STARTER = "starter"
+SUBSCRIPTION_PROFESSIONAL = "professional"
+SUBSCRIPTION_ENTERPRISE = "enterprise"
+SUBSCRIPTION_CUSTOM = "custom"
+
+SubscriptionTier = Literal[
+    "trial",
+    "starter",
+    "professional",
+    "enterprise",
+    "custom"
+]
+
+# ============================================================================
+# FINANCE CONSTANTS
+# ============================================================================
+
+# Proposal Status
+PROPOSAL_STATUS_DRAFT = "draft"
+PROPOSAL_STATUS_PENDING_APPROVAL = "pending_approval"
+PROPOSAL_STATUS_APPROVED = "approved"
+PROPOSAL_STATUS_REJECTED = "rejected"
+PROPOSAL_STATUS_ON_HOLD = "on_hold"
+PROPOSAL_STATUS_CANCELLED = "cancelled"
+PROPOSAL_STATUS_WITHDRAWN = "withdrawn"
+
+ProposalStatus = Literal[
+    "draft",
+    "pending_approval",
+    "approved",
+    "rejected",
+    "on_hold",
+    "cancelled",
+    "withdrawn"
+]
+
+# Proposal Priority
+PROPOSAL_PRIORITY_LOW = "low"
+PROPOSAL_PRIORITY_MEDIUM = "medium"
+PROPOSAL_PRIORITY_HIGH = "high"
+PROPOSAL_PRIORITY_CRITICAL = "critical"
+
+ProposalPriority = Literal[
+    "low",
+    "medium",
+    "high",
+    "critical"
+]
+
+# Proposal Category
+PROPOSAL_CATEGORY_IT = "it"
+PROPOSAL_CATEGORY_FACILITIES = "facilities"
+PROPOSAL_CATEGORY_EQUIPMENT = "equipment"
+PROPOSAL_CATEGORY_INFRASTRUCTURE = "infrastructure"
+PROPOSAL_CATEGORY_SOFTWARE = "software"
+PROPOSAL_CATEGORY_MARKETING = "marketing"
+PROPOSAL_CATEGORY_HR = "hr"
+PROPOSAL_CATEGORY_OTHER = "other"
+
+ProposalCategory = Literal[
+    "it",
+    "facilities",
+    "equipment",
+    "infrastructure",
+    "software",
+    "marketing",
+    "hr",
+    "other"
+]
+
+# Approval Actions
+APPROVAL_ACTION_APPROVE = "approve"
+APPROVAL_ACTION_REJECT = "reject"
+APPROVAL_ACTION_REQUEST_INFO = "request_info"
+APPROVAL_ACTION_ESCALATE = "escalate"
+APPROVAL_ACTION_HOLD = "hold"
+APPROVAL_ACTION_DELEGATE = "delegate"
+
+ApprovalAction = Literal[
+    "approve",
+    "reject",
+    "request_info",
+    "escalate",
+    "hold",
+    "delegate"
+]
+
+# Reject Reasons
+REJECT_REASON_BUDGET = "budget_constraints"
+REJECT_REASON_PRIORITY = "low_priority"
+REJECT_REASON_INCOMPLETE = "incomplete_information"
+REJECT_REASON_DUPLICATE = "duplicate_request"
+REJECT_REASON_NOT_ALIGNED = "not_aligned_with_strategy"
+REJECT_REASON_OTHER = "other"
+
+RejectReason = Literal[
+    "budget_constraints",
+    "low_priority",
+    "incomplete_information",
+    "duplicate_request",
+    "not_aligned_with_strategy",
+    "other"
+]
+
+# ============================================================================
+# WORKFLOW CONSTANTS
+# ============================================================================
+
+# Workflow Run Status
+RUN_STATUS_PENDING = "pending"
+RUN_STATUS_RUNNING = "running"
+RUN_STATUS_COMPLETED = "completed"
+RUN_STATUS_FAILED = "failed"
+RUN_STATUS_CANCELLED = "cancelled"
+RUN_STATUS_PAUSED = "paused"
+RUN_STATUS_EXPIRED = "expired"
+
+RunStatus = Literal[
+    "pending",
+    "running",
+    "completed",
+    "failed",
+    "cancelled",
+    "paused",
+    "expired"
+]
+
+# Step Status
+STEP_STATUS_PENDING = "pending"
+STEP_STATUS_RUNNING = "running"
+STEP_STATUS_COMPLETED = "completed"
+STEP_STATUS_FAILED = "failed"
+STEP_STATUS_SKIPPED = "skipped"
+STEP_STATUS_WAITING = "waiting"
+
+StepStatus = Literal[
+    "pending",
+    "running",
+    "completed",
+    "failed",
+    "skipped",
+    "waiting"
+]
+
+# Step Type
+STEP_TYPE_APPROVAL = "approval"
+STEP_TYPE_NOTIFICATION = "notification"
+STEP_TYPE_CONDITION = "condition"
+STEP_TYPE_ACTION = "action"
+STEP_TYPE_PARALLEL = "parallel"
+STEP_TYPE_WAIT = "wait"
+
+StepType = Literal[
+    "approval",
+    "notification",
+    "condition",
+    "action",
+    "parallel",
+    "wait"
+]
+
+# ============================================================================
+# LOCALE CONSTANTS
+# ============================================================================
+
+# Currencies (ISO 4217)
+CURRENCY_USD = "USD"
+CURRENCY_EUR = "EUR"
+CURRENCY_GBP = "GBP"
+CURRENCY_INR = "INR"
+CURRENCY_AED = "AED"
+CURRENCY_SAR = "SAR"
+
+Currency = Literal[
+    "USD",
+    "EUR",
+    "GBP",
+    "INR",
+    "AED",
+    "SAR"
+]
+
+# Languages
+LANGUAGE_EN_US = "en_US"
+LANGUAGE_EN_GB = "en_GB"
+LANGUAGE_EN_IN = "en_IN"
+LANGUAGE_AR_AE = "ar_AE"
+
+Language = Literal[
+    "en_US",
+    "en_GB",
+    "en_IN",
+    "ar_AE"
+]
+
+# Timezones
+TIMEZONE_UTC = "UTC"
+TIMEZONE_US_EASTERN = "America/New_York"
+TIMEZONE_UK = "Europe/London"
+TIMEZONE_INDIA = "Asia/Kolkata"
+TIMEZONE_UAE = "Asia/Dubai"
+
+Timezone = Literal[
+    "UTC",
+    "America/New_York",
+    "Europe/London",
+    "Asia/Kolkata",
+    "Asia/Dubai"
+]
+
+# ============================================================================
+# BUSINESS CONSTANTS
+# ============================================================================
+
+# Industries
+INDUSTRY_TECHNOLOGY = "technology"
+INDUSTRY_FINANCE = "finance"
+INDUSTRY_HEALTHCARE = "healthcare"
+INDUSTRY_RETAIL = "retail"
+INDUSTRY_MANUFACTURING = "manufacturing"
+INDUSTRY_EDUCATION = "education"
+INDUSTRY_GOVERNMENT = "government"
+INDUSTRY_OTHER = "other"
+
+Industry = Literal[
+    "technology",
+    "finance",
+    "healthcare",
+    "retail",
+    "manufacturing",
+    "education",
+    "government",
+    "other"
+]
+
+# Company Size
+COMPANY_SIZE_STARTUP = "startup"       # 1-10 employees
+COMPANY_SIZE_SMALL = "small"           # 11-50 employees
+COMPANY_SIZE_MEDIUM = "medium"         # 51-200 employees
+COMPANY_SIZE_LARGE = "large"           # 201-1000 employees
+COMPANY_SIZE_ENTERPRISE = "enterprise" # 1000+ employees
+
+CompanySize = Literal[
+    "startup",
+    "small",
+    "medium",
+    "large",
+    "enterprise"
+]
+
+# ============================================================================
+# AUDIT CONSTANTS
+# ============================================================================
+
+# Audit Actions
+AUDIT_ACTION_CREATE = "create"
+AUDIT_ACTION_UPDATE = "update"
+AUDIT_ACTION_DELETE = "delete"
+AUDIT_ACTION_VIEW = "view"
+AUDIT_ACTION_EXPORT = "export"
+AUDIT_ACTION_LOGIN = "login"
+AUDIT_ACTION_LOGOUT = "logout"
+
+AuditAction = Literal[
+    "create",
+    "update",
+    "delete",
+    "view",
+    "export",
+    "login",
+    "logout"
+]
+
+# ============================================================================
+# HELPER FUNCTIONS
+# ============================================================================
+
+def get_valid_values(literal_type) -> list:
+    """
+    Get valid values from a Literal type.
+    
+    Args:
+        literal_type: A Literal type definition
+        
+    Returns:
+        List of valid values
+        
+    Example:
+        >>> get_valid_values(ProposalStatus)
+        ['draft', 'pending_approval', 'approved', ...]
+    """
+    return list(get_args(literal_type))
+
+
+def validate_value(value: str, literal_type, field_name: str = "value") -> str:
+    """
+    Validate that a value is valid for a given Literal type.
+    
+    Args:
+        value: The value to validate
+        literal_type: The Literal type to validate against
+        field_name: Name of the field for error messages
+        
+    Returns:
+        The validated value
+        
+    Raises:
+        ValueError: If the value is not valid
+    """
+    valid_values = get_valid_values(literal_type)
+    if value not in valid_values:
+        raise ValueError(
+            f"Invalid {field_name}: '{value}'. "
+            f"Must be one of: {', '.join(valid_values)}"
+        )
+    return value
+
+
+def is_valid_value(value: str, literal_type) -> bool:
+    """
+    Check if a value is valid for a given Literal type.
+    
+    Args:
+        value: The value to check
+        literal_type: The Literal type to check against
+        
+    Returns:
+        True if valid, False otherwise
+    """
+    return value in get_valid_values(literal_type)
+
+
+# ============================================================================
+# DEFAULT VALUES
+# ============================================================================
+
+DEFAULT_ACCOUNT_TYPE = ACCOUNT_TYPE_BUSINESS
+DEFAULT_ACCOUNT_STATUS = ACCOUNT_STATUS_TRIAL
+DEFAULT_USER_STATUS = USER_STATUS_ACTIVE
+DEFAULT_MEMBERSHIP_STATUS = MEMBERSHIP_STATUS_PENDING
+DEFAULT_USER_ROLE = USER_ROLE_USER
+DEFAULT_SUBSCRIPTION_TIER = SUBSCRIPTION_TRIAL
+DEFAULT_PROPOSAL_STATUS = PROPOSAL_STATUS_DRAFT
+DEFAULT_PROPOSAL_PRIORITY = PROPOSAL_PRIORITY_MEDIUM
+DEFAULT_CURRENCY = CURRENCY_INR
+DEFAULT_LANGUAGE = LANGUAGE_EN_US
+DEFAULT_TIMEZONE = TIMEZONE_UTC
+DEFAULT_COMPANY_SIZE = COMPANY_SIZE_SMALL

@@ -189,6 +189,23 @@ if enable_https:
 
 
 # ----------------------------------------------------------------------------
+# Request Pipeline Middleware
+# ----------------------------------------------------------------------------
+from api_gateway.middleware.request_pipeline import RequestPipelineMiddleware, PerformanceMiddleware
+
+# Add request pipeline for logging and tracing
+app.add_middleware(
+    RequestPipelineMiddleware,
+    exclude_paths=["/docs", "/openapi.json", "/redoc", "/", "/health"]
+)
+
+# Add performance monitoring
+app.add_middleware(
+    PerformanceMiddleware,
+    slow_request_threshold_ms=1000
+)
+
+# ----------------------------------------------------------------------------
 # Security headers (lightweight)
 # ----------------------------------------------------------------------------
 @app.middleware("http")
@@ -204,20 +221,10 @@ async def security_headers(request: Request, call_next):
 # ----------------------------------------------------------------------------
 # Exception handlers
 # ----------------------------------------------------------------------------
-@app.exception_handler(RequestValidationError)
-async def validation_handler(request: Request, exc: RequestValidationError):
-    return JSONResponse(status_code=422, content={"detail": exc.errors()})
+from api_gateway.exceptions.handlers import register_exception_handlers
 
-
-@app.exception_handler(404)
-async def not_found_handler(request: Request, exc):
-    detail = exc.detail if isinstance(exc, HTTPException) else "Resource not found"
-    return JSONResponse(status_code=404, content={"detail": detail})
-
-
-@app.exception_handler(500)
-async def internal_error_handler(request: Request, exc):
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+# Register centralized exception handlers
+register_exception_handlers(app)
 
 
 # ----------------------------------------------------------------------------
