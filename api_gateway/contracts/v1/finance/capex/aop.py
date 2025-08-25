@@ -346,6 +346,7 @@ class AOPProjectResponse(TimestampedContract):
     name: str
     description: Optional[str] = None
     department_id: UUID
+    department_name: Optional[str] = Field(None, description="Department name for display")
 
     # Classification
     type: str

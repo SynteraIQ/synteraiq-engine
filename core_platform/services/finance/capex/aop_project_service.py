@@ -16,7 +16,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.finance import AOPProject, AOPProjectYear
@@ -161,7 +161,10 @@ class AOPProjectService(SafeUpdateMixin):
                 AOPProject.account_id == account_id,
                 AOPProject.deleted_at.is_(None)
             )
-        ).options(selectinload(AOPProject.years))
+        ).options(
+            selectinload(AOPProject.years),
+            joinedload(AOPProject.department_entity)
+        )
         
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -230,7 +233,10 @@ class AOPProjectService(SafeUpdateMixin):
                 AOPProjectYear.fiscal_year == fiscal_year
             )
             
-        query = query.options(selectinload(AOPProject.years))
+        query = query.options(
+            selectinload(AOPProject.years),
+            joinedload(AOPProject.department_entity)
+        )
         query = query.limit(limit).offset(offset)
         
         result = await self.session.execute(query)
@@ -306,7 +312,10 @@ class AOPProjectService(SafeUpdateMixin):
                 AOPProject.id == entity_id,
                 AOPProject.deleted_at.is_(None)
             )
-        ).options(selectinload(AOPProject.years))
+        ).options(
+            selectinload(AOPProject.years),
+            joinedload(AOPProject.department_entity)
+        )
         
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()

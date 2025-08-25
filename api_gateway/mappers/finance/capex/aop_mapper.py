@@ -62,6 +62,7 @@ class AOPMapper:
             'name': project.name,
             'description': project.description,
             'department_id': project.department_id,
+            'department_name': None,  # Will be populated if relationship is loaded
             'type': project.type or 'capex',
             'nature': project.nature or 'new',
             'priority': project.priority or 'medium',
@@ -75,6 +76,10 @@ class AOPMapper:
             'deleted_at': project.deleted_at,
             'years': []
         }
+        
+        # Add department name if the relationship is loaded
+        if hasattr(project, 'department_entity') and project.department_entity:
+            project_dict['department_name'] = project.department_entity.name
         
         # Add year allocations if present
         if hasattr(project, 'years') and project.years:
