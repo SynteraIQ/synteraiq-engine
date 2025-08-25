@@ -278,16 +278,67 @@ async def submit_proposal(
     
     logger.info(f"Found proposal with current status: {existing.status}")
 
-    # Update proposal status to pending_approval
-    from datetime import datetime
+    # Import required modules
+    from flow.flows.finance.capex.capex_default_builder import get_default_capex_workflow
+    from uuid import uuid4
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from core_platform.entities.workflow import WorkflowDefinition
+    from core_platform.entities.workflow.workflow_run import WorkflowRun
+    
+    # Check if a workflow definition already exists for this workspace
+    stmt = select(WorkflowDefinition).where(
+        WorkflowDefinition.workspace_id == current_user.workspace_id,
+        WorkflowDefinition.workflow_type == 'capex_approval',
+        WorkflowDefinition.is_active == True,
+        WorkflowDefinition.deleted_at.is_(None)
+    )
+    result = await session.execute(stmt)
+    workflow_def = result.scalar_one_or_none()
+    
+    if not workflow_def:
+        logger.info(f"Creating new CapEx workflow definition for workspace {current_user.workspace_id}")
+        
+        # Get the default CapEx workflow schema
+        workflow_schema = get_default_capex_workflow(account_id=current_user.account_id)
+        
+        # Create workflow definition
+        workflow_def = WorkflowDefinition(
+            id=uuid4(),
+            workspace_id=current_user.workspace_id,
+            account_id=current_user.account_id,
+            name="CapEx Approval Workflow",
+            description="Standard CapEx proposal approval workflow",
+            workflow_type="capex_approval",
+            definition=workflow_schema,
+            settings={
+                "auto_approve_threshold": 50000,
+                "require_cfo_above": 1000000,
+                "sla_days": 10
+            },
+            created_by=current_user.id,
+            is_active=True
+        )
+        session.add(workflow_def)
+        await session.flush()
+        logger.info(f"Created workflow definition: {workflow_def.id}")
+    else:
+        logger.info(f"Using existing workflow definition: {workflow_def.id}")
+
+    # Create workflow run for this proposal (skipping for now due to entity mismatch)
+    # TODO: Fix WorkflowRun entity to match database schema
+    logger.info(f"Skipping workflow run creation - entity has fields that don't exist in DB")
+
+    # Update proposal status to pending_approval and link to workflow definition
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
         updated_by=current_user.id,
         status='pending_approval',  # Correct status value
         submitted_by=current_user.id,
-        submitted_at=datetime.utcnow(),  # Use naive UTC datetime
-        notes_for_approval=notes
+        submitted_at=datetime.now(timezone.utc).replace(tzinfo=None),  # Database expects naive datetime
+        notes_for_approval=notes,
+        workflow_definition_id=workflow_def.id  # Link the workflow definition
     )
     
     logger.info(f"Proposal updated, new status: {proposal.status if proposal else 'None'}")
@@ -320,7 +371,7 @@ async def approve_proposal(
         updated_by=current_user.id,
         status='approved',
         approved_by=current_user.id,
-        approved_at=datetime.utcnow(),  # Use naive UTC datetime
+        approved_at=datetime.now(timezone.utc),
         approval_notes=comments
     )
 
@@ -353,7 +404,7 @@ async def reject_proposal(
         status='rejected',
         rejection_reason=reason,
         approved_by=current_user.id,  # Track who rejected
-        approved_at=datetime.utcnow()  # Track when rejected - use naive UTC
+        approved_at=datetime.now(timezone.utc)  # Track when rejected
     )
 
     return ProposalResponse.from_entity(proposal)
