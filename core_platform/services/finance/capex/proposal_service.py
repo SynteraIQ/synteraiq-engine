@@ -90,16 +90,20 @@ class CapExProposalService(BaseService):
     async def get_proposal(
         self,
         proposal_id: UUID,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None,
+        session: Optional[AsyncSession] = None
     ) -> Optional[CapExProposal]:
         """Get a CapEx proposal by ID"""
+        
+        # Use provided session or fall back to instance session
+        db_session = session if session else self.session
         
         stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
         
         if workspace_id:
             stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
         
-        result = await self.session.execute(stmt)
+        result = await db_session.execute(stmt)
         return result.scalar_one_or_none()
     
     async def list_proposals(
@@ -139,23 +143,39 @@ class CapExProposalService(BaseService):
     ) -> Optional[CapExProposal]:
         """Update a CapEx proposal"""
         
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"Updating proposal {proposal_id} with updates: {updates}")
+        
         stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
         result = await session.execute(stmt)
         proposal = result.scalar_one_or_none()
         
         if not proposal:
+            logger.error(f"Proposal {proposal_id} not found")
             return None
         
-        # Only allow updates if proposal is in draft or returned status
-        if proposal.status not in ["draft", "returned"]:
+        logger.info(f"Current proposal status: {proposal.status}")
+        
+        # Check if status is being updated
+        is_status_update = 'status' in updates
+        
+        # Only allow non-status updates if proposal is in draft or returned status
+        if not is_status_update and proposal.status not in ["draft", "returned"]:
             raise ValueError(f"Cannot update proposal in {proposal.status} status")
         
         # Update fields
         for key, value in updates.items():
             if hasattr(proposal, key) and value is not None:
+                logger.info(f"Setting {key} = {value}")
                 setattr(proposal, key, value)
         
         proposal.updated_by = updated_by
+        
+        # Force flush to ensure changes are persisted
+        await session.flush()
+        logger.info(f"Proposal {proposal_id} updated successfully, new status: {proposal.status}")
+        
         return proposal
     
     @transactional()

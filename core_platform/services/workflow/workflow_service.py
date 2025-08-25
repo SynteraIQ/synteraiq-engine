@@ -9,7 +9,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories import (
-    WorkflowDefinitionRepository, WorkflowTemplateRepository,
+    WorkflowDefinitionRepository,
     WorkflowRunRepository
 )
 from core_platform.entities.workflow import (
@@ -28,7 +28,8 @@ class WorkflowService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.repository = WorkflowDefinitionRepository(session)
-        self.template_repository = WorkflowTemplateRepository(session)
+        # Template repository not implemented yet
+        # self.template_repository = WorkflowTemplateRepository(session)
 
     async def create_workflow(
         self,
@@ -70,38 +71,39 @@ class WorkflowService:
         """Get active workflow by slug for a workspace."""
         return await self.repository.get_active_by_slug(slug, account_id, workspace_id)
 
-    async def create_template(
-        self,
-        account_id: UUID,
-        slug: str,
-        name: str,
-        description: str,
-        domain: str,
-        template_schema: Dict[str, Any],
-        created_by: UUID,
-        category: str = None,
-        version: str = "1.0.0"
-    ) -> WorkflowTemplate:
-        """Create a workflow template."""
-        template = WorkflowTemplate(
-            id=uuid4(),
-            account_id=account_id,
-            slug=slug,
-            name=name,
-            description=description,
-            domain=domain,
-            category=category,
-            template_schema=template_schema,
-            version=version,
-            created_by=created_by,
-            is_active=True,
-            is_published=False
-        )
-        return await self.template_repository.create(template)
+    # Template methods commented out - repository not implemented yet
+    # async def create_template(
+    #     self,
+    #     account_id: UUID,
+    #     slug: str,
+    #     name: str,
+    #     description: str,
+    #     domain: str,
+    #     template_schema: Dict[str, Any],
+    #     created_by: UUID,
+    #     category: str = None,
+    #     version: str = "1.0.0"
+    # ) -> WorkflowTemplate:
+    #     """Create a workflow template."""
+    #     template = WorkflowTemplate(
+    #         id=uuid4(),
+    #         account_id=account_id,
+    #         slug=slug,
+    #         name=name,
+    #         description=description,
+    #         domain=domain,
+    #         category=category,
+    #         template_schema=template_schema,
+    #         version=version,
+    #         created_by=created_by,
+    #         is_active=True,
+    #         is_published=False
+    #     )
+    #     return await self.template_repository.create(template)
 
-    async def get_template(self, slug: str, account_id: UUID) -> Optional[WorkflowTemplate]:
-        """Get template by slug."""
-        return await self.template_repository.get_by_slug(slug, account_id)
+    # async def get_template(self, slug: str, account_id: UUID) -> Optional[WorkflowTemplate]:
+    #     """Get template by slug."""
+    #     return await self.template_repository.get_by_slug(slug, account_id)
 
 
 class WorkflowExecutionService:
@@ -110,9 +112,10 @@ class WorkflowExecutionService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.run_repository = WorkflowRunRepository(session)
-        self.step_repository = StepRunRepository(session)
-        self.rule_repository = StepRuleRepository(session)
-        self.workflow_repository = WorkflowRepository(session)
+        # Other repositories not implemented yet
+        # self.step_repository = StepRunRepository(session)
+        # self.rule_repository = StepRuleRepository(session)
+        self.workflow_repository = WorkflowDefinitionRepository(session)
 
     async def start_workflow(
         self,
