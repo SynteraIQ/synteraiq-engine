@@ -28,6 +28,7 @@ from core_platform.constants import (
 )
 from core_platform.entities.core import Account, Workspace
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.utils.service_transaction import service_transaction, TransactionMode
 # AOPProjectYearRepository not yet implemented - will be added when needed
 from core_platform.repositories.core.workspace import WorkspaceRepository
 from core_platform.services.core.department_service import DepartmentService
@@ -118,6 +119,7 @@ class AOPUploadService:
             logger.error(f"Invalid JSON in column mapping configuration: {e}")
             raise
 
+    @service_transaction(mode=TransactionMode.READ_WRITE)
     async def upload_aop(
         self,
         file: bytes,

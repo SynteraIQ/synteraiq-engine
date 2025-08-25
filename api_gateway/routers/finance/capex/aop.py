@@ -22,6 +22,7 @@ from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectWithYearsCreate,
     AOPProjectWithYearsUpdate
 )
+from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
 
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ async def create_project(
             user_id=current_user.id
         )
 
-        return AOPProjectResponse.model_validate(project)
+        return AOPMapper.to_project_response(project)
 
     except ValueError as e:
         raise HTTPException(
@@ -137,7 +138,7 @@ async def get_project(
             detail=f"Project {project_id} not found"
         )
 
-    return AOPProjectResponse.model_validate(project)
+    return AOPMapper.to_project_response(project)
 
 @router.get(
     "/projects",
@@ -192,7 +193,7 @@ async def list_projects(
         offset=offset
     )
 
-    return [AOPProjectResponse.model_validate(p) for p in projects]
+    return AOPMapper.to_project_list_response(projects)
 
 @router.patch(
     "/projects/{project_id}",
@@ -250,7 +251,7 @@ async def update_project(
             detail=f"Project {project_id} not found"
         )
 
-    return AOPProjectResponse.model_validate(project)
+    return AOPMapper.to_project_response(project)
 
 @router.delete(
     "/projects/{project_id}",
@@ -356,7 +357,7 @@ async def upload_project_data(
             detail=f"Project {project_id} not found"
         )
 
-    return AOPProjectResponse.model_validate(project)
+    return AOPMapper.to_project_response(project)
 
 @router.patch(
     "/projects/{project_id}/status",
@@ -401,7 +402,7 @@ async def update_project_status(
             detail=f"Project {project_id} not found"
         )
 
-    return AOPProjectResponse.model_validate(project)
+    return AOPMapper.to_project_response(project)
 
 @router.post(
     "/projects/bulk",
@@ -453,7 +454,7 @@ async def bulk_create_projects(
     # Return created projects (fetch them if needed)
     projects = []  # Would need to fetch the created projects
 
-    return [AOPProjectResponse.model_validate(p) for p in projects]
+    return AOPMapper.to_project_list_response(projects)
 
 @router.get(
     "/projects/version/latest",
