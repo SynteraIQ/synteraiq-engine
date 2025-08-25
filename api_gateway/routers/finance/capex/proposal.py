@@ -265,27 +265,32 @@ async def submit_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Submit a proposal for approval."""
+    logger.info(f"Submitting proposal {proposal_id} for approval")
     service = CapExProposalService(session)
 
     # Check proposal exists and belongs to workspace
-    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
+    existing = await service.get_proposal(proposal_id, current_user.workspace_id, session=session)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
+    
+    logger.info(f"Found proposal with current status: {existing.status}")
 
     # Update proposal status to pending_approval
-    from datetime import datetime, timezone
+    from datetime import datetime
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
         updated_by=current_user.id,
         status='pending_approval',  # Correct status value
         submitted_by=current_user.id,
-        submitted_at=datetime.now(timezone.utc),
+        submitted_at=datetime.utcnow(),  # Use naive UTC datetime
         notes_for_approval=notes
     )
+    
+    logger.info(f"Proposal updated, new status: {proposal.status if proposal else 'None'}")
 
     return ProposalResponse.from_entity(proposal)
 
@@ -308,14 +313,14 @@ async def approve_proposal(
         )
 
     # Update proposal status to approved
-    from datetime import datetime, timezone
+    from datetime import datetime
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
         updated_by=current_user.id,
         status='approved',
         approved_by=current_user.id,
-        approved_at=datetime.now(timezone.utc),
+        approved_at=datetime.utcnow(),  # Use naive UTC datetime
         approval_notes=comments
     )
 
@@ -340,7 +345,7 @@ async def reject_proposal(
         )
 
     # Update proposal status to rejected
-    from datetime import datetime, timezone
+    from datetime import datetime
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
@@ -348,7 +353,7 @@ async def reject_proposal(
         status='rejected',
         rejection_reason=reason,
         approved_by=current_user.id,  # Track who rejected
-        approved_at=datetime.now(timezone.utc)  # Track when rejected
+        approved_at=datetime.utcnow()  # Track when rejected - use naive UTC
     )
 
     return ProposalResponse.from_entity(proposal)
