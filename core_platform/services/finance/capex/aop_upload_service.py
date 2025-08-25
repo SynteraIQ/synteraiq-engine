@@ -123,7 +123,10 @@ class AOPUploadService:
         file: bytes,
         filename: str,
         account_id: UUID,
-        user_id: UUID
+        user_id: UUID,
+        fiscal_year: Optional[str] = None,
+        version_note: Optional[str] = None,
+        workspace_id: Optional[UUID] = None
     ) -> Dict[str, Any]:
         """
         Process AOP upload file with validation and duplicate checking.
@@ -133,6 +136,9 @@ class AOPUploadService:
             filename: Original filename for format detection
             account_id: Account UUID
             user_id: User UUID performing upload
+            fiscal_year: Optional fiscal year for the upload
+            version_note: Optional version note for tracking
+            workspace_id: Optional specific workspace ID (defaults to account's default)
 
         Returns:
             Summary dictionary with projects created, skipped, and errors
@@ -152,16 +158,17 @@ class AOPUploadService:
             # If no transaction, create one; otherwise proceed without
             if not has_transaction:
                 async with self.session.begin():
-                    return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors)
+                    return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors, fiscal_year, version_note, workspace_id)
             else:
-                return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors)
+                return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors, fiscal_year, version_note, workspace_id)
                 
         except Exception as e:
             logger.error(f"Upload processing failed: {e}", exc_info=True)
             raise
 
     async def _do_upload(self, file: bytes, filename: str, account_id: UUID, user_id: UUID, start_time: float, 
-                         projects_created: int, projects_updated: int, projects_skipped: int, errors: list):
+                         projects_created: int, projects_updated: int, projects_skipped: int, errors: list,
+                         fiscal_year: Optional[str] = None, version_note: Optional[str] = None, workspace_id: Optional[UUID] = None):
         """Internal method to perform the actual upload."""
         default_workspace = None
         
@@ -253,15 +260,25 @@ class AOPUploadService:
             from .aop_project_service import AOPProjectService
             project_service = AOPProjectService(self.session)
             
-            # Get default workspace for the account
-            workspace_stmt = select(Workspace).where(
-                Workspace.account_id == account_id
-            ).limit(1)
-            workspace_result = await self.session.execute(workspace_stmt)
-            default_workspace = workspace_result.scalar_one_or_none()
-            
-            if not default_workspace:
-                raise ValueError(f"No workspace found for account {account_id}")
+            # Use provided workspace or get default workspace for the account
+            if workspace_id:
+                workspace_stmt = select(Workspace).where(
+                    Workspace.id == workspace_id,
+                    Workspace.account_id == account_id
+                )
+                workspace_result = await self.session.execute(workspace_stmt)
+                default_workspace = workspace_result.scalar_one_or_none()
+                if not default_workspace:
+                    raise ValueError(f"Workspace {workspace_id} not found for account {account_id}")
+            else:
+                workspace_stmt = select(Workspace).where(
+                    Workspace.account_id == account_id
+                ).limit(1)
+                workspace_result = await self.session.execute(workspace_stmt)
+                default_workspace = workspace_result.scalar_one_or_none()
+                
+                if not default_workspace:
+                    raise ValueError(f"No workspace found for account {account_id}")
             
             # Call the project service's bulk operation
             result = await project_service.bulk_create_or_update(
@@ -331,7 +348,7 @@ class AOPUploadService:
                         projects_updated=projects_updated,
                         projects_skipped=projects_skipped,
                         error_details=errors[:10] if errors else [],  # Store first 10 errors
-                        processing_notes=f"Processed {len(rows)} rows from {filename}",
+                        processing_notes=f"Processed {len(rows)} rows from {filename}. FY: {fiscal_year or 'Not specified'}. Note: {version_note or 'None'}",
                         uploaded_by=user_id,
                         uploaded_at=datetime.utcnow(),
                         processed_at=datetime.utcnow(),
