@@ -7,8 +7,8 @@ Handles conversion between SQLAlchemy entities and Pydantic response models.
 from typing import List
 from decimal import Decimal
 
-from core_platform.entities.finance import AOPProject, AOPProjectYear
-from api_gateway.contracts.v1.finance.capex.aop import AOPProjectResponse
+from core_platform.entities.finance import AOPProject, AOPProjectYear, AOPUploadHistory
+from api_gateway.contracts.v1.finance.capex.aop import AOPProjectResponse, AOPUploadHistoryResponse
 
 
 class AOPMapper:
@@ -97,3 +97,72 @@ class AOPMapper:
             List of AOPProjectResponse instances
         """
         return [AOPMapper.to_project_response(project) for project in projects]
+    
+    @staticmethod
+    def to_upload_history_response(entity: AOPUploadHistory) -> AOPUploadHistoryResponse:
+        """
+        Convert AOPUploadHistory entity to response model.
+        
+        Args:
+            entity: AOPUploadHistory entity instance
+            
+        Returns:
+            AOPUploadHistoryResponse instance
+        """
+        # Map status to frontend expected values
+        status_map = {
+            'SUCCESS': 'active',
+            'PROCESSING': 'processing',
+            'FAILED': 'failed'
+        }
+        
+        # Calculate total projects
+        total_projects = entity.projects_created + entity.projects_updated + entity.projects_skipped
+        
+        # Extract fiscal year from processing notes if available
+        fiscal_year = "2025"  # Default
+        if entity.processing_notes and "FY:" in entity.processing_notes:
+            try:
+                fy_start = entity.processing_notes.index("FY:") + 3
+                fy_end = entity.processing_notes.index(".", fy_start) if "." in entity.processing_notes[fy_start:] else len(entity.processing_notes)
+                fy_value = entity.processing_notes[fy_start:fy_end].strip()
+                if fy_value and fy_value != "Not specified":
+                    fiscal_year = fy_value
+            except:
+                pass
+        
+        # Calculate processing time
+        processing_time_ms = 0
+        if entity.processed_at and entity.uploaded_at:
+            processing_time_ms = int((entity.processed_at - entity.uploaded_at).total_seconds() * 1000)
+        
+        # Format file size
+        if entity.file_size:
+            if entity.file_size > 1024 * 1024:
+                size = f"{entity.file_size / (1024*1024):.2f} MB"
+            else:
+                size = f"{entity.file_size / 1024:.1f} KB"
+        else:
+            size = "Unknown"
+        
+        return AOPUploadHistoryResponse(
+            id=str(entity.id),
+            fileName=entity.filename,
+            fiscalYear=fiscal_year,
+            uploadDate=entity.uploaded_at.isoformat() if entity.uploaded_at else entity.created_at.isoformat(),
+            uploadedBy=str(entity.uploaded_by),
+            size=size,
+            status=status_map.get(entity.status, 'active'),
+            version=1,  # Version tracking will be added later
+            versionNote=entity.processing_notes[:100] if entity.processing_notes else None,
+            projectCount=total_projects,
+            projectsCreated=entity.projects_created,
+            projectsUpdated=entity.projects_updated,
+            projectsSkipped=entity.projects_skipped,
+            totalRows=total_projects,  # Using project count as total rows for now
+            totalBudget="0",  # Would need to calculate from projects
+            departments=[],  # Could extract from projects if needed
+            errors=entity.error_details[:5] if entity.error_details else [],
+            processingTime=processing_time_ms,
+            uploadedAt=entity.uploaded_at.isoformat() if entity.uploaded_at else entity.created_at.isoformat()
+        )

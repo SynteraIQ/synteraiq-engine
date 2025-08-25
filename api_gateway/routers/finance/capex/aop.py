@@ -20,7 +20,9 @@ from core_platform.services.finance.capex import AOPProjectService, AOPUploadSer
 from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectResponse,
     AOPProjectWithYearsCreate,
-    AOPProjectWithYearsUpdate
+    AOPProjectWithYearsUpdate,
+    AOPUploadHistoryResponse,
+    AOPUploadHistoryListResponse
 )
 from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
 
@@ -657,4 +659,87 @@ async def upload_excel(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to process upload: {str(e)}"
+        )
+
+# ============================================================================
+# Upload History Endpoint
+# ============================================================================
+
+@router.get(
+    "/upload-history",
+    response_model=AOPUploadHistoryListResponse,
+    summary="Get AOP Upload History",
+    description="Get history of AOP file uploads with statistics",
+    responses={
+        200: {"description": "Upload history retrieved successfully"},
+        500: {"description": "Server error"}
+    }
+)
+async def get_upload_history(
+    limit: int = Query(10, ge=1, le=100, description="Maximum results"),
+    offset: int = Query(0, ge=0, description="Result offset"),
+    workspace_id: Optional[UUID] = Query(None, description="Optional workspace filter"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> AOPUploadHistoryListResponse:
+    """
+    Get upload history for AOP files.
+    
+    Uses proper layered architecture:
+    Router -> Service -> Repository -> Entity
+    
+    Args:
+        limit: Maximum number of results
+        offset: Pagination offset
+        workspace_id: Optional workspace filter
+        current_user: Current authenticated user
+        session: Database session
+        
+    Returns:
+        AOPUploadHistoryListResponse with history records and statistics
+    """
+    logger.info(f"Fetching upload history for account {current_user.account_id}")
+    
+    try:
+        # Use service layer (Router -> Service)
+        from core_platform.services.finance.capex.aop_upload_service import AOPUploadService
+        
+        # Create service instance
+        upload_service = AOPUploadService(session)
+        
+        # Get history through service (Service -> Repository)
+        result = await upload_service.get_upload_history(
+            account_id=current_user.account_id,
+            limit=limit,
+            offset=offset,
+            workspace_id=workspace_id
+        )
+        
+        # Transform entities to response models (Entity -> Response Model)
+        history_responses = [
+            AOPMapper.to_upload_history_response(record)
+            for record in result['history']
+        ]
+        
+        logger.info(f"Found {len(history_responses)} upload history records")
+        
+        # Return structured response
+        return AOPUploadHistoryListResponse(
+            success=True,
+            history=history_responses,
+            total=result['total'],
+            limit=result['limit'],
+            offset=result['offset'],
+            stats=result['stats']
+        )
+        
+    except Exception as e:
+        logger.error(f"Failed to fetch upload history: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to fetch upload history",
+                "code": "UPLOAD_HISTORY_ERROR",
+                "details": str(e) if logger.level <= logging.DEBUG else None
+            }
         )

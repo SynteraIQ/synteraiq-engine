@@ -2,14 +2,40 @@
 
 ## 🚨 CRITICAL RULES - DO NOT VIOLATE
 
-### 1. Layered Architecture
+### 1. Layered Architecture (STRICT - NO EXCEPTIONS)
 ```
-Router (api_gateway/routers/) → Service (core_platform/services/) → Repository (data_layer/) → Entity (entities/)
+Router (api_gateway/routers/) → Service (core_platform/services/) → Repository (core_platform/repositories/) → Entity (entities/)
 ```
-- **Routers**: HTTP only, NO business logic, NO direct DB access
-- **Services**: ALL business logic, orchestrates repositories
-- **Repositories**: Database operations ONLY
+
+**CRITICAL RULES:**
+- **Routers**: HTTP only, NO business logic, NO direct DB access, MUST use services
+- **Services**: ALL business logic, orchestrates repositories, handles transactions
+- **Repositories**: Database operations ONLY (in core_platform/repositories/), extends BaseRepository
 - **Entities**: SQLAlchemy models, NO business logic
+
+**Communication Rules:**
+- Router → Service: ALWAYS (never skip to repository/entity)
+- Service → Repository: ALWAYS (never direct DB queries)
+- Service → Service: ALLOWED (for complex operations)
+- Repository → Entity: Direct access
+- Router MUST use Response Models (Pydantic) for API contracts
+- Service returns entities, Router converts to Response Models
+
+**Example:**
+```python
+# ✅ CORRECT - Router calls Service
+@router.get("/upload-history")
+async def get_upload_history(session: AsyncSession = Depends(get_async_session)):
+    service = AOPUploadService(session)
+    result = await service.get_upload_history(...)
+    return AOPUploadHistoryResponse.from_entity(result)
+
+# ❌ WRONG - Router directly queries database
+@router.get("/upload-history")
+async def get_upload_history(session: AsyncSession = Depends(get_async_session)):
+    stmt = select(AOPUploadHistory).where(...)  # NO! Router shouldn't touch DB
+    result = await session.execute(stmt)
+```
 
 ### 2. Project Structure
 ```
@@ -22,7 +48,7 @@ synteraiq-engine/
 ├── core_platform/         # Core infrastructure
 │   ├── entities/         # ORM models
 │   ├── services/         # Business logic
-│   └── data_layer/       # Repositories
+│   └── repositories/     # Data access layer (NOT data_layer/)
 ├── assistants/finance/    # AI assistants
 ├── flow/                 # Workflow engine
 │   ├── core/            # Engine infrastructure

@@ -843,5 +843,57 @@ class AOPUploadService:
             key = f"{project.name}_{dept_name}"
             self._existing_projects.add(key)
 
+    async def get_upload_history(
+        self,
+        account_id: UUID,
+        limit: int = 10,
+        offset: int = 0,
+        workspace_id: Optional[UUID] = None
+    ) -> Dict[str, Any]:
+        """
+        Get upload history for an account.
+        
+        Args:
+            account_id: Account UUID
+            limit: Maximum records to return
+            offset: Pagination offset
+            workspace_id: Optional workspace filter
+            
+        Returns:
+            Dictionary with history records and metadata
+        """
+        from core_platform.repositories.finance.capex.aop_upload_history import AOPUploadHistoryRepository
+        
+        # Create repository instance
+        history_repo = AOPUploadHistoryRepository(self.session)
+        
+        # Get history records
+        history_records = await history_repo.get_history_by_account(
+            account_id=account_id,
+            limit=limit,
+            offset=offset,
+            workspace_id=workspace_id
+        )
+        
+        # Get total count for pagination
+        total_count = await history_repo.get_total_count(
+            account_id=account_id,
+            workspace_id=workspace_id
+        )
+        
+        # Get statistics
+        stats = await history_repo.get_upload_stats(
+            account_id=account_id,
+            workspace_id=workspace_id
+        )
+        
+        return {
+            'history': history_records,
+            'total': total_count,
+            'limit': limit,
+            'offset': offset,
+            'stats': stats
+        }
+    
     # Note: Bulk operations have been moved to AOPProjectService
     # This service now focuses only on parsing, validating, and preparing data for import

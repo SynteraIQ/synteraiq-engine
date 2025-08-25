@@ -22,17 +22,22 @@ from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.exceptions import ValidationException, BusinessException
+from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
 
 logger = get_logger(__name__)
 
 
-class AOPProjectService:
+class AOPProjectService(SafeUpdateMixin):
     """Service for managing AOP Projects with production patterns."""
     
     def __init__(self, session: AsyncSession):
         """Initialize service with database session."""
         self.session = session
         self.repository = AOPProjectRepository(session)
+        
+        # Required for SafeUpdateMixin
+        self.entity_class = AOPProject
+        self.special_fields = {'year_allocations'}  # Fields that need special handling
 
     @log_timing("create_aop_project")
     async def create_project(
@@ -240,7 +245,7 @@ class AOPProjectService:
         user_id: UUID
     ) -> Optional[AOPProject]:
         """
-        Update an AOP project.
+        Update an AOP project using safe update mechanism.
         
         Args:
             project_id: Project UUID
@@ -254,24 +259,100 @@ class AOPProjectService:
         Raises:
             BusinessException: If project not found or doesn't belong to account
         """
-        # Verify project exists and belongs to account
-        project = await self.get_project(project_id, account_id)
-        if not project:
-            raise BusinessException(f"Project {project_id} not found or access denied")
-        
-        # Update fields
-        update_data['updated_by'] = user_id
-        update_data['updated_at'] = datetime.now()
-        
-        stmt = (
-            update(AOPProject)
-            .where(AOPProject.id == project_id)
-            .values(**update_data)
+        # Use safe_update from mixin
+        return await self.safe_update(
+            entity_id=project_id,
+            update_data=update_data,
+            user_id=user_id,
+            verify_ownership={'account_id': account_id}
         )
+
+    async def _handle_special_fields(
+        self,
+        entity_id: UUID,
+        special_data: Dict[str, Any],
+        user_id: Optional[UUID] = None
+    ) -> None:
+        """
+        Handle special fields that need custom processing.
+        
+        Args:
+            entity_id: Entity (project) UUID
+            special_data: Dictionary containing special fields
+            user_id: User performing update
+        """
+        # Handle year allocations if present
+        if 'year_allocations' in special_data:
+            await self._update_year_allocations(
+                entity_id,
+                special_data['year_allocations'],
+                user_id
+            )
+    
+    async def _get_entity_by_id(self, entity_id: UUID) -> Optional[AOPProject]:
+        """
+        Get entity by ID with eager loading for years.
+        
+        Override the base method to include eager loading.
+        
+        Args:
+            entity_id: Entity UUID
+            
+        Returns:
+            AOPProject with years loaded or None if not found
+        """
+        stmt = select(AOPProject).where(
+            and_(
+                AOPProject.id == entity_id,
+                AOPProject.deleted_at.is_(None)
+            )
+        ).options(selectinload(AOPProject.years))
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def _update_year_allocations(
+        self,
+        project_id: UUID,
+        year_allocations: List[Dict[str, Any]],
+        user_id: Optional[UUID]
+    ) -> None:
+        """
+        Update year allocations for a project.
+        
+        Args:
+            project_id: Project UUID
+            year_allocations: List of year allocation data
+            user_id: User performing update
+        """
+        # For now, delete existing years and recreate
+        # In future, could do more intelligent update
+        from sqlalchemy import delete
+        
+        # Delete existing year allocations
+        stmt = delete(AOPProjectYear).where(AOPProjectYear.project_id == project_id)
         await self.session.execute(stmt)
         
-        logger.info(f"Updated AOP project {project_id}")
-        return await self.get_project(project_id, account_id)
+        # Get account_id from project
+        project_stmt = select(AOPProject.account_id).where(AOPProject.id == project_id)
+        result = await self.session.execute(project_stmt)
+        account_id = result.scalar_one()
+        
+        # Create new year allocations
+        for year_data in year_allocations:
+            year = AOPProjectYear(
+                account_id=account_id,
+                project_id=project_id,
+                fiscal_year=year_data.get('fiscal_year'),
+                planned=Decimal(str(year_data.get('planned', 0))),
+                approved=Decimal(str(year_data.get('approved', 0))),
+                actuals_till_date=Decimal(str(year_data.get('actuals_till_date', 0))),
+                estimate=Decimal(str(year_data.get('estimate', 0))),
+                likely=Decimal(str(year_data.get('likely', 0))),
+                created_by=user_id,
+                updated_by=user_id
+            )
+            self.session.add(year)
 
     async def delete_project(
         self,

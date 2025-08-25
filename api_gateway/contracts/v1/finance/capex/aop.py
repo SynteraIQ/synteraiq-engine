@@ -522,3 +522,79 @@ class AOPDashboardMetricsResponse(BaseRequest):
     class Config:
         title = "AOP Dashboard Metrics"
         description = "Dashboard metrics for AOP projects"
+
+
+class AOPUploadHistoryResponse(BaseRequest):
+    """Response contract for a single upload history record"""
+    
+    id: str = Field(..., description="Upload history ID")
+    fileName: str = Field(..., description="Uploaded file name")
+    fiscalYear: str = Field(..., description="Fiscal year for the upload")
+    uploadDate: str = Field(..., description="Upload date in ISO format")
+    uploadedBy: str = Field(..., description="User ID who uploaded")
+    size: str = Field(..., description="File size in human-readable format")
+    status: str = Field(..., description="Upload status (active, processing, failed)")
+    version: int = Field(default=1, description="Version number")
+    versionNote: Optional[str] = Field(None, description="Version/processing notes")
+    projectCount: int = Field(..., description="Total projects processed")
+    projectsCreated: int = Field(..., description="Number of projects created")
+    projectsUpdated: int = Field(..., description="Number of projects updated")
+    projectsSkipped: int = Field(..., description="Number of projects skipped")
+    totalRows: int = Field(..., description="Total rows processed")
+    totalBudget: str = Field(default="0", description="Total budget amount")
+    departments: List[str] = Field(default_factory=list, description="List of departments")
+    errors: List[str] = Field(default_factory=list, description="Error messages if any")
+    processingTime: int = Field(default=0, description="Processing time in milliseconds")
+    uploadedAt: str = Field(..., description="Upload timestamp in ISO format")
+
+    class Config:
+        title = "AOP Upload History"
+        description = "Upload history record for AOP data"
+
+
+class AOPUploadHistoryListResponse(BaseRequest):
+    """Response contract for upload history list endpoint"""
+    
+    success: bool = Field(default=True, description="Operation success status")
+    history: List[AOPUploadHistoryResponse] = Field(..., description="List of upload history records")
+    total: int = Field(..., description="Total number of records")
+    limit: int = Field(..., description="Maximum records per page")
+    offset: int = Field(..., description="Current offset")
+    stats: Optional[Dict[str, Any]] = Field(None, description="Upload statistics")
+    
+    class Config:
+        title = "AOP Upload History List"
+        description = "Paginated list of upload history"
+        schema_extra = {
+            "example": {
+                "success": True,
+                "history": [
+                    {
+                        "id": "123e4567-e89b-12d3-a456-426614174000",
+                        "fileName": "AOP_2025.xlsx",
+                        "fiscalYear": "2025",
+                        "uploadDate": "2025-01-15T10:30:00Z",
+                        "uploadedBy": "user123",
+                        "size": "2.5 MB",
+                        "status": "active",
+                        "version": 1,
+                        "projectCount": 50,
+                        "projectsCreated": 45,
+                        "projectsUpdated": 3,
+                        "projectsSkipped": 2,
+                        "totalRows": 50,
+                        "errors": [],
+                        "processingTime": 5000,
+                        "uploadedAt": "2025-01-15T10:30:00Z"
+                    }
+                ],
+                "total": 25,
+                "limit": 10,
+                "offset": 0,
+                "stats": {
+                    "total_uploads": 25,
+                    "successful_uploads": 23,
+                    "failed_uploads": 2
+                }
+            }
+        }
