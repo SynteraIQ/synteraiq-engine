@@ -400,7 +400,6 @@ class AOPProjectService:
             'total_budget': float(total_budget)
         }
 
-    @transactional()
     @log_timing("bulk_create_aop_projects")
     async def bulk_create_or_update(
         self,
