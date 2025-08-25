@@ -119,7 +119,11 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     @validates('priority')
     def validate_priority(self, key, value):
         """Validate priority is within allowed values"""
-        if value and value not in [p.value for p in ProposalPriority]:
+        # ProposalPriority is a Literal type, get valid values using get_args
+        from typing import get_args
+        valid_priorities = get_args(ProposalPriority) if ProposalPriority else []
+        
+        if value and valid_priorities and value not in valid_priorities:
             # Allow custom priorities but log warning
             import logging
             logging.warning(f"Non-standard priority value: {value}")
