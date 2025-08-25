@@ -325,7 +325,9 @@ async def check_availability(
             from core_platform.utils.slugify import slugify
             slug = slugify(organization_name)
             
-            # Check slug availability
+            # Check slug availability using AccountService
+            from core_platform.services.core.account_service import AccountService
+            service = AccountService()
             available, suggestions = await service.check_slug_availability(slug)
             
             result["organization_name"] = {

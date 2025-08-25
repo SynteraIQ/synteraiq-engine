@@ -292,6 +292,60 @@ class AccountService:
 
     # ---------- Read ----------
 
+    async def check_slug_availability(
+        self, 
+        slug: str, 
+        request_id: Optional[str] = None
+    ) -> Tuple[bool, list[str]]:
+        """
+        Check if a slug is available and provide suggestions if not.
+        
+        Args:
+            slug: The slug to check
+            request_id: Request correlation ID
+            
+        Returns:
+            Tuple of (is_available, suggestions)
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Checking slug availability: {slug}")
+            
+            async with async_session() as session:
+                repo = AccountRepository(session=session, request_id=request_id)
+                
+                # Check if slug exists
+                existing = await repo.get_by_slug(slug)
+                is_available = existing is None
+                
+                suggestions = []
+                if not is_available:
+                    # Generate suggestions
+                    import random
+                    base_slug = slug.rstrip('-0123456789')  # Remove trailing numbers
+                    suggestions = [
+                        f"{base_slug}-{random.randint(100, 999)}",
+                        f"{base_slug}-2025",
+                        f"{base_slug}-corp",
+                        f"{base_slug}-inc",
+                        f"{base_slug}-llc"
+                    ]
+                    
+                    # Check which suggestions are actually available
+                    available_suggestions = []
+                    for suggestion in suggestions:
+                        if await repo.get_by_slug(suggestion) is None:
+                            available_suggestions.append(suggestion)
+                            if len(available_suggestions) >= 3:
+                                break
+                    suggestions = available_suggestions
+                
+                logger.info(
+                    f"Slug availability check: '{slug}' - Available: {is_available}",
+                    extra={'slug': slug, 'available': is_available, 'suggestions': suggestions}
+                )
+                
+                return is_available, suggestions
+
     @log_timing("get_account")
     async def get_account(self, account_id: UUID, request_id: Optional[str] = None) -> Account:
         """Get account with proper logging."""
