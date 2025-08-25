@@ -553,6 +553,38 @@ class AOPUploadHistoryResponse(BaseRequest):
         description = "Upload history record for AOP data"
 
 
+class AOPProjectMetadataResponse(BaseRequest):
+    """Response contract for project metadata and filter options"""
+    
+    departments: List[str] = Field(..., description="List of unique department names")
+    
+    statuses: List[Dict[str, Any]] = Field(..., description="Status options with counts")
+    types: List[Dict[str, Any]] = Field(..., description="Type options with counts")
+    natures: List[Dict[str, Any]] = Field(..., description="Nature options with counts")
+    priorities: List[Dict[str, Any]] = Field(..., description="Priority options with counts")
+    
+    budget_range: Dict[str, float] = Field(
+        ..., 
+        description="Min and max budget values"
+    )
+    
+    fiscal_years: List[int] = Field(..., description="Available fiscal years")
+    
+    time_ranges: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description="Predefined time range filters"
+    )
+    
+    summary: Dict[str, Any] = Field(
+        ...,
+        description="Summary statistics"
+    )
+    
+    class Config:
+        title = "AOP Project Metadata"
+        description = "Metadata for filtering and displaying projects"
+
+
 class AOPUploadHistoryListResponse(BaseRequest):
     """Response contract for upload history list endpoint"""
     

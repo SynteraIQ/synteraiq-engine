@@ -22,7 +22,8 @@ from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectWithYearsCreate,
     AOPProjectWithYearsUpdate,
     AOPUploadHistoryResponse,
-    AOPUploadHistoryListResponse
+    AOPUploadHistoryListResponse,
+    AOPProjectMetadataResponse
 )
 from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
 
@@ -554,6 +555,161 @@ async def get_filter_metadata(
         "natures": ["new", "replacement", "improvement", "maintenance"],
         "priorities": ["critical", "high", "medium", "low"]
     }
+
+@router.get(
+    "/metadata",
+    response_model=AOPProjectMetadataResponse,
+    summary="Get Project Metadata",
+    description="Get comprehensive metadata for project filtering and display"
+)
+async def get_project_metadata(
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Get comprehensive metadata for project filtering including departments, 
+    statuses, types, natures, priorities, budget ranges, and summary statistics.
+
+    Args:
+        current_user: Current authenticated user
+        session: Database session
+
+    Returns:
+        Project metadata with filter options and summary
+
+    Raises:
+        401: If not authenticated
+        403: If no account associated
+    """
+    from decimal import Decimal
+    
+    service = AOPProjectService(session)
+    
+    # Get all projects to calculate metadata
+    projects = await service.list_projects(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        limit=1000  # Get all for metadata calculation
+    )
+    
+    # Extract unique departments
+    departments = list(set(
+        p.department_entity.name if hasattr(p, 'department_entity') and p.department_entity else 'Unknown'
+        for p in projects
+    ))
+    departments.sort()
+    
+    # Count by status
+    status_counts = {}
+    for project in projects:
+        status = project.status or 'unknown'
+        if status not in status_counts:
+            status_counts[status] = 0
+        status_counts[status] += 1
+    
+    # Add "All Status" option at the beginning
+    statuses = [
+        {"value": "all", "label": "All Status", "count": len(projects)}
+    ]
+    statuses.extend([
+        {"value": status, "label": status.replace('_', ' ').title(), "count": count}
+        for status, count in status_counts.items()
+    ])
+    
+    # Count by type
+    type_counts = {}
+    for project in projects:
+        proj_type = project.type or 'unknown'
+        if proj_type not in type_counts:
+            type_counts[proj_type] = 0
+        type_counts[proj_type] += 1
+    
+    types = [
+        {"value": t, "label": t.replace('_', ' ').title(), "count": count}
+        for t, count in type_counts.items()
+    ]
+    
+    # Count by nature
+    nature_counts = {}
+    for project in projects:
+        nature = project.nature or 'unknown'
+        if nature not in nature_counts:
+            nature_counts[nature] = 0
+        nature_counts[nature] += 1
+    
+    natures = [
+        {"value": n, "label": n.replace('_', ' ').title(), "count": count}
+        for n, count in nature_counts.items()
+    ]
+    
+    # Count by priority
+    priority_counts = {}
+    for project in projects:
+        priority = project.priority or 'unknown'
+        if priority not in priority_counts:
+            priority_counts[priority] = 0
+        priority_counts[priority] += 1
+    
+    priorities = [
+        {"value": p, "label": p.replace('_', ' ').title(), "count": count}
+        for p, count in priority_counts.items()
+    ]
+    
+    # Calculate budget range and totals
+    total_planned = Decimal("0")
+    total_actuals = Decimal("0")
+    min_budget = None
+    max_budget = None
+    fiscal_years = set()
+    
+    for project in projects:
+        # Sum up year allocations
+        for year in project.years:
+            fiscal_years.add(year.fiscal_year)
+            total_planned += year.planned or Decimal("0")
+            total_actuals += year.actuals_till_date or Decimal("0")
+            
+            # Track min/max
+            if year.planned:
+                if min_budget is None or year.planned < min_budget:
+                    min_budget = year.planned
+                if max_budget is None or year.planned > max_budget:
+                    max_budget = year.planned
+    
+    # Time ranges
+    time_ranges = [
+        {"value": "last7", "label": "Last 7 days"},
+        {"value": "last30", "label": "Last 30 days"},
+        {"value": "last90", "label": "Last 90 days"},
+        {"value": "quarter", "label": "This Quarter"},
+        {"value": "year", "label": "This Year"},
+        {"value": "all", "label": "All Time"}
+    ]
+    
+    # Summary statistics
+    summary = {
+        "total_projects": len(projects),
+        "total_planned": float(total_planned),
+        "total_actuals": float(total_actuals),
+        "total_balance": float(total_planned - total_actuals),
+        "avg_completion_rate": float(total_actuals / total_planned * 100) if total_planned > 0 else 0,
+        "projects_by_status": status_counts
+    }
+    
+    return AOPProjectMetadataResponse(
+        departments=departments,
+        statuses=statuses,
+        types=types,
+        natures=natures,
+        priorities=priorities,
+        budget_range={
+            "min": float(min_budget) if min_budget else 0,
+            "max": float(max_budget) if max_budget else 0
+        },
+        fiscal_years=sorted(list(fiscal_years)),
+        time_ranges=time_ranges,
+        summary=summary
+    )
 
 # ============================================================================
 # Excel Upload Endpoint
