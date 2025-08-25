@@ -26,7 +26,7 @@ from core_platform.constants import (
     PROPOSAL_PRIORITY_LOW, PROPOSAL_PRIORITY_MEDIUM, 
     PROPOSAL_PRIORITY_HIGH, PROPOSAL_PRIORITY_CRITICAL
 )
-from core_platform.entities.core import Workspace
+from core_platform.entities.core import Account, Workspace
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 # AOPProjectYearRepository not yet implemented - will be added when needed
 from core_platform.repositories.core.workspace import WorkspaceRepository
@@ -172,10 +172,17 @@ class AOPUploadService:
         """Internal method to perform the actual upload."""
         default_workspace = None
         
-        # 0. Set default base currency (finance_config not yet implemented)
-        self._base_currency = "INR"  # Default to INR, will be configurable per account later
+        # 0. Get account base currency from account settings
+        account_stmt = select(Account).where(Account.id == account_id)
+        account_result = await self.session.execute(account_stmt)
+        account = account_result.scalar_one_or_none()
+        
+        if not account:
+            raise ValueError(f"Account {account_id} not found")
+        
+        self._base_currency = account.currency or "INR"  # Use account currency or default to INR
         logger.info(f"[AOP] Starting upload: file={filename}, account={account_id}, user={user_id}")
-        logger.info(f"[AOP] Base currency: {self._base_currency}")
+        logger.info(f"[AOP] Base currency from account: {self._base_currency}")
 
         # 1. Parse Excel/CSV
         logger.info(f"[AOP] Parsing file: {filename}, size={len(file)} bytes")
