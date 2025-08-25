@@ -19,7 +19,6 @@ from sqlalchemy import select, and_, func, update
 from sqlalchemy.orm import selectinload
 
 from core_platform.utils.logging import get_logger, log_timing
-from core_platform.utils.transaction import transactional
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.exceptions import ValidationException, BusinessException
@@ -35,7 +34,6 @@ class AOPProjectService:
         self.session = session
         self.repository = AOPProjectRepository(session)
 
-    @transactional()
     @log_timing("create_aop_project")
     async def create_project(
         self,
@@ -231,7 +229,6 @@ class AOPProjectService:
         result = await self.session.execute(query)
         return list(result.scalars().all())
 
-    @transactional()
     @log_timing("update_aop_project")
     async def update_project(
         self,
@@ -274,7 +271,6 @@ class AOPProjectService:
         logger.info(f"Updated AOP project {project_id}")
         return await self.get_project(project_id, account_id)
 
-    @transactional()
     async def delete_project(
         self,
         project_id: UUID,
@@ -310,7 +306,6 @@ class AOPProjectService:
         logger.info(f"Soft deleted AOP project {project_id}")
         return True
 
-    @transactional()
     async def update_project_status(
         self,
         project_id: UUID,
