@@ -104,10 +104,11 @@ class AOPProjectService:
             nature=project_data.get('nature', 'new'),
             priority=project_data.get('priority', 'medium'),
             status=project_data.get('status', 'draft'),
-            io_wbs_number=project_data.get('io_wbs_number'),
-            wbs_number=project_data.get('wbs_number'),  # Also handle wbs_number field
-            location=project_data.get('location'),
+            # Check if WBS is issued based on io_wbs_number presence
+            io_wbs_issued=bool(project_data.get('io_wbs_number') or project_data.get('wbs_number')),
+            wbs_number=project_data.get('wbs_number') or project_data.get('io_wbs_number'),  # Use either field
             category=project_data.get('category'),
+            location=project_data.get('location'),  # Project location/site
             fiscal_year=project_data.get('fiscal_year'),  # Handle fiscal_year field
             created_by=user_id,
             updated_by=user_id

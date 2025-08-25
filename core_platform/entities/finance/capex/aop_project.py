@@ -74,6 +74,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     nature = Column(String(100), nullable=False, default="")  # Free text from Excel
     priority = Column(String(50), nullable=False, default=PROPOSAL_PRIORITY_MEDIUM)
     category = Column(String(100), nullable=True)  # Custom category
+    location = Column(String(200), nullable=True)  # Project location/site
     
     # WBS Information
     io_wbs_issued = Column(Boolean, default=False, nullable=False)

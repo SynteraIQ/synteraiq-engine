@@ -38,6 +38,7 @@ def upgrade() -> None:
         sa.Column('type', sa.String(length=100), nullable=False),
         sa.Column('nature', sa.String(length=100), nullable=False),
         sa.Column('category', sa.String(length=100), nullable=True),
+        sa.Column('location', sa.String(length=200), nullable=True),
         sa.Column('priority', sa.String(length=20), nullable=True),
         sa.Column('status', sa.String(length=50), server_default=sa.text("'active'"), nullable=False),
         sa.Column('start_date', sa.Date(), nullable=True),
