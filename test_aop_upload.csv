@@ -1,0 +1,6 @@
+project_no,name,department,type,nature,priority,fiscal_year,planned,approved,description,actuals,likely,status,io_wbs_number,location,category
+PRJ001,Cloud Migration,IT,capex,new,high,2025,500000,450000,Migrate on-premise infrastructure to cloud,50000,480000,approved,WBS001,Mumbai,Infrastructure
+PRJ002,Office Renovation,Operations,capex,improvement,medium,2025,300000,280000,Renovate main office building,25000,290000,planned,WBS002,Delhi,Facilities
+PRJ003,Software Licenses,IT,opex,maintenance,low,2025,150000,150000,Annual software license renewals,140000,150000,approved,WBS003,Bangalore,Software
+PRJ004,Marketing Campaign,Marketing,opex,new,high,2025,200000,180000,New product launch campaign,30000,190000,in_progress,WBS004,Mumbai,Marketing
+PRJ005,Security Upgrade,IT,capex,replacement,critical,2025,750000,700000,Replace and upgrade security systems,0,720000,draft,WBS005,All Locations,Security

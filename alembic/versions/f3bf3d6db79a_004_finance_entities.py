@@ -7,6 +7,7 @@ Create Date: 2025-08-23 22:00:06.489678
 Finance entities for Capital Expenditure (CapEx) management with audit logs:
 - aop_projects: Annual Operating Plan projects  
 - aop_project_years: Yearly budget allocations
+- aop_upload_history: Track AOP file upload history and validation errors
 - capex_proposals: Capital expenditure proposals
 - capex_approval_history: Detailed approval tracking
 - capex_attachments: File attachments for proposals
@@ -424,11 +425,55 @@ def upgrade() -> None:
     op.create_index('ix_threshold_audit_entity_id', 'approval_threshold_audit', ['entity_id'], unique=False)
 
 
+    # Create aop_upload_history table
+    op.create_table('aop_upload_history',
+        sa.Column('workspace_id', sa.UUID(), nullable=False),
+        sa.Column('filename', sa.String(length=255), nullable=False),
+        sa.Column('original_filename', sa.String(length=255), nullable=False),
+        sa.Column('file_size', sa.BigInteger(), nullable=False),
+        sa.Column('file_type', sa.String(length=50), server_default=sa.text("'CSV'"), nullable=False),
+        sa.Column('status', sa.String(length=20), server_default=sa.text("'PROCESSING'"), nullable=False),
+        sa.Column('projects_created', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('projects_updated', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('projects_skipped', sa.Integer(), server_default='0', nullable=False),
+        sa.Column('error_details', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'[]'::jsonb"), nullable=False),
+        sa.Column('processing_notes', sa.Text(), nullable=True),
+        sa.Column('uploaded_by', sa.UUID(), nullable=False),
+        sa.Column('uploaded_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('processed_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('id', sa.UUID(), nullable=False),
+        sa.Column('account_id', sa.UUID(), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('created_by', sa.UUID(), nullable=True),
+        sa.Column('updated_by', sa.UUID(), nullable=True),
+        sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('deleted_by', sa.UUID(), nullable=True),
+        sa.Column('delete_reason', sa.String(length=500), nullable=True),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_aop_upload_history_account', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['created_by'], ['users.id'], name='fk_aop_upload_history_created_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['updated_by'], ['users.id'], name='fk_aop_upload_history_updated_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_aop_upload_history_deleted_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['uploaded_by'], ['users.id'], name='fk_aop_upload_history_uploaded_by', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_aop_upload_history_workspace', ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id', name='pk_aop_upload_history'),
+        comment='Track AOP file upload history and validation errors'
+    )
+    op.create_index('ix_aop_upload_history_account_id', 'aop_upload_history', ['account_id'], unique=False)
+    op.create_index('ix_aop_upload_history_status', 'aop_upload_history', ['status'], unique=False)
+    op.create_index('ix_aop_upload_history_uploaded_at', 'aop_upload_history', ['uploaded_at'], unique=False)
+    op.create_index('ix_aop_upload_history_uploaded_by', 'aop_upload_history', ['uploaded_by'], unique=False)
+    op.create_index('ix_aop_upload_history_deleted_at', 'aop_upload_history', ['deleted_at'], unique=False)
+
+
 def downgrade() -> None:
     # Drop audit tables first
     op.drop_table('approval_threshold_audit')
     op.drop_table('aop_project_year_audit')
     op.drop_table('aop_project_audit')
+    
+    # Drop aop_upload_history table
+    op.drop_table('aop_upload_history')
     op.drop_table('capex_proposal_audit')
     
     # Drop additional CapEx tables

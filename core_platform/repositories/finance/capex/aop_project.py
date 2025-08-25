@@ -42,7 +42,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             and_(
                 AOPProject.id == project_id
             )
-        ).options(selectinload(AOPProject.years))
+        ).options(
+            selectinload(AOPProject.years),
+            selectinload(AOPProject.department_entity)
+        )
         
         if account_id:
             stmt = stmt.where(AOPProject.account_id == account_id)
@@ -138,7 +141,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             and_(
                 AOPProject.account_id == account_id
             )
-        ).options(selectinload(AOPProject.years))
+        ).options(
+            selectinload(AOPProject.years),
+            selectinload(AOPProject.department_entity)
+        )
         
         # Department filtering by UUID
         if dept_id:

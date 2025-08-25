@@ -1,0 +1,821 @@
+"""
+AOP Upload Processing Service
+
+Handles Excel/CSV file uploads with validation and bulk imports for AOP projects.
+"""
+
+import io
+import csv
+import json
+import os
+from typing import List, Dict, Any, Optional, Set
+from uuid import UUID, uuid4
+from decimal import Decimal, InvalidOperation
+from datetime import datetime
+import time
+import logging
+
+import pandas as pd
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, and_
+
+from core_platform.entities.finance import (
+    AOPProject, AOPProjectYear, AOPUploadHistory
+)
+from core_platform.constants import (
+    PROPOSAL_PRIORITY_LOW, PROPOSAL_PRIORITY_MEDIUM, 
+    PROPOSAL_PRIORITY_HIGH, PROPOSAL_PRIORITY_CRITICAL
+)
+from core_platform.entities.core import Workspace
+from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+# AOPProjectYearRepository not yet implemented - will be added when needed
+from core_platform.repositories.core.workspace import WorkspaceRepository
+from core_platform.services.core.department_service import DepartmentService
+# from ..finance_config_service import get_finance_config_service  # Not yet implemented
+from core_platform.configuration.finance.column_mapping_loader import ColumnMappingLoader
+
+logger = logging.getLogger(__name__)
+
+class AOPUploadService:
+    """Service for processing AOP project uploads with validation."""
+
+    # Column mapping loaded from configuration
+    COLUMN_MAPPING = None
+    YEAR_PATTERNS = None
+
+    def __init__(self, session: AsyncSession):
+        self.session = session
+        self.project_repo = AOPProjectRepository(session)
+        # self.year_repo = AOPProjectYearRepository(session)  # Not yet implemented
+        self.workspace_repo = WorkspaceRepository(session)
+        # self.finance_config = get_finance_config_service(session)  # Not yet implemented
+        self._existing_projects: Set[str] = set()
+        self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
+        self._base_currency: Optional[str] = None
+
+        # Load column mapping from configuration file
+        self._load_column_mapping()
+        
+        # Initialize column mapping loader (for additional features if needed)
+        self.mapping_loader = ColumnMappingLoader(session)
+    
+    def _load_column_mapping(self):
+        """Load column mapping configuration from JSON file."""
+        # Get the configuration file path
+        config_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+            'configuration', 'finance', 'aop_column_mapping.json'
+        )
+        
+        try:
+            with open(config_path, 'r') as f:
+                config = json.load(f)
+                
+            # Load column mapping
+            AOPUploadService.COLUMN_MAPPING = config.get('column_mapping', {})
+            
+            # Load year patterns
+            year_patterns = config.get('year_patterns', {})
+            AOPUploadService.YEAR_PATTERNS = year_patterns.get('field_types', {
+                'planned': ['PLANNED', 'PLAN', 'BUDGET'],
+                'approved': ['APPROVED', 'APPROVAL', 'SANCTIONED'],
+                'actuals': ['ACTUAL', 'ACTUALS', 'SPENT', 'EXPENDITURE'],
+                'estimate': ['ESTIMATE', 'EST', 'FORECAST'],
+                'likely': ['LIKELY', 'PROBABLE', 'EXPECTED']
+            })
+            
+            # Store other config items for later use
+            self.boolean_values = config.get('boolean_values', {
+                'true': ['true', 'yes', 'y', '1', 'ok', 'done', 'issued', '✓', 'x', 'complete'],
+                'false': ['false', 'no', 'n', '0', 'pending', 'not issued', '-', 'incomplete']
+            })
+            
+            self.currency_symbols = config.get('currency_symbols', {
+                'remove': ['$', '₹', '€', '£', '¥', 'Rs.', 'Rs', 'INR', 'USD', 'EUR'],
+                'thousands_separator': [',', ' '],
+                'decimal_separator': '.'
+            })
+            
+            logger.info(f"Loaded column mapping from {config_path}")
+            logger.info(f"Loaded {len(self.COLUMN_MAPPING)} field mappings")
+            
+        except FileNotFoundError:
+            logger.error(f"Column mapping configuration not found at {config_path}")
+            # Fall back to minimal defaults
+            AOPUploadService.COLUMN_MAPPING = {
+                'project_name': {'aliases': ['Project Name', 'Name'], 'required': True, 'type': 'string', 'db_field': 'name'},
+                'department': {'aliases': ['Department', 'Dept'], 'required': True, 'type': 'string', 'db_field': 'department'},
+                'cost': {'aliases': ['Cost', 'Budget', 'Total Cost'], 'required': True, 'type': 'decimal', 'db_field': 'total_budget'}
+            }
+            AOPUploadService.YEAR_PATTERNS = {
+                'planned': ['PLANNED', 'PLAN', 'BUDGET'],
+                'approved': ['APPROVED', 'APPROVAL', 'SANCTIONED'],
+                'actuals': ['ACTUAL', 'ACTUALS', 'SPENT', 'EXPENDITURE'],
+                'estimate': ['ESTIMATE', 'EST', 'FORECAST'],
+                'likely': ['LIKELY', 'PROBABLE', 'EXPECTED']
+            }
+        except json.JSONDecodeError as e:
+            logger.error(f"Invalid JSON in column mapping configuration: {e}")
+            raise
+
+    async def upload_aop(
+        self,
+        file: bytes,
+        filename: str,
+        account_id: UUID,
+        user_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Process AOP upload file with validation and duplicate checking.
+
+        Args:
+            file: File content bytes
+            filename: Original filename for format detection
+            account_id: Account UUID
+            user_id: User UUID performing upload
+
+        Returns:
+            Summary dictionary with projects created, skipped, and errors
+        """
+        start_time = time.time()
+
+        # Initialize counters
+        projects_created = 0
+        projects_skipped = 0
+        projects_updated = 0
+        errors = []
+
+        try:
+            # Check if transaction already exists
+            has_transaction = self.session.in_transaction()
+            
+            # If no transaction, create one; otherwise proceed without
+            if not has_transaction:
+                async with self.session.begin():
+                    return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors)
+            else:
+                return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors)
+                
+        except Exception as e:
+            logger.error(f"Upload processing failed: {e}", exc_info=True)
+            raise
+
+    async def _do_upload(self, file: bytes, filename: str, account_id: UUID, user_id: UUID, start_time: float, 
+                         projects_created: int, projects_updated: int, projects_skipped: int, errors: list):
+        """Internal method to perform the actual upload."""
+        default_workspace = None
+        
+        # 0. Get account base currency
+        self._base_currency = await self.finance_config.get_base_currency(account_id)
+        logger.info(f"[AOP] Starting upload: file={filename}, account={account_id}, user={user_id}")
+        logger.info(f"[AOP] Base currency: {self._base_currency}")
+
+        # 1. Parse Excel/CSV
+        logger.info(f"[AOP] Parsing file: {filename}, size={len(file)} bytes")
+        if filename.lower().endswith('.csv'):
+            rows = await self._parse_csv(file)
+        elif filename.lower().endswith(('.xlsx', '.xls')):
+            rows = await self._parse_excel(file)
+        else:
+            raise ValueError("Unsupported file format. Use CSV or Excel.")
+
+        if not rows:
+            raise ValueError("No data found in uploaded file")
+
+        logger.info(f"[AOP] ✓ Parsed {len(rows)} rows from file")
+
+        # 2. Load column mapping configuration for this account
+        column_config = await self.mapping_loader.load_mapping(
+            account_id=account_id,
+            config_name="aop_column_mapping"
+        )
+        self.COLUMN_MAPPING = column_config.get('column_mapping', {})
+        self.YEAR_PATTERNS = column_config.get('year_patterns', {}).get('field_types', {})
+        logger.info(f"Loaded column mapping with {len(self.COLUMN_MAPPING)} field definitions")
+
+        # 3. Load existing projects for duplicate checking
+        await self._load_existing_projects(account_id)
+
+        # 4. Load department mappings
+        # No longer need to load departments since we store them as text
+
+        # 5. Validate and process each row
+        validated_projects = []
+        duplicate_check = set()
+
+        for row_num, row in enumerate(rows, start=2):
+            try:
+                # Skip if row is effectively empty (safety check)
+                if not any(value for value in row.values() if value and str(value).strip()):
+                    logger.debug(f"Skipping empty row {row_num}")
+                    continue
+
+                # Validate required fields
+                validation_result = self._validate_row(row, row_num)
+                if validation_result['error']:
+                    errors.append(validation_result['error'])
+                    logger.warning(f"Validation error: {validation_result['error']}")
+                    continue
+
+                project_data = validation_result['data']
+
+                # Check if project_no already exists - if so, mark for update
+                project_no = project_data.get('project_no')
+                if project_no and project_no in self._existing_project_numbers:
+                    logger.info(f"Row {row_num}: Project number '{project_no}' already exists, will be updated")
+                    # Mark for update instead of skip
+                    project_data['_update_existing'] = True
+                    project_data['_existing_id'] = self._existing_project_numbers[project_no]
+                    projects_updated += 1
+
+                # Check for duplicates within file (by project_no)
+                if project_no and project_no in duplicate_check:
+                    errors.append(f"Row {row_num}: Duplicate project number '{project_no}' in file")
+                    projects_skipped += 1
+                    continue
+
+                if project_no:
+                    duplicate_check.add(project_no)
+
+                # Store department name directly as text
+                # No need to resolve to workspace ID anymore
+                project_data['department'] = project_data.get('dept_name', 'Unknown')
+
+                validated_projects.append(project_data)
+
+            except Exception as e:
+                errors.append(f"Row {row_num}: {str(e)}")
+                continue
+
+        # 6. Create/update projects using AOPProjectService
+        if validated_projects:
+            # Use the AOPProjectService for bulk operations
+            from .aop_project_service import AOPProjectService
+            project_service = AOPProjectService(self.session)
+            
+            # Get default workspace for the account
+            workspace_stmt = select(Workspace).where(
+                Workspace.account_id == account_id
+            ).limit(1)
+            workspace_result = await self.session.execute(workspace_stmt)
+            default_workspace = workspace_result.scalar_one_or_none()
+            
+            if not default_workspace:
+                raise ValueError(f"No workspace found for account {account_id}")
+            
+            # Call the project service's bulk operation
+            result = await project_service.bulk_create_or_update(
+                account_id=account_id,
+                workspace_id=default_workspace.id,
+                projects_data=validated_projects,
+                user_id=user_id,
+                mode='create_or_update'
+            )
+            
+            projects_created = result['created']
+            projects_updated = result['updated']
+            projects_skipped = result['skipped']
+            
+            # Add any errors from bulk operation
+            if result.get('errors'):
+                errors.extend(result['errors'])
+        elif len(errors) > 0 and projects_created == 0:
+            # If no projects were validated and we have errors, provide helpful message
+            logger.warning(f"No valid projects found. Total errors: {len(errors)}")
+            if len(errors) > 0 and "Missing required fields" in errors[0]:
+                # Add a helpful message about column names
+                errors.insert(0, "File format issue: Unable to find required columns. Please ensure your file has columns for: Project Name/Description, Department/Unit, and Cost/Budget/Amount")
+
+        # 7. Prepare summary
+        processing_time = time.time() - start_time
+        processing_time_ms = int(processing_time * 1000)
+
+        # Success means no errors occurred during processing
+        # Projects being created, updated, or skipped are all valid outcomes
+        is_success = len(errors) == 0 and (projects_created > 0 or projects_updated > 0 or projects_skipped > 0)
+
+        # Determine status
+        if is_success:
+            status = 'success'
+        elif len(errors) > 0 and (projects_created > 0 or projects_updated > 0):
+            status = 'partial'
+        else:
+            status = 'failed'
+
+        logger.info(f"Upload summary: created={projects_created}, updated={projects_updated}, skipped={projects_skipped}, errors={len(errors)}, success={is_success}")
+
+        # Log the actual errors for debugging
+        if errors:
+            logger.warning(f"Upload errors: {errors}")
+
+        # 8. Save upload history for audit trail
+        try:
+                # Get default workspace if we don't have one
+                if not default_workspace:
+                    workspace_stmt = select(Workspace).where(
+                        Workspace.account_id == account_id
+                    ).limit(1)
+                    workspace_result = await self.session.execute(workspace_stmt)
+                    default_workspace = workspace_result.scalar_one_or_none()
+                
+                if default_workspace:
+                    upload_history = AOPUploadHistory(
+                        account_id=account_id,
+                        workspace_id=default_workspace.id,
+                        filename=filename,
+                        original_filename=filename,
+                        file_size=len(file) if isinstance(file, bytes) else 0,
+                        file_type=filename.split('.')[-1].upper() if '.' in filename else 'CSV',
+                        status=status.upper(),
+                        projects_created=projects_created,
+                        projects_updated=projects_updated,
+                        projects_skipped=projects_skipped,
+                        error_details=errors[:10] if errors else [],  # Store first 10 errors
+                        processing_notes=f"Processed {len(rows)} rows from {filename}",
+                        uploaded_by=user_id,
+                        uploaded_at=datetime.utcnow(),
+                        processed_at=datetime.utcnow(),
+                        created_by=user_id,
+                        updated_by=user_id
+                    )
+                    
+                self.session.add(upload_history)
+                await self.session.commit()
+                logger.info(f"Saved upload history with ID: {upload_history.id}")
+                
+        except Exception as history_error:
+            logger.error(f"Failed to save upload history: {history_error}", exc_info=True)
+            # Don't fail the upload if history save fails
+
+        return {
+            'success': is_success,
+            'projects_created': projects_created,
+            'projects_updated': projects_updated,
+            'projects_skipped': projects_skipped,
+            'total_rows': len(rows),
+            'errors': errors[:10] if len(errors) > 10 else errors,  # Limit errors to first 10
+            'processing_time': processing_time,
+            'uploaded_by': str(user_id),
+            'uploaded_at': datetime.utcnow().isoformat()
+        }
+
+    async def _parse_csv(self, content: bytes) -> List[Dict[str, Any]]:
+        """Parse CSV file content."""
+        try:
+            text_content = content.decode('utf-8-sig')  # Handle BOM
+            reader = csv.DictReader(io.StringIO(text_content))
+
+            rows = []
+            for row in reader:
+                # Clean column names and values
+                cleaned_row = {}
+                has_content = False
+                for k, v in row.items():
+                    if k:
+                        key = k.strip()
+                        value = v.strip() if v else None
+                        cleaned_row[key] = value
+                        # Check if this row has any non-empty content
+                        if value and value.strip():
+                            has_content = True
+
+                # Only add rows that have at least some content
+                if has_content:
+                    rows.append(cleaned_row)
+
+            logger.info(f"Parsed {len(rows)} non-empty rows from CSV")
+            return rows
+
+        except Exception as e:
+            raise ValueError(f"Failed to parse CSV: {str(e)}")
+
+    async def _parse_excel(self, content: bytes) -> List[Dict[str, Any]]:
+        """Parse Excel file content with intelligent header detection."""
+        try:
+            # Read the raw Excel file without header assumption
+            df_raw = pd.read_excel(io.BytesIO(content), sheet_name=0, header=None)
+
+            # Find the header row by looking for a row that matches our expected column patterns
+            header_row_idx = self._find_header_row(df_raw)
+
+            if header_row_idx is None:
+                # If no header found, try the default pandas parsing
+                logger.warning("Could not detect header row, using default parsing")
+                df = pd.read_excel(io.BytesIO(content), sheet_name=0)
+            else:
+                # Re-read with the detected header row
+                logger.info(f"Detected header at row {header_row_idx + 1} (0-indexed: {header_row_idx})")
+                df = pd.read_excel(io.BytesIO(content), sheet_name=0, header=header_row_idx)
+
+            # Clean column names (remove leading/trailing spaces)
+            df.columns = df.columns.str.strip()
+
+            # Drop rows where all values are NaN (empty rows)
+            df = df.dropna(how='all')
+
+            # Drop columns where all values are NaN (empty columns)
+            df = df.dropna(axis=1, how='all')
+
+            # Replace NaN with None
+            df = df.where(pd.notnull(df), None)
+
+            # Convert to list of dicts
+            rows = df.to_dict('records')
+
+            # Filter out rows that are effectively empty (all values are None or empty strings)
+            filtered_rows = []
+            for row in rows:
+                # Check if row has at least one non-empty value
+                has_content = any(
+                    value is not None and str(value).strip() != ''
+                    for value in row.values()
+                )
+                if has_content:
+                    filtered_rows.append(row)
+
+            logger.info(f"Parsed {len(filtered_rows)} non-empty rows from Excel (header at row {header_row_idx + 1 if header_row_idx is not None else 1})")
+
+            return filtered_rows
+
+        except Exception as e:
+            raise ValueError(f"Failed to parse Excel: {str(e)}")
+
+    def _find_header_row(self, df: pd.DataFrame) -> Optional[int]:
+        """
+        Intelligently detect which row contains the actual headers.
+        Looks for rows that contain keywords matching our expected column names.
+        """
+        # Common header patterns to look for (simplified and more flexible)
+        essential_patterns = [
+            # Project/Name patterns
+            ['project', 'name', 'description', 'item', 'particulars', 'work', 'activity',
+             'scope', 'task', 'title', 'details'],
+            # Department/Unit patterns
+            ['department', 'dept', 'unit', 'division', 'center', 'location', 'team',
+             'group', 'area', 'zone', 'section', 'bu', 'cc'],
+            # Cost/Budget patterns
+            ['cost', 'budget', 'amount', 'value', 'expenditure', 'total', 'allocation',
+             'expense', 'outlay', 'investment', 'capex', 'inr', 'rs', 'price']
+        ]
+
+        best_match_row = None
+        best_match_score = 0
+        best_patterns_matched = 0
+
+        # Check first 15 rows (headers can be deeper in complex files)
+        for idx in range(min(15, len(df))):
+            row = df.iloc[idx]
+
+            # Convert row to lowercase strings for matching
+            row_values = []
+            for val in row:
+                if pd.notna(val):
+                    row_values.append(str(val).lower().strip())
+
+            # Skip rows with too few non-empty values (likely not headers)
+            if len([v for v in row_values if v and v != 'nan']) < 2:
+                continue
+
+            # Check each cell individually for pattern matches
+            match_score = 0
+            patterns_matched = [False, False, False]
+
+            for cell_value in row_values:
+                if not cell_value or cell_value == 'nan':
+                    continue
+
+                # Check against each pattern group
+                for group_idx, pattern_group in enumerate(essential_patterns):
+                    for pattern in pattern_group:
+                        # Check if pattern is in the cell value
+                        if pattern in cell_value or cell_value in pattern:
+                            match_score += 1
+                            patterns_matched[group_idx] = True
+                            break
+
+            # Count how many pattern groups were matched
+            groups_matched = sum(patterns_matched)
+
+            # A good header row should match at least 2 of the 3 essential pattern groups
+            # Prefer rows that match more groups, then higher scores
+            if groups_matched >= 2:
+                if (groups_matched > best_patterns_matched or
+                    (groups_matched == best_patterns_matched and match_score > best_match_score)):
+                    best_match_score = match_score
+                    best_patterns_matched = groups_matched
+                    best_match_row = idx
+                    logger.debug(f"Row {idx} matches {groups_matched}/3 groups with score {match_score}")
+
+        if best_match_row is not None:
+            logger.info(f"Header row detected at row {best_match_row + 1} (index {best_match_row}) "
+                       f"with {best_patterns_matched} pattern groups matched")
+        else:
+            logger.warning("No clear header row detected, will use first row")
+
+        return best_match_row
+
+    def _validate_row(self, row: Dict[str, Any], row_num: int) -> Dict[str, Any]:
+        """
+        Validate a single row for required fields using column mapping.
+
+        Returns:
+            Dict with 'data' (if valid) or 'error' (if invalid)
+        """
+        result = {'data': None, 'error': None}
+        extracted_data = {}
+        missing_fields = []
+
+        # Log the row being processed for debugging
+        logger.debug(f"Processing row {row_num}: {list(row.keys())[:5]}...")  # Log first 5 column names
+
+        # Process each field according to mapping configuration
+        for field_key, config in self.COLUMN_MAPPING.items():
+            # Get field value using aliases
+            value = self._get_field(row, config['aliases'])
+
+            # Check if required field is missing
+            if config['required'] and not value:
+                missing_fields.append(field_key.replace('_', ' ').title())
+                logger.debug(f"Row {row_num}: Missing required field '{field_key}', checked aliases: {config['aliases'][:3]}")
+                continue
+
+            # Skip optional empty fields
+            if not value and not config['required']:
+                # Set default for enums
+                if config['type'] == 'enum' and 'default' in config:
+                    extracted_data[field_key] = config['default']
+                continue
+
+            # Process based on field type
+            if config['type'] == 'string':
+                extracted_data[field_key] = str(value).strip()
+
+            elif config['type'] == 'decimal':
+                try:
+                    extracted_data[field_key] = self._parse_amount(value)
+                    if field_key == 'cost' and extracted_data[field_key] <= 0:
+                        result['error'] = f"Row {row_num}: Invalid budget amount (must be > 0)"
+                        return result
+                except Exception as e:
+                    result['error'] = f"Row {row_num}: Invalid {field_key} format: {value}"
+                    return result
+
+            elif config['type'] == 'boolean':
+                extracted_data[field_key] = self._parse_boolean(value)
+
+            elif config['type'] == 'enum':
+                extracted_data[field_key] = self._map_enum_with_config(
+                    value, config, field_key
+                )
+
+        # Check for missing required fields
+        if missing_fields:
+            result['error'] = f"Row {row_num}: Missing required fields: {', '.join(missing_fields)}"
+            return result
+
+        # Generate project number if not provided
+        if 'project_no' not in extracted_data or not extracted_data.get('project_no'):
+            extracted_data['project_no'] = f"AUTO-{uuid4().hex[:8].upper()}"
+
+        # Map extracted data fields to final names
+        # The extracted_data uses field_key names from COLUMN_MAPPING
+        final_data = {}
+
+        # Map required fields (using the actual keys from COLUMN_MAPPING)
+        final_data['project_no'] = extracted_data.get('project_no')
+        final_data['name'] = extracted_data.get('project_name', '')  # field_key is 'project_name'
+        final_data['department'] = extracted_data.get('department', '')  # Changed from dept_name to department
+        final_data['total_budget'] = extracted_data.get('cost', Decimal('0'))  # field_key is 'cost'
+
+        # Map enum fields
+        final_data['type'] = extracted_data.get('type', 'GROWTH')
+        final_data['nature'] = extracted_data.get('nature', 'NEW')
+        final_data['priority'] = extracted_data.get('priority', 'MEDIUM')
+
+        # Map optional fields
+        final_data['description'] = extracted_data.get('description')
+        final_data['category'] = extracted_data.get('category')
+        final_data['status'] = extracted_data.get('project_status') or extracted_data.get('status')  # Map from project_status or status
+        final_data['wbs_number'] = extracted_data.get('wbs_number')
+        final_data['io_wbs_issued'] = extracted_data.get('io_wbs_issued', False)
+        final_data['covered_in_mytp'] = extracted_data.get('covered_in_mytp', False)
+
+        # Extract year allocations using the total budget
+        year_allocations = self._extract_year_allocations(row, final_data['total_budget'])
+        final_data['year_allocations'] = year_allocations  # Changed from 'years' to 'year_allocations'
+
+        result['data'] = final_data
+
+        return result
+
+    def _get_field(self, row: Dict, field_names: List[str]) -> Optional[str]:
+        """Get field value trying multiple column name variations."""
+        for name in field_names:
+            value = row.get(name)
+            if value is not None and str(value).strip():
+                return str(value).strip()
+        return None
+
+    def _parse_amount(self, value: Any) -> Decimal:
+        """Parse amount value to Decimal."""
+        if value is None:
+            return Decimal('0')  # Default to 0 for None/NaN values
+
+        # Convert to string and clean
+        str_value = str(value).strip()
+
+        # Handle empty strings
+        if not str_value or str_value.lower() in ['nan', 'null', 'none', '']:
+            return Decimal('0')
+
+        # Remove currency symbols from configuration
+        currency_config = getattr(self, 'currency_symbols', {})
+        symbols_to_remove = currency_config.get('remove', 
+                                                ['$', '₹', '€', '£', '¥', 'Rs.', 'Rs', 'INR', 'USD', 'EUR'])
+        for symbol in symbols_to_remove:
+            str_value = str_value.replace(symbol, '')
+        
+        # Remove thousands separators
+        separators = currency_config.get('thousands_separator', [',', ' '])
+        for sep in separators:
+            str_value = str_value.replace(sep, '')
+
+        # Final check after cleaning
+        if not str_value:
+            return Decimal('0')
+
+        try:
+            return Decimal(str_value)
+        except (ValueError, InvalidOperation):
+            logger.warning(f"Could not parse amount value: {value}, defaulting to 0")
+            return Decimal('0')
+
+    def _map_priority_value(self, value: Optional[str], default: str = PROPOSAL_PRIORITY_MEDIUM):
+        """Map string value to priority constant."""
+        if not value:
+            return default
+
+        value_lower = str(value).lower().strip()
+        
+        # Direct mapping
+        priority_map = {
+            'low': PROPOSAL_PRIORITY_LOW,
+            'medium': PROPOSAL_PRIORITY_MEDIUM,
+            'high': PROPOSAL_PRIORITY_HIGH,
+            'critical': PROPOSAL_PRIORITY_CRITICAL,
+            # Numeric mappings
+            '1': PROPOSAL_PRIORITY_CRITICAL,
+            '2': PROPOSAL_PRIORITY_HIGH,
+            '3': PROPOSAL_PRIORITY_MEDIUM,
+            '4': PROPOSAL_PRIORITY_LOW,
+            # Aliases
+            'urgent': PROPOSAL_PRIORITY_CRITICAL,
+            'normal': PROPOSAL_PRIORITY_MEDIUM,
+            'p1': PROPOSAL_PRIORITY_CRITICAL,
+            'p2': PROPOSAL_PRIORITY_HIGH,
+            'p3': PROPOSAL_PRIORITY_MEDIUM,
+            'p4': PROPOSAL_PRIORITY_LOW
+        }
+        
+        return priority_map.get(value_lower, default)
+
+    def _map_enum_with_config(self, value: str, config: Dict, field_key: str):
+        """Map enum value using configuration mapping."""
+        if not value:
+            return config.get('default', '')
+
+        value_lower = str(value).lower().strip()
+
+        # Check value mapping first if it exists
+        if 'value_mapping' in config:
+            mapped_value = config['value_mapping'].get(value_lower)
+            if mapped_value:
+                return mapped_value
+
+        # For string fields (type, nature, status), return the original value
+        # These are now free-text fields that can contain any value
+        if field_key in ['type', 'nature', 'project_status', 'status']:
+            return str(value).strip()
+        
+        # Only apply enum validation for actual enum fields
+        if field_key == 'priority':
+            # Priority uses constants mapping
+            return self._map_priority_value(value, PROPOSAL_PRIORITY_MEDIUM)
+
+        # Default: return the value as-is for string fields
+        return str(value).strip() if value else config.get('default', '')
+
+    def _parse_boolean(self, value: Any) -> bool:
+        """Parse boolean value from various formats."""
+        if isinstance(value, bool):
+            return value
+
+        if value is None:
+            return False
+
+        str_value = str(value).lower().strip()
+        # Use configuration if loaded, otherwise use defaults
+        true_values = getattr(self, 'boolean_values', {}).get('true', 
+                             ['true', 'yes', 'y', '1', 'ok', 'done', 'issued', '✓', 'x', 'complete'])
+        return str_value in true_values
+
+    def _extract_year_allocations(self, row: Dict, total_budget: Decimal) -> List[Dict]:
+        """
+        Extract year allocations from row.
+        If no year columns found, create default allocation for current year.
+        """
+        years = {}
+        current_year = datetime.now().year
+
+        # Look for year-specific columns
+        for key, value in row.items():
+            if not key or not value:
+                continue
+
+            key_upper = str(key).upper()
+
+            # Look for fiscal year patterns
+            for year in range(current_year, current_year + 7):
+                patterns = [
+                    f'FY{year}',
+                    f'FY_{year}',
+                    f'FY-{year}',
+                    f'FY{str(year)[2:]}',
+                    f'{year}'
+                ]
+
+                for pattern in patterns:
+                    if pattern in key_upper:
+                        if year not in years:
+                            years[year] = {
+                                'fiscal_year': year,
+                                'currency': self._base_currency or 'USD',
+                                'exchange_rate': Decimal('1.0')
+                            }
+
+                        # Determine field type
+                        if 'PLANNED' in key_upper or 'PLAN' in key_upper:
+                            years[year]['planned'] = self._parse_amount(value)
+                        elif 'APPROVED' in key_upper:
+                            years[year]['approved'] = self._parse_amount(value)
+                        elif 'ACTUAL' in key_upper:
+                            years[year]['actuals_till_date'] = self._parse_amount(value)
+                        else:
+                            years[year]['planned'] = self._parse_amount(value)
+                        break
+
+        # If no year allocations found, create default for current FY
+        if not years:
+            years[current_year] = {
+                'fiscal_year': current_year,
+                'currency': self._base_currency or 'USD',
+                'exchange_rate': Decimal('1.0'),
+                'planned': total_budget,
+                'approved': Decimal('0'),
+                'actuals_till_date': Decimal('0'),
+                'estimate': Decimal('0'),
+                'likely': Decimal('0')
+            }
+
+        # Ensure all years have required financial fields with defaults
+        for year_key, year_data in years.items():
+            # Set defaults for missing financial fields
+            year_data.setdefault('planned', Decimal('0'))
+            year_data.setdefault('approved', Decimal('0'))
+            year_data.setdefault('actuals_till_date', Decimal('0'))
+            year_data.setdefault('estimate', Decimal('0'))
+            year_data.setdefault('likely', Decimal('0'))
+
+        return list(years.values())
+
+    async def _load_existing_projects(self, account_id: UUID):
+        """Load existing projects for duplicate checking."""
+        from sqlalchemy.orm import selectinload
+        
+        stmt = select(AOPProject).where(
+            and_(
+                AOPProject.account_id == account_id
+            )
+        ).options(selectinload(AOPProject.department_entity))
+
+        result = await self.session.execute(stmt)
+        projects = result.scalars().all()
+
+        # Build sets for duplicate checking
+        self._existing_projects = set()  # For name+dept checking
+        self._existing_project_numbers = {}  # Map project_no to project id for updates
+
+        for project in projects:
+            # Track project numbers
+            if project.project_no:
+                self._existing_project_numbers[project.project_no] = project.id
+
+            # Get department name for name+dept checking
+            # Use the department entity's name
+            dept_name = project.department_entity.name if project.department_entity else 'Unknown'
+
+            key = f"{project.name}_{dept_name}"
+            self._existing_projects.add(key)
+
+    # Note: Bulk operations have been moved to AOPProjectService
+    # This service now focuses only on parsing, validating, and preparing data for import
