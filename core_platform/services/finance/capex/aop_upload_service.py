@@ -172,8 +172,8 @@ class AOPUploadService:
         """Internal method to perform the actual upload."""
         default_workspace = None
         
-        # 0. Get account base currency
-        self._base_currency = await self.finance_config.get_base_currency(account_id)
+        # 0. Set default base currency (finance_config not yet implemented)
+        self._base_currency = "INR"  # Default to INR, will be configurable per account later
         logger.info(f"[AOP] Starting upload: file={filename}, account={account_id}, user={user_id}")
         logger.info(f"[AOP] Base currency: {self._base_currency}")
 
