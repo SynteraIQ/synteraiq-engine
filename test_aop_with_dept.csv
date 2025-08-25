@@ -1,0 +1,6 @@
+Project No,Project Name,Department,Budget,Type,Nature,Priority,Status,Description
+PRJ001,Cloud Migration,IT Department,500000,capex,new,high,approved,Migrate on-premise infrastructure to cloud
+PRJ002,Office Renovation,Operations,300000,capex,improvement,medium,planned,Renovate main office building  
+PRJ003,Software Licenses,Finance,150000,opex,maintenance,low,approved,Annual software license renewals
+PRJ004,Marketing Campaign,Marketing,200000,opex,new,high,in_progress,New product launch campaign
+PRJ005,Security Upgrade,Security,750000,capex,replacement,critical,draft,Replace and upgrade security systems

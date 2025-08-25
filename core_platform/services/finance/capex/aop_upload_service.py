@@ -254,8 +254,10 @@ class AOPUploadService:
                     duplicate_check.add(project_no)
 
                 # Store department name directly as text
-                # No need to resolve to workspace ID anymore
-                project_data['department'] = project_data.get('dept_name', 'Unknown')
+                # The department field is already set from validation
+                # If missing, the service will create one with the name
+                if 'department' not in project_data or not project_data.get('department'):
+                    project_data['department'] = 'General'
 
                 validated_projects.append(project_data)
 
