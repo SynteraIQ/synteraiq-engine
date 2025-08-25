@@ -13,7 +13,9 @@ from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from api_gateway.dependencies import get_current_user as get_current_user_from_deps, CurrentUser
+from api_gateway.dependencies import CurrentUser
+# Import the function that validates against database
+from api_gateway.dependencies import get_current_user_with_db as get_current_user_from_deps
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectResponse,

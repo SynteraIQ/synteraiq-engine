@@ -27,6 +27,16 @@ from core_platform.utils.email_service import EmailService
 
 security = HTTPBearer()
 
+# Export all public functions
+__all__ = [
+    'CurrentUser',
+    'get_current_user',
+    'get_current_user_with_db',
+    'get_db_session',
+    'require_account',
+    'get_account_service'
+]
+
 
 class CurrentUser(BaseModel):
     """Current user context from JWT token."""
