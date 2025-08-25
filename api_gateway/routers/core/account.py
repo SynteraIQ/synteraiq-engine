@@ -738,7 +738,7 @@ async def list_accounts(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     search: Optional[str] = Query(None, description="Search in name, slug, email"),
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by type"),
     session: AsyncSession = Depends(get_async_session),
     current_user: User = Depends(get_current_user),
@@ -750,7 +750,7 @@ async def list_accounts(
 
         items, total, pages = await service.search_accounts(
             search=search,
-            status=status,
+            status=status_filter,
             type=type,
             page=page,
             page_size=page_size,
