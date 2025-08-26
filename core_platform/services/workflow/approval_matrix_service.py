@@ -100,7 +100,7 @@ class ApprovalMatrixService:
             steps.append(step)
         
         # Add parallel approvals from workflow definition if specified
-        parallel_approvals = workflow_def.schema_json.get("step_template", {}).get("parallel_approvals", [])
+        parallel_approvals = workflow_def.definition.get("step_template", {}).get("parallel_approvals", [])
         for parallel in parallel_approvals:
             trigger_level = parallel.get("trigger_at_level", 999)
             if len(steps) >= trigger_level:

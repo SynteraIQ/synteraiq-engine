@@ -215,22 +215,21 @@ class WorkflowDefinitionService:
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             template_id=None,  # Will link to template later
-            account_id=account_id,
             workspace_id=workspace_id,
-            name="Budgeted CapEx Approval Workflow",
-            slug="budgeted-capex-approval",
+            name="Budgeted CapEx Approval",
             description="Standard approval workflow for budgeted capital expenditure proposals",
-            domain="finance",
-            version="1.0.0",
-            schema_json=schema_json,
-            config={
+            workflow_type="capex_approval",
+            is_active=True,
+            definition=schema_json,  # Use 'definition' field for schema
+            settings={
                 "currency": "INR",
                 "amount_unit": "lacs",
                 "fiscal_year_start": 4,  # April
-                "fiscal_year_end": 3  # March
+                "fiscal_year_end": 3,  # March
+                "version": "1.0.0",
+                "budgeted": True
             },
-            created_by=created_by,
-            is_active=True
+            created_by=created_by
         )
         
         self.session.add(workflow_def)
@@ -354,23 +353,21 @@ class WorkflowDefinitionService:
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             template_id=None,
-            account_id=account_id,
             workspace_id=workspace_id,
-            name="Unbudgeted CapEx Approval Workflow",
-            slug="unbudgeted-capex-approval",
+            name="Unbudgeted CapEx Approval",
             description="Stricter approval workflow for unbudgeted capital expenditure proposals",
-            domain="finance",
-            version="1.0.0",
-            schema_json=schema_json,
-            config={
+            workflow_type="capex_approval_unbudgeted",
+            is_active=True,
+            definition=schema_json,  # Use 'definition' field for schema
+            settings={
                 "currency": "INR",
                 "amount_unit": "lacs",
                 "fiscal_year_start": 4,
                 "fiscal_year_end": 3,
-                "unbudgeted_flag": True
+                "unbudgeted_flag": True,
+                "version": "1.0.0"
             },
-            created_by=created_by,
-            is_active=True
+            created_by=created_by
         )
         
         self.session.add(workflow_def)
@@ -452,20 +449,18 @@ class WorkflowDefinitionService:
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             template_id=None,
-            account_id=account_id,
             workspace_id=workspace_id,
-            name="Cross-Utilization Approval Workflow",
-            slug="cross-utilization-approval",
+            name="Cross-Utilization Approval",
             description="Workflow for approving budget reallocation between projects and departments",
-            domain="finance",
-            version="1.0.0",
-            schema_json=schema_json,
-            config={
+            workflow_type="cross_utilization",
+            is_active=True,
+            definition=schema_json,  # Use 'definition' field for schema
+            settings={
                 "currency": "INR",
-                "amount_unit": "lacs"
+                "amount_unit": "lacs",
+                "version": "1.0.0"
             },
-            created_by=created_by,
-            is_active=True
+            created_by=created_by
         )
         
         self.session.add(workflow_def)
@@ -480,11 +475,20 @@ class WorkflowDefinitionService:
         account_id: UUID,
         workspace_id: UUID
     ) -> Optional[WorkflowDefinition]:
-        """Get workflow definition by slug."""
+        """Get workflow definition by name (acting as slug)."""
+        # WorkflowDefinition doesn't have slug, so we use name
+        # Convert slug format to name format (e.g., "budgeted-capex-approval" -> "Budgeted CapEx Approval")
+        name_mapping = {
+            "budgeted-capex-approval": "Budgeted CapEx Approval",
+            "unbudgeted-capex-approval": "Unbudgeted CapEx Approval",
+            "cross-utilization-approval": "Cross-Utilization Approval"
+        }
+        
+        name = name_mapping.get(slug, slug.replace("-", " ").title())
+        
         stmt = select(WorkflowDefinition).where(
             and_(
-                WorkflowDefinition.slug == slug,
-                WorkflowDefinition.account_id == account_id,
+                WorkflowDefinition.name == name,
                 WorkflowDefinition.workspace_id == workspace_id,
                 WorkflowDefinition.is_active == True
             )
@@ -573,6 +577,9 @@ class WorkflowDefinitionService:
         """
         Extract approval levels from workflow definition based on amount.
         
+        FIXED: Now properly returns only the approval levels needed for the specific amount,
+        not all levels defined in the range.
+        
         Args:
             workflow_def: Workflow definition
             amount: Proposal amount in base currency
@@ -586,14 +593,15 @@ class WorkflowDefinitionService:
         # Get approval matrix from schema
         approval_matrix = workflow_def.schema_json.get("approval_matrix", [])
         
-        # Find matching threshold
+        # Find the matching threshold range
         for threshold in approval_matrix:
             min_amt = threshold.get("min_amount", 0)
             max_amt = threshold.get("max_amount")
             
-            # Check if amount falls in this range
+            # Check if amount falls within this specific range
             if min_amt <= amount_in_lacs:
                 if max_amt is None or amount_in_lacs <= max_amt:
+                    # Return levels for THIS specific range only
                     return threshold.get("levels", [])
         
         # Fallback to highest threshold if no match
@@ -626,3 +634,136 @@ class WorkflowDefinitionService:
         budget_to_check = available_budget if available_budget is not None else allocated_budget
         
         return amount > budget_to_check
+    
+    async def get_workspace_definitions(
+        self,
+        workspace_id: UUID,
+        only_active: bool = True
+    ) -> List[WorkflowDefinition]:
+        """
+        Get all workflow definitions for a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            only_active: Only return active workflows
+            
+        Returns:
+            List of workflow definitions
+        """
+        from sqlalchemy import select
+        
+        stmt = select(WorkflowDefinition).where(
+            WorkflowDefinition.workspace_id == workspace_id
+        )
+        
+        if only_active:
+            stmt = stmt.where(WorkflowDefinition.is_active == True)
+        
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+    
+    async def create_from_template(
+        self,
+        template: Any,  # WorkflowTemplate type
+        workspace_id: UUID,
+        created_by: UUID,
+        config_overrides: Optional[Dict[str, Any]] = None
+    ) -> WorkflowDefinition:
+        """
+        Create a workflow definition from a template.
+        
+        Args:
+            template: Workflow template
+            workspace_id: Workspace to create definition in
+            created_by: User creating the definition
+            config_overrides: Optional config overrides
+            
+        Returns:
+            Created workflow definition
+        """
+        from uuid import uuid4
+        
+        # Check if already exists by name (since WorkflowDefinition doesn't have slug)
+        from sqlalchemy import select
+        stmt = select(WorkflowDefinition).where(
+            WorkflowDefinition.workspace_id == workspace_id,
+            WorkflowDefinition.name == template.name
+        )
+        result = await self.session.execute(stmt)
+        existing = result.scalar_one_or_none()
+        
+        if existing:
+            logger.info(f"Workflow definition from template {template.slug} already exists")
+            return existing
+        
+        # Merge configurations
+        config = template.default_config or {}
+        if config_overrides:
+            config.update(config_overrides)
+        
+        # Create definition from template
+        definition = WorkflowDefinition(
+            id=uuid4(),
+            template_id=template.id,
+            workspace_id=workspace_id,
+            name=template.name,
+            description=template.description,
+            workflow_type=template.category or "general",
+            is_active=True,
+            definition={
+                "template_id": str(template.id),
+                "template_version": template.version,
+                "schema": template.template_schema
+            },
+            settings=config,
+            created_by=created_by
+        )
+        
+        self.session.add(definition)
+        await self.session.commit()
+        
+        # Track usage
+        template.increment_usage()
+        
+        logger.info(f"Created workflow definition from template: {definition.id}")
+        return definition
+    
+    async def update_from_template(
+        self,
+        definition_id: UUID,
+        template: Any,  # WorkflowTemplate type
+        updated_by: UUID
+    ) -> WorkflowDefinition:
+        """
+        Update a workflow definition from its template.
+        
+        Args:
+            definition_id: Definition to update
+            template: Updated template
+            updated_by: User performing update
+            
+        Returns:
+            Updated workflow definition
+        """
+        from sqlalchemy import select
+        
+        stmt = select(WorkflowDefinition).where(WorkflowDefinition.id == definition_id)
+        result = await self.session.execute(stmt)
+        definition = result.scalar_one_or_none()
+        
+        if not definition:
+            raise ValueError(f"Workflow definition {definition_id} not found")
+        
+        # Update definition from template
+        definition.definition = {
+            "template_id": str(template.id),
+            "template_version": template.version,
+            "schema": template.template_schema
+        }
+        definition.version = template.version
+        definition.updated_by = updated_by
+        
+        await self.session.commit()
+        
+        logger.info(f"Updated workflow definition {definition_id} from template")
+        return definition

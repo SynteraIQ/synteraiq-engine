@@ -180,6 +180,26 @@ class AccountService:
                             extra={'workspace_id': str(workspace.id), 'workspace_slug': workspace.slug}
                         )
                         
+                        # Initialize workflow templates and definitions for the workspace
+                        from core_platform.services.workflow.workflow_initialization_service import WorkflowInitializationService
+                        workflow_init_service = WorkflowInitializationService(ctx.session)
+                        
+                        # First initialize account-level templates
+                        template_result = await workflow_init_service.initialize_account_workflows(
+                            account_id=account.id,
+                            created_by=account.id  # System user for initial creation
+                        )
+                        logger.info(f"Initialized {template_result['templates_created']} workflow templates for account")
+                        
+                        # Then create workspace-specific workflow definitions
+                        definition_result = await workflow_init_service.initialize_workspace_workflows(
+                            account_id=account.id,
+                            workspace_id=workspace.id,
+                            created_by=account.id,  # System user for initial creation
+                            workspace_type="default"
+                        )
+                        logger.info(f"Initialized {definition_result['definitions_created']} workflow definitions for workspace")
+                        
                         # Create Admin User
                         logger.debug(f"Creating admin user: {admin_email}")
                         user = await user_repo.create_user(
