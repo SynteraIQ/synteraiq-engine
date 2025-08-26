@@ -486,8 +486,8 @@ class CapExAutofillService:
                     extraction_context["extraction_method"] = "mock_fallback"
                 else:
                     logger.info(f"✅ LLM response received for {filename}")
-                    logger.info(f"📝 LLM response type: {type(result)}")
-                    logger.info(f"📝 LLM raw response (first 1000 chars): {result[:1000]}...")  # Log more for debugging
+                    logger.info(f"📝 LLM response length: {len(result)} chars")
+                    logger.debug(f"📝 LLM raw response (first 2000 chars): {result[:2000]}...")  # Log more for debugging
             
             # Parse the response only if we have LLM result and not using mock
             if self.llm_client is not None and extraction_context.get("extraction_method") != "mock_fallback":
@@ -516,6 +516,14 @@ class CapExAutofillService:
                     # Clean common JSON issues more thoroughly
                     # First, preserve existing quotes by replacing them temporarily
                     json_str = json_str.replace('\\"', '§ESCAPED_QUOTE§')
+                    
+                    # Handle truncated strings - the LLM might output "..." when truncating
+                    # Close any unclosed strings ending with ...
+                    json_str = re.sub(r':\s*"([^"]*?)\.\.\.\s*\n', r': "\1"\n', json_str)
+                    json_str = re.sub(r':\s*"([^"]*?)\.\.\.\s*$', r': "\1"', json_str)
+                    # Also handle cases where ... appears without closing quote
+                    json_str = re.sub(r'"([^"]{0,100})\.\.\.\s*\n\s*}', r'"\1"}', json_str)
+                    json_str = re.sub(r'"([^"]{0,100})\.\.\.\s*\n\s*,', r'"\1",', json_str)
                     
                     # Remove trailing commas before } or ]
                     json_str = re.sub(r',\s*}', '}', json_str)
@@ -556,12 +564,13 @@ class CapExAutofillService:
                     
                     logger.debug(f"🧹 Cleaned JSON (first 500 chars): {json_str[:500]}...")
                     
-                    # Log the area around line 28 for debugging
+                    # Log the area around the error for debugging
                     lines = json_str.split('\n')
-                    if len(lines) >= 28:
-                        logger.debug(f"📍 Lines around error (26-30):")
-                        for i in range(max(0, 25), min(len(lines), 30)):
-                            logger.debug(f"  Line {i+1}: {lines[i][:100]}")
+                    logger.debug(f"📍 Total lines in JSON: {len(lines)}")
+                    if len(lines) >= 20:
+                        logger.debug(f"📍 Lines around line 21 (19-23):")
+                        for i in range(max(0, 18), min(len(lines), 23)):
+                            logger.debug(f"  Line {i+1}: {lines[i]}")
                     
                     extracted_data = json.loads(json_str)
                     logger.info(f"✅ Successfully parsed LLM response for {filename}")
