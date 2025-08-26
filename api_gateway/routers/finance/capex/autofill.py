@@ -237,8 +237,14 @@ async def autofill(
             confidence_pct = round(confidence * 100, 1)
             source = field_data.get('source', 'unknown')
             
-            extracted_data[field_name] = value
-            confidence_scores[field_name] = confidence_pct
+            # Skip invalid values
+            if value and str(value) not in ['NOT_FOUND', '-1', 'null', 'None']:
+                extracted_data[field_name] = value
+                confidence_scores[field_name] = confidence_pct
+            else:
+                # Still store but with None/empty value
+                extracted_data[field_name] = None
+                continue  # Don't add confidence for invalid fields
             
             # Log each extracted field with details
             if value and str(value) != 'NOT_FOUND' and str(value).strip():
@@ -254,8 +260,19 @@ async def autofill(
         
         # Get specific fields with defaults, handling nested structures
         proposal_number = extracted_data.get('proposal_number', '')
-        project_name = extracted_data.get('project_name', extracted_data.get('name', ''))
-        description = extracted_data.get('description', '')
+        # Auto-generate proposal number if not found or invalid
+        if not proposal_number or proposal_number == 'NOT_FOUND' or proposal_number == '-1':
+            from datetime import datetime
+            timestamp = datetime.now().strftime('%Y%m%d%H%M')
+            proposal_number = f'CAPEX-{timestamp}'
+        # Clean up string fields - don't show NOT_FOUND or -1
+        def clean_string_field(value):
+            if value and str(value) not in ['NOT_FOUND', '-1', 'null', 'None']:
+                return str(value)
+            return ''
+        
+        project_name = clean_string_field(extracted_data.get('project_name') or extracted_data.get('name'))
+        description = clean_string_field(extracted_data.get('description'))
         
         # Handle justification - could be string or dict
         justification_value = extracted_data.get('justification', '')
@@ -274,9 +291,9 @@ async def autofill(
         estimated_cost = extracted_data.get('estimated_cost') or extracted_data.get('budget_requested') or 0
         if estimated_cost and (str(estimated_cost) == '-1' or estimated_cost < 0):
             estimated_cost = 0
-        currency = extracted_data.get('currency', 'INR')
-        timeline = extracted_data.get('timeline', '')
-        vendor = extracted_data.get('vendor', extracted_data.get('vendor_name', ''))
+        currency = clean_string_field(extracted_data.get('currency')) or 'INR'
+        timeline = clean_string_field(extracted_data.get('timeline'))
+        vendor = clean_string_field(extracted_data.get('vendor') or extracted_data.get('vendor_name'))
         
         # Build ROI analysis if available
         roi_analysis = None
