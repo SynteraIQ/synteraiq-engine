@@ -47,11 +47,19 @@ class AOPMapper:
         """
         Convert AOPProject entity to AOPProjectResponse.
         
+        IMPORTANT: This mapper ensures ALL computed properties from the entity
+        are included in the response. This includes:
+        - total_budget (computed from year allocations)
+        - total_planned (sum of planned amounts)
+        - total_approved (sum of approved amounts)
+        - total_actuals (sum of actuals)
+        - utilization_percentage (actuals/budget ratio)
+        
         Args:
             project: AOPProject entity with optional years relationship
             
         Returns:
-            AOPProjectResponse instance
+            AOPProjectResponse instance with all computed properties
         """
         # Build the base project dictionary
         project_dict = {
@@ -87,6 +95,26 @@ class AOPMapper:
                 AOPMapper.to_year_response(year) 
                 for year in project.years
             ]
+        
+        # IMPORTANT: Include ALL computed properties from entity
+        # These are @property methods on the AOPProject entity that calculate values
+        
+        # Add computed total fields - these MUST be included for frontend
+        # The entity has these as @property methods, we need to call them
+        if hasattr(project, 'total_budget'):
+            project_dict['total_budget'] = float(project.total_budget)
+        
+        if hasattr(project, 'total_planned'):
+            project_dict['total_planned'] = float(project.total_planned)
+            
+        if hasattr(project, 'total_approved'):
+            project_dict['total_approved'] = float(project.total_approved)
+            
+        if hasattr(project, 'total_actuals'):
+            project_dict['total_actuals'] = float(project.total_actuals)
+            
+        if hasattr(project, 'utilization_percentage'):
+            project_dict['utilization_percentage'] = round(project.utilization_percentage, 2)
         
         return AOPProjectResponse.model_validate(project_dict)
     
