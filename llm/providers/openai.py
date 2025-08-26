@@ -35,17 +35,17 @@ class OpenAIProvider(BaseLLMProvider):
             ModelCapability.STREAMING,
         ]
         
-        # Model mapping
+        # Model mapping - using available models
         self.models = {
             ModelSize.SMALL: "gpt-3.5-turbo",           # Fast, cheap
-            ModelSize.MEDIUM: "gpt-4-turbo-preview",     # Balanced
-            ModelSize.LARGE: "gpt-4-turbo-preview",      # Best (same as medium for now)
+            ModelSize.MEDIUM: "gpt-4o-mini",            # Balanced, available
+            ModelSize.LARGE: "gpt-4o",                   # Best
         }
         
-        # Default model
+        # Default model - use gpt-3.5-turbo which is widely available
         self.default_model = self.config.get(
             "default_model", 
-            self.models[ModelSize.MEDIUM]
+            "gpt-3.5-turbo"
         )
         
         # Embedding model
@@ -71,11 +71,34 @@ class OpenAIProvider(BaseLLMProvider):
                 )
         return self._client
     
-    async def complete(self, request: LLMRequest) -> LLMResponse:
-        """Generate completion using OpenAI"""
+    async def _rate_limit(self):
+        """Simple rate limiting - can be enhanced with TokenBucket later"""
+        # For now, just add a small delay to avoid hitting rate limits
+        import asyncio
+        await asyncio.sleep(0.01)  # 10ms delay
+    
+    async def _complete_impl(self, request: LLMRequest) -> LLMResponse:
+        """Implementation of completion call for OpenAI"""
         start_time = time.time()
         
-        # Rate limiting
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # Log the LLM API call
+        logger.info(
+            "🤖 MAKING OPENAI API CALL",
+            extra={
+                "provider": "openai",
+                "model": request.model or self.default_model,
+                "prompt_length": len(request.prompt or ""),
+                "temperature": request.temperature,
+                "max_tokens": request.max_tokens,
+                "api_call": True,
+                "external_service": "openai"
+            }
+        )
+        
+        # Rate limiting (simple implementation)
         await self._rate_limit()
         
         try:
@@ -122,7 +145,14 @@ class OpenAIProvider(BaseLLMProvider):
                     "arguments": json.loads(choice.message.function_call.arguments)
                 }
             
-            return LLMResponse(
+            # Calculate cost
+            estimated_cost = self.estimate_cost(
+                response.usage.prompt_tokens,
+                response.usage.completion_tokens,
+                response.model
+            )
+            
+            response_obj = LLMResponse(
                 content=content,
                 model=response.model,
                 provider=self.name,
@@ -140,10 +170,47 @@ class OpenAIProvider(BaseLLMProvider):
                 }
             )
             
+            # Log the successful API response
+            logger.info(
+                "✅ OPENAI API CALL COMPLETED",
+                extra={
+                    "provider": "openai",
+                    "model": response.model,
+                    "input_tokens": response.usage.prompt_tokens,
+                    "output_tokens": response.usage.completion_tokens,
+                    "total_tokens": response.usage.total_tokens,
+                    "estimated_cost_usd": round(estimated_cost, 6),
+                    "response_time_seconds": round(time.time() - start_time, 3),
+                    "finish_reason": choice.finish_reason,
+                    "response_id": response.id,
+                    "api_call": True,
+                    "external_service": "openai"
+                }
+            )
+            
+            return response_obj
+            
         except Exception as e:
+            # Log the error
+            logger.error(
+                "❌ OPENAI API CALL FAILED",
+                extra={
+                    "provider": "openai",
+                    "model": request.model or self.default_model,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "api_call": True,
+                    "external_service": "openai"
+                }
+            )
+            
             if "rate_limit" in str(e).lower():
                 raise RateLimitError(f"OpenAI rate limit exceeded: {e}")
             raise ProviderError(f"OpenAI API error: {e}")
+    
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        """Public interface for completion - calls the implementation"""
+        return await self._complete_impl(request)
     
     def _prepare_messages(self, request: LLMRequest) -> List[Dict[str, str]]:
         """Prepare messages for OpenAI API"""
@@ -173,6 +240,24 @@ class OpenAIProvider(BaseLLMProvider):
     
     async def embed(self, text: Union[str, List[str]]) -> Union[List[float], List[List[float]]]:
         """Generate embeddings using OpenAI"""
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # Log the embedding API call
+        text_list = text if isinstance(text, list) else [text]
+        logger.info(
+            "🔍 MAKING OPENAI EMBEDDING API CALL",
+            extra={
+                "provider": "openai",
+                "model": self.embedding_model,
+                "text_count": len(text_list),
+                "total_text_length": sum(len(t) for t in text_list),
+                "api_call": True,
+                "external_service": "openai",
+                "operation": "embedding"
+            }
+        )
+        
         await self._rate_limit()
         
         try:
@@ -192,21 +277,50 @@ class OpenAIProvider(BaseLLMProvider):
             # Extract embeddings
             embeddings = [item.embedding for item in response.data]
             
+            # Log successful response
+            logger.info(
+                "✅ OPENAI EMBEDDING API CALL COMPLETED",
+                extra={
+                    "provider": "openai",
+                    "model": self.embedding_model,
+                    "embeddings_count": len(embeddings),
+                    "embedding_dimensions": len(embeddings[0]) if embeddings else 0,
+                    "api_call": True,
+                    "external_service": "openai",
+                    "operation": "embedding"
+                }
+            )
+            
             # Return single or list
             return embeddings[0] if single else embeddings
             
         except Exception as e:
+            # Log the error
+            logger.error(
+                "❌ OPENAI EMBEDDING API CALL FAILED",
+                extra={
+                    "provider": "openai",
+                    "model": self.embedding_model,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                    "api_call": True,
+                    "external_service": "openai",
+                    "operation": "embedding"
+                }
+            )
             raise ProviderError(f"OpenAI embedding error: {e}")
     
     def estimate_cost(self, input_tokens: int, output_tokens: int, model: str = None) -> float:
         """Estimate cost for OpenAI models (as of March 2024)"""
         model = model or self.default_model
         
-        # Pricing per 1M tokens (approximate)
+        # Pricing per 1M tokens (approximate as of 2024)
         pricing = {
             "gpt-3.5-turbo": {"input": 0.5, "output": 1.5},
             "gpt-4": {"input": 30.0, "output": 60.0},
-            "gpt-4-turbo-preview": {"input": 10.0, "output": 30.0},
+            "gpt-4o": {"input": 5.0, "output": 15.0},
+            "gpt-4o-mini": {"input": 0.15, "output": 0.6},
+            "gpt-4-turbo": {"input": 10.0, "output": 30.0},
         }
         
         # Find matching model

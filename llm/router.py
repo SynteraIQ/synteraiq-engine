@@ -166,7 +166,12 @@ class RequestDeduplicator:
             return await existing
         
         # Create new request
-        future = asyncio.create_future()
+        try:
+            future = asyncio.create_future()
+        except AttributeError:
+            # Fallback for older Python versions
+            loop = asyncio.get_event_loop()
+            future = loop.create_future()
         async with self._lock:
             self._pending[key] = future
         

@@ -130,6 +130,21 @@ class EnhancedLLMClient:
         start_time = time.time()
         cache_key = self._get_cache_key(request)
         
+        # Log LLM request being processed
+        logger.info(
+            "🎯 LLM CLIENT PROCESSING REQUEST",
+            extra={
+                "task_type": request.task_type,
+                "has_prompt": bool(request.prompt),
+                "template_name": request.template_name,
+                "output_format": str(request.output_format) if request.output_format else None,
+                "conversation_id": request.conversation_id,
+                "user_id": request.user_id,
+                "cache_enabled": request.cache_enabled,
+                "llm_request": True
+            }
+        )
+        
         try:
             # Build prompt from template if specified
             prompt = request.prompt
@@ -164,7 +179,16 @@ class EnhancedLLMClient:
             
             # Check cache (skip for streaming)
             if request.cache_enabled and not request.stream and cache_key in self._cache:
-                logger.info(f"Cache hit for {request.task_type}")
+                logger.info(
+                    "💾 CACHE HIT - No LLM API call needed",
+                    extra={
+                        "task_type": request.task_type,
+                        "cache_key": cache_key[:16] + "...",
+                        "user_id": request.user_id,
+                        "llm_request": True,
+                        "cached": True
+                    }
+                )
                 cached = self._cache[cache_key]
                 return {**cached, "cached": True}
             
@@ -276,6 +300,24 @@ class EnhancedLLMClient:
                 "cached": getattr(response, "cached", False),
                 "self_healed": response.metadata.get("self_healed", False)
             }
+            
+            # Log successful LLM completion
+            logger.info(
+                "🎉 LLM REQUEST COMPLETED SUCCESSFULLY",
+                extra={
+                    "task_type": request.task_type,
+                    "provider": response.provider,
+                    "model": response.model,
+                    "input_tokens": prompt_tokens,
+                    "output_tokens": completion_tokens,
+                    "total_tokens": total_tokens,
+                    "cost_usd": response.cost_usd or usage_record.cost,
+                    "latency_ms": latency_ms,
+                    "cached": getattr(response, "cached", False),
+                    "user_id": request.user_id,
+                    "llm_request": True
+                }
+            )
             
             # Cache successful result (skip for streaming)
             if request.cache_enabled and not request.stream and not result["cached"]:

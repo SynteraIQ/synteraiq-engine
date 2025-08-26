@@ -232,8 +232,122 @@ class ChatService(BaseService):
     ) -> ChatResponse:
         """Process message with AI/LLM integration"""
         
-        # For now, provide rule-based responses
-        # In production, this would integrate with OpenAI, Claude, etc.
+        # Check if we should use LLM or rule-based responses
+        # Always try LLM first, fall back to rule-based if it fails
+        use_llm = context.get("use_llm", True)  # Default to True
+        
+        if use_llm:
+            return await self._process_with_llm(message, context)
+        else:
+            return await self._process_rule_based(message, context)
+    
+    async def _process_with_llm(
+        self,
+        message: str,
+        context: Dict[str, Any]
+    ) -> ChatResponse:
+        """Process message using actual LLM"""
+        
+        # Log that we're using LLM
+        self.logger.info(
+            "🤖 CHAT: Using LLM for response",
+            extra={
+                "message_length": len(message),
+                "user_id": context.get("user_id"),
+                "llm_used": True,
+                "response_type": "llm_powered"
+            }
+        )
+        
+        try:
+            # Import and use LLM client
+            from llm import EnhancedLLMClient, LLMExecutorRequest, OutputFormat
+            import os
+            
+            # Build system prompt for business assistant
+            system_prompt = """You are a helpful business assistant for SynteraIQ, a platform that manages CapEx proposals, workflows, and financial planning. 
+
+            You can help with:
+            - CapEx proposal questions and guidance
+            - Workflow management and approval processes
+            - Financial planning and budgeting
+            - System navigation and features
+            
+            Provide helpful, accurate responses. If you're unsure about specific data or processes, suggest the user check the relevant section or contact support."""
+            
+            # Build contextual prompt
+            user_context = f"""
+            User Context:
+            - User ID: {context.get('user_id', 'unknown')}
+            - Account: {context.get('account_id', 'unknown')}
+            - Capabilities: {', '.join(context.get('capabilities', []))}
+            
+            User Question: {message}
+            
+            Please provide a helpful response with specific suggestions or next steps where appropriate.
+            """
+            
+            # Try to use OpenAI provider directly to bypass router issues
+            from llm.providers.openai import OpenAIProvider
+            from llm.base import LLMRequest
+            
+            # Create OpenAI provider directly
+            openai_key = os.getenv("OPENAI_API_KEY")
+            if not openai_key:
+                raise ValueError("OPENAI_API_KEY not found")
+                
+            provider = OpenAIProvider(openai_key)
+            
+            # Create direct LLM request
+            llm_request = LLMRequest(
+                prompt=user_context,
+                system_prompt=system_prompt,
+                temperature=0.7,
+                max_tokens=500
+            )
+            
+            # Make direct OpenAI API call
+            response = await provider.complete(llm_request)
+            
+            # Generate contextual suggestions based on the message
+            suggestions = await self._generate_llm_suggestions(message, context)
+            
+            return ChatResponse(
+                message=response.content,
+                suggestions=suggestions,
+                actions=[],
+                metadata={
+                    "llm_used": True,
+                    "model": response.model,
+                    "provider": response.provider,
+                    "tokens": response.usage,
+                    "cost": response.cost_usd,
+                    "cached": response.cached
+                }
+            )
+                
+        except Exception as e:
+            # Fall back to rule-based if LLM unavailable
+            self.logger.error(f"LLM unavailable, falling back to rule-based: {e}")
+            return await self._process_rule_based(message, context)
+    
+    async def _process_rule_based(
+        self,
+        message: str,
+        context: Dict[str, Any]
+    ) -> ChatResponse:
+        """Process message with rule-based responses (fallback)"""
+        
+        # Log that we're using rule-based responses, not LLM
+        self.logger.info(
+            "📝 CHAT: Using rule-based response (NO LLM call)",
+            extra={
+                "message_length": len(message),
+                "user_id": context.get("user_id"),
+                "llm_used": False,
+                "response_type": "rule_based"
+            }
+        )
         
         message_lower = message.lower()
         
@@ -286,6 +400,43 @@ class ChatService(BaseService):
                     "General system help"
                 ]
             )
+    
+    async def _generate_llm_suggestions(
+        self,
+        message: str,
+        context: Dict[str, Any]
+    ) -> List[str]:
+        """Generate contextual suggestions based on LLM understanding"""
+        
+        # For now, return default suggestions
+        # In the future, this could use a separate LLM call to generate suggestions
+        suggestions = []
+        
+        message_lower = message.lower()
+        
+        if any(word in message_lower for word in ["capex", "proposal", "capital"]):
+            suggestions = [
+                "Create a new CapEx proposal",
+                "Check my proposal status", 
+                "View approval thresholds",
+                "Help with proposal workflow"
+            ]
+        elif any(word in message_lower for word in ["workflow", "approval", "pending"]):
+            suggestions = [
+                "Show pending approvals",
+                "Check workflow status",
+                "Help with stuck workflow",
+                "View my tasks"
+            ]
+        else:
+            suggestions = [
+                "Help with CapEx proposals",
+                "Help with workflows",
+                "System navigation help",
+                "View my dashboard"
+            ]
+        
+        return suggestions[:4]  # Limit to 4 suggestions
     
     @transactional()
     async def _log_interaction(
