@@ -479,10 +479,18 @@ class CapExAutofillService:
             if self.llm_client is not None:
                 try:
                     import json
+                    import re
+                    
+                    # Clean the response before parsing
+                    cleaned_result = result
+                    
                     # Try to extract JSON from the response
                     # Look for JSON block in the response
                     if "```json" in result:
                         json_str = result.split("```json")[1].split("```")[0].strip()
+                    elif "```" in result:
+                        # Handle code blocks without json marker
+                        json_str = result.split("```")[1].split("```")[0].strip()
                     elif "{" in result:
                         # Find the first { and last }
                         start_idx = result.index("{")
@@ -490,7 +498,21 @@ class CapExAutofillService:
                         json_str = result[start_idx:end_idx]
                     else:
                         json_str = result
-                        
+                    
+                    # Clean common JSON issues
+                    # Remove trailing commas before } or ]
+                    json_str = re.sub(r',\s*}', '}', json_str)
+                    json_str = re.sub(r',\s*]', ']', json_str)
+                    # Remove comments
+                    json_str = re.sub(r'//.*?\n', '\n', json_str)
+                    json_str = re.sub(r'/\*.*?\*/', '', json_str, flags=re.DOTALL)
+                    # Fix unquoted keys (simple cases)
+                    json_str = re.sub(r'(\w+):', r'"\1":', json_str)
+                    # Fix already quoted keys (avoid double quoting)
+                    json_str = re.sub(r'""+', '"', json_str)
+                    
+                    logger.debug(f"🧹 Cleaned JSON (first 500 chars): {json_str[:500]}...")
+                    
                     extracted_data = json.loads(json_str)
                     logger.info(f"✅ Successfully parsed LLM response for {filename}")
                     logger.info(f"📊 Extracted data structure: {json.dumps(extracted_data, indent=2)[:2000]}...")
@@ -504,7 +526,11 @@ class CapExAutofillService:
                     
                 except json.JSONDecodeError as e:
                     logger.error(f"❌ Failed to parse LLM response as JSON: {e}")
-                    logger.debug(f"Raw response that failed to parse: {result}")
+                    logger.error(f"🔍 Error at position {e.pos} in JSON string")
+                    if hasattr(e, 'pos') and e.pos:
+                        error_context = json_str[max(0, e.pos-50):min(len(json_str), e.pos+50)]
+                        logger.error(f"🔍 Context around error: ...{error_context}...")
+                    logger.debug(f"Raw response that failed to parse: {result[:1000]}...")
                     # Fallback - try to extract key-value pairs manually
                     extracted_data = self._fallback_extraction(result)
                 
@@ -561,32 +587,107 @@ class CapExAutofillService:
     
     def _fallback_extraction(self, text: str) -> Dict[str, Any]:
         """Fallback extraction when JSON parsing fails"""
-        logger.info("🔄 Using fallback extraction method")
-        extracted = {}
+        logger.info("🔄 Using fallback extraction method from raw text")
         
-        # Common patterns to look for
-        patterns = {
-            "proposal_number": r"proposal[_\s]?(?:number|no|#)[\s:]*([A-Z0-9-]+)",
-            "project_name": r"project[_\s]?name[\s:]*([^\n]+)",
-            "description": r"description[\s:]*([^\n]+)",
-            "amount": r"(?:amount|cost|budget)[\s:]*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d+)?)",
-            "vendor": r"vendor[\s:]*([^\n]+)",
+        # Try to parse as structured response even without valid JSON
+        import re
+        
+        # First, try to extract the nested structure
+        extracted = {
+            "project_info": {},
+            "financial": {},
+            "justification": {},
+            "risks_dependencies": {}
         }
         
-        import re
-        for field, pattern in patterns.items():
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                value = match.group(1).strip()
-                if field == "amount":
-                    # Clean up amount
-                    value = value.replace(",", "")
-                    try:
-                        value = float(value)
-                    except:
-                        pass
-                extracted[field] = value
-                logger.info(f"  ✓ Extracted {field}: {value}")
+        # Common patterns to look for with better regex
+        patterns = {
+            # Project info patterns
+            "project_info.name": [
+                r'"name"\s*:\s*"([^"]+)"',
+                r'project[_\s]?name["\s:]+[""]?([^",\n]+)',
+                r'name["\s:]+[""]?([^",\n]+)'
+            ],
+            "project_info.description": [
+                r'"description"\s*:\s*"([^"]+)"',
+                r'description["\s:]+[""]?([^",\n]+)',
+                r'project[_\s]?description["\s:]+[""]?([^",\n]+)'
+            ],
+            "project_info.category": [
+                r'"category"\s*:\s*"([^"]+)"',
+                r'category["\s:]+[""]?([^",\n]+)'
+            ],
+            "project_info.timeline": [
+                r'"timeline"\s*:\s*"([^"]+)"',
+                r'timeline["\s:]+[""]?([^",\n]+)'
+            ],
+            "project_info.department": [
+                r'"department"\s*:\s*"([^"]+)"',
+                r'department["\s:]+[""]?([^",\n]+)'
+            ],
+            
+            # Financial patterns
+            "financial.total_cost": [
+                r'"total_cost"\s*:\s*(\d+(?:\.\d+)?)',
+                r'total[_\s]?cost["\s:]+(\d+(?:\.\d+)?)',
+                r'(?:amount|cost|budget)["\s:]+(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d+)?)'
+            ],
+            
+            # Justification patterns
+            "justification.business_need": [
+                r'"business_need"\s*:\s*"([^"]+)"',
+                r'business[_\s]?need["\s:]+[""]?([^",\n]+)',
+                r'justification["\s:]+[""]?([^",\n]+)'
+            ],
+            "justification.roi_estimate": [
+                r'"roi_estimate"\s*:\s*"([^"]+)"',
+                r'roi[_\s]?estimate["\s:]+[""]?([^",\n]+)',
+                r'roi["\s:]+[""]?([^",\n]+)'
+            ],
+            "justification.payback_period": [
+                r'"payback_period"\s*:\s*"([^"]+)"',
+                r'payback[_\s]?period["\s:]+[""]?([^",\n]+)'
+            ],
+            
+            # Direct field patterns (for flattened structure)
+            "proposal_number": [
+                r'"proposal_number"\s*:\s*"([^"]+)"',
+                r'proposal[_\s]?(?:number|no|#)["\s:]+[""]?([A-Z0-9-]+)'
+            ],
+            "vendor": [
+                r'"vendor"\s*:\s*"([^"]+)"',
+                r'vendor["\s:]+[""]?([^",\n]+)'
+            ]
+        }
+        
+        # Try each pattern
+        for field_path, pattern_list in patterns.items():
+            for pattern in pattern_list:
+                match = re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
+                if match:
+                    value = match.group(1).strip()
+                    
+                    # Clean up value
+                    if "cost" in field_path or "amount" in field_path:
+                        value = value.replace(",", "")
+                        try:
+                            value = float(value)
+                        except:
+                            pass
+                    
+                    # Set nested value
+                    if "." in field_path:
+                        parts = field_path.split(".")
+                        if len(parts) == 2:
+                            extracted[parts[0]][parts[1]] = value
+                    else:
+                        extracted[field_path] = value
+                    
+                    logger.info(f"  ✓ Extracted {field_path}: {value}")
+                    break  # Found a match, move to next field
+        
+        # Clean up empty nested dicts
+        extracted = {k: v for k, v in extracted.items() if v}
         
         return extracted
 
