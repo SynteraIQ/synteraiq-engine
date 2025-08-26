@@ -402,6 +402,25 @@ class CapExAutofillService:
         if not content:
             logger.warning(f"⚠️ No content found in document {filename}")
             return None
+        
+        # Check if content is base64 encoded (for binary files)
+        if content_type and 'pdf' in content_type.lower():
+            logger.info(f"📄 PDF document detected: {filename}")
+            # For PDFs, we'd need to extract text first
+            # For now, we'll skip PDFs
+            logger.warning(f"⚠️ PDF extraction not yet implemented for {filename}")
+            return {
+                "data": {},
+                "context": {"source": filename, "doc_type": "pdf", "extraction_method": "not_implemented"}
+            }
+        elif content_type and 'image' in content_type.lower():
+            logger.info(f"🖼️ Image document detected: {filename}")
+            # For images, we'd need OCR
+            logger.warning(f"⚠️ Image extraction not yet implemented for {filename}")
+            return {
+                "data": {},
+                "context": {"source": filename, "doc_type": "image", "extraction_method": "not_implemented"}
+            }
 
         # Detect document type and extract accordingly
         extraction_context = {
@@ -410,18 +429,91 @@ class CapExAutofillService:
             "extraction_method": "llm_extraction"
         }
 
-        # TODO: Add actual LLM extraction logic here
-        # This is currently a placeholder that returns empty data
-        logger.warning(f"⚠️ LLM extraction not yet implemented - returning empty data for {filename}")
-        logger.info(f"📋 Document content preview (first 200 chars): {content[:200]}...")
-        
-        # This would normally call the LLM:
-        # result = await self.llm_client.extract(content, template=self.capex_extractor)
+        try:
+            logger.info(f"🤖 Calling LLM for document extraction from {filename}")
+            logger.info(f"📋 Document content length: {len(content)} chars")
+            
+            # Get the appropriate extraction template
+            extraction_prompt = self.capex_extractor.extraction_template
+            
+            # Format the prompt with document content
+            formatted_prompt = extraction_prompt.template.format(document_content=content[:10000])  # Limit content to 10k chars
+            
+            # Call LLM with the document content
+            result = await self.llm_client.generate(
+                prompt=formatted_prompt,
+                temperature=extraction_prompt.temperature or 0.1,  # Low temperature for consistent extraction
+                max_tokens=extraction_prompt.max_tokens or 2000
+            )
+            
+            logger.info(f"✅ LLM response received for {filename}")
+            logger.debug(f"LLM raw response: {result[:500]}...")  # Log first 500 chars
+            
+            # Parse the LLM response
+            try:
+                import json
+                # Try to extract JSON from the response
+                # Look for JSON block in the response
+                if "```json" in result:
+                    json_str = result.split("```json")[1].split("```")[0].strip()
+                elif "{" in result:
+                    # Find the first { and last }
+                    start_idx = result.index("{")
+                    end_idx = result.rindex("}") + 1
+                    json_str = result[start_idx:end_idx]
+                else:
+                    json_str = result
+                    
+                extracted_data = json.loads(json_str)
+                logger.info(f"✅ Successfully parsed LLM response for {filename}")
+                logger.info(f"📊 Extracted fields: {list(extracted_data.keys())}")
+                
+            except json.JSONDecodeError as e:
+                logger.error(f"❌ Failed to parse LLM response as JSON: {e}")
+                logger.debug(f"Raw response that failed to parse: {result}")
+                # Fallback - try to extract key-value pairs manually
+                extracted_data = self._fallback_extraction(result)
+                
+        except Exception as e:
+            logger.error(f"❌ LLM extraction failed for {filename}: {e}")
+            logger.exception("Full error details:")
+            extracted_data = {}
         
         return {
-            "data": {},  # Currently empty - needs LLM implementation
+            "data": extracted_data,
             "context": extraction_context
         }
+    
+    def _fallback_extraction(self, text: str) -> Dict[str, Any]:
+        """Fallback extraction when JSON parsing fails"""
+        logger.info("🔄 Using fallback extraction method")
+        extracted = {}
+        
+        # Common patterns to look for
+        patterns = {
+            "proposal_number": r"proposal[_\s]?(?:number|no|#)[\s:]*([A-Z0-9-]+)",
+            "project_name": r"project[_\s]?name[\s:]*([^\n]+)",
+            "description": r"description[\s:]*([^\n]+)",
+            "amount": r"(?:amount|cost|budget)[\s:]*(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d+)?)",
+            "vendor": r"vendor[\s:]*([^\n]+)",
+        }
+        
+        import re
+        for field, pattern in patterns.items():
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                value = match.group(1).strip()
+                if field == "amount":
+                    # Clean up amount
+                    value = value.replace(",", "")
+                    try:
+                        value = float(value)
+                    except:
+                        pass
+                extracted[field] = value
+                logger.info(f"  ✓ Extracted {field}: {value}")
+        
+        return extracted
 
     def _extract_field_from_data(
         self,
