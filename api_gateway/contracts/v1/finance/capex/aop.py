@@ -370,6 +370,11 @@ class AOPProjectResponse(TimestampedContract):
 
     # Computed totals (in base currency)
     @property
+    def total_budget(self) -> Decimal:
+        """Total budget (sum of all planned amounts)"""
+        return sum(year.planned for year in self.years)
+    
+    @property
     def total_planned(self) -> Decimal:
         """Sum of all planned amounts"""
         return sum(year.planned for year in self.years)
