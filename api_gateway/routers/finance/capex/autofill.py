@@ -176,8 +176,8 @@ async def autofill(
             confidence_scores[field_name] = confidence_pct
             
             # Log each extracted field with details
-            if value and value != 'NOT_FOUND':
-                logger.info(f"  ✓ {field_name}: '{value[:100]}{'...' if len(str(value)) > 100 else ''}' "
+            if value and str(value) != 'NOT_FOUND' and str(value).strip():
+                logger.info(f"  ✓ {field_name}: '{str(value)[:100]}{'...' if len(str(value)) > 100 else ''}' "
                           f"(confidence: {confidence_pct}%, source: {source})")
             else:
                 logger.debug(f"  ✗ {field_name}: Not found or empty")

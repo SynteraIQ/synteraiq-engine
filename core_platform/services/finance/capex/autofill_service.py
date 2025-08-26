@@ -327,8 +327,10 @@ class CapExAutofillService:
                 field_value, context = self._extract_field_from_data(
                     field, extracted_data
                 )
+                
+                logger.debug(f"🔍 Field '{field}': value={field_value}, context={context}")
 
-                if field_value is not None:
+                if field_value is not None and field_value != "NOT_FOUND":
                     extraction = self.confidence_calculator.calculate_field_confidence(
                         field, field_value, context
                     )
@@ -470,7 +472,8 @@ class CapExAutofillService:
                 result = result_dict.get("content", "")
                 
                 logger.info(f"✅ LLM response received for {filename}")
-                logger.debug(f"LLM raw response: {result[:500]}...")  # Log first 500 chars
+                logger.info(f"📝 LLM response type: {type(result)}")
+                logger.info(f"📝 LLM raw response (first 1000 chars): {result[:1000]}...")  # Log more for debugging
             
             # Parse the response only if we have LLM result
             if self.llm_client is not None:
@@ -490,7 +493,14 @@ class CapExAutofillService:
                         
                     extracted_data = json.loads(json_str)
                     logger.info(f"✅ Successfully parsed LLM response for {filename}")
-                    logger.info(f"📊 Extracted fields: {list(extracted_data.keys())}")
+                    logger.info(f"📊 Extracted data structure: {json.dumps(extracted_data, indent=2)[:2000]}...")
+                    logger.info(f"📊 Top-level keys: {list(extracted_data.keys())}")
+                    
+                    # Log nested structure if present
+                    if isinstance(extracted_data, dict):
+                        for key, value in extracted_data.items():
+                            if isinstance(value, dict):
+                                logger.info(f"  📁 {key} contains: {list(value.keys())}")
                     
                 except json.JSONDecodeError as e:
                     logger.error(f"❌ Failed to parse LLM response as JSON: {e}")
@@ -619,14 +629,15 @@ class CapExAutofillService:
             # Direct field match
             if field_name in doc_data:
                 value = doc_data[field_name]
-                context["field"] = field_name
-                return value, context
+                if value and str(value).strip() and str(value) != "NOT_FOUND":
+                    context["field"] = field_name
+                    return value, context
             
             # Try mapped fields
             if field_name in field_mappings:
                 for mapped_path in field_mappings[field_name]:
                     value = self._get_nested_value(doc_data, mapped_path)
-                    if value is not None:
+                    if value is not None and str(value).strip() and str(value) != "NOT_FOUND":
                         context["field"] = field_name
                         context["mapped_from"] = mapped_path
                         return value, context
