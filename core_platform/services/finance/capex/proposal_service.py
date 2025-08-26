@@ -106,6 +106,36 @@ class CapExProposalService(BaseService):
         result = await db_session.execute(stmt)
         return result.scalar_one_or_none()
     
+    async def list_proposals_by_account(
+        self,
+        account_id: UUID,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        created_by: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[CapExProposal]:
+        """List CapEx proposals by account with filters (for approvals across all workspaces)"""
+        
+        stmt = select(CapExProposal).where(
+            CapExProposal.account_id == account_id
+        )
+        
+        if status:
+            stmt = stmt.where(CapExProposal.status == status)
+        
+        if category:
+            stmt = stmt.where(CapExProposal.category == category)
+            
+        if created_by:
+            stmt = stmt.where(CapExProposal.created_by == created_by)
+        
+        stmt = stmt.order_by(CapExProposal.created_at.desc())
+        stmt = stmt.offset(offset).limit(limit)
+        
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+
     async def list_proposals(
         self,
         workspace_id: UUID,

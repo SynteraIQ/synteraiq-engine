@@ -11,7 +11,7 @@ from datetime import datetime
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_
 from sqlalchemy.orm import selectinload
 
 from core_platform.entities.workflow import WorkflowRun, StepRun
@@ -57,7 +57,7 @@ class WorkflowQueryService:
                 WorkflowRun.account_id == account_id
             )
         ).options(
-            selectinload(WorkflowRun.step_runs)
+            selectinload(WorkflowRun.steps)
         ).order_by(
             WorkflowRun.created_at.desc()
         ).limit(1)
@@ -86,7 +86,7 @@ class WorkflowQueryService:
                 WorkflowRun.account_id == account_id
             )
         ).options(
-            selectinload(WorkflowRun.step_runs)
+            selectinload(WorkflowRun.steps)
         )
 
         result = await self.session.execute(stmt)
@@ -202,9 +202,12 @@ class WorkflowQueryService:
         if not step_run:
             return None
 
-        # Update decisions field
-        if not step_run.decisions:
-            step_run.decisions = []
+        # Update decisions field in context
+        if not step_run.context:
+            step_run.context = {}
+        
+        if 'decisions' not in step_run.context:
+            step_run.context['decisions'] = []
 
         # Add new decision
         decision_data = {
@@ -217,7 +220,7 @@ class WorkflowQueryService:
         if approved_amount is not None:
             decision_data['approved_amount'] = approved_amount
 
-        step_run.decisions.append(decision_data)
+        step_run.context['decisions'].append(decision_data)
 
         # Update status based on decision
         if decision == 'approved':
@@ -227,7 +230,7 @@ class WorkflowQueryService:
             step_run.status = 'failed'
             step_run.error_message = f"Rejected: {comment or 'No reason provided'}"
 
-        step_run.end_time = datetime.utcnow()
+        step_run.completed_at = datetime.utcnow()
         step_run.updated_at = datetime.utcnow()
 
         await self.session.commit()
@@ -273,8 +276,8 @@ class WorkflowQueryService:
                 'name': step_run.step_name,
                 'type': step_run.step_type,
                 'status': step_run.status,
-                'started_at': step_run.start_time.isoformat() if step_run.start_time else None,
-                'completed_at': step_run.end_time.isoformat() if step_run.end_time else None
+                'started_at': step_run.started_at.isoformat() if step_run.started_at else None,
+                'completed_at': step_run.completed_at.isoformat() if step_run.completed_at else None
             }
 
             # Add approval-specific fields
@@ -283,15 +286,17 @@ class WorkflowQueryService:
                 step_display['required_approvers'] = 1  # Can be from config
 
                 # Extract approvers from assigned_to or config
-                if step_run.assigned_to:
+                assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
+                if assigned_to:
                     step_display['approvers'] = [
                         {'id': approver, 'name': f"Approver {approver}"}
-                        for approver in step_run.assigned_to
+                        for approver in assigned_to
                     ]
 
                 # Add decisions if any
-                if step_run.decisions:
-                    step_display['decisions'] = step_run.decisions
+                decisions = step_run.context.get('decisions', []) if step_run.context else []
+                if decisions:
+                    step_display['decisions'] = decisions
 
             steps_display.append(step_display)
 
@@ -322,12 +327,9 @@ class WorkflowQueryService:
 
         # Filter by assigned user if provided
         if user_id:
-            stmt = stmt.where(
-                or_(
-                    StepRun.assigned_to.contains([str(user_id)]),
-                    StepRun.assigned_to.is_(None)  # Or unassigned
-                )
-            )
+            # Note: For JSON field filtering, we need to use JSON operators
+            # For now, we'll filter in Python after loading
+            pass
 
         stmt = stmt.options(
             selectinload(StepRun.workflow_run)
@@ -336,4 +338,15 @@ class WorkflowQueryService:
         )
 
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        step_runs = list(result.scalars().all())
+        
+        # Filter by assigned user if provided (done in Python since we're using JSON field)
+        if user_id:
+            filtered_steps = []
+            for step_run in step_runs:
+                assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
+                if not assigned_to or str(user_id) in assigned_to:
+                    filtered_steps.append(step_run)
+            return filtered_steps
+        
+        return step_runs

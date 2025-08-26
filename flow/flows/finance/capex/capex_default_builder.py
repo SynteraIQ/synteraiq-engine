@@ -45,7 +45,7 @@ class CapExDefaultBuilder:
         account_id: Optional[UUID] = None,
         auto_threshold: Optional[Decimal] = None,
         enterprise_threshold: Optional[Decimal] = None,
-        currency: str = "USD",
+        currency: str = "INR",
         sla_days: int = 7,
         metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
@@ -66,28 +66,25 @@ class CapExDefaultBuilder:
         auto_threshold = auto_threshold or cls.DEFAULT_AUTO_THRESHOLD
         enterprise_threshold = enterprise_threshold or cls.DEFAULT_CFO_THRESHOLD
         
+        # Return clean GMR workflow schema instead of complex default
         workflow_schema = {
-            "name": "CapEx Approval Workflow",
-            "description": "Standard Capital Expenditure approval workflow with HOD review, finance validation, tiered approvals, and IO/WBS creation",
-            "version": "1.0.0",
-            "slug": "capex-approval",
+            "name": "GMR CapEx Approval Workflow",
+            "description": "Clean GMR Capital Expenditure approval workflow with hierarchical approvals only",
+            "version": "1.0.0", 
+            "slug": "gmr-capex-approval",
             
-            # Individual steps (outside of groups)
+            # Only GMR approval steps - no hygiene or WBS steps
             "steps": [
-                cls._create_hod_review_step(),
-                cls._create_finance_hygiene_step(),
-                cls._create_wbs_creation_step()
+                cls._create_gm_step(),
+                cls._create_vp_step(), 
+                cls._create_evp_step(),
+                cls._create_dceo_step(),
+                cls._create_ceo_step()
             ],
             
-            # Step groups for organized execution
+            # Single clean step group
             "step_groups": [
-                cls._create_initial_validation_group(),
-                cls._create_initial_approvals_group(
-                    auto_threshold=float(auto_threshold),
-                    enterprise_threshold=float(enterprise_threshold)
-                ),
-                cls._create_dop_approvals_group(),
-                cls._create_final_processing_group()
+                cls._create_gmr_approval_group()
             ],
             
             # Workflow triggers
@@ -104,50 +101,35 @@ class CapExDefaultBuilder:
                 }
             ],
             
-            # Input schema for the workflow
+            # Input schema for GMR workflow
             "inputs_schema": {
-                "type": "object",
-                "required": ["proposal_id", "amount", "currency", "department"],
+                "type": "object", 
+                "required": ["proposal_id", "amount"],
                 "properties": {
                     "proposal_id": {
                         "type": "string",
-                        "format": "uuid",
+                        "format": "uuid", 
                         "description": "CapEx proposal ID"
                     },
                     "amount": {
                         "type": "number",
                         "minimum": 0,
-                        "description": "Total CapEx amount requested"
+                        "description": "Total CapEx amount in INR"
                     },
                     "currency": {
                         "type": "string",
-                        "enum": ["USD", "EUR", "GBP", "INR", "JPY"],
-                        "default": currency,
-                        "description": "Currency of the request"
+                        "enum": ["INR"],
+                        "default": "INR",
+                        "description": "Currency (INR only for GMR)"
                     },
                     "department": {
-                        "type": "string",
+                        "type": "string", 
                         "description": "Requesting department"
-                    },
-                    "category": {
-                        "type": "string",
-                        "enum": ["IT", "Facilities", "Equipment", "Infrastructure", "Other"],
-                        "description": "CapEx category"
-                    },
-                    "priority": {
-                        "type": "string",
-                        "enum": ["low", "medium", "high", "critical"],
-                        "default": "medium",
-                        "description": "Request priority"
-                    },
-                    "justification": {
-                        "type": "string",
-                        "description": "Business justification"
                     }
                 }
             },
             
-            # Output schema for the workflow
+            # Output schema for GMR workflow  
             "outputs_schema": {
                 "type": "object",
                 "properties": {
@@ -156,17 +138,9 @@ class CapExDefaultBuilder:
                         "enum": ["approved", "rejected", "pending"],
                         "description": "Final approval status"
                     },
-                    "io_number": {
-                        "type": "string",
-                        "description": "Internal Order number (if approved)"
-                    },
-                    "wbs_code": {
-                        "type": "string",
-                        "description": "Work Breakdown Structure code (if approved)"
-                    },
                     "approved_amount": {
                         "type": "number",
-                        "description": "Final approved amount"
+                        "description": "Final approved amount in INR"
                     },
                     "approval_chain": {
                         "type": "array",
@@ -174,37 +148,226 @@ class CapExDefaultBuilder:
                             "type": "object",
                             "properties": {
                                 "approver": {"type": "string"},
-                                "level": {"type": "string"},
+                                "level": {"type": "string"}, 
                                 "decision": {"type": "string"},
                                 "timestamp": {"type": "string", "format": "date-time"},
                                 "comments": {"type": "string"}
                             }
                         },
-                        "description": "Complete approval chain with decisions"
+                        "description": "GMR approval chain with decisions"
                     }
                 }
             },
             
-            # Metadata
+            # Metadata  
             "metadata": {
                 "category": "finance",
                 "subcategory": "capex",
-                "compliance": ["SOX", "ISO27001", "GDPR"],
-                "default_sla_days": sla_days,
-                "auto_threshold": float(auto_threshold),
-                "enterprise_threshold": float(enterprise_threshold),
-                "currency": currency,
-                "created_by": "system",
+                "organization": "GMR",
+                "currency": "INR",
+                "clean_workflow": True,
+                "created_by": "gmr_system",
                 "created_at": datetime.utcnow().isoformat(),
                 "is_default": True,
+                "thresholds": {
+                    "vp": 5,     # 5L
+                    "evp": 10,   # 10L 
+                    "dceo": 15,  # 15L
+                    "ceo": 20    # 20L
+                },
                 **(metadata or {})
             },
             
             # Tags for searchability
-            "tags": ["capex", "approval", "finance", "default", "mvp"]
+            "tags": ["gmr", "capex", "approval", "inr", "clean"]
         }
         
         return workflow_schema
+    
+    @staticmethod
+    def _create_gm_step() -> Dict[str, Any]:
+        """GM approval step (always required)."""
+        return {
+            "id": "gm_approval",
+            "name": "GM Approval",
+            "type": "approval",
+            "agent_type": "approval", 
+            "description": "General Manager approval (always required)",
+            "inputs": {
+                "level": "GM",
+                "role": "General Manager",
+                "required": True
+            },
+            "timeout_seconds": 172800,  # 48 hours
+            "retries": 0,
+            "metadata": {
+                "ui_display": "pending_gm",
+                "email": "gm@gmrgroup.in"
+            }
+        }
+    
+    @staticmethod
+    def _create_vp_step() -> Dict[str, Any]:
+        """VP approval step (> 5L)."""
+        return {
+            "id": "vp_approval", 
+            "name": "VP Approval",
+            "type": "approval",
+            "agent_type": "approval",
+            "description": "Vice President approval (amounts > 5L INR)",
+            "inputs": {
+                "level": "VP",
+                "role": "Vice President"
+            },
+            "timeout_seconds": 259200,  # 72 hours
+            "retries": 0,
+            "rules": [
+                {
+                    "conditions": [
+                        {
+                            "field": "amount",
+                            "operator": "less_than_or_equal",
+                            "value": 5
+                        }
+                    ],
+                    "action": "skip",
+                    "description": "Skip VP if amount ≤ 5L INR"
+                }
+            ],
+            "metadata": {
+                "ui_display": "pending_vp", 
+                "threshold": 5,
+                "email": "vp@gmrgroup.in"
+            }
+        }
+    
+    @staticmethod
+    def _create_evp_step() -> Dict[str, Any]:
+        """EVP approval step (> 10L)."""
+        return {
+            "id": "evp_approval",
+            "name": "EVP Approval", 
+            "type": "approval",
+            "agent_type": "approval",
+            "description": "Executive Vice President approval (amounts > 10L INR)",
+            "inputs": {
+                "level": "EVP",
+                "role": "Executive Vice President"
+            },
+            "timeout_seconds": 345600,  # 96 hours
+            "retries": 0,
+            "rules": [
+                {
+                    "conditions": [
+                        {
+                            "field": "amount",
+                            "operator": "less_than_or_equal", 
+                            "value": 10
+                        }
+                    ],
+                    "action": "skip",
+                    "description": "Skip EVP if amount ≤ 10L INR"
+                }
+            ],
+            "metadata": {
+                "ui_display": "pending_evp",
+                "threshold": 10,
+                "email": "evp@gmrgroup.in"
+            }
+        }
+    
+    @staticmethod
+    def _create_dceo_step() -> Dict[str, Any]:
+        """Dy. CEO approval step (> 15L)."""
+        return {
+            "id": "dceo_approval",
+            "name": "Dy. CEO Approval",
+            "type": "approval", 
+            "agent_type": "approval",
+            "description": "Deputy CEO approval (amounts > 15L INR)",
+            "inputs": {
+                "level": "Dy.CEO",
+                "role": "Deputy CEO"
+            },
+            "timeout_seconds": 432000,  # 120 hours (5 days)
+            "retries": 0,
+            "rules": [
+                {
+                    "conditions": [
+                        {
+                            "field": "amount",
+                            "operator": "less_than_or_equal",
+                            "value": 15
+                        }
+                    ],
+                    "action": "skip",
+                    "description": "Skip Dy. CEO if amount ≤ 15L INR"
+                }
+            ],
+            "metadata": {
+                "ui_display": "pending_dceo",
+                "threshold": 15,
+                "email": "dceo@gmrgroup.in"
+            }
+        }
+    
+    @staticmethod
+    def _create_ceo_step() -> Dict[str, Any]:
+        """CEO approval step (> 20L)."""
+        return {
+            "id": "ceo_approval",
+            "name": "CEO Approval",
+            "type": "approval",
+            "agent_type": "approval", 
+            "description": "Chief Executive Officer approval (amounts > 20L INR)",
+            "inputs": {
+                "level": "CEO",
+                "role": "Chief Executive Officer"
+            },
+            "timeout_seconds": 604800,  # 168 hours (7 days)
+            "retries": 0,
+            "rules": [
+                {
+                    "conditions": [
+                        {
+                            "field": "amount",
+                            "operator": "less_than_or_equal",
+                            "value": 20
+                        }
+                    ],
+                    "action": "skip", 
+                    "description": "Skip CEO if amount ≤ 20L INR"
+                }
+            ],
+            "metadata": {
+                "ui_display": "pending_ceo",
+                "threshold": 20,
+                "email": "ceo@gmrgroup.in"
+            }
+        }
+    
+    @staticmethod
+    def _create_gmr_approval_group() -> Dict[str, Any]:
+        """GMR approval group with hierarchical execution."""
+        return {
+            "id": "gmr_approvals",
+            "name": "GMR Hierarchical Approvals",
+            "description": "Sequential approval flow based on GMR hierarchy and INR thresholds",
+            "execution_type": "sequential",
+            "stop_on_failure": True,  # Stop if any approval is rejected
+            "steps": [
+                {"ref": "gm_approval"},
+                {"ref": "vp_approval"}, 
+                {"ref": "evp_approval"},
+                {"ref": "dceo_approval"},
+                {"ref": "ceo_approval"}
+            ],
+            "metadata": {
+                "phase": "gmr_approval",
+                "organization": "GMR",
+                "clean_flow": True
+            }
+        }
     
     @staticmethod
     def _create_hod_review_step() -> Dict[str, Any]:
@@ -701,18 +864,18 @@ def get_default_capex_workflow(
     **kwargs
 ) -> Dict[str, Any]:
     """
-    Convenience function to get the default CapEx workflow.
+    Return clean GMR workflow instead of complex default workflow.
     
     Args:
         account_id: Account ID for customization
-        **kwargs: Additional parameters passed to builder
+        **kwargs: Additional parameters (ignored for GMR)
         
     Returns:
-        Complete workflow schema that can be published
+        Clean GMR workflow schema with only approval steps
     """
+    # Return clean GMR workflow using the updated builder
     return CapExDefaultBuilder.build_default_workflow(
-        account_id=account_id,
-        **kwargs
+        account_id=account_id
     )
 
 

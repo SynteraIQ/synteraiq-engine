@@ -150,10 +150,11 @@ async def get_approval_requests(
         # Get proposals by status
         all_proposals = []
         for proposal_status in approval_statuses:
-            if status_filter and proposal_status.value != status_filter:
+            status_val = proposal_status.value if hasattr(proposal_status, 'value') else str(proposal_status)
+            if status_filter and status_val != status_filter:
                 continue
                 
-            proposals = await capex_service.list_proposals(
+            proposals = await capex_service.list_proposals_by_account(
                 account_id=account_id,
                 status=proposal_status,
                 limit=limit,
@@ -172,17 +173,17 @@ async def get_approval_requests(
             current_step_run_id = None
             current_step_name = "Manager Review"
             
-            if proposal.workflow_instance_id:
+            if proposal.workflow_run_id:
                 # Get the actual workflow run
                 workflow_run = await workflow_query_service.get_workflow_run(
-                    proposal.workflow_instance_id,
+                    proposal.workflow_run_id,
                     account_id
                 )
                 
                 if workflow_run:
                     # Get the current approval step
                     current_approval_step = await workflow_query_service.get_current_approval_step(
-                        proposal.workflow_instance_id,
+                        proposal.workflow_run_id,
                         account_id
                     )
                     
@@ -192,7 +193,7 @@ async def get_approval_requests(
                     
                     # Get all steps for display
                     steps_display = await workflow_query_service.get_workflow_steps_display(
-                        proposal.workflow_instance_id,
+                        proposal.workflow_run_id,
                         account_id
                     )
                     
@@ -209,13 +210,13 @@ async def get_approval_requests(
                                 current_step = min(idx + 1, total_steps)
                         
                         approval_workflow = {
-                            "workflow_id": str(proposal.workflow_instance_id),
+                            "workflow_id": str(proposal.workflow_run_id),
                             "total_steps": total_steps,
                             "current_step": current_step,
                             "status": workflow_run.status,
                             "auto_approved": False,
                             "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
-                            "expected_completion": workflow_run.timeout_at.isoformat() if workflow_run.timeout_at else None,
+                            "expected_completion": None,  # timeout_at field doesn't exist in WorkflowRun
                             "completed_at": workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
                             "steps": steps_display
                         }
@@ -229,6 +230,10 @@ async def get_approval_requests(
             
             # Fallback if no real workflow data available
             if not approval_workflow:
+                # GMR INR-based approval hierarchy
+                amount = float(proposal.amount)
+                
+                # Determine workflow status and current step
                 if proposal.status == 'submitted':
                     current_step = 1
                     workflow_status = "in_progress"
@@ -236,111 +241,183 @@ async def get_approval_requests(
                     current_step = 2
                     workflow_status = "in_progress"
                 elif proposal.status == PROPOSAL_STATUS_APPROVED:
-                    current_step = 3
                     workflow_status = "completed"
                 elif proposal.status == PROPOSAL_STATUS_REJECTED:
-                    current_step = 2  # Rejected at current step
                     workflow_status = "rejected"
                 else:
                     current_step = 1
                     workflow_status = "pending"
                 
-                # Create workflow steps based on proposal amount and status
+                # Create approval steps based on GMR hierarchy
                 steps = []
+                step_number = 1
                 
-                # Step 1: Manager Review
-                step1_status = "completed" if current_step > 1 else ("in_progress" if current_step == 1 else "pending")
+                # Level 1: GM (Always required)
+                step_status = "completed" if current_step > 1 else ("in_progress" if current_step == 1 else "pending")
+                if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 1:
+                    step_status = "rejected"
+                
                 steps.append({
-                    "step_number": 1,
-                    "name": "Manager Review",
-                    "approval_level": "Level 1", 
-                    "status": step1_status,
+                    "step_number": step_number,
+                    "name": "GM Approval",
+                    "approval_level": "Level 1",
+                    "status": step_status,
                     "required_approvers": 1,
                     "approvers": [{
-                        "id": "mgr-1",
-                        "name": "Department Manager",
-                        "role": "Manager",
-                        "email": "manager@example.com"
+                        "id": "gm-1",
+                        "name": "General Manager",
+                        "role": "GM",
+                        "email": "gm@gmrgroup.in"
                     }],
                     "decisions": [{
-                        "approver_id": "mgr-1",
-                        "approver_name": "Department Manager",
-                        "decision": "approved" if step1_status == "completed" else None,
-                        "decided_at": proposal.submitted_at.isoformat() if step1_status == "completed" and proposal.submitted_at else None,
-                        "comments": "Initial manager approval" if step1_status == "completed" else None,
-                        "approved_amount": float(proposal.budget_base) if step1_status == "completed" else None
-                    }] if step1_status == "completed" else [],
+                        "approver_id": "gm-1",
+                        "approver_name": "General Manager",
+                        "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
+                        "decided_at": proposal.submitted_at.isoformat() if step_status in ["completed", "rejected"] and proposal.submitted_at else None,
+                        "comments": "GM level approval" if step_status == "completed" else (proposal.rejection_reason if step_status == "rejected" else None),
+                        "approved_amount": amount if step_status == "completed" else None
+                    }] if step_status in ["completed", "rejected"] else [],
                     "timeout_hours": 48,
                     "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
-                    "completed_at": proposal.submitted_at.isoformat() if step1_status == "completed" and proposal.submitted_at else None
+                    "completed_at": proposal.submitted_at.isoformat() if step_status in ["completed", "rejected"] and proposal.submitted_at else None
                 })
+                step_number += 1
                 
-                # Step 2: Finance Review (if amount > 10000)
-                if proposal.budget_base > 10000:
-                    step2_status = "completed" if current_step > 2 else ("in_progress" if current_step == 2 else "pending")
+                # Level 2: VP (if amount > 5 Lacs)
+                if amount > 5:
+                    step_status = "completed" if current_step > 2 else ("in_progress" if current_step == 2 else "pending")
                     if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 2:
-                        step2_status = "rejected"
-                        
+                        step_status = "rejected"
+                    
                     steps.append({
-                        "step_number": 2,
-                        "name": "Finance Review",
+                        "step_number": step_number,
+                        "name": "VP Approval",
                         "approval_level": "Level 2",
-                        "status": step2_status,
+                        "status": step_status,
                         "required_approvers": 1,
                         "approvers": [{
-                            "id": "fin-1",
-                            "name": "Finance Director",
-                            "role": "Finance Director",
-                            "email": "finance@example.com"
+                            "id": "vp-1",
+                            "name": "Vice President",
+                            "role": "VP",
+                            "email": "vp@gmrgroup.in"
                         }],
                         "decisions": [{
-                            "approver_id": "fin-1", 
-                            "approver_name": "Finance Director",
-                            "decision": "approved" if step2_status == "completed" else ("rejected" if step2_status == "rejected" else None),
-                            "decided_at": proposal.approved_at.isoformat() if step2_status in ["completed", "rejected"] and proposal.approved_at else None,
-                            "comments": proposal.approval_notes if step2_status in ["completed", "rejected"] else None,
-                            "approved_amount": float(proposal.budget_base) if step2_status == "completed" else None
-                        }] if step2_status in ["completed", "rejected"] else [],
+                            "approver_id": "vp-1",
+                            "approver_name": "Vice President",
+                            "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
+                            "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                            "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
+                            "approved_amount": amount if step_status == "completed" else None
+                        }] if step_status in ["completed", "rejected"] else [],
                         "timeout_hours": 72,
                         "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 2 else None,
-                        "completed_at": proposal.approved_at.isoformat() if step2_status in ["completed", "rejected"] and proposal.approved_at else None
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
                     })
+                    step_number += 1
                 
-                # Step 3: Executive Approval (if amount > 50000)
-                if proposal.budget_base > 50000:
-                    step3_status = "completed" if current_step > 3 else ("in_progress" if current_step == 3 else "pending")
+                # Level 3: EVP (if amount > 10 Lacs)
+                if amount > 10:
+                    step_status = "completed" if current_step > 3 else ("in_progress" if current_step == 3 else "pending")
                     if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 3:
-                        step3_status = "rejected"
-                        
+                        step_status = "rejected"
+                    
                     steps.append({
-                        "step_number": 3,
-                        "name": "Executive Approval", 
+                        "step_number": step_number,
+                        "name": "EVP Approval",
                         "approval_level": "Level 3",
-                        "status": step3_status,
+                        "status": step_status,
                         "required_approvers": 1,
                         "approvers": [{
-                            "id": "exec-1",
-                            "name": "VP Operations",
-                            "role": "VP Operations",
-                            "email": "executive@example.com"
+                            "id": "evp-1",
+                            "name": "Executive Vice President",
+                            "role": "EVP",
+                            "email": "evp@gmrgroup.in"
                         }],
                         "decisions": [{
-                            "approver_id": "exec-1",
-                            "approver_name": "VP Operations", 
-                            "decision": "approved" if step3_status == "completed" else ("rejected" if step3_status == "rejected" else None),
-                            "decided_at": proposal.approved_at.isoformat() if step3_status in ["completed", "rejected"] and proposal.approved_at else None,
-                            "comments": proposal.approval_notes if step3_status in ["completed", "rejected"] else None,
-                            "approved_amount": float(proposal.budget_base) if step3_status == "completed" else None
-                        }] if step3_status in ["completed", "rejected"] else [],
-                        "timeout_hours": 120,
-                        "started_at": proposal.approved_at.isoformat() if proposal.approved_at and current_step >= 3 else None,
-                        "completed_at": proposal.approved_at.isoformat() if step3_status in ["completed", "rejected"] and proposal.approved_at else None
+                            "approver_id": "evp-1",
+                            "approver_name": "Executive Vice President",
+                            "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
+                            "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                            "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
+                            "approved_amount": amount if step_status == "completed" else None
+                        }] if step_status in ["completed", "rejected"] else [],
+                        "timeout_hours": 96,
+                        "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 3 else None,
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
                     })
+                    step_number += 1
+                
+                # Level 4: Dy. CEO (if amount > 15 Lacs)
+                if amount > 15:
+                    step_status = "completed" if current_step > 4 else ("in_progress" if current_step == 4 else "pending")
+                    if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 4:
+                        step_status = "rejected"
+                    
+                    steps.append({
+                        "step_number": step_number,
+                        "name": "Dy. CEO Approval",
+                        "approval_level": "Level 4",
+                        "status": step_status,
+                        "required_approvers": 1,
+                        "approvers": [{
+                            "id": "dceo-1",
+                            "name": "Deputy CEO",
+                            "role": "Dy. CEO",
+                            "email": "dceo@gmrgroup.in"
+                        }],
+                        "decisions": [{
+                            "approver_id": "dceo-1",
+                            "approver_name": "Deputy CEO",
+                            "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
+                            "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                            "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
+                            "approved_amount": amount if step_status == "completed" else None
+                        }] if step_status in ["completed", "rejected"] else [],
+                        "timeout_hours": 120,
+                        "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 4 else None,
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
+                    })
+                    step_number += 1
+                
+                # Level 5: CEO (if amount > 20 Lacs)
+                if amount > 20:
+                    step_status = "completed" if current_step > 5 else ("in_progress" if current_step == 5 else "pending")
+                    if proposal.status == PROPOSAL_STATUS_REJECTED and current_step == 5:
+                        step_status = "rejected"
+                    
+                    steps.append({
+                        "step_number": step_number,
+                        "name": "CEO Approval",
+                        "approval_level": "Level 5",
+                        "status": step_status,
+                        "required_approvers": 1,
+                        "approvers": [{
+                            "id": "ceo-1",
+                            "name": "Chief Executive Officer",
+                            "role": "CEO",
+                            "email": "ceo@gmrgroup.in"
+                        }],
+                        "decisions": [{
+                            "approver_id": "ceo-1",
+                            "approver_name": "Chief Executive Officer",
+                            "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
+                            "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                            "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
+                            "approved_amount": amount if step_status == "completed" else None
+                        }] if step_status in ["completed", "rejected"] else [],
+                        "timeout_hours": 168,  # 7 days for CEO level
+                        "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 5 else None,
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
+                    })
+                
+                # Update current_step for completed workflows
+                if workflow_status == "completed":
+                    current_step = len(steps)
                 
                 total_steps = len(steps)
                 
                 approval_workflow = {
-                    "workflow_id": str(proposal.workflow_instance_id),
+                    "workflow_id": str(proposal.workflow_run_id),
                     "total_steps": total_steps,
                     "current_step": current_step,
                     "status": workflow_status,
@@ -357,17 +434,17 @@ async def get_approval_requests(
                 "proposal_name": proposal.name,
                 "requester_name": "System User",  # Would come from user lookup
                 "requester_email": "user@example.com",  # Would come from user lookup
-                "amount": float(proposal.budget_base),
+                "amount": float(proposal.amount),
                 "status": proposal.status if isinstance(proposal.status, str) else proposal.status.value,
                 "created_at": proposal.created_at.isoformat(),
                 "updated_at": proposal.updated_at.isoformat(),
                 "description": proposal.description,
                 "department": "Finance",  # Would come from user/proposal context
                 "priority": proposal.priority,
-                "due_date": proposal.expected_completion_date.isoformat() if proposal.expected_completion_date else None,
+                "due_date": None,  # expected_completion_date field doesn't exist in CapExProposal entity
                 "current_step": current_step,
                 "total_steps": total_steps,
-                "workflow_run_id": str(proposal.workflow_instance_id) if proposal.workflow_instance_id else None,
+                "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
                 "step_run_id": current_step_run_id or f"STEP-{proposal.id}",
                 "step_name": current_step_name,
                 "approval_workflow": approval_workflow

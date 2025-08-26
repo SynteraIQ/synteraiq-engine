@@ -159,7 +159,7 @@ class WorkflowExecutionService:
                 workflow_run_id=workflow_run.id,
                 step_id=step.get("id"),
                 status=StepRunStatus.PENDING,
-                assigned_to=step.get("assigned_to", [])
+                context={"assigned_to": step.get("assigned_to", [])}
             )
             await self.step_repository.create(step_run)
 
@@ -198,7 +198,8 @@ class WorkflowExecutionService:
 
         # Check if all required approvals are received
         # This logic can be customized based on requirements
-        if approver_id in step_run.assigned_to:
+        assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
+        if approver_id in assigned_to:
             # Mark step as approved
             step_run = await self.step_repository.update_status(
                 step_run.id, StepRunStatus.APPROVED
@@ -305,7 +306,7 @@ class WorkflowExecutionService:
                 workflow_run_id=new_run.id,
                 step_id=step.get("id"),
                 status=StepRunStatus.PENDING,
-                assigned_to=step.get("assigned_to", [])
+                context={"assigned_to": step.get("assigned_to", [])}
             )
             await self.step_repository.create(step_run)
 
@@ -388,7 +389,7 @@ class WorkflowExecutionService:
 
         all_completed = all(
             step.status in [StepRunStatus.APPROVED, StepRunStatus.SKIPPED]
-            for step in workflow_run.step_runs
+            for step in workflow_run.steps
         )
 
         if all_completed:

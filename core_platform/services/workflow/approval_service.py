@@ -89,12 +89,12 @@ class ApprovalService:
                 result = await self.session.execute(stmt)
                 proposal = result.scalar_one_or_none()
 
-                if not proposal or not proposal.workflow_instance_id:
+                if not proposal or not proposal.workflow_run_id:
                     return {"success": False, "message": "No active workflow found"}
 
                 # Get current approval step
                 step_run = await self.workflow_query.get_current_approval_step(
-                    proposal.workflow_instance_id,
+                    proposal.workflow_run_id,
                     proposal.account_id
                 )
 
@@ -129,7 +129,7 @@ class ApprovalService:
             if updated_step:
                 # Update proposal status if this was the final approval
                 workflow_run = updated_step.workflow_run
-                if workflow_run and workflow_run.target_type == "CapexProposal":
+                if workflow_run and workflow_run.entity_type == "capex_proposal":
                     # Check if all approval steps are complete
                     all_steps = await self.workflow_query.get_step_runs_for_workflow(
                         workflow_run.id,
@@ -145,7 +145,7 @@ class ApprovalService:
                     if all_approvals_complete:
                         # Update proposal status to approved
                         stmt = select(CapExProposal).where(
-                            CapExProposal.id == workflow_run.target_id
+                            CapExProposal.id == workflow_run.entity_id
                         )
                         result = await self.session.execute(stmt)
                         proposal = result.scalar_one_or_none()
@@ -198,12 +198,12 @@ class ApprovalService:
                 result = await self.session.execute(stmt)
                 proposal = result.scalar_one_or_none()
 
-                if not proposal or not proposal.workflow_instance_id:
+                if not proposal or not proposal.workflow_run_id:
                     return {"success": False, "message": "No active workflow found"}
 
                 # Get current approval step
                 step_run = await self.workflow_query.get_current_approval_step(
-                    proposal.workflow_instance_id,
+                    proposal.workflow_run_id,
                     proposal.account_id
                 )
 
@@ -238,9 +238,9 @@ class ApprovalService:
             if updated_step:
                 # Update proposal status to rejected
                 workflow_run = updated_step.workflow_run
-                if workflow_run and workflow_run.target_type == "CapexProposal":
+                if workflow_run and workflow_run.entity_type == "capex_proposal":
                     stmt = select(CapExProposal).where(
-                        CapExProposal.id == workflow_run.target_id
+                        CapExProposal.id == workflow_run.entity_id
                     )
                     result = await self.session.execute(stmt)
                     proposal = result.scalar_one_or_none()
