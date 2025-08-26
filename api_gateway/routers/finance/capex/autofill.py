@@ -97,10 +97,10 @@ async def autofill(
     # Build user context
     user_context = UserContext(
         user_id=str(current_user.id),
-        email=current_user.email,
         account_id=str(current_user.account_id),
         workspace_id=str(current_user.workspace_id),
-        role_id=str(current_user.role_id) if hasattr(current_user, 'role_id') else None
+        department=getattr(current_user, 'department', None),
+        role=getattr(current_user, 'role', None)
     )
     
     # Initialize service
