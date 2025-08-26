@@ -28,14 +28,27 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
     file_type = Column(String(50), nullable=False, default='CSV')  # CSV, XLSX
 
     # Upload results
-    status = Column(String(20), nullable=False, default='PROCESSING')  # PROCESSING, SUCCESS, FAILED
+    status = Column(String(20), nullable=False, default='PROCESSING')  # PROCESSING, SUCCESS, PARTIAL, FAILED
     projects_created = Column(Integer, default=0, nullable=False)
     projects_updated = Column(Integer, default=0, nullable=False)
     projects_skipped = Column(Integer, default=0, nullable=False)
+    
+    # Additional statistics
+    total_rows = Column(Integer, default=0, nullable=False)
+    total_successful = Column(Integer, default=0, nullable=False)
+    total_failed = Column(Integer, default=0, nullable=False)
+    success_rate = Column(Integer, default=0, nullable=False)  # Stored as percentage (0-100)
 
     # Error tracking
     error_details = Column(JSONB, nullable=False, default=[])  # List of error messages
+    error_count = Column(Integer, default=0, nullable=False)  # Total number of errors
     processing_notes = Column(Text, nullable=True)  # Processing notes
+    
+    # User-friendly message
+    message = Column(Text, nullable=True)  # Pre-formatted status message
+    
+    # Processing metadata
+    processing_time = Column(Integer, nullable=True)  # Processing time in milliseconds
 
     # User who performed the upload
     uploaded_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
@@ -49,8 +62,11 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
         return f"<AOPUploadHistory(id={self.id}, filename={self.filename}, status={self.status})>"
 
     @property
-    def success_rate(self) -> float:
-        """Calculate success rate of the upload."""
+    def calculated_success_rate(self) -> float:
+        """Calculate success rate of the upload (for backwards compatibility)."""
+        if hasattr(self, 'success_rate') and self.success_rate is not None:
+            return float(self.success_rate)
+        # Fallback calculation if field not set
         total_processed = self.projects_created + self.projects_updated + self.projects_skipped
         if total_processed == 0:
             return 0.0
@@ -59,10 +75,15 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
 
     @property
     def is_successful(self) -> bool:
-        """Check if upload was successful."""
-        return self.status == 'SUCCESS'
+        """Check if upload was fully successful."""
+        return self.status in ['SUCCESS', 'success']
+    
+    @property
+    def is_partial_success(self) -> bool:
+        """Check if upload was partially successful."""
+        return self.status in ['PARTIAL', 'partial']
 
     @property
     def has_errors(self) -> bool:
         """Check if upload has any errors."""
-        return bool(self.error_details) if self.error_details else False
+        return self.error_count > 0 if hasattr(self, 'error_count') else bool(self.error_details)

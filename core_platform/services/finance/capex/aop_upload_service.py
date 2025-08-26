@@ -353,6 +353,9 @@ class AOPUploadService:
                     default_workspace = workspace_result.scalar_one_or_none()
                 
                 if default_workspace:
+                    # Calculate success rate as integer percentage
+                    success_rate_int = int(round((total_successful / total_attempted * 100) if total_attempted > 0 else 0))
+                    
                     upload_history = AOPUploadHistory(
                         account_id=account_id,
                         workspace_id=default_workspace.id,
@@ -360,12 +363,19 @@ class AOPUploadService:
                         original_filename=filename,
                         file_size=len(file) if isinstance(file, bytes) else 0,
                         file_type=filename.split('.')[-1].upper() if '.' in filename else 'CSV',
-                        status=status.upper(),
+                        status=status.upper(),  # Store as uppercase
                         projects_created=projects_created,
                         projects_updated=projects_updated,
                         projects_skipped=projects_skipped,
+                        total_rows=len(rows),
+                        total_successful=total_successful,
+                        total_failed=len(errors),
+                        success_rate=success_rate_int,
                         error_details=errors[:10] if errors else [],  # Store first 10 errors
+                        error_count=len(errors),
                         processing_notes=f"Processed {len(rows)} rows from {filename}. FY: {fiscal_year or 'Not specified'}. Note: {version_note or 'None'}",
+                        message=self._get_status_message(status, total_successful, len(errors)),
+                        processing_time=int(processing_time * 1000),  # Convert to milliseconds
                         uploaded_by=user_id,
                         uploaded_at=datetime.utcnow(),
                         processed_at=datetime.utcnow(),
@@ -375,7 +385,7 @@ class AOPUploadService:
                     
                 self.session.add(upload_history)
                 await self.session.commit()
-                logger.info(f"Saved upload history with ID: {upload_history.id}")
+                logger.info(f"Saved upload history with ID: {upload_history.id}, status: {status.upper()}, success_rate: {success_rate_int}%")
                 
         except Exception as history_error:
             logger.error(f"Failed to save upload history: {history_error}", exc_info=True)
