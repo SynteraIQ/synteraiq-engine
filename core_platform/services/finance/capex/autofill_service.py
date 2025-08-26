@@ -459,8 +459,10 @@ class CapExAutofillService:
                     task_type="extraction",
                     prompt=formatted_prompt,
                     output_format=OutputFormat.JSON,
-                    temperature=extraction_prompt.temperature or 0.1,
-                    max_tokens=extraction_prompt.max_tokens or 2000,
+                    context={
+                        "temperature": extraction_prompt.temperature or 0.1,
+                        "max_tokens": extraction_prompt.max_tokens or 2000
+                    },
                     cache_enabled=True
                 )
                 
