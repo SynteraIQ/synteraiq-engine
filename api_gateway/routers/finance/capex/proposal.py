@@ -382,13 +382,22 @@ async def submit_proposal(
     
     # Check if a workflow definition already exists for this workspace
     logger.info(f"[2/6] Checking for existing workflow definition...")
+    
+    # Determine workflow category based on proposal
+    workflow_category = "unbudgeted" if existing.aop_project_id is None else "budgeted"
+    logger.info(f"  Proposal has aop_project_id={existing.aop_project_id}, using category: {workflow_category}")
+    
+    # Check for existing workflow definition with the specific category
+    # Using JSONB operator for PostgreSQL
+    from sqlalchemy import text
     stmt = select(WorkflowDefinition).where(
         WorkflowDefinition.workspace_id == current_user.workspace_id,
         WorkflowDefinition.workflow_type == 'capex_approval',
+        text(f"definition->>'category' = '{workflow_category}'"),
         WorkflowDefinition.is_active == True,
         WorkflowDefinition.deleted_at.is_(None)
     )
-    logger.info(f"  Query: workspace_id={current_user.workspace_id}, type=capex_approval, is_active=True")
+    logger.info(f"  Query: workspace_id={current_user.workspace_id}, type=capex_approval, category={workflow_category}, is_active=True")
     result = await session.execute(stmt)
     workflow_def = result.scalar_one_or_none()
     

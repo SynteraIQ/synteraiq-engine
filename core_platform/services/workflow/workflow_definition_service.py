@@ -224,6 +224,7 @@ class WorkflowDefinitionService:
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             template_id=None,  # Will link to template later
+            account_id=account_id,  # Required for tenant scoping
             workspace_id=workspace_id,
             name="Budgeted CapEx Approval",
             description="Standard approval workflow for budgeted capital expenditure proposals",
@@ -362,10 +363,11 @@ class WorkflowDefinitionService:
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             template_id=None,
+            account_id=account_id,  # Required for tenant scoping
             workspace_id=workspace_id,
             name="Unbudgeted CapEx Approval",
             description="Stricter approval workflow for unbudgeted capital expenditure proposals",
-            workflow_type="capex_approval_unbudgeted",
+            workflow_type="capex_approval",  # Same type, different category in definition
             is_active=True,
             definition=schema_json,  # Use 'definition' field for schema
             settings={
@@ -458,10 +460,11 @@ class WorkflowDefinitionService:
         workflow_def = WorkflowDefinition(
             id=uuid4(),
             template_id=None,
+            account_id=account_id,  # Required for tenant scoping
             workspace_id=workspace_id,
             name="Cross-Utilization Approval",
             description="Workflow for approving budget reallocation between projects and departments",
-            workflow_type="cross_utilization",
+            workflow_type="capex_approval",  # Same type, different category in definition
             is_active=True,
             definition=schema_json,  # Use 'definition' field for schema
             settings={
@@ -599,8 +602,8 @@ class WorkflowDefinitionService:
         # Convert amount to Lacs for comparison
         amount_in_lacs = float(amount) / 100000
         
-        # Get approval matrix from schema
-        approval_matrix = workflow_def.schema_json.get("approval_matrix", [])
+        # Get approval matrix from definition field (fixed from schema_json)
+        approval_matrix = workflow_def.definition.get("approval_matrix", [])
         
         # Find the matching threshold range
         for threshold in approval_matrix:
