@@ -182,11 +182,19 @@ async def autofill(
             else:
                 logger.debug(f"  ✗ {field_name}: Not found or empty")
         
-        # Get specific fields with defaults
+        # Get specific fields with defaults, handling nested structures
         proposal_number = extracted_data.get('proposal_number', '')
         project_name = extracted_data.get('project_name', extracted_data.get('name', ''))
         description = extracted_data.get('description', '')
-        justification = extracted_data.get('justification', '')
+        
+        # Handle justification - could be string or dict
+        justification_value = extracted_data.get('justification', '')
+        if isinstance(justification_value, dict):
+            # Extract business_need from nested structure
+            justification = justification_value.get('business_need', '')
+        else:
+            justification = justification_value if justification_value and str(justification_value) != 'NOT_FOUND' else ''
+        
         estimated_cost = extracted_data.get('estimated_cost', extracted_data.get('budget_requested', 0))
         currency = extracted_data.get('currency', 'INR')
         timeline = extracted_data.get('timeline', '')
@@ -196,18 +204,33 @@ async def autofill(
         roi_analysis = None
         roi_percentage = extracted_data.get('roi_percentage')
         payback_months = extracted_data.get('payback_months')
-        if roi_percentage or payback_months:
-            roi_analysis = {
-                "percentage": roi_percentage,
-                "payback_months": payback_months
-            }
+        
+        # Clean up NOT_FOUND values
+        if roi_percentage and str(roi_percentage) != 'NOT_FOUND':
+            if payback_months and str(payback_months) != 'NOT_FOUND':
+                roi_analysis = {
+                    "percentage": roi_percentage,
+                    "payback_months": payback_months
+                }
         
         # Build cost breakdown if available
         cost_breakdown = None
-        if estimated_cost:
-            cost_breakdown = {
-                "total": estimated_cost
-            }
+        if estimated_cost and estimated_cost != 0 and str(estimated_cost) != 'NOT_FOUND':
+            # Handle if cost_breakdown is already a dict
+            breakdown_value = extracted_data.get('cost_breakdown')
+            if isinstance(breakdown_value, dict):
+                cost_breakdown = breakdown_value
+            else:
+                cost_breakdown = {
+                    "total": estimated_cost
+                }
+        
+        # Handle risks field - ensure it's a list
+        risks_value = extracted_data.get('risks', [])
+        if isinstance(risks_value, list):
+            risks = [r for r in risks_value if r and str(r) != 'NOT_FOUND']
+        else:
+            risks = []
         
         return AutoFillResponse(
             proposal_number=proposal_number,
@@ -221,7 +244,7 @@ async def autofill(
             confidence_scores=confidence_scores,
             cost_breakdown=cost_breakdown,
             roi_analysis=roi_analysis,
-            risks=extracted_data.get('risks', []),
+            risks=risks,
             overall_confidence=round(metadata.get('overall_confidence', 0.5) * 100, 1),  # Convert to percentage
             extraction_method="ai_enhanced",
             processing_time_ms=processing_time_ms,
