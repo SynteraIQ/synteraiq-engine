@@ -165,7 +165,7 @@ if enable_cors:
     # Add CORS middleware for local development only
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:8000"],
+        allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:8000","*"],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -177,25 +177,25 @@ else:
 # Trusted hosts - optional security layer
 # In production, nginx/proxy typically handles this
 # Set TRUSTED_HOSTS=["*"] to disable host checking
-trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
-if trusted_hosts_str != '["*"]':
-    try:
-        import json
-        trusted_hosts = json.loads(trusted_hosts_str)
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
-        logger.info(f"TrustedHostMiddleware enabled with hosts: {trusted_hosts}")
-    except Exception as e:
-        logger.warning(f"Failed to parse TRUSTED_HOSTS, skipping middleware: {e}")
-else:
-    logger.info("TrustedHostMiddleware disabled - accepting all hosts")
+# trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
+# if trusted_hosts_str != '["*"]':
+#     try:
+#         import json
+#         trusted_hosts = json.loads(trusted_hosts_str)
+#         app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+#         logger.info(f"TrustedHostMiddleware enabled with hosts: {trusted_hosts}")
+#     except Exception as e:
+#         logger.warning(f"Failed to parse TRUSTED_HOSTS, skipping middleware: {e}")
+# else:
+#     logger.info("TrustedHostMiddleware disabled - accepting all hosts")
 
-# HTTPS redirect - read directly from environment
-enable_https = os.getenv("ENABLE_HTTPS_REDIRECT", "false").lower() == "true"
-if enable_https:
-    app.add_middleware(HTTPSRedirectMiddleware)
-    logger.info("HTTPS redirect middleware enabled")
-else:
-    logger.info("HTTPS redirect middleware disabled")
+# # HTTPS redirect - read directly from environment
+# enable_https = os.getenv("ENABLE_HTTPS_REDIRECT", "false").lower() == "true"
+# if enable_https:
+#     app.add_middleware(HTTPSRedirectMiddleware)
+#     logger.info("HTTPS redirect middleware enabled")
+# else:
+#     logger.info("HTTPS redirect middleware disabled")
 
 
 # ----------------------------------------------------------------------------
