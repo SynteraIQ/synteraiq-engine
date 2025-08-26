@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from fastapi.responses import JSONResponse
@@ -156,54 +155,24 @@ app = FastAPI(
 # ----------------------------------------------------------------------------
 # Middleware (production)
 # ----------------------------------------------------------------------------
-# CORS: Only add if enabled (disable when nginx handles CORS)
-# Skip config.py - read directly from environment
-enable_cors = os.getenv("ENABLE_CORS_MIDDLEWARE", "false").lower() == "true"
+# CORS is handled by nginx/proxy in production
+# For local development, use a proxy or configure your frontend appropriately
+logger.info("CORS handling delegated to nginx/proxy layer")
 
-if enable_cors:
-    logger.info("CORS middleware enabled in application")
-    # Read CORS origins directly from environment
-    cors_origins_str = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000"]')
+# Trusted hosts - optional security layer
+# In production, nginx/proxy typically handles this
+# Set TRUSTED_HOSTS=["*"] to disable host checking
+trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
+if trusted_hosts_str != '["*"]':
     try:
         import json
-        allow_origins = json.loads(cors_origins_str)
-        logger.info(f"CORS origins loaded: {allow_origins}")
-    except:
-        allow_origins = ["*"]
-        logger.warning(f"Failed to parse CORS_ALLOW_ORIGINS, using wildcard: {cors_origins_str}")
-    
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=allow_origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "Accept", "Accept-Language", "Content-Language"],
-        expose_headers=["X-Request-ID", "X-Response-Time"],
-        max_age=600,
-    )
-    logger.info(f"CORS middleware configured with origins: {allow_origins}")
+        trusted_hosts = json.loads(trusted_hosts_str)
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+        logger.info(f"TrustedHostMiddleware enabled with hosts: {trusted_hosts}")
+    except Exception as e:
+        logger.warning(f"Failed to parse TRUSTED_HOSTS, skipping middleware: {e}")
 else:
-    logger.info("CORS middleware disabled - expecting nginx/proxy to handle CORS")
-
-# Trusted hosts - read directly from environment
-trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
-try:
-    import json
-    trusted_hosts = json.loads(trusted_hosts_str)
-    # Convert wildcard patterns for TrustedHostMiddleware
-    # FastAPI's TrustedHostMiddleware uses fnmatch which supports * wildcards
-    logger.info(f"Trusted hosts loaded: {trusted_hosts}")
-except:
-    trusted_hosts = ["*"]
-    logger.warning(f"Failed to parse TRUSTED_HOSTS, using wildcard: {trusted_hosts_str}")
-
-# Only add TrustedHostMiddleware if not using wildcard (for security)
-# Wildcard ["*"] means accept all hosts (less secure but avoids issues)
-if trusted_hosts != ["*"]:
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
-    logger.info(f"TrustedHostMiddleware enabled with hosts: {trusted_hosts}")
-else:
-    logger.warning("TrustedHostMiddleware disabled - accepting all hosts (less secure)")
+    logger.info("TrustedHostMiddleware disabled - accepting all hosts")
 
 # HTTPS redirect - read directly from environment
 enable_https = os.getenv("ENABLE_HTTPS_REDIRECT", "false").lower() == "true"
