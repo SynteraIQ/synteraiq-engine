@@ -64,36 +64,47 @@ class ChatService(BaseService):
         super().__init__(session)
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
     
-    async def send_message(
+    def get_service_name(self) -> str:
+        """Get service name for logging and identification."""
+        return "ChatService"
+    
+    async def process_message(
         self,
         message: str,
+        agent_type: str,
         user_id: UUID,
-        workspace_id: UUID,
+        # workspace_id: UUID,
         account_id: UUID,
         context: Optional[Dict[str, Any]] = None
-    ) -> ChatResponse:
+    ) -> Dict[str, Any]:
         """
         Process a chat message and return AI response.
         
         Args:
             message: User's message
+            agent_type: Type of AI agent to use
             user_id: ID of the user sending the message
-            workspace_id: Current workspace context
+            # workspace_id: Current workspace context
             account_id: Account for multi-tenant isolation
             context: Additional context (current page, entity data, etc.)
             
         Returns:
-            ChatResponse with AI-generated response and suggestions
+            Dictionary with AI-generated response content and metadata
         """
         self.logger.info(
             "Processing chat message",
             extra={
                 "user_id": str(user_id),
-                "workspace_id": str(workspace_id),
+                # "workspace_id": str(workspace_id),
                 "account_id": str(account_id),
+                "agent_type": agent_type,
                 "message_length": len(message)
             }
         )
+        
+        # For MVP, use a simplified approach without workspace_id
+        # In production, you'd get workspace_id from user context
+        workspace_id = account_id  # Temporary workaround
         
         # Build context for AI
         ai_context = await self._build_context(
@@ -111,13 +122,22 @@ class ChatService(BaseService):
         
         # Log interaction for audit
         await self._log_interaction(
+            session=self.session,
             user_id=user_id,
             workspace_id=workspace_id,
             message=message,
             response=response.message
         )
         
-        return response
+        # Return format expected by the router
+        return {
+            "content": response.message,
+            "metadata": {
+                "suggestions": response.suggestions,
+                "actions": response.actions,
+                "agent_type": agent_type
+            }
+        }
     
     async def get_suggestions(
         self,

@@ -46,18 +46,46 @@ class DepartmentService:
         Returns:
             Department entity
         """
-        # Try to find existing department
+        # Try to find existing department by name
         department = await self.find_by_name(account_id, department_name)
         
         if not department:
-            # Create new department - use name as code for simplicity
+            # Generate base code from name
+            base_code = department_name.upper().replace(' ', '_')[:10]  # Limit to 10 chars
+            code = base_code
+            
+            # Check if a department with this code already exists
+            counter = 1
+            while True:
+                existing_by_code = await self.find_by_code(account_id, code)
+                
+                if not existing_by_code:
+                    # Code is available, create the department
+                    break
+                    
+                # If the existing department has the same name (case-insensitive), use it
+                if existing_by_code.name.lower() == department_name.lower():
+                    logger.info(f"Found existing department with same name (different case): '{existing_by_code.name}'")
+                    return existing_by_code
+                
+                # Generate a new code with counter suffix
+                counter += 1
+                code = f"{base_code[:8]}_{counter}"  # Ensure we don't exceed length limits
+                
+                if counter > 99:
+                    # Fallback to UUID suffix if too many conflicts
+                    import uuid
+                    code = f"{base_code[:6]}_{uuid.uuid4().hex[:4].upper()}"
+                    break
+            
+            # Create new department with unique code
             department = await self.create_department(
                 account_id=account_id,
                 name=department_name,
-                code=department_name.upper().replace(' ', '_'),  # Simple: use name as code
+                code=code,
                 user_id=user_id
             )
-            logger.info(f"Created new department: {department_name} with ID {department.id}")
+            logger.info(f"Created new department: '{department_name}' with code '{code}' and ID {department.id}")
         
         return department
     
