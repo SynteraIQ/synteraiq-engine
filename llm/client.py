@@ -208,11 +208,20 @@ class EnhancedLLMClient:
             )
             
             # Build LLM request
+            # Use max_tokens and temperature from context if provided, otherwise use defaults
+            max_tokens = self._get_max_tokens(request.task_type)
+            if request.context and "max_tokens" in request.context:
+                max_tokens = request.context["max_tokens"]
+            
+            temperature = self._get_temperature(request.task_type)    
+            if request.context and "temperature" in request.context:
+                temperature = request.context["temperature"]
+                
             llm_request = LLMRequest(
                 messages=messages,
                 model=None,  # Router will select
-                temperature=self._get_temperature(request.task_type),
-                max_tokens=self._get_max_tokens(request.task_type),
+                temperature=temperature,
+                max_tokens=max_tokens,
                 response_format={"type": "json_object"} if request.output_format == OutputFormat.JSON else None,
                 stream=request.stream,
                 user_id=request.user_id,
@@ -417,7 +426,7 @@ class EnhancedLLMClient:
     def _get_max_tokens(self, task_type: str) -> int:
         """Get max tokens for task type"""
         max_tokens = {
-            "extraction": 200,
+            "extraction": 2000,  # Increased for JSON extraction
             "classification": 50,
             "validation": 200,
             "summarization": 500,

@@ -471,7 +471,7 @@ class CapExAutofillService:
                     output_format=OutputFormat.JSON,
                     context={
                         "temperature": extraction_prompt.temperature or 0.1,
-                        "max_tokens": extraction_prompt.max_tokens or 2000
+                        "max_tokens": 4000  # Increase to ensure complete JSON response
                     },
                     cache_enabled=True
                 )
