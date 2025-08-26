@@ -122,9 +122,21 @@ async def autofill(
             await file.seek(0)
             
             # Try to decode content based on file type
+            logger.info(f"🔍 Content type check: isinstance(content, bytes)={isinstance(content, bytes)}, type={type(content)}")
+            logger.info(f"🔍 File content_type: {file.content_type}")
+            logger.info(f"🔍 Filename: {file.filename}, ends with .docx: {file.filename.lower().endswith('.docx')}")
+            
             if isinstance(content, bytes):
                 # Check if it's a DOCX file
-                if file.content_type and 'wordprocessingml' in file.content_type.lower() or file.filename.lower().endswith('.docx'):
+                is_docx = False
+                if file.content_type and 'wordprocessingml' in file.content_type.lower():
+                    is_docx = True
+                    logger.info(f"📄 DOCX detected by content_type: {file.content_type}")
+                elif file.filename.lower().endswith('.docx'):
+                    is_docx = True
+                    logger.info(f"📄 DOCX detected by filename: {file.filename}")
+                
+                if is_docx:
                     logger.info(f"📄 DOCX file detected: {file.filename}")
                     try:
                         # Extract text from DOCX
