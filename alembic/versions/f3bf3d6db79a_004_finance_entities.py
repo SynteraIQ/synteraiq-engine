@@ -138,7 +138,7 @@ def upgrade() -> None:
         sa.Column('fiscal_year', sa.Integer(), nullable=False),
         sa.Column('submission_count', sa.Integer(), server_default=sa.text('0'), nullable=False),
         sa.Column('workflow_definition_id', sa.UUID(), nullable=True),
-        sa.Column('workflow_instance_id', sa.String(length=100), nullable=True),
+        sa.Column('workflow_run_id', sa.UUID(), nullable=True),
         sa.Column('workflow_state', postgresql.JSON(astext_type=sa.Text()), server_default=sa.text("'{}'"), nullable=False),
         sa.Column('submitted_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('approved_at', sa.DateTime(timezone=True), nullable=True),

@@ -8,18 +8,25 @@ Router (api_gateway/routers/) → Service (core_platform/services/) → Reposito
 ```
 
 **CRITICAL RULES:**
-- **Routers**: HTTP only, NO business logic, NO direct DB access, MUST use services
+- **Routers**: HTTP only, NO business logic, NO direct DB access, NO repository imports, MUST use services
 - **Services**: ALL business logic, orchestrates repositories, handles transactions
 - **Repositories**: Database operations ONLY (in core_platform/repositories/), extends BaseRepository
 - **Entities**: SQLAlchemy models, NO business logic
 
-**Communication Rules:**
+**🚨 STRICT COMMUNICATION RULES:**
 - Router → Service: ALWAYS (never skip to repository/entity)
 - Service → Repository: ALWAYS (never direct DB queries)
 - Service → Service: ALLOWED (for complex operations)
 - Repository → Entity: Direct access
 - Router MUST use Response Models (Pydantic) for API contracts
 - Service returns entities, Router converts to Response Models
+
+**❌ FORBIDDEN IN ROUTERS:**
+- NO `from core_platform.repositories import ...`
+- NO `Repository(session)` instantiation
+- NO `await repo.get_by_id()` calls
+- NO `select()`, `insert()`, `update()` statements
+- NO direct entity manipulation
 
 **Example:**
 ```python
@@ -30,11 +37,44 @@ async def get_upload_history(session: AsyncSession = Depends(get_async_session))
     result = await service.get_upload_history(...)
     return AOPUploadHistoryResponse.from_entity(result)
 
-# ❌ WRONG - Router directly queries database
-@router.get("/upload-history")
-async def get_upload_history(session: AsyncSession = Depends(get_async_session)):
-    stmt = select(AOPUploadHistory).where(...)  # NO! Router shouldn't touch DB
-    result = await session.execute(stmt)
+# ❌ WRONG - Router directly accesses repositories/database
+@router.get("/workflow/{id}")
+async def get_workflow(session: AsyncSession = Depends(get_async_session)):
+    # WRONG - Router importing repository
+    from core_platform.repositories.workflow import WorkflowRunRepository
+    repo = WorkflowRunRepository(session)  # NO!
+    result = await repo.get_by_id(...)      # NO!
+    
+    # Also WRONG - Direct DB queries in router
+    stmt = select(WorkflowRun).where(...)   # NO!
+    result = await session.execute(stmt)    # NO!
+```
+
+**🔧 HOW TO FIX ARCHITECTURE VIOLATIONS:**
+
+When you see router code like this:
+```python
+# ❌ VIOLATION EXAMPLE from workflow/execution.py
+execution_service = WorkflowExecutionService(session)
+workflow_run = await execution_service.run_repo.get_by_id(run_id)  # NO!
+steps = await execution_service.step_repo.find_by_workflow_run(run_id)  # NO!
+```
+
+**Fix by moving to service layer:**
+```python
+# ✅ CORRECT - Router calls service method
+@router.get("/workflows/runs/{run_id}")
+async def get_workflow_run(run_id: UUID, session: AsyncSession = Depends(get_async_session)):
+    service = WorkflowExecutionService(session)
+    workflow_data = await service.get_workflow_run_with_steps(run_id)  # Service method
+    return WorkflowRunDetailResponse.from_entity(workflow_data)
+
+# ✅ CORRECT - Service handles all repository access
+class WorkflowExecutionService:
+    async def get_workflow_run_with_steps(self, run_id: UUID):
+        workflow_run = await self.run_repo.get_by_id(run_id)
+        steps = await self.step_repo.find_by_workflow_run(run_id)
+        return {"workflow_run": workflow_run, "steps": steps}
 ```
 
 ### 2. Project Structure

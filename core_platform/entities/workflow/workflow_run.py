@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import WorkspaceEntityMixin
+from core_platform.entities.mixins import TenantScopedMixin, WorkspaceScopedMixin
 from core_platform.constants import (
     RUN_STATUS_PENDING,
     RUN_STATUS_RUNNING,
@@ -28,7 +28,7 @@ from core_platform.constants import (
 )
 
 
-class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
+class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     A runtime instance of a workflow definition.
     
@@ -75,12 +75,8 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         comment="ID of the business entity"
     )
     
-    entity_data = Column(
-        JSON,
-        nullable=False,
-        default=dict,
-        comment="Snapshot of entity data at workflow start"
-    )
+    # Note: entity_data is stored in the 'context' JSON field
+    # The context field contains both workflow context and entity snapshot data
     
     # ========== Execution State ==========
     status = Column(
@@ -188,6 +184,9 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
         foreign_keys=[cancelled_by]
     )
     
+    # Step runs relationship - defined via backref in StepRun entity
+    # Accessible via 'steps' attribute
+    
     # ========== Properties ==========
     @property
     def duration_seconds(self) -> Optional[float]:
@@ -196,23 +195,19 @@ class WorkflowRun(BaseEntity, WorkspaceEntityMixin):
             return (self.completed_at - self.started_at).total_seconds()
         return None
     
-    @property
-    def context(self) -> dict:
-        """Get context from metadata"""
-        if isinstance(self.context, dict):
-            return self.context.get('context', {})
-        return {}
+    # Removed context property - it was shadowing the column
+    # Context is a JSON column that stores workflow context data
     
     @property
     def input_data(self) -> dict:
-        """Get input data from metadata"""
+        """Get input data from context"""
         if isinstance(self.context, dict):
             return self.context.get('input', {})
         return {}
     
     @property
     def output_data(self) -> dict:
-        """Get output data from metadata"""
+        """Get output data from context"""
         if isinstance(self.context, dict):
             return self.context.get('output', {})
         return {}

@@ -28,7 +28,7 @@ from core_platform.db.async_session import get_async_session as get_db_session
 import api_gateway.dependencies as deps
 
 router = APIRouter(
-    prefix="/api/workflows/definitions",
+    prefix="/workflows/definitions",
     tags=["Workflow Definitions"],
     responses={
         401: {"description": "Unauthorized"},

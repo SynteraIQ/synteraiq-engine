@@ -232,7 +232,6 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         """
         query = (
             select(WorkflowRun)
-            .options(selectinload(WorkflowRun.step_runs))
             .where(WorkflowRun.id == workflow_run_id)
         )
         

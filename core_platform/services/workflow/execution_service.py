@@ -20,6 +20,7 @@ from core_platform.repositories import (
     WorkflowDefinitionRepository,
     WorkflowRunRepository
 )
+from core_platform.repositories.workflow.step_run import StepRunRepository
 from flow.core.models import WorkflowDefinition as WorkflowModel
 from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
 
@@ -36,6 +37,7 @@ class WorkflowExecutionService:
         self.temporal_client = temporal_client
         self.definition_repo = WorkflowDefinitionRepository(session)
         self.run_repo = WorkflowRunRepository(session)
+        self.step_repo = StepRunRepository(session)
 
     async def start_workflow_run(
         self,

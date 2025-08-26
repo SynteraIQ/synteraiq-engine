@@ -13,7 +13,7 @@ class BaseRequest(BaseModel):
     model_config = ConfigDict(
         str_strip_whitespace=True,
         use_enum_values=True,
-        extra="forbid",  # reject unknown fields (safer contracts)
+        extra="ignore",  # ignore unknown fields for better client compatibility
     )
 
     # Common, optional helpers you can leverage broadly

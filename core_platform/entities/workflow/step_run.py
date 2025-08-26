@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from ..base import BaseEntity
-from ..mixins import WorkspaceEntityMixin
+from ..mixins import TenantScopedMixin, WorkspaceScopedMixin
 from core_platform.constants import (
     STEP_STATUS_PENDING,
     STEP_STATUS_RUNNING,
@@ -40,7 +40,7 @@ from core_platform.constants import (
 )
 
 
-class StepRun(BaseEntity, WorkspaceEntityMixin):
+class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     """
     Execution record for an individual workflow step.
     

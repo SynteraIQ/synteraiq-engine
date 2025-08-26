@@ -7,7 +7,7 @@ workflow runs with proper snapshot creation and Temporal integration.
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,7 +31,7 @@ import api_gateway.dependencies as deps
 from core_platform.services.finance.capex import CapExProposalService
 
 router = APIRouter(
-    prefix="/api/workflows/runs",
+    prefix="/workflows/runs",
     tags=["Workflow Runs"],
     responses={
         401: {"description": "Unauthorized"},
@@ -42,37 +42,57 @@ router = APIRouter(
 
 def _convert_run_to_response(
     run: WorkflowRun,
-    include_steps: bool = False
+    steps: list = None
 ) -> WorkflowRunResponse:
     """Convert WorkflowRun entity to response model."""
     # Calculate elapsed time
     elapsed_hours = None
     if run.started_at:
-        elapsed = datetime.utcnow() - run.started_at
+        # Make sure we have timezone-aware datetime for comparison
+        now_utc = datetime.now(timezone.utc)
+        started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=timezone.utc)
+        elapsed = now_utc - started
         elapsed_hours = round(elapsed.total_seconds() / 3600, 2)
     
-    # Check if overdue
+    # Check if overdue (WorkflowRun doesn't have timeout_at yet)
     is_overdue = False
-    if run.timeout_at and datetime.utcnow() > run.timeout_at:
-        is_overdue = True
+    # TODO: Add timeout support when needed
+    # if hasattr(run, 'timeout_at') and run.timeout_at:
+    #     now_utc = datetime.now(timezone.utc)
+    #     timeout = run.timeout_at if run.timeout_at.tzinfo else run.timeout_at.replace(tzinfo=timezone.utc)
+    #     is_overdue = now_utc > timeout
+    
+    # Get current step info if available
+    current_step_name = None
+    current_step = 0
+    total_steps = 0
+    
+    if steps:
+        total_steps = len(steps)
+        # Find the first pending/running step as current
+        for idx, step in enumerate(steps):
+            if step.status in ["pending", "in_progress", "running"]:
+                current_step = idx + 1
+                current_step_name = step.step_name
+                break
+        # If no pending/running, we're at the end
+        if current_step == 0 and total_steps > 0:
+            current_step = total_steps
     
     return WorkflowRunResponse(
         id=run.id,
-        workflow_id=run.workflow_id,
-        definition_id=run.definition_id,
-        definition_version=run.definition_version,
-        target_entity_type=run.target_entity_type,
-        target_entity_id=run.target_entity_id,
+        workflow_definition_id=run.workflow_definition_id,
+        entity_type=run.entity_type,
+        entity_id=run.entity_id,
         status=run.status,
-        context=run.context or {},
-        resubmitted_from=run.resubmitted_from,
-        revision_comment=run.revision_comment,
-        created_at=run.created_at,
+        current_step=current_step,
+        total_steps=total_steps,
+        current_step_name=current_step_name,
         started_at=run.started_at,
         completed_at=run.completed_at,
-        timeout_at=run.timeout_at,
-        elapsed_hours=elapsed_hours,
-        is_overdue=is_overdue
+        error_message=run.error_message if hasattr(run, 'error_message') else None,
+        context=run.context or {},
+        output_data=run.output_data if hasattr(run, 'output_data') else None
     )
 
 def _convert_step_to_response(
@@ -83,25 +103,34 @@ def _convert_step_to_response(
     # Check if step is active
     is_active = step.status in ["pending", "in_progress"]
     
-    # Check if current user can approve
+    # Check if current user can approve (get from context)
+    assigned_to = step.context.get('assigned_to', []) if step.context else []
+    approvals_received = step.context.get('approvals_received', []) if step.context else []
+    
     can_approve = (
         is_active and 
-        str(current_user_id) in (step.assigned_to or []) and
-        str(current_user_id) not in (step.approvals_received or [])
+        str(current_user_id) in assigned_to and
+        str(current_user_id) not in approvals_received
     )
     
     return StepRunResponse(
         id=step.id,
         step_id=step.step_id,
+        step_name=step.step_name,  # Add step_name from entity
         status=step.status,
-        assigned_to=step.assigned_to or [],
-        approvals_received=step.approvals_received or [],
         started_at=step.started_at,
         completed_at=step.completed_at,
-        created_at=step.created_at,
-        updated_at=step.updated_at,
-        is_active=is_active,
-        can_approve=can_approve
+        error_message=step.error_message if hasattr(step, 'error_message') else None,
+        input_data=step.context.get('input_data', {}) if step.context else {},
+        output_data=step.result or {},
+        metadata={
+            "assigned_to": assigned_to,
+            "approvals_received": approvals_received,
+            "created_at": step.created_at.isoformat() if step.created_at else None,
+            "updated_at": step.updated_at.isoformat() if step.updated_at else None,
+            "is_active": is_active,
+            "can_approve": can_approve
+        }
     )
 
 @router.post(
@@ -132,7 +161,7 @@ async def start_workflow_run(
             "account_id": str(current_user.account_id),
             "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
             "initiated_by": current_user.email,
-            "initiated_at": datetime.utcnow().isoformat(),
+            "initiated_at": datetime.now(timezone.utc).isoformat(),
             **request.context_extra  # Merge additional context
         }
         
@@ -210,14 +239,17 @@ async def get_workflow_run(
     """
     execution_service = WorkflowExecutionService(session)
     
-    # Get run with steps
-    workflow_run = await execution_service.run_repo.get_run_with_steps(run_id)
+    # Get run and steps separately to avoid greenlet issues
+    workflow_run = await execution_service.run_repo.get_by_id(run_id)
     
     if not workflow_run:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workflow run {run_id} not found"
         )
+    
+    # Get steps separately
+    steps = await execution_service.step_repo.find_by_workflow_run(run_id)
     
     # Verify access (check context for account/workspace)
     run_account = workflow_run.context.get("account_id") if workflow_run.context else None
@@ -227,41 +259,39 @@ async def get_workflow_run(
             detail="Access denied to this workflow run"
         )
     
-    # Convert to response
-    run_response = _convert_run_to_response(workflow_run)
+    # Convert to response (pass steps explicitly)
+    run_response = _convert_run_to_response(workflow_run, steps)
     
     # Convert steps
     step_responses = [
         _convert_step_to_response(step, current_user.id)
-        for step in (workflow_run.step_runs or [])
+        for step in (steps or [])
     ]
     
     # Sort steps by creation time
-    step_responses.sort(key=lambda x: x.created_at)
+    step_responses.sort(key=lambda x: x.metadata.get("created_at") or "")
     
-    # Calculate statistics
-    total_steps = len(step_responses)
-    completed_steps = sum(1 for s in step_responses if s.status == "completed")
-    pending_approvals = sum(1 for s in step_responses if s.can_approve)
-    
-    stats = {
-        "total_steps": total_steps,
-        "completed_steps": completed_steps,
-        "pending_steps": total_steps - completed_steps,
-        "pending_approvals": pending_approvals,
-        "progress_percentage": round((completed_steps / total_steps * 100) if total_steps > 0 else 0, 1),
-        "elapsed_hours": run_response.elapsed_hours
-    }
-    
+    # Build the detailed response matching the contract
     response = WorkflowRunDetailResponse(
-        run=run_response,
+        # Base WorkflowRunResponse fields
+        id=run_response.id,
+        workflow_definition_id=run_response.workflow_definition_id,
+        entity_type=run_response.entity_type,
+        entity_id=run_response.entity_id,
+        status=run_response.status,
+        current_step=run_response.current_step,
+        total_steps=run_response.total_steps,
+        current_step_name=run_response.current_step_name,
+        started_at=run_response.started_at,
+        completed_at=run_response.completed_at,
+        error_message=run_response.error_message,
+        context=run_response.context,
+        output_data=run_response.output_data,
+        # Additional detail fields
         steps=step_responses,
-        stats=stats
+        input_data=workflow_run.input_data if hasattr(workflow_run, 'input_data') else {},
+        entity_data=workflow_run.context.get("entity_data", {}) if workflow_run.context else {}
     )
-    
-    # Include snapshot if requested
-    if include_snapshot and workflow_run.definition_snapshot:
-        response.definition_snapshot = workflow_run.definition_snapshot
     
     return response
 
@@ -316,7 +346,7 @@ async def resubmit_workflow_run(
             **original_run.context,
             **request.context_updates,
             "resubmitted_by": current_user.email,
-            "resubmitted_at": datetime.utcnow().isoformat(),
+            "resubmitted_at": datetime.now(timezone.utc).isoformat(),
             "revision_number": original_run.context.get("revision_number", 0) + 1
         }
         
@@ -409,7 +439,7 @@ async def list_workflow_runs(
             account_filtered_runs.append(run)
     
     # Convert to responses
-    items = [_convert_run_to_response(run) for run in account_filtered_runs]
+    items = [_convert_run_to_response(run, None) for run in account_filtered_runs]
     
     has_more = (skip + len(items)) < total
     
@@ -469,7 +499,7 @@ async def cancel_workflow_run(
     updated_run = await execution_service.run_repo.update_run_status(
         workflow_run_id=run_id,
         status=WorkflowRunStatus.CANCELLED,
-        completed_at=datetime.utcnow()
+        completed_at=datetime.now(timezone.utc)
     )
     
     # Add cancellation info to context
@@ -477,7 +507,7 @@ async def cancel_workflow_run(
         updated_run.context = {}
     updated_run.context["cancellation"] = {
         "cancelled_by": current_user.email,
-        "cancelled_at": datetime.utcnow().isoformat(),
+        "cancelled_at": datetime.now(timezone.utc).isoformat(),
         "reason": reason
     }
     
@@ -488,7 +518,7 @@ async def cancel_workflow_run(
     #     temporal_id = f"workflow-run-{run_id}"
     #     await execution_service.temporal_client.cancel_workflow(temporal_id)
     
-    return _convert_run_to_response(updated_run)
+    return _convert_run_to_response(updated_run, None)
 
 @router.get(
     "/by-entity/{entity_type}/{entity_id}",
@@ -530,7 +560,7 @@ async def get_runs_for_entity(
         if run_account and str(run_account) == str(current_user.account_id):
             account_filtered_runs.append(run)
     
-    items = [_convert_run_to_response(run) for run in account_filtered_runs]
+    items = [_convert_run_to_response(run, None) for run in account_filtered_runs]
     has_more = (skip + len(items)) < total
     
     return WorkflowRunListResponse(

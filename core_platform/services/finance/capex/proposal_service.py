@@ -156,12 +156,21 @@ class CapExProposalService(BaseService):
             return None
         
         logger.info(f"Current proposal status: {proposal.status}")
+        logger.info(f"Proposal is_locked: {proposal.is_locked}")
         
-        # Check if status is being updated
-        is_status_update = 'status' in updates
+        # Check if this is a system update (includes is_locked, status, workflow fields)
+        system_fields = {'is_locked', 'status', 'workflow_definition_id', 'workflow_run_id', 
+                        'workflow_state', 'submitted_by', 'submitted_at', 'approved_by', 
+                        'approved_at', 'rejection_reason'}
+        is_system_update = any(field in updates for field in system_fields)
         
-        # Only allow non-status updates if proposal is in draft or returned status
-        if not is_status_update and proposal.status not in ["draft", "returned"]:
+        # If proposal is locked and this isn't a system update, reject the change
+        if proposal.is_locked and not is_system_update:
+            logger.warning(f"Attempt to update locked proposal {proposal_id}")
+            raise ValueError(f"Proposal is locked and cannot be modified")
+        
+        # Only allow non-system updates if proposal is in draft or returned status
+        if not is_system_update and proposal.status not in ["draft", "returned"]:
             raise ValueError(f"Cannot update proposal in {proposal.status} status")
         
         # Update fields

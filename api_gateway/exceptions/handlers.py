@@ -105,10 +105,54 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     """
     request_id = get_request_id(request)
     
-    # Extract validation errors
+    # Extract validation errors with detailed logging
     validation_errors = []
-    for error in exc.errors():
-        field = ".".join(str(loc) for loc in error["loc"][1:])  # Skip 'body' prefix
+    logger.warning("="*60)
+    logger.warning(f"VALIDATION ERROR DETAILS - Request ID: {request_id}")
+    logger.warning(f"Endpoint: {request.method} {request.url.path}")
+    logger.warning("="*60)
+    
+    # Try to log the request body for debugging
+    try:
+        body = await request.body()
+        if body:
+            import json
+            try:
+                body_data = json.loads(body)
+                logger.warning(f"Request Body: {json.dumps(body_data, indent=2)}")
+            except:
+                logger.warning(f"Request Body (raw): {body.decode('utf-8', errors='ignore')[:500]}")
+    except:
+        pass
+    
+    logger.warning("\nValidation Errors:")
+    for idx, error in enumerate(exc.errors(), 1):
+        # Extract field path
+        loc_parts = error["loc"]
+        field = ".".join(str(loc) for loc in loc_parts[1:]) if len(loc_parts) > 1 else str(loc_parts[0]) if loc_parts else "unknown"
+        
+        # Log individual error details
+        logger.warning(f"\n  Error {idx}:")
+        logger.warning(f"    Field: {field}")
+        logger.warning(f"    Location: {error['loc']}")
+        logger.warning(f"    Message: {error['msg']}")
+        logger.warning(f"    Type: {error['type']}")
+        
+        # Special handling for common error types
+        if error['type'] == 'extra_forbidden':
+            logger.warning(f"    ⚠️  EXTRA FIELD NOT ALLOWED: '{field}'")
+            logger.warning(f"    This field is not part of the request contract")
+            logger.warning(f"    Remove this field from your request")
+        elif error['type'] == 'missing':
+            logger.warning(f"    ⚠️  REQUIRED FIELD MISSING: '{field}'")
+        elif error['type'] == 'value_error':
+            logger.warning(f"    ⚠️  VALIDATION FAILED: Check field constraints")
+        
+        if "input" in error:
+            logger.warning(f"    Input Value: {error['input']}")
+        if "ctx" in error:
+            logger.warning(f"    Context: {error['ctx']}")
+        
         validation_errors.append(
             ValidationErrorDetail(
                 field=field,
@@ -118,15 +162,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             )
         )
     
-    logger.warning(
-        f"Validation error: {len(validation_errors)} field(s) failed",
-        extra={
-            'request_id': request_id,
-            'validation_errors': [e.model_dump() for e in validation_errors],
-            'path': request.url.path,
-            'method': request.method
-        }
-    )
+    logger.warning("="*60)
+    logger.warning(f"Total validation errors: {len(validation_errors)}")
+    logger.warning("="*60)
     
     response = ErrorResponse(
         success=False,
