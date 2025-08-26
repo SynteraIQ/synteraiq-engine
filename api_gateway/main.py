@@ -156,12 +156,12 @@ app = FastAPI(
 # ----------------------------------------------------------------------------
 # Middleware
 # ----------------------------------------------------------------------------
-# CORS middleware for development (nginx handles in production)
-# Check if we're in local development
-is_local_dev = os.getenv("ENABLE_CORS", "true").lower() == "true"
+# CORS middleware - disabled by default (nginx/proxy handles in production)
+# Only enable for local development by setting ENABLE_CORS=true
+enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
 
-if is_local_dev:
-    # Add CORS middleware for local development
+if enable_cors:
+    # Add CORS middleware for local development only
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:8000"],
@@ -169,9 +169,9 @@ if is_local_dev:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    logger.info("CORS middleware enabled for local development")
+    logger.info("⚠️  CORS middleware enabled - should only be used for local development")
 else:
-    logger.info("CORS handling delegated to nginx/proxy layer")
+    logger.info("✅ CORS handling delegated to nginx/proxy layer (production mode)")
 
 # Trusted hosts - optional security layer
 # In production, nginx/proxy typically handles this
