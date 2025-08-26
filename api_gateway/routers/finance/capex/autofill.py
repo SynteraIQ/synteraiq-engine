@@ -107,10 +107,15 @@ async def autofill(
     service = CapExAutofillService(session)
     
     try:
+        logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
+        logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}")
+        
         # Process documents with enriched context
         # Convert UploadFile objects to document format expected by the service
         documents = []
-        for file in files:
+        for i, file in enumerate(files, 1):
+            logger.info(f"📄 Processing file {i}/{len(files)}: {file.filename} (type: {file.content_type}, size: {file.size} bytes)")
+            
             # Read file content
             content = await file.read()
             # Reset file pointer in case it needs to be read again
@@ -121,12 +126,15 @@ async def autofill(
                 try:
                     # Try UTF-8 decoding for text files
                     decoded_content = content.decode('utf-8')
+                    logger.info(f"✅ Successfully decoded {file.filename} as UTF-8 text ({len(decoded_content)} chars)")
                 except UnicodeDecodeError:
                     # For binary files (PDFs, images, etc.), keep as bytes or base64
                     import base64
                     decoded_content = base64.b64encode(content).decode('ascii')
+                    logger.info(f"📦 Encoded {file.filename} as base64 (binary file)")
             else:
                 decoded_content = content
+                logger.info(f"📝 File {file.filename} already decoded")
             
             documents.append({
                 'content': decoded_content,
@@ -135,6 +143,7 @@ async def autofill(
             })
         
         # Call the service with confidence scoring
+        logger.info(f"🤖 Calling autofill service with {len(documents)} documents...")
         result = await service.autofill_with_confidence(
             documents=documents,
             existing_data=request_data.dict() if request_data else None,
@@ -148,13 +157,30 @@ async def autofill(
         fields = result.get('fields', {})
         metadata = result.get('metadata', {})
         
+        logger.info(f"📊 Extraction completed in {processing_time_ms}ms")
+        logger.info(f"📈 Overall confidence: {metadata.get('overall_confidence', 0) * 100:.1f}%")
+        logger.info(f"🔢 Extracted {len(fields)} fields from documents")
+        
         # Build extracted data with confidence scores
         extracted_data = {}
         confidence_scores = {}
         
+        logger.info("📝 Extracted Fields:")
         for field_name, field_data in fields.items():
-            extracted_data[field_name] = field_data.get('value')
-            confidence_scores[field_name] = round(field_data.get('confidence', 0) * 100, 1)
+            value = field_data.get('value')
+            confidence = field_data.get('confidence', 0)
+            confidence_pct = round(confidence * 100, 1)
+            source = field_data.get('source', 'unknown')
+            
+            extracted_data[field_name] = value
+            confidence_scores[field_name] = confidence_pct
+            
+            # Log each extracted field with details
+            if value and value != 'NOT_FOUND':
+                logger.info(f"  ✓ {field_name}: '{value[:100]}{'...' if len(str(value)) > 100 else ''}' "
+                          f"(confidence: {confidence_pct}%, source: {source})")
+            else:
+                logger.debug(f"  ✗ {field_name}: Not found or empty")
         
         # Get specific fields with defaults
         proposal_number = extracted_data.get('proposal_number', '')

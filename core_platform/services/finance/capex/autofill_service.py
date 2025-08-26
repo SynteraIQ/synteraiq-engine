@@ -289,12 +289,16 @@ class CapExAutofillService:
             }
         """
         try:
+            logger.info(f"🚀 Starting autofill_with_confidence for {len(documents)} documents")
+            
             # 1. Extract raw data from documents
             extracted_data = []
-            for doc in documents:
+            for i, doc in enumerate(documents, 1):
+                logger.info(f"📄 Extracting from document {i}/{len(documents)}: {doc.get('filename', 'unknown')}")
                 doc_result = await self._extract_with_context(doc)
                 if doc_result:
                     extracted_data.append(doc_result)
+                    logger.info(f"✅ Successfully extracted data from document {i}")
 
             # 2. Process each field with confidence scoring
             field_extractions = {}
@@ -391,8 +395,12 @@ class CapExAutofillService:
         content = document.get("content", "")
         doc_type = document.get("type", "unknown")
         filename = document.get("filename", "")
+        content_type = document.get("content_type", "")
 
+        logger.info(f"🔍 _extract_with_context called for {filename} (type: {content_type})")
+        
         if not content:
+            logger.warning(f"⚠️ No content found in document {filename}")
             return None
 
         # Detect document type and extract accordingly
@@ -402,11 +410,16 @@ class CapExAutofillService:
             "extraction_method": "llm_extraction"
         }
 
-        # Add document-specific extraction logic here
-        # This would call the LLM and parse responses
-
+        # TODO: Add actual LLM extraction logic here
+        # This is currently a placeholder that returns empty data
+        logger.warning(f"⚠️ LLM extraction not yet implemented - returning empty data for {filename}")
+        logger.info(f"📋 Document content preview (first 200 chars): {content[:200]}...")
+        
+        # This would normally call the LLM:
+        # result = await self.llm_client.extract(content, template=self.capex_extractor)
+        
         return {
-            "data": {},  # Extracted data
+            "data": {},  # Currently empty - needs LLM implementation
             "context": extraction_context
         }
 
