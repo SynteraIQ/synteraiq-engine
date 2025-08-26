@@ -436,6 +436,11 @@ class CapExAutofillService:
             "doc_type": doc_type,
             "extraction_method": "llm_extraction"
         }
+        
+        # If this is additional_context, mark it as user_provided for higher confidence
+        if filename == "additional_context.txt":
+            extraction_context["extraction_method"] = "direct_match"  # Gets 95% confidence
+            extraction_context["user_provided"] = True
 
         try:
             if self.llm_client is None:
@@ -816,6 +821,13 @@ class CapExAutofillService:
             doc_data = data.get("data", {})
             context = data.get("context", {})
             
+            # Ensure extraction_method is properly mapped to method field
+            if "extraction_method" in context and "method" not in context:
+                context["method"] = context["extraction_method"]
+            elif "method" not in context:
+                # Default to llm_extraction if not specified
+                context["method"] = "llm_extraction"
+            
             # Direct field match
             if field_name in doc_data:
                 value = doc_data[field_name]
@@ -833,7 +845,7 @@ class CapExAutofillService:
                         return value, context
 
         # Return None if not found
-        return None, {"extraction_method": "not_found"}
+        return None, {"method": "not_found"}
     
     def _get_nested_value(self, data: Dict, path: str) -> Any:
         """Get value from nested dictionary using dot notation"""

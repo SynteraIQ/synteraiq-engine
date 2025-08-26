@@ -207,6 +207,15 @@ async def autofill(
                 'content_type': file.content_type or 'application/octet-stream'
             })
         
+        # Add additional_context as a document for LLM to process
+        if additional_context:
+            logger.info(f"📝 Adding additional_context as document for LLM extraction: {additional_context}")
+            documents.append({
+                'content': f"User provided context:\n{additional_context}",
+                'filename': 'additional_context.txt',
+                'content_type': 'text/plain'
+            })
+        
         # Call the service with confidence scoring
         logger.info(f"🤖 Calling autofill service with {len(documents)} documents...")
         result = await service.autofill_with_confidence(
@@ -308,45 +317,15 @@ async def autofill(
         timeline = clean_string_field(extracted_data.get('timeline'))
         vendor = clean_string_field(extracted_data.get('vendor') or extracted_data.get('vendor_name'))
         
-        # Build ROI analysis if available
-        roi_analysis = None
-        roi_percentage = extracted_data.get('roi_percentage') or extracted_data.get('payback_roi')
-        payback_months = extracted_data.get('payback_months') or extracted_data.get('payback_period')
-        
-        # Create ROI analysis if we have ANY ROI-related data
-        roi_data = {}
-        if roi_percentage and str(roi_percentage) != 'NOT_FOUND':
-            # Clean up percentage value - could be "25%" or "25" or 0.25
-            if isinstance(roi_percentage, str):
-                roi_percentage = roi_percentage.replace('%', '').strip()
-                try:
-                    roi_data["percentage"] = float(roi_percentage)
-                except:
-                    roi_data["percentage"] = roi_percentage
-            else:
-                roi_data["percentage"] = roi_percentage
-                
-        if payback_months and str(payback_months) != 'NOT_FOUND':
-            # Clean up payback period - could be "24 months" or "24" or "2 years"
-            if isinstance(payback_months, str):
-                # Extract number from string
-                import re
-                match = re.search(r'(\d+(?:\.\d+)?)', payback_months)
-                if match:
-                    value = float(match.group(1))
-                    # Convert years to months if needed
-                    if 'year' in payback_months.lower():
-                        value = value * 12
-                    roi_data["payback_months"] = value
-                else:
-                    roi_data["payback_months"] = payback_months
-            else:
-                roi_data["payback_months"] = payback_months
-        
-        # Only set roi_analysis if we have data
-        if roi_data:
-            roi_analysis = roi_data
-            logger.info(f"📊 ROI analysis extracted: {roi_analysis}")
+        # Get simple payback_roi value
+        payback_roi = extracted_data.get('payback_roi')
+        if payback_roi and str(payback_roi) not in ['NOT_FOUND', '-1', 'null', 'None']:
+            # Clean up the value - could be just a number or a formatted string
+            payback_roi = str(payback_roi).strip()
+            logger.info(f"📊 ROI extracted: {payback_roi}")
+        else:
+            payback_roi = None
+            logger.info(f"📊 No ROI value found")
         
         # Build cost breakdown if available
         cost_breakdown = None
@@ -404,7 +383,7 @@ async def autofill(
             vendor=vendor,
             confidence_scores=confidence_scores,
             cost_breakdown=cost_breakdown,
-            roi_analysis=roi_analysis,
+            payback_roi=payback_roi,
             risks=risks,
             overall_confidence=round(metadata.get('overall_confidence', 0.5) * 100, 1),  # Convert to percentage
             extraction_method="ai_enhanced",

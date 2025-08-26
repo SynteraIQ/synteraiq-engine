@@ -145,16 +145,11 @@ class AutoFillResponse(BaseRequest):
         }
     )
     
-    # ROI analysis as optional JSON dict
-    roi_analysis: Optional[Dict[str, Any]] = Field(
+    # Simple ROI field
+    payback_roi: Optional[str] = Field(
         None,
-        description="ROI analysis details",
-        example={
-            "percentage": 15.5,
-            "payback_months": 18,
-            "npv": 250000,
-            "irr": 22.3
-        }
+        description="ROI/Payback information",
+        example="15.5% ROI in 18 months"
     )
     
     # Risk factors as optional list
