@@ -8,7 +8,7 @@ Follows layered architecture: Router → Service → Repository → Entity
 import logging
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -88,6 +88,163 @@ def _get_step_status_display(status: str) -> str:
         'skipped': 'Skipped'
     }
     return status_displays.get(status, status.title())
+
+# Enhanced GMR-specific UI helpers
+def _get_approval_level_for_amount(amount: float) -> tuple[str, str, str]:
+    """
+    Get approval level details based on amount in Lacs.
+    
+    Returns:
+        tuple: (level_name, level_code, color_class)
+    """
+    if amount <= 5:
+        return ("GM Approval", "GM", "green")
+    elif amount <= 10:
+        return ("VP Approval Required", "VP", "blue")
+    elif amount <= 15:
+        return ("EVP Approval Required", "EVP", "purple")
+    elif amount <= 20:
+        return ("Dy.CEO Approval Required", "DCEO", "orange")
+    else:
+        return ("CEO Approval Required", "CEO", "red")
+
+def _format_amount_display(amount: float) -> dict:
+    """
+    Format amount for display with approval level context.
+    
+    Returns:
+        dict: Contains formatted amount and approval context
+    """
+    level_name, level_code, color = _get_approval_level_for_amount(amount)
+    
+    return {
+        "amount": amount,
+        "amount_display": f"₹{amount:.1f}L",
+        "amount_in_inr": amount * 100000,  # Convert Lacs to INR
+        "approval_level": level_name,
+        "approval_level_code": level_code,
+        "approval_level_color": color,
+        "threshold_indicator": _get_threshold_indicator(amount)
+    }
+
+def _get_threshold_indicator(amount: float) -> str:
+    """Get threshold indicator message."""
+    if amount <= 5:
+        return "Within GM authority"
+    elif amount <= 10:
+        return "Requires VP & below"
+    elif amount <= 15:
+        return "Requires EVP & below"
+    elif amount <= 20:
+        return "Requires Dy.CEO & below"
+    else:
+        return "Requires full hierarchy approval"
+
+def _get_approval_hierarchy(amount: float) -> list:
+    """
+    Get the complete approval hierarchy for a given amount.
+    
+    Returns:
+        list: List of approval levels required
+    """
+    hierarchy = [
+        {"level": "GM", "name": "General Manager", "required": True, "threshold": 0}
+    ]
+    
+    if amount > 5:
+        hierarchy.append({"level": "VP", "name": "Vice President", "required": True, "threshold": 5})
+    if amount > 10:
+        hierarchy.append({"level": "EVP", "name": "Executive VP", "required": True, "threshold": 10})
+    if amount > 15:
+        hierarchy.append({"level": "DCEO", "name": "Deputy CEO", "required": True, "threshold": 15})
+    if amount > 20:
+        hierarchy.append({"level": "CEO", "name": "Chief Executive Officer", "required": True, "threshold": 20})
+    
+    return hierarchy
+
+def _calculate_timeout_status(submitted_at, current_step: int, amount: float) -> dict:
+    """
+    Calculate timeout status for current approval step.
+    
+    Returns:
+        dict: Timeout status information
+    """
+    if not submitted_at:
+        return {
+            "is_overdue": False, 
+            "time_remaining_hours": None,
+            "time_remaining_display": "Not started",
+            "urgency": "normal",
+            "urgency_color": "gray"
+        }
+    
+    try:
+        # Timeout hours by step
+        timeouts = {
+            1: 48,  # GM - 48 hours
+            2: 72,  # VP - 72 hours
+            3: 96,  # EVP - 96 hours
+            4: 120, # Dy.CEO - 120 hours
+            5: 168  # CEO - 168 hours
+        }
+        
+        timeout_hours = timeouts.get(current_step, 48)
+        
+        # Handle both timezone-aware and naive datetimes
+        now = datetime.utcnow()
+        
+        # Make both datetimes timezone-aware (UTC)
+        if submitted_at.tzinfo is None:
+            # If submitted_at is naive, assume it's UTC
+            submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        
+        elapsed = (now - submitted_at).total_seconds() / 3600
+        remaining = timeout_hours - elapsed
+        
+        urgency = "normal"
+        if remaining < 0:
+            urgency = "overdue"
+        elif remaining < 6:
+            urgency = "critical"
+        elif remaining < 24:
+            urgency = "warning"
+        
+        return {
+            "is_overdue": remaining < 0,
+            "time_remaining_hours": max(0, remaining),
+            "time_remaining_display": _format_time_remaining(remaining),
+            "urgency": urgency,
+            "urgency_color": {
+                "normal": "gray",
+                "warning": "yellow",
+                "critical": "orange",
+                "overdue": "red"
+            }.get(urgency, "gray")
+        }
+    except Exception as e:
+        # Fallback for any datetime calculation errors
+        logger.warning(f"Error calculating timeout status: {e}")
+        return {
+            "is_overdue": False,
+            "time_remaining_hours": None,
+            "time_remaining_display": "Unable to calculate",
+            "urgency": "normal",
+            "urgency_color": "gray"
+        }
+
+def _format_time_remaining(hours: float) -> str:
+    """Format time remaining in human-readable format."""
+    if hours < 0:
+        return f"Overdue by {abs(int(hours))}h"
+    elif hours < 1:
+        return "Less than 1 hour"
+    elif hours < 24:
+        return f"{int(hours)}h remaining"
+    else:
+        days = int(hours / 24)
+        return f"{days}d remaining"
 
 # ============================================================================
 # Request/Response Models
@@ -514,31 +671,80 @@ async def get_approval_requests(
                     "steps": steps
                 }
             
+            # Get enhanced amount display data
+            amount_data = _format_amount_display(float(proposal.amount))
+            
+            # Get approval hierarchy
+            approval_hierarchy = _get_approval_hierarchy(float(proposal.amount))
+            
+            # Calculate timeout status
+            timeout_status = _calculate_timeout_status(
+                proposal.submitted_at,
+                current_step,
+                float(proposal.amount)
+            )
+            
             # Build approval request with UI-friendly data
             approval_request = {
                 "id": str(proposal.id),
                 "proposal_name": proposal.name or "Untitled Proposal",
                 "requester_name": "System User",  # Would come from user lookup
                 "requester_email": "user@example.com",  # Would come from user lookup
-                "amount": float(proposal.amount),
-                "amount_display": f"₹{proposal.amount:.1f}L",  # Display format: ₹5.0L
+                
+                # Enhanced amount display
+                "amount": amount_data["amount"],
+                "amount_display": amount_data["amount_display"],
+                "amount_in_inr": amount_data["amount_in_inr"],
+                "approval_level": amount_data["approval_level"],
+                "approval_level_code": amount_data["approval_level_code"],
+                "approval_level_color": amount_data["approval_level_color"],
+                "threshold_indicator": amount_data["threshold_indicator"],
+                
+                # Status information
                 "status": proposal.status if isinstance(proposal.status, str) else proposal.status.value,
                 "status_display": _get_status_display(proposal.status),
+                "status_context": f"Pending {amount_data['approval_level']}" if proposal.status == 'pending_approval' else _get_status_display(proposal.status),
+                
+                # Timeout and urgency
+                "timeout_status": timeout_status,
+                "is_overdue": timeout_status["is_overdue"],
+                "urgency": timeout_status["urgency"],
+                "urgency_color": timeout_status["urgency_color"],
+                "time_remaining_display": timeout_status["time_remaining_display"],
+                
+                # Dates
                 "created_at": proposal.created_at.isoformat(),
                 "updated_at": proposal.updated_at.isoformat(),
+                "submitted_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
+                
+                # Content
                 "description": proposal.description or "No description provided",
                 "department": "Finance",  # Would come from user/proposal context
                 "priority": proposal.priority or "medium",
                 "priority_display": _get_priority_display(proposal.priority),
                 "due_date": None,  # expected_completion_date field doesn't exist in CapExProposal entity
+                
+                # Workflow progress
                 "current_step": current_step,
                 "total_steps": total_steps,
                 "progress_percentage": int((current_step / total_steps) * 100) if total_steps > 0 else 0,
+                
+                # Approval hierarchy
+                "approval_hierarchy": approval_hierarchy,
+                "required_approvers": len(approval_hierarchy),
+                "approvers_completed": current_step - 1 if current_step > 0 else 0,
+                
+                # Workflow details
                 "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
                 "step_run_id": current_step_run_id or f"STEP-{proposal.id}",
                 "step_name": current_step_name,
                 "next_approver": _get_next_approver(approval_workflow),
-                "approval_workflow": approval_workflow
+                "approval_workflow": approval_workflow,
+                
+                # UI helper flags
+                "can_bulk_approve": amount_data["approval_level_code"] == "GM",
+                "requires_meeting": False,  # Can be enhanced based on business rules
+                "has_conditions": False  # Can track conditional approvals
             }
             
             approval_requests.append(approval_request)

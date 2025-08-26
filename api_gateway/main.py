@@ -155,13 +155,23 @@ app = FastAPI(
 # ----------------------------------------------------------------------------
 # CORS: restrict to configured origins
 allow_origins = getattr(settings, "CORS_ALLOW_ORIGINS", []) or []
+# Handle string values from .env file - they come as JSON strings
+if isinstance(allow_origins, str):
+    import json
+    try:
+        allow_origins = json.loads(allow_origins)
+    except:
+        allow_origins = ["*"]
+if not allow_origins:
+    allow_origins = ["*"]
+    
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
-    expose_headers=["X-Request-ID"],
+    allow_headers=["Authorization", "Content-Type", "X-Requested-With", "Accept", "Accept-Language", "Content-Language"],
+    expose_headers=["X-Request-ID", "X-Response-Time"],
     max_age=600,
 )
 

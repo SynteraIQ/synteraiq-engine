@@ -29,8 +29,41 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_HOURS: int = 24
 
     # CORS
-    BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000"]
-    CORS_ALLOW_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:8000"]
+    @property
+    def BACKEND_CORS_ORIGINS(self) -> list[str]:
+        """Get CORS origins from environment or use defaults."""
+        origins = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000", "http://localhost:8000"]')
+        if isinstance(origins, str):
+            import json
+            try:
+                return json.loads(origins)
+            except:
+                return ["http://localhost:3000", "http://localhost:8000"]
+        return origins
+    
+    @property
+    def CORS_ALLOW_ORIGINS(self) -> list[str]:
+        """Get CORS origins from environment or use defaults."""
+        origins = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000", "http://localhost:8000"]')
+        if isinstance(origins, str):
+            import json
+            try:
+                return json.loads(origins)
+            except:
+                return ["http://localhost:3000", "http://localhost:8000"]
+        return origins
+    
+    @property
+    def TRUSTED_HOSTS(self) -> list[str]:
+        """Get trusted hosts from environment or use defaults."""
+        hosts = os.getenv("TRUSTED_HOSTS", '["localhost", "127.0.0.1"]')
+        if isinstance(hosts, str):
+            import json
+            try:
+                return json.loads(hosts)
+            except:
+                return ["localhost", "127.0.0.1"]
+        return hosts
 
     # Database
     DATABASE_URL: str = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/synteraiq_engine")
