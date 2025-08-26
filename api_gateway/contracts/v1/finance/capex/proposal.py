@@ -21,7 +21,18 @@ from api_gateway.contracts.v1.enums import Status, Priority, ApprovalAction, Cur
 # ============================================================================
 
 class CreateProposalRequest(BaseRequest):
-    """Contract for creating a new CapEx proposal"""
+    """
+    Contract for creating a new CapEx proposal
+    
+    Defaults:
+    - status: automatically set to 'draft' by the backend
+    - category: defaults to 'unbudgeted' if not provided
+    
+    Notes:
+    - Extra fields not listed here will be ignored (extra="ignore" in BaseRequest)
+    - If category is 'budgeted', aop_project_id is required
+    - If category is 'unbudgeted', aop_project_id will be ignored even if provided
+    """
     
     # Basic Information
     proposal_no: Optional[str] = Field(
@@ -67,9 +78,9 @@ class CreateProposalRequest(BaseRequest):
     
     # Category and Linking
     category: str = Field(
-        "budgeted",
-        description="Category: budgeted or unbudgeted",
-        example="budgeted"
+        "unbudgeted",  # Default to unbudgeted since it doesn't require AOP project
+        description="Category: budgeted or unbudgeted (defaults to 'unbudgeted')",
+        example="unbudgeted"
     )
     
     aop_project_id: Optional[UUID] = Field(
@@ -108,6 +119,71 @@ class CreateProposalRequest(BaseRequest):
         description="Expected project completion date"
     )
     
+    @field_validator('name')
+    @classmethod
+    def validate_name(cls, v: str) -> str:
+        """Validate name field"""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"[VALIDATOR] name - Input: '{v}' (length: {len(v) if v else 0})")
+        if not v or not v.strip():
+            logger.error(f"[VALIDATOR] name - FAILED: Empty or whitespace only")
+            raise ValueError("Name cannot be empty")
+        logger.info(f"[VALIDATOR] name - PASSED")
+        return v.strip()
+    
+    @field_validator('amount')
+    @classmethod
+    def validate_amount(cls, v: Decimal) -> Decimal:
+        """Validate amount field"""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"[VALIDATOR] amount - Input: {v} (type: {type(v).__name__})")
+        if v <= 0:
+            logger.error(f"[VALIDATOR] amount - FAILED: Must be positive, got {v}")
+            raise ValueError(f"Amount must be positive, got {v}")
+        logger.info(f"[VALIDATOR] amount - PASSED")
+        return v
+    
+    @field_validator('category', mode='before')
+    @classmethod
+    def validate_category(cls, v) -> str:
+        """Validate category field and apply default"""
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # Handle None or empty string - apply default
+        if v is None or v == '':
+            logger.info(f"[VALIDATOR] category - No value provided, using default: 'unbudgeted'")
+            return 'unbudgeted'
+        
+        # Convert to lowercase for case-insensitive matching
+        v = str(v).lower().strip()
+        logger.info(f"[VALIDATOR] category - Input: '{v}'")
+        
+        valid_categories = ['budgeted', 'unbudgeted']
+        if v not in valid_categories:
+            logger.error(f"[VALIDATOR] category - FAILED: Invalid value '{v}'")
+            logger.error(f"  Valid categories: {valid_categories}")
+            raise ValueError(f"Category must be one of {valid_categories}, got '{v}'")
+        
+        logger.info(f"[VALIDATOR] category - PASSED: '{v}'")
+        return v
+    
+    @field_validator('priority')
+    @classmethod
+    def validate_priority(cls, v: str) -> str:
+        """Validate priority field"""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"[VALIDATOR] priority - Input: '{v}'")
+        valid_priorities = ['low', 'medium', 'high', 'critical']
+        if v not in valid_priorities:
+            logger.error(f"[VALIDATOR] priority - FAILED: Invalid value '{v}'")
+            logger.error(f"  Valid priorities: {valid_priorities}")
+            raise ValueError(f"Priority must be one of {valid_priorities}, got '{v}'")
+        logger.info(f"[VALIDATOR] priority - PASSED")
+        return v
     
     @field_validator('proposal_no')
     @classmethod
@@ -115,7 +191,7 @@ class CreateProposalRequest(BaseRequest):
         """Validate proposal number format if provided"""
         import logging
         logger = logging.getLogger(__name__)
-        logger.info(f"Validating proposal_no: {v}")
+        logger.info(f"[VALIDATOR] proposal_no - Input: '{v}' (type: {type(v).__name__})")
         
         if v is not None and v.strip():  # Only validate if not empty
             import re
@@ -123,12 +199,13 @@ class CreateProposalRequest(BaseRequest):
             # Examples: CPX-2024-01-001, CAPEX-2025-XXX, etc
             pattern = r'^[A-Z0-9\-]+$'
             if not re.match(pattern, v):
-                logger.error(f"Invalid proposal_no format: {v}")
+                logger.error(f"[VALIDATOR] proposal_no - FAILED: Invalid format '{v}'")
+                logger.error(f"  Expected pattern: {pattern}")
                 raise ValueError(
-                    "Invalid proposal number format. Use uppercase letters, numbers, and hyphens only."
+                    f"Invalid proposal number format '{v}'. Use uppercase letters, numbers, and hyphens only."
                 )
         result = v if v and v.strip() else None
-        logger.info(f"proposal_no validation result: {result}")
+        logger.info(f"[VALIDATOR] proposal_no - PASSED: Result = '{result}'")
         return result
     
     @model_validator(mode='after')
@@ -136,17 +213,24 @@ class CreateProposalRequest(BaseRequest):
         """Validate AOP linking requirements"""
         import logging
         logger = logging.getLogger(__name__)
-        logger.info(f"Validating category_and_aop - category: {self.category}, aop_project_id: {self.aop_project_id}")
+        logger.info(f"[VALIDATOR] category_and_aop - Category: '{self.category}', AOP Project ID: '{self.aop_project_id}'")
         
         if self.category == "budgeted" and not self.aop_project_id:
-            logger.error("AOP project ID is required for budgeted proposals")
-            raise ValueError("AOP project ID is required for budgeted proposals")
+            logger.error(f"[VALIDATOR] category_and_aop - FAILED: Budgeted proposal requires AOP project ID")
+            logger.error(f"  Category: {self.category}")
+            logger.error(f"  AOP Project ID: {self.aop_project_id}")
+            raise ValueError("AOP project ID is required for budgeted proposals. Either provide aop_project_id or change category to 'unbudgeted'")
         
         if self.category == "unbudgeted" and self.aop_project_id:
-            logger.error("AOP project ID should not be set for unbudgeted proposals")
-            raise ValueError("AOP project ID should not be set for unbudgeted proposals")
+            # Just log a warning but don't fail - we'll ignore the AOP ID
+            logger.warning(f"[VALIDATOR] category_and_aop - WARNING: Unbudgeted proposal has AOP project ID")
+            logger.warning(f"  Category: {self.category}")
+            logger.warning(f"  AOP Project ID: {self.aop_project_id}")
+            logger.warning(f"  The AOP project ID will be ignored for unbudgeted proposals")
+            # Clear the AOP project ID for unbudgeted proposals
+            self.aop_project_id = None
         
-        logger.info("category_and_aop validation passed")
+        logger.info(f"[VALIDATOR] category_and_aop - PASSED")
         return self
     
     class Config:
@@ -600,9 +684,14 @@ class ProposalResponse(TimestampedContract):
     )
     
     # Workflow
-    workflow_instance_id: Optional[str] = Field(
+    workflow_definition_id: Optional[UUID] = Field(
         None,
-        description="Workflow instance ID"
+        description="Workflow definition ID (template for the workflow)"
+    )
+    
+    workflow_run_id: Optional[UUID] = Field(
+        None,
+        description="Current workflow run ID (active workflow execution)"
     )
     
     workflow_state: Dict[str, Any] = Field(
@@ -664,8 +753,9 @@ class ProposalResponse(TimestampedContract):
             attachment_count=0,
             has_attachments=False,
             attachments=[],
-            workflow_instance_id=str(entity.workflow_instance_id) if hasattr(entity, 'workflow_instance_id') and entity.workflow_instance_id else None,
-            workflow_state={},
+            workflow_definition_id=entity.workflow_definition_id if hasattr(entity, 'workflow_definition_id') else None,
+            workflow_run_id=entity.workflow_run_id if hasattr(entity, 'workflow_run_id') else None,
+            workflow_state=entity.workflow_state if hasattr(entity, 'workflow_state') and entity.workflow_state else {},
             is_approved=entity.status == 'approved',
             is_editable=entity.status in ['draft', 'pending'],
             created_at=entity.created_at,
@@ -725,7 +815,8 @@ class ProposalListItemResponse(BaseRequest):
     submitted_at: Optional[datetime] = None
     
     # Workflow
-    workflow_instance_id: Optional[str] = None
+    workflow_definition_id: Optional[UUID] = None
+    workflow_run_id: Optional[UUID] = None
     
     # Timestamps
     created_at: datetime

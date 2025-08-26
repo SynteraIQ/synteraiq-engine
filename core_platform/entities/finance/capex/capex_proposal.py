@@ -54,7 +54,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     
     # Fields that can be modified even when locked (by system/workflow)
     __allowed_when_locked__ = [
-        'status', 'workflow_state', 'workflow_instance_id',
+        'status', 'workflow_state', 'workflow_run_id',
         'approved_by', 'approved_at', 'approval_notes', 'rejection_reason'
     ]
     
@@ -268,10 +268,10 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Reference to the specific workflow definition version used"
     )
     
-    workflow_instance_id = Column(
-        String(100),
+    workflow_run_id = Column(
+        UUID(as_uuid=True),
         nullable=True,
-        comment="External workflow engine instance ID"
+        comment="ID of the workflow run handling this proposal"
     )
     
     workflow_state = Column(

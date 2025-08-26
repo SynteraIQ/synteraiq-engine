@@ -253,9 +253,9 @@ app.include_router(role_router,       prefix=f"{settings.API_V1_STR}/core")
 app.include_router(capex_router,      prefix=f"{settings.API_V1_STR}/finance", tags=["CapEx"])
 
 # Workflow routers
-app.include_router(workflow_execution_router,  prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflow Execution"])
-app.include_router(workflow_definition_router, prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflow Definition"])
-app.include_router(workflow_approval_router,   prefix=f"{settings.API_V1_STR}/workflow", tags=["Workflow Approval"])
+app.include_router(workflow_execution_router,  prefix=settings.API_V1_STR, tags=["Workflow Execution"])
+app.include_router(workflow_definition_router, prefix=settings.API_V1_STR, tags=["Workflow Definition"])
+app.include_router(workflow_approval_router,   prefix=settings.API_V1_STR, tags=["Workflow Approval"])
 
 # Other routers
 app.include_router(analytics_router,  prefix=settings.API_V1_STR, tags=["Analytics"])

@@ -8,7 +8,7 @@ import logging
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
@@ -94,7 +94,8 @@ async def list_proposals(
             total_cost=proposal.amount,
             submitter_name=None,  # TODO: Load from user relationship
             submitted_at=proposal.submitted_at,
-            workflow_instance_id=getattr(proposal, 'workflow_instance_id', None),  # Include workflow ID
+            workflow_definition_id=getattr(proposal, 'workflow_definition_id', None),
+            workflow_run_id=getattr(proposal, 'workflow_run_id', None),
             created_at=proposal.created_at,
             updated_at=proposal.updated_at
         ))
@@ -146,14 +147,50 @@ async def get_proposal(
 @router.post("", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
     request: CreateProposalRequest,
+    raw_request: Request,  # Add raw request to access body
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Create a new proposal."""
     try:
-        # Log the incoming request
-        logger.info(f"Creating proposal - Raw request: {request.model_dump()}")
-        logger.info(f"User: {current_user.email}, Account: {current_user.account_id}")
+        # Log the incoming request with detailed field information
+        logger.info("="*60)
+        logger.info("CREATE PROPOSAL REQUEST")
+        logger.info("="*60)
+        logger.info(f"User: {current_user.email} (ID: {current_user.id})")
+        logger.info(f"Account ID: {current_user.account_id}")
+        logger.info(f"Workspace ID: {current_user.workspace_id}")
+        
+        # Log raw request body to see all fields including ignored ones
+        try:
+            import json
+            raw_body = await raw_request.body()
+            if raw_body:
+                raw_data = json.loads(raw_body)
+                logger.info("\nRaw Request Body (including any ignored fields):")
+                for field, value in raw_data.items():
+                    logger.info(f"  {field}: {value}")
+                
+                # Check for commonly mistaken fields
+                ignored_fields = []
+                model_fields = CreateProposalRequest.model_fields  # Access from class, not instance
+                for field in raw_data.keys():
+                    if field not in model_fields:
+                        ignored_fields.append(field)
+                
+                if ignored_fields:
+                    logger.warning(f"\n⚠️  Ignored extra fields: {', '.join(ignored_fields)}")
+                    logger.warning("  These fields are not part of the contract and will be ignored")
+                    if 'status' in ignored_fields:
+                        logger.info("  Note: 'status' is automatically set to 'draft' for new proposals")
+        except Exception as e:
+            logger.debug(f"Could not parse raw body: {e}")
+        
+        logger.info("\nProcessed Request Fields:")
+        request_data = request.model_dump()
+        for field, value in request_data.items():
+            logger.info(f"  {field}: {value}")
+        logger.info("="*60)
 
         service = CapExProposalService(session)
 
@@ -186,7 +223,7 @@ async def update_proposal(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
-    """Update an existing proposal."""
+    """Update an existing proposal (only unlocked draft proposals can be updated)."""
     service = CapExProposalService(session)
 
     # Check proposal exists and belongs to workspace
@@ -195,6 +232,19 @@ async def update_proposal(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
+        )
+    
+    # Check if proposal is editable (not locked and in draft status)
+    if existing.is_locked:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Proposal is locked and cannot be modified. It may be in approval workflow."
+        )
+    
+    if existing.status not in ['draft', 'returned']:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot update proposal in {existing.status} status. Only draft or returned proposals can be edited."
         )
 
     # Direct update with request fields
@@ -257,6 +307,36 @@ async def delete_proposal(
         status='deleted'
     )
 
+@router.get("/{proposal_id}/is-editable", response_model=dict)
+async def check_proposal_editable(
+    proposal_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """Check if a proposal can be edited."""
+    service = CapExProposalService(session)
+    
+    # Get the proposal
+    proposal = await service.get_proposal(proposal_id, current_user.workspace_id)
+    if not proposal:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Proposal not found"
+        )
+    
+    # Check editability - unlocked and in draft or returned status
+    is_editable = not proposal.is_locked and proposal.status in ['draft', 'returned']
+    
+    return {
+        "is_editable": is_editable,
+        "status": proposal.status,
+        "is_locked": proposal.is_locked,
+        "reason": None if is_editable else (
+            "Proposal is locked due to workflow submission" if proposal.is_locked 
+            else f"Proposal is in {proposal.status} status and cannot be edited"
+        )
+    }
+
 @router.post("/{proposal_id}/submit", response_model=ProposalResponse)
 async def submit_proposal(
     proposal_id: UUID,
@@ -265,18 +345,32 @@ async def submit_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Submit a proposal for approval."""
-    logger.info(f"Submitting proposal {proposal_id} for approval")
+    logger.info("="*80)
+    logger.info(f"WORKFLOW SUBMISSION START - Proposal: {proposal_id}")
+    logger.info(f"User: {current_user.email} (ID: {current_user.id})")
+    logger.info(f"Workspace ID: {current_user.workspace_id}")
+    logger.info(f"Account ID: {current_user.account_id}")
+    logger.info(f"Submission notes: {notes}")
+    logger.info("="*80)
+    
     service = CapExProposalService(session)
 
     # Check proposal exists and belongs to workspace
+    logger.info(f"[1/6] Fetching proposal {proposal_id}...")
     existing = await service.get_proposal(proposal_id, current_user.workspace_id, session=session)
     if not existing:
+        logger.error(f"Proposal {proposal_id} not found for workspace {current_user.workspace_id}")
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proposal not found"
         )
     
-    logger.info(f"Found proposal with current status: {existing.status}")
+    logger.info(f"✓ Found proposal: {existing.proposal_no}")
+    logger.info(f"  - Name: {existing.name}")
+    logger.info(f"  - Current status: {existing.status}")
+    logger.info(f"  - Amount: {existing.amount}")
+    logger.info(f"  - Category: {existing.category}")
+    logger.info(f"  - Priority: {existing.priority}")
 
     # Import required modules
     from flow.flows.finance.capex.capex_default_builder import get_default_capex_workflow
@@ -287,24 +381,29 @@ async def submit_proposal(
     from core_platform.entities.workflow.workflow_run import WorkflowRun
     
     # Check if a workflow definition already exists for this workspace
+    logger.info(f"[2/6] Checking for existing workflow definition...")
     stmt = select(WorkflowDefinition).where(
         WorkflowDefinition.workspace_id == current_user.workspace_id,
         WorkflowDefinition.workflow_type == 'capex_approval',
         WorkflowDefinition.is_active == True,
         WorkflowDefinition.deleted_at.is_(None)
     )
+    logger.info(f"  Query: workspace_id={current_user.workspace_id}, type=capex_approval, is_active=True")
     result = await session.execute(stmt)
     workflow_def = result.scalar_one_or_none()
     
     if not workflow_def:
-        logger.info(f"Creating new CapEx workflow definition for workspace {current_user.workspace_id}")
+        logger.info(f"  No existing workflow definition found. Creating new one...")
         
         # Get the default CapEx workflow schema
         workflow_schema = get_default_capex_workflow(account_id=current_user.account_id)
+        logger.info(f"  Generated default workflow schema with {len(workflow_schema.get('steps', []))} steps")
         
         # Create workflow definition
+        workflow_def_id = uuid4()
+        logger.info(f"  Creating WorkflowDefinition with ID: {workflow_def_id}")
         workflow_def = WorkflowDefinition(
-            id=uuid4(),
+            id=workflow_def_id,
             workspace_id=current_user.workspace_id,
             account_id=current_user.account_id,
             name="CapEx Approval Workflow",
@@ -321,28 +420,192 @@ async def submit_proposal(
         )
         session.add(workflow_def)
         await session.flush()
-        logger.info(f"Created workflow definition: {workflow_def.id}")
+        logger.info(f"✓ Created workflow definition: {workflow_def.id}")
+        logger.info(f"  - Name: {workflow_def.name}")
+        logger.info(f"  - Type: {workflow_def.workflow_type}")
     else:
-        logger.info(f"Using existing workflow definition: {workflow_def.id}")
+        logger.info(f"✓ Found existing workflow definition: {workflow_def.id}")
+        logger.info(f"  - Name: {workflow_def.name}")
+        logger.info(f"  - Created at: {workflow_def.created_at}")
 
-    # Create workflow run for this proposal (skipping for now due to entity mismatch)
-    # TODO: Fix WorkflowRun entity to match database schema
-    logger.info(f"Skipping workflow run creation - entity has fields that don't exist in DB")
-
-    # Update proposal status to pending_approval and link to workflow definition
-    proposal = await service.update_proposal(
-        session=session,
-        proposal_id=proposal_id,
-        updated_by=current_user.id,
-        status='pending_approval',  # Correct status value
-        submitted_by=current_user.id,
-        submitted_at=datetime.now(timezone.utc).replace(tzinfo=None),  # Database expects naive datetime
-        notes_for_approval=notes,
-        workflow_definition_id=workflow_def.id  # Link the workflow definition
-    )
+    # Create workflow run for this proposal
+    logger.info(f"[3/6] Creating WorkflowRun...")
+    workflow_run_id = uuid4()
+    run_number = f"WF-{proposal_id.hex[:8]}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
     
-    logger.info(f"Proposal updated, new status: {proposal.status if proposal else 'None'}")
+    logger.info(f"  WorkflowRun ID: {workflow_run_id}")
+    logger.info(f"  Run Number: {run_number}")
+    logger.info(f"  Entity Type: capex_proposal")
+    logger.info(f"  Entity ID: {proposal_id}")
+    
+    context_data = {
+        "proposal_id": str(proposal_id),
+        "proposal_no": existing.proposal_no,
+        "proposal_name": existing.name,
+        "amount": float(str(existing.amount)),
+        "category": existing.category,
+        "priority": existing.priority,
+        "submitter_id": str(current_user.id),
+        "submitter_name": current_user.email,
+        "submission_notes": notes
+    }
+    logger.info(f"  Context: {context_data}")
+    
+    workflow_run = WorkflowRun(
+        id=workflow_run_id,
+        workflow_definition_id=workflow_def.id,
+        workspace_id=current_user.workspace_id,
+        account_id=current_user.account_id,
+        run_number=run_number,
+        entity_type="capex_proposal",
+        entity_id=proposal_id,
+        current_step=None,
+        status="running",
+        started_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        started_by=current_user.id,
+        created_by=current_user.id,
+        context=context_data
+    )
+    session.add(workflow_run)
+    await session.flush()
+    logger.info(f"✓ Created WorkflowRun: {workflow_run.id}")
 
+    # Create StepRuns based on workflow definition
+    from core_platform.entities.workflow.step_run import StepRun
+    
+    # Get the steps from workflow definition - it's a JSON field
+    logger.info(f"[4/6] Processing workflow steps...")
+    workflow_steps = workflow_def.definition.get('steps', []) if isinstance(workflow_def.definition, dict) else []
+    logger.info(f"  Found {len(workflow_steps)} steps to create")
+    
+    if workflow_steps and isinstance(workflow_steps, list):
+        logger.info(f"  Creating StepRun entities...")
+        created_steps = []
+        
+        for idx, step in enumerate(workflow_steps):
+            step_run_id = uuid4()
+            step_id = step.get('id', f'step_{idx}')
+            step_name = step.get('name', f'Step {idx+1}')
+            original_type = step.get('type', 'approval')
+            
+            # Map step types to valid database values
+            step_type = original_type
+            if step_type == 'validation':
+                step_type = 'action'  # Map validation to action
+                logger.info(f"    Step {idx+1}: Mapping type 'validation' to 'action'")
+            elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential']:
+                logger.warning(f"    Step {idx+1}: Unknown type '{step_type}', defaulting to 'action'")
+                step_type = 'action'
+            
+            logger.info(f"    Step {idx+1}/{len(workflow_steps)}:")
+            logger.info(f"      - ID: {step_run_id}")
+            logger.info(f"      - Step ID: {step_id}")
+            logger.info(f"      - Name: {step_name}")
+            logger.info(f"      - Type: {original_type} -> {step_type}")
+            logger.info(f"      - Status: pending")
+            
+            step_run = StepRun(
+                id=step_run_id,
+                workflow_run_id=workflow_run.id,
+                workspace_id=current_user.workspace_id,
+                account_id=current_user.account_id,
+                step_id=step_id,
+                step_name=step_name,
+                step_type=step_type,
+                status='pending',
+                context={
+                    'step_config': step,
+                    'proposal_id': str(proposal_id),
+                    'amount': float(str(existing.amount)),
+                    'original_type': original_type  # Store original type for reference
+                },
+                created_by=current_user.id
+            )
+            session.add(step_run)
+            created_steps.append(step_name)
+        
+        await session.flush()
+        logger.info(f"✓ Created {len(workflow_steps)} StepRuns successfully")
+        logger.info(f"  Steps: {', '.join(created_steps)}")
+    
+    # Update proposal status and lock it atomically
+    logger.info(f"[5/6] Updating proposal status and locking...")
+    logger.info(f"  Setting status: draft -> pending_approval")
+    logger.info(f"  Setting is_locked: true")
+    logger.info(f"  Linking workflow_definition_id: {workflow_def.id}")
+    logger.info(f"  Linking workflow_run_id: {workflow_run.id}")
+    
+    try:
+        # Change status to pending_approval and lock in one operation
+        # (database constraint requires non-draft status to be locked)
+        proposal = await service.update_proposal(
+            session=session,
+            proposal_id=proposal_id,
+            updated_by=current_user.id,
+            status='pending_approval',  # Change status first
+            is_locked=True,  # Then lock the proposal
+            workflow_definition_id=workflow_def.id,
+            workflow_run_id=workflow_run.id,
+            workflow_state={
+                'workflow_run_id': str(workflow_run.id), 
+                'run_number': workflow_run.run_number,
+                'submitted_at': datetime.now(timezone.utc).isoformat()
+            },
+            submitted_by=current_user.id,
+            submitted_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            notes_for_approval=notes
+        )
+        
+        if not proposal:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to submit proposal"
+            )
+        
+        logger.info(f"✓ Proposal status changed and locked successfully")
+        
+        # Update workflow run status to confirm it's running
+        workflow_run.status = "running"
+        await session.flush()
+        
+    except Exception as e:
+        logger.error(f"Failed to update proposal: {e}")
+        # If anything fails, unlock the proposal
+        try:
+            await service.update_proposal(
+                session=session,
+                proposal_id=proposal_id,
+                updated_by=current_user.id,
+                is_locked=False,
+                workflow_definition_id=None,
+                workflow_run_id=None,
+                workflow_state={}
+            )
+        except:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to submit proposal: {str(e)}"
+        )
+    
+    if proposal:
+        logger.info(f"✓ Proposal updated successfully")
+        logger.info(f"  New status: {proposal.status}")
+        logger.info(f"  Workflow linked: {proposal.workflow_definition_id}")
+    else:
+        logger.error(f"Failed to update proposal {proposal_id}")
+
+    logger.info(f"[6/6] Workflow submission complete!")
+    logger.info("="*80)
+    logger.info(f"WORKFLOW SUBMISSION SUMMARY")
+    logger.info(f"  Proposal: {existing.proposal_no}")
+    logger.info(f"  Workflow Definition: {workflow_def.id}")
+    logger.info(f"  Workflow Run: {workflow_run.id}")
+    logger.info(f"  Run Number: {workflow_run.run_number}")
+    logger.info(f"  Steps Created: {len(workflow_steps)}")
+    logger.info(f"  Status: {proposal.status}")
+    logger.info("="*80)
+    
     return ProposalResponse.from_entity(proposal)
 
 @router.post("/{proposal_id}/approve", response_model=ProposalResponse)
@@ -364,7 +627,7 @@ async def approve_proposal(
         )
 
     # Update proposal status to approved
-    from datetime import datetime
+    from datetime import datetime, timezone
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
@@ -396,7 +659,7 @@ async def reject_proposal(
         )
 
     # Update proposal status to rejected
-    from datetime import datetime
+    from datetime import datetime, timezone
     proposal = await service.update_proposal(
         session=session,
         proposal_id=proposal_id,
