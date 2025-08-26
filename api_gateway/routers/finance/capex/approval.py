@@ -227,8 +227,11 @@ async def get_approval_requests(
                     amount=proposal.amount,
                     currency="INR",
                     account_id=account_id,
+                    workspace_id=proposal.workspace_id,
                     department_id=None,  # Could get from proposal
-                    proposal_type="capex"
+                    proposal_type="capex",
+                    is_budgeted=bool(proposal.aop_project_id),  # Has AOP project = budgeted
+                    allocated_budget=None  # Could fetch from AOP project
                 )
                 
                 if steps:

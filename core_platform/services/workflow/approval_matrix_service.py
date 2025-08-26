@@ -39,8 +39,11 @@ class ApprovalMatrixService:
         amount: Decimal,
         currency: str,
         account_id: UUID,
+        workspace_id: UUID,
         department_id: Optional[UUID] = None,
-        proposal_type: str = "capex"
+        proposal_type: str = "capex",
+        is_budgeted: bool = True,
+        allocated_budget: Optional[Decimal] = None
     ) -> List[Dict[str, Any]]:
         """
         Generate approval steps dynamically based on amount and rules.
@@ -49,26 +52,97 @@ class ApprovalMatrixService:
             amount: Proposal amount in base currency
             currency: Currency code
             account_id: Account ID for tenant scoping
+            workspace_id: Workspace ID
             department_id: Optional department for routing
             proposal_type: Type of proposal (capex, opex, etc.)
+            is_budgeted: Whether project is budgeted
+            allocated_budget: Allocated budget if known
             
         Returns:
             List of approval step definitions
         """
-        # Get approval thresholds for the account
-        thresholds = await self._get_approval_thresholds(
+        # Import here to avoid circular dependency
+        from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
+        
+        # Get the appropriate workflow definition
+        workflow_service = WorkflowDefinitionService(self.session)
+        workflow_def = await workflow_service.get_appropriate_workflow(
             account_id=account_id,
-            proposal_type=proposal_type
+            workspace_id=workspace_id,
+            amount=amount,
+            is_budgeted=is_budgeted,
+            has_allocated_budget=(allocated_budget is not None),
+            allocated_budget=allocated_budget
         )
         
-        # Convert amount to Lacs for threshold comparison (assuming INR)
+        if not workflow_def:
+            # Fallback to hardcoded if no definition found
+            logger.warning("No workflow definition found, using hardcoded matrix")
+            return await self._generate_hardcoded_steps(amount, currency, account_id, department_id)
+        
+        # Extract approval levels from workflow definition
+        approval_levels = workflow_service.extract_approval_levels(workflow_def, amount)
+        
+        # Convert to step format
+        steps = []
+        for idx, level in enumerate(approval_levels, 1):
+            step = await self._create_approval_step(
+                step_number=idx,
+                role_code=level["role"],
+                role_name=level["name"],
+                account_id=account_id,
+                department_id=department_id if level["role"] in ["GM", "HOD"] else None,
+                timeout_hours=level.get("timeout_hours", 48),
+                is_required=True,
+                threshold_amount=0,  # Already filtered by workflow
+                is_parallel=False
+            )
+            steps.append(step)
+        
+        # Add parallel approvals from workflow definition if specified
+        parallel_approvals = workflow_def.schema_json.get("step_template", {}).get("parallel_approvals", [])
+        for parallel in parallel_approvals:
+            trigger_level = parallel.get("trigger_at_level", 999)
+            if len(steps) >= trigger_level:
+                # Add to the appropriate step
+                steps[trigger_level - 1]["parallel_approvals"] = [
+                    await self._create_approval_step(
+                        step_number=trigger_level,
+                        role_code=parallel["role"],
+                        role_name=parallel["name"],
+                        account_id=account_id,
+                        department_id=None,
+                        timeout_hours=parallel.get("timeout_hours", 48),
+                        is_required=parallel.get("type") != "advisory",
+                        threshold_amount=0,
+                        is_parallel=True
+                    )
+                ]
+        
+        # Check if cross-utilization needed
+        if is_budgeted and allocated_budget and amount > allocated_budget:
+            # Add a note that cross-utilization will be triggered
+            if steps:
+                steps[0]["notes"] = "Cross-utilization workflow will be triggered due to budget shortage"
+                steps[0]["requires_cross_utilization"] = True
+                steps[0]["budget_shortage"] = float(amount - allocated_budget)
+        
+        return steps
+    
+    async def _generate_hardcoded_steps(
+        self,
+        amount: Decimal,
+        currency: str,
+        account_id: UUID,
+        department_id: Optional[UUID]
+    ) -> List[Dict[str, Any]]:
+        """Fallback to hardcoded steps if no workflow definition."""
         amount_in_lacs = float(amount) / 100000 if currency == "INR" else float(amount)
         
-        # Generate steps based on thresholds
         steps = []
         step_number = 1
         
-        # Always start with department head/GM approval
+        # GM level - always required
         steps.append(await self._create_approval_step(
             step_number=step_number,
             role_code="GM",
@@ -81,7 +155,7 @@ class ApprovalMatrixService:
         ))
         step_number += 1
         
-        # Add VP level if amount > 5 Lacs
+        # Add levels based on amount
         if amount_in_lacs > 5:
             steps.append(await self._create_approval_step(
                 step_number=step_number,
@@ -95,12 +169,11 @@ class ApprovalMatrixService:
             ))
             step_number += 1
         
-        # Add EVP level if amount > 10 Lacs
         if amount_in_lacs > 10:
             steps.append(await self._create_approval_step(
                 step_number=step_number,
                 role_code="EVP",
-                role_name="Executive Vice President",
+                role_name="Executive VP",
                 account_id=account_id,
                 department_id=department_id,
                 timeout_hours=96,
@@ -109,52 +182,30 @@ class ApprovalMatrixService:
             ))
             step_number += 1
         
-        # Add Dy.CEO level if amount > 15 Lacs
         if amount_in_lacs > 15:
             steps.append(await self._create_approval_step(
                 step_number=step_number,
                 role_code="DCEO",
                 role_name="Deputy CEO",
                 account_id=account_id,
-                department_id=None,  # Organization-wide
+                department_id=None,
                 timeout_hours=120,
                 is_required=True,
                 threshold_amount=15
             ))
             step_number += 1
         
-        # Add CEO level if amount > 20 Lacs
         if amount_in_lacs > 20:
             steps.append(await self._create_approval_step(
                 step_number=step_number,
                 role_code="CEO",
                 role_name="Chief Executive Officer",
                 account_id=account_id,
-                department_id=None,  # Organization-wide
-                timeout_hours=168,  # 7 days
+                department_id=None,
+                timeout_hours=168,
                 is_required=True,
                 threshold_amount=20
             ))
-            step_number += 1
-        
-        # Add parallel approvals if needed (e.g., Finance review)
-        if amount_in_lacs > 10 and proposal_type == "capex":
-            # Find the EVP step and add Finance as parallel
-            for step in steps:
-                if step["role_code"] == "EVP":
-                    step["parallel_approvals"] = [
-                        await self._create_approval_step(
-                            step_number=step["step_number"],
-                            role_code="CFO",
-                            role_name="Chief Financial Officer",
-                            account_id=account_id,
-                            department_id=None,
-                            timeout_hours=72,
-                            is_required=False,  # Advisory approval
-                            threshold_amount=10,
-                            is_parallel=True
-                        )
-                    ]
         
         return steps
     

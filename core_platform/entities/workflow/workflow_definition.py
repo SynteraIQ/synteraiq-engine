@@ -36,6 +36,14 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
         Index("ix_workflow_def_type", "workflow_type"),
     )
     
+    # Link to template
+    template_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey('workflow_templates.id'),
+        nullable=True,
+        comment='Template this definition was created from'
+    )
+    
     # Identification
     name = Column(
         String(255),
@@ -128,6 +136,13 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
                 if step.get('id') == step_id:
                     return step
         return None
+    
+    # Relationships
+    template = relationship(
+        'WorkflowTemplate',
+        back_populates='definitions',
+        foreign_keys=[template_id]
+    )
     
     def validate_structure(self) -> bool:
         """Validate workflow structure integrity"""
