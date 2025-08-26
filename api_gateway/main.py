@@ -42,7 +42,7 @@ from api_gateway.routers.analytics import router as analytics_router
 from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
 
-from core_platform.config import settings
+# Settings removed - reading directly from environment
 
 
 # ----------------------------------------------------------------------------
@@ -55,12 +55,11 @@ async def run_migrations():
         logger.info("🚀 STARTING DATABASE MIGRATION CHECK")
         logger.info("=" * 60)
 
-        # Set database URL from environment or config
+        # Set database URL from environment
         env = os.environ.copy()
         if not env.get("DATABASE_URL"):
-            db_url = getattr(settings, 'DATABASE_URL',
-                           "postgresql://postgres:postgres@localhost:5432/synteraiq_engine")
-            env["DATABASE_URL"] = str(db_url)
+            db_url = "postgresql://postgres:postgres@localhost:5432/synteraiq_engine"
+            env["DATABASE_URL"] = db_url
             logger.info(f"📊 Using database: {db_url}")
 
         # Find alembic executable
@@ -143,9 +142,13 @@ async def lifespan(app: FastAPI):
 # ----------------------------------------------------------------------------
 # FastAPI app
 # ----------------------------------------------------------------------------
+# Read project name from environment or use default
+PROJECT_NAME = os.getenv("PROJECT_NAME", "SynteraIQ")
+API_VERSION = os.getenv("API_VERSION", "1.0.0")
+
 app = FastAPI(
-    title=settings.PROJECT_NAME,
-    version="1.0.0",
+    title=PROJECT_NAME,
+    version=API_VERSION,
     description="SynteraIQ Enterprise Platform API",
     lifespan=lifespan  # Add lifespan handler
 )
@@ -258,23 +261,26 @@ async def root():
 # ----------------------------------------------------------------------------
 # Routers
 # ----------------------------------------------------------------------------
-app.include_router(health_router,     prefix=settings.API_V1_STR)
-app.include_router(auth_router,       prefix=settings.API_V1_STR)
-app.include_router(account_router,    prefix=f"{settings.API_V1_STR}/core")
-app.include_router(workspace_router,  prefix=f"{settings.API_V1_STR}/core")
-app.include_router(user_router,       prefix=f"{settings.API_V1_STR}/core")
-app.include_router(role_router,       prefix=f"{settings.API_V1_STR}/core")
+# API prefix from environment or default
+API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
+
+app.include_router(health_router,     prefix=API_V1_STR)
+app.include_router(auth_router,       prefix=API_V1_STR)
+app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
+app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
+app.include_router(user_router,       prefix=f"{API_V1_STR}/core")
+app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
 # Finance routers
-app.include_router(capex_router,      prefix=f"{settings.API_V1_STR}/finance", tags=["CapEx"])
+app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 
 # Workflow routers
-app.include_router(workflow_execution_router,  prefix=settings.API_V1_STR, tags=["Workflow Execution"])
-app.include_router(workflow_definition_router, prefix=settings.API_V1_STR, tags=["Workflow Definition"])
-app.include_router(workflow_approval_router,   prefix=settings.API_V1_STR, tags=["Workflow Approval"])
+app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
+app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
+app.include_router(workflow_approval_router,   prefix=API_V1_STR, tags=["Workflow Approval"])
 
 # Other routers
-app.include_router(analytics_router,  prefix=settings.API_V1_STR, tags=["Analytics"])
-app.include_router(chat_router,       prefix=settings.API_V1_STR, tags=["Chat"])
+app.include_router(analytics_router,  prefix=API_V1_STR, tags=["Analytics"])
+app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
 
 
 # ----------------------------------------------------------------------------
