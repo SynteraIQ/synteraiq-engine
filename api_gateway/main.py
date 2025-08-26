@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Request, HTTPException
@@ -246,6 +247,41 @@ async def root():
         "version": "1.0.0",
         "docs": "/docs",
         "health": "/api/v1/health"
+    }
+
+
+# Backward compatibility health endpoint (without API prefix)
+@app.get("/health", tags=["health"])
+async def health_check_legacy(request: Request):
+    """
+    Legacy health check endpoint for backward compatibility.
+    
+    This endpoint is maintained for services that expect /health instead of /api/v1/health.
+    It logs the caller information to track who's using the legacy endpoint.
+    """
+    # Log who's calling this legacy endpoint
+    client_host = request.client.host if request.client else "unknown"
+    user_agent = request.headers.get("user-agent", "unknown")
+    x_forwarded_for = request.headers.get("x-forwarded-for", None)
+    x_real_ip = request.headers.get("x-real-ip", None)
+    
+    # In staging/production, the real IP might be in X-Forwarded-For or X-Real-IP headers
+    caller_ip = x_forwarded_for or x_real_ip or client_host
+    
+    logger.info(
+        f"Legacy /health endpoint called - "
+        f"IP: {caller_ip}, "
+        f"User-Agent: {user_agent}, "
+        f"X-Forwarded-For: {x_forwarded_for}, "
+        f"X-Real-IP: {x_real_ip}"
+    )
+    
+    # Return simple health status
+    return {
+        "status": "healthy",
+        "service": "SynteraIQ API Gateway",
+        "timestamp": datetime.now().isoformat(),
+        "note": "Please use /api/v1/health for detailed health information"
     }
 
 
