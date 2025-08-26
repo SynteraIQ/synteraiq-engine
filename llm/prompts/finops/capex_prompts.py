@@ -158,7 +158,7 @@ Return the extracted information in the following JSON format:
 
 If any field cannot be found, use "NOT_FOUND" for strings, -1 for numbers, and empty arrays for lists.""",
             required_variables={"document_content"},
-            system_prompt=CAPEX_EXTRACTOR_SYSTEM,
+            system_prompt=CapExTemplates.CAPEX_EXTRACTOR_SYSTEM,
             output_format="json",
             temperature=0.1,
             max_tokens=1500
