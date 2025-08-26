@@ -452,6 +452,7 @@ async def submit_proposal(
         "proposal_no": existing.proposal_no,
         "proposal_name": existing.name,
         "amount": float(str(existing.amount)),
+        "approval_amount": float(str(existing.amount)),  # Add approval_amount field
         "category": existing.category,
         "priority": existing.priority,
         "submitter_id": str(current_user.id),
@@ -482,10 +483,38 @@ async def submit_proposal(
     # Create StepRuns based on workflow definition
     from core_platform.entities.workflow.step_run import StepRun
     
-    # Get the steps from workflow definition - it's a JSON field
+    # Generate steps dynamically from approval matrix based on amount
     logger.info(f"[4/6] Processing workflow steps...")
+    
+    # First check for pre-defined steps (backward compatibility)
     workflow_steps = workflow_def.definition.get('steps', []) if isinstance(workflow_def.definition, dict) else []
-    logger.info(f"  Found {len(workflow_steps)} steps to create")
+    
+    # If no pre-defined steps, generate from approval matrix
+    if not workflow_steps:
+        logger.info(f"  No pre-defined steps found, generating from approval matrix...")
+        from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
+        
+        # Get the approval levels based on amount
+        workflow_service = WorkflowDefinitionService(session)
+        approval_levels = workflow_service.extract_approval_levels(workflow_def, existing.amount)
+        logger.info(f"  Amount: {existing.amount} Lacs, found {len(approval_levels)} approval levels")
+        
+        # Convert approval levels to step format
+        workflow_steps = []
+        for idx, level in enumerate(approval_levels):
+            workflow_steps.append({
+                'id': f"approval_{level['role'].lower()}",
+                'name': f"{level['name']} Approval",
+                'type': 'approval',
+                'role': level['role'],
+                'level': level['level'],
+                'timeout_hours': level.get('timeout_hours', 48),
+                'required': True,
+                'sequence': idx + 1
+            })
+            logger.info(f"    Level {idx+1}: {level['name']} ({level['role']})")
+    
+    logger.info(f"  Total steps to create: {len(workflow_steps)}")
     
     if workflow_steps and isinstance(workflow_steps, list):
         logger.info(f"  Creating StepRun entities...")
