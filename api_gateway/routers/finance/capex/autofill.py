@@ -238,12 +238,19 @@ async def autofill(
             source = field_data.get('source', 'unknown')
             
             # Skip invalid values
-            if value and str(value) not in ['NOT_FOUND', '-1', 'null', 'None']:
+            # Check for numeric -1 as well as string '-1'
+            is_invalid = (
+                value is None or 
+                str(value) in ['NOT_FOUND', '-1', 'null', 'None'] or
+                (isinstance(value, (int, float)) and value < 0)
+            )
+            
+            if not is_invalid and value:
                 extracted_data[field_name] = value
                 confidence_scores[field_name] = confidence_pct
             else:
-                # Still store but with None/empty value
-                extracted_data[field_name] = None
+                # Don't store invalid values at all (don't set to None)
+                # This way the .get() calls will return None naturally
                 continue  # Don't add confidence for invalid fields
             
             # Log each extracted field with details
@@ -288,8 +295,14 @@ async def autofill(
             justification = justification_value if justification_value and str(justification_value) != 'NOT_FOUND' else ''
         
         # Get estimated cost, filtering out invalid values
-        estimated_cost = extracted_data.get('estimated_cost') or extracted_data.get('budget_requested') or 0
-        if estimated_cost and (str(estimated_cost) == '-1' or estimated_cost < 0):
+        raw_estimated = extracted_data.get('estimated_cost')
+        raw_budget = extracted_data.get('budget_requested')
+        logger.debug(f"💵 Raw estimated_cost: {raw_estimated}, budget_requested: {raw_budget}")
+        
+        estimated_cost = raw_estimated or raw_budget or 0
+        # Check for both string and numeric -1, and any negative values
+        if estimated_cost and (estimated_cost == -1 or estimated_cost == '-1' or estimated_cost < 0):
+            logger.info(f"💵 Filtering out invalid cost value: {estimated_cost}, setting to 0")
             estimated_cost = 0
         currency = clean_string_field(extracted_data.get('currency')) or 'INR'
         timeline = clean_string_field(extracted_data.get('timeline'))
