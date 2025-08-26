@@ -451,7 +451,15 @@ class CapExAutofillService:
                 extraction_prompt = self.capex_extractor.extraction_template
                 
                 # Format the prompt with document content
-                formatted_prompt = extraction_prompt.template.format(document_content=content[:10000])  # Limit content to 10k chars
+                # Limit content to avoid token limits
+                max_content_length = 8000  # Conservative limit for most LLMs
+                if len(content) > max_content_length:
+                    logger.warning(f"📏 Document content too long ({len(content)} chars), truncating to {max_content_length} chars")
+                    truncated_content = content[:max_content_length] + "\n\n[... document truncated for processing ...]"
+                else:
+                    truncated_content = content
+                    
+                formatted_prompt = extraction_prompt.template.format(document_content=truncated_content)
                 
                 # Call LLM with the document content
                 from llm.client import LLMExecutorRequest
@@ -471,12 +479,18 @@ class CapExAutofillService:
                 result_dict = await self.llm_client.execute(llm_request)
                 result = result_dict.get("content", "")
                 
-                logger.info(f"✅ LLM response received for {filename}")
-                logger.info(f"📝 LLM response type: {type(result)}")
-                logger.info(f"📝 LLM raw response (first 1000 chars): {result[:1000]}...")  # Log more for debugging
+                # Check if we got an error response
+                if not result or "error" in result.lower() or "api key" in result.lower():
+                    logger.warning(f"⚠️ LLM returned error or empty response, using mock extraction")
+                    extracted_data = self._mock_extraction(content, filename)
+                    extraction_context["extraction_method"] = "mock_fallback"
+                else:
+                    logger.info(f"✅ LLM response received for {filename}")
+                    logger.info(f"📝 LLM response type: {type(result)}")
+                    logger.info(f"📝 LLM raw response (first 1000 chars): {result[:1000]}...")  # Log more for debugging
             
-            # Parse the response only if we have LLM result
-            if self.llm_client is not None:
+            # Parse the response only if we have LLM result and not using mock
+            if self.llm_client is not None and extraction_context.get("extraction_method") != "mock_fallback":
                 try:
                     import json
                     import re
