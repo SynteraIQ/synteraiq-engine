@@ -190,12 +190,20 @@ trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
 try:
     import json
     trusted_hosts = json.loads(trusted_hosts_str)
+    # Convert wildcard patterns for TrustedHostMiddleware
+    # FastAPI's TrustedHostMiddleware uses fnmatch which supports * wildcards
     logger.info(f"Trusted hosts loaded: {trusted_hosts}")
 except:
     trusted_hosts = ["*"]
     logger.warning(f"Failed to parse TRUSTED_HOSTS, using wildcard: {trusted_hosts_str}")
 
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+# Only add TrustedHostMiddleware if not using wildcard (for security)
+# Wildcard ["*"] means accept all hosts (less secure but avoids issues)
+if trusted_hosts != ["*"]:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+    logger.info(f"TrustedHostMiddleware enabled with hosts: {trusted_hosts}")
+else:
+    logger.warning("TrustedHostMiddleware disabled - accepting all hosts (less secure)")
 
 # HTTPS redirect - read directly from environment
 enable_https = os.getenv("ENABLE_HTTPS_REDIRECT", "false").lower() == "true"
