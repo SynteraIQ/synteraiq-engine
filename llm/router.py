@@ -675,8 +675,9 @@ class IntelligentRouter:
             json_data = json.loads(response.content)
             response.metadata["json"] = json_data
             return response
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as e:
+            self.logger.debug(f"Initial JSON parse failed: {e}")
+            self.logger.debug(f"Response content (first 200 chars): {response.content[:200]}")
         
         # Try to extract JSON from markdown code blocks
         import re
@@ -723,9 +724,10 @@ class IntelligentRouter:
             healed_response.metadata["json"] = json_data
             healed_response.metadata["self_healed"] = True
             return healed_response
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
             # Give up and return original
-            self.logger.error("JSON self-heal failed")
+            self.logger.error(f"JSON self-heal failed: {e}")
+            self.logger.debug(f"Failed to parse (first 500 chars): {healed_response.content[:500]}")
             return response
     
     async def stream(
