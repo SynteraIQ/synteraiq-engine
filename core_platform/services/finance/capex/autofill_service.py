@@ -499,19 +499,55 @@ class CapExAutofillService:
                     else:
                         json_str = result
                     
-                    # Clean common JSON issues
+                    # Clean common JSON issues more thoroughly
+                    # First, preserve existing quotes by replacing them temporarily
+                    json_str = json_str.replace('\\"', '§ESCAPED_QUOTE§')
+                    
                     # Remove trailing commas before } or ]
                     json_str = re.sub(r',\s*}', '}', json_str)
                     json_str = re.sub(r',\s*]', ']', json_str)
+                    
                     # Remove comments
                     json_str = re.sub(r'//.*?\n', '\n', json_str)
                     json_str = re.sub(r'/\*.*?\*/', '', json_str, flags=re.DOTALL)
-                    # Fix unquoted keys (simple cases)
-                    json_str = re.sub(r'(\w+):', r'"\1":', json_str)
-                    # Fix already quoted keys (avoid double quoting)
+                    
+                    # Fix line breaks in string values (replace with space)
+                    json_str = re.sub(r'("(?:[^"\\]|\\.)*?")', lambda m: m.group(1).replace('\n', ' '), json_str)
+                    
+                    # Fix unquoted keys more carefully
+                    # Only quote keys that aren't already quoted
+                    json_str = re.sub(r'(?<!")(\b[a-zA-Z_][a-zA-Z0-9_]*\b)(?=\s*:)', r'"\1"', json_str)
+                    
+                    # Remove duplicate quotes
                     json_str = re.sub(r'""+', '"', json_str)
                     
+                    # Fix missing commas between elements (common LLM error)
+                    # Add comma after } if followed by "
+                    json_str = re.sub(r'}\s*"', '},\n"', json_str)
+                    # Add comma after ] if followed by "
+                    json_str = re.sub(r']\s*"', '],\n"', json_str)
+                    # Add comma after " if followed by " (for string values)
+                    json_str = re.sub(r'"\s*\n\s*"(?=[^:]*:)', '",\n"', json_str)
+                    
+                    # Restore escaped quotes
+                    json_str = json_str.replace('§ESCAPED_QUOTE§', '\\"')
+                    
+                    # Try to fix incomplete JSON by ensuring it ends with }
+                    if json_str.strip() and not json_str.strip().endswith('}'):
+                        # Count opening and closing braces
+                        open_braces = json_str.count('{')
+                        close_braces = json_str.count('}')
+                        if open_braces > close_braces:
+                            json_str += '}' * (open_braces - close_braces)
+                    
                     logger.debug(f"🧹 Cleaned JSON (first 500 chars): {json_str[:500]}...")
+                    
+                    # Log the area around line 28 for debugging
+                    lines = json_str.split('\n')
+                    if len(lines) >= 28:
+                        logger.debug(f"📍 Lines around error (26-30):")
+                        for i in range(max(0, 25), min(len(lines), 30)):
+                            logger.debug(f"  Line {i+1}: {lines[i][:100]}")
                     
                     extracted_data = json.loads(json_str)
                     logger.info(f"✅ Successfully parsed LLM response for {filename}")
@@ -528,11 +564,41 @@ class CapExAutofillService:
                     logger.error(f"❌ Failed to parse LLM response as JSON: {e}")
                     logger.error(f"🔍 Error at position {e.pos} in JSON string")
                     if hasattr(e, 'pos') and e.pos:
-                        error_context = json_str[max(0, e.pos-50):min(len(json_str), e.pos+50)]
-                        logger.error(f"🔍 Context around error: ...{error_context}...")
-                    logger.debug(f"Raw response that failed to parse: {result[:1000]}...")
-                    # Fallback - try to extract key-value pairs manually
-                    extracted_data = self._fallback_extraction(result)
+                        # Show the exact error location
+                        error_line = 1
+                        char_count = 0
+                        for line in json_str.split('\n'):
+                            char_count += len(line) + 1  # +1 for newline
+                            if char_count >= e.pos:
+                                logger.error(f"🔍 Error on line {error_line}: {line}")
+                                break
+                            error_line += 1
+                        
+                        error_context = json_str[max(0, e.pos-100):min(len(json_str), e.pos+100)]
+                        logger.error(f"🔍 Context around position {e.pos}: ...{error_context}...")
+                    
+                    # Try one more time with aggressive cleaning
+                    logger.info("🔧 Attempting aggressive JSON repair...")
+                    try:
+                        # Remove all NOT_FOUND values which might have bad formatting
+                        cleaned_json = re.sub(r'"[^"]*":\s*"NOT_FOUND",?', '', json_str)
+                        cleaned_json = re.sub(r'"[^"]*":\s*NOT_FOUND,?', '', cleaned_json)
+                        # Remove empty arrays and objects
+                        cleaned_json = re.sub(r'"[^"]*":\s*\[\],?', '', cleaned_json)
+                        cleaned_json = re.sub(r'"[^"]*":\s*\{\},?', '', cleaned_json)
+                        # Clean up any double commas
+                        cleaned_json = re.sub(r',\s*,', ',', cleaned_json)
+                        cleaned_json = re.sub(r'{\s*,', '{', cleaned_json)
+                        # Remove trailing commas again
+                        cleaned_json = re.sub(r',\s*}', '}', cleaned_json)
+                        cleaned_json = re.sub(r',\s*]', ']', cleaned_json)
+                        
+                        extracted_data = json.loads(cleaned_json)
+                        logger.info("✅ Successfully parsed after aggressive cleaning")
+                    except:
+                        logger.debug(f"Raw response that failed to parse: {result[:1000]}...")
+                        # Final fallback - try to extract key-value pairs manually
+                        extracted_data = self._fallback_extraction(result)
                 
         except Exception as e:
             logger.error(f"❌ LLM extraction failed for {filename}: {e}")
