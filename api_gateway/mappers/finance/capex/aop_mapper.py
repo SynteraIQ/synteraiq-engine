@@ -15,6 +15,49 @@ class AOPMapper:
     """Mapper for AOP entities to response models."""
     
     @staticmethod
+    def format_amount(amount: float, unit: str = "lacs", currency: str = "INR") -> str:
+        """
+        Format amount with currency and unit.
+        
+        Args:
+            amount: The amount to format
+            unit: The unit (actual, thousands, lacs, millions, crores)
+            currency: The currency code
+            
+        Returns:
+            Formatted string like "INR 50.5 Lacs"
+        """
+        if unit == "lacs":
+            formatted = f"{amount / 100000:.2f} Lacs"
+        elif unit == "crores":
+            formatted = f"{amount / 10000000:.2f} Cr"
+        elif unit == "millions":
+            formatted = f"{amount / 1000000:.2f} M"
+        elif unit == "thousands":
+            formatted = f"{amount / 1000:.2f} K"
+        else:  # actual
+            formatted = f"{amount:,.2f}"
+        
+        return f"{currency} {formatted}"
+    
+    @staticmethod
+    def determine_unit(amount: float) -> str:
+        """
+        Determine appropriate unit based on amount size.
+        
+        For Indian context:
+        - Less than 1 Lac: actual
+        - 1 Lac to 1 Crore: lacs
+        - Above 1 Crore: crores
+        """
+        if amount < 100000:  # Less than 1 Lac
+            return "actual"
+        elif amount < 10000000:  # Less than 1 Crore
+            return "lacs"
+        else:
+            return "crores"
+    
+    @staticmethod
     def to_year_response(year: AOPProjectYear) -> dict:
         """
         Convert AOPProjectYear entity to response dictionary.
@@ -96,13 +139,74 @@ class AOPMapper:
                 for year in project.years
             ]
         
-        # IMPORTANT: Don't include computed properties in the dict passed to model_validate
-        # The AOPProjectResponse has @property methods that will compute these automatically
-        # from the 'years' data. Including them would cause "extra inputs not permitted" error.
+        # IMPORTANT: Compute totals here in the mapper, not in the contract
+        # Contracts should be simple DTOs without business logic
+        # The mapper is responsible for computing these values from the entity
         
-        # The computed properties (total_budget, total_planned, total_approved, total_actuals)
-        # are automatically calculated by the @property methods in AOPProjectResponse
-        # when accessed, based on the 'years' data we've included above.
+        # Compute raw totals from the entity's computed properties
+        if hasattr(project, 'total_budget'):
+            raw_total_budget = float(project.total_budget)
+        else:
+            # Fallback: compute from years if entity property not available
+            raw_total_budget = float(sum(year.planned for year in project.years)) if project.years else 0.0
+        
+        if hasattr(project, 'total_planned'):
+            raw_total_planned = float(project.total_planned)
+        else:
+            raw_total_planned = float(sum(year.planned for year in project.years)) if project.years else 0.0
+            
+        if hasattr(project, 'total_approved'):
+            raw_total_approved = float(project.total_approved)
+        else:
+            raw_total_approved = float(sum(year.approved for year in project.years)) if project.years else 0.0
+            
+        if hasattr(project, 'total_actuals'):
+            raw_total_actuals = float(project.total_actuals)
+        else:
+            raw_total_actuals = float(sum(year.actuals_till_date for year in project.years)) if project.years else 0.0
+        
+        # Calculate raw balance
+        raw_balance = raw_total_planned - raw_total_actuals
+        
+        # Determine currency (default to INR for Indian context)
+        currency = "INR"
+        if hasattr(project, 'currency'):
+            currency = project.currency or "INR"
+        elif project.years and len(project.years) > 0:
+            # Try to get from first year's currency if it has the attribute
+            first_year = project.years[0]
+            if hasattr(first_year, 'currency'):
+                currency = first_year.currency or "INR"
+        
+        # Determine appropriate unit based on the largest amount
+        max_amount = max(raw_total_budget, raw_total_planned, raw_total_approved, raw_total_actuals, 0)
+        unit = AOPMapper.determine_unit(max_amount) if max_amount > 0 else "actual"
+        
+        # Set currency and unit
+        project_dict['currency'] = currency
+        project_dict['amount_unit'] = unit
+        
+        # Convert amounts to the specified unit
+        divisor = 1.0
+        if unit == "lacs":
+            divisor = 100000.0
+        elif unit == "crores":
+            divisor = 10000000.0
+        elif unit == "millions":
+            divisor = 1000000.0
+        elif unit == "thousands":
+            divisor = 1000.0
+        
+        # Set converted amounts
+        project_dict['total_budget'] = raw_total_budget / divisor
+        project_dict['total_planned'] = raw_total_planned / divisor
+        project_dict['total_approved'] = raw_total_approved / divisor
+        project_dict['total_actuals'] = raw_total_actuals / divisor
+        project_dict['balance'] = raw_balance / divisor
+        
+        # Create display strings
+        project_dict['total_budget_display'] = AOPMapper.format_amount(raw_total_budget, unit, currency)
+        project_dict['total_actuals_display'] = AOPMapper.format_amount(raw_total_actuals, unit, currency)
         
         return AOPProjectResponse.model_validate(project_dict)
     

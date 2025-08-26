@@ -368,31 +368,54 @@ class AOPProjectResponse(TimestampedContract):
         description="Year-wise allocations"
     )
 
-    # Computed totals (in base currency)
-    @property
-    def total_budget(self) -> Decimal:
-        """Total budget (sum of all planned amounts)"""
-        return sum(year.planned for year in self.years)
+    # Currency and unit information
+    currency: str = Field(
+        default="INR",
+        description="Currency code (INR, USD, EUR, etc.)"
+    )
     
-    @property
-    def total_planned(self) -> Decimal:
-        """Sum of all planned amounts"""
-        return sum(year.planned for year in self.years)
+    amount_unit: str = Field(
+        default="actual",
+        description="Unit of amounts (actual, thousands, lacs, millions, crores)"
+    )
+    
+    # Computed totals - These are computed by the mapper/service
+    # NOT computed in the contract itself - contracts should be simple DTOs
+    total_budget: Optional[Decimal] = Field(
+        None,
+        description="Total budget (sum of all planned amounts) in specified unit"
+    )
+    
+    total_planned: Optional[Decimal] = Field(
+        None,
+        description="Sum of all planned amounts in specified unit"
+    )
 
-    @property
-    def total_approved(self) -> Decimal:
-        """Sum of all approved amounts"""
-        return sum(year.approved for year in self.years)
+    total_approved: Optional[Decimal] = Field(
+        None,
+        description="Sum of all approved amounts in specified unit"
+    )
 
-    @property
-    def total_actuals(self) -> Decimal:
-        """Sum of all actuals"""
-        return sum(year.actuals_till_date for year in self.years)
+    total_actuals: Optional[Decimal] = Field(
+        None,
+        description="Sum of all actuals in specified unit"
+    )
 
-    @property
-    def balance(self) -> Decimal:
-        """Total planned minus actuals"""
-        return self.total_planned - self.total_actuals
+    balance: Optional[Decimal] = Field(
+        None,
+        description="Total planned minus actuals in specified unit"
+    )
+    
+    # Display helpers for UI
+    total_budget_display: Optional[str] = Field(
+        None,
+        description="Formatted total budget with currency and unit (e.g., 'INR 50.5 Lacs')"
+    )
+    
+    total_actuals_display: Optional[str] = Field(
+        None,
+        description="Formatted total actuals with currency and unit"
+    )
 
     # Timestamps
     deleted_at: Optional[datetime] = None
