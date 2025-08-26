@@ -123,15 +123,48 @@ async def autofill(
             
             # Try to decode content based on file type
             if isinstance(content, bytes):
-                try:
-                    # Try UTF-8 decoding for text files
-                    decoded_content = content.decode('utf-8')
-                    logger.info(f"✅ Successfully decoded {file.filename} as UTF-8 text ({len(decoded_content)} chars)")
-                except UnicodeDecodeError:
-                    # For binary files (PDFs, images, etc.), keep as bytes or base64
-                    import base64
-                    decoded_content = base64.b64encode(content).decode('ascii')
-                    logger.info(f"📦 Encoded {file.filename} as base64 (binary file)")
+                # Check if it's a DOCX file
+                if file.content_type and 'wordprocessingml' in file.content_type.lower() or file.filename.lower().endswith('.docx'):
+                    logger.info(f"📄 DOCX file detected: {file.filename}")
+                    try:
+                        # Extract text from DOCX
+                        from io import BytesIO
+                        import zipfile
+                        import xml.etree.ElementTree as ET
+                        
+                        # DOCX files are ZIP archives
+                        docx_zip = zipfile.ZipFile(BytesIO(content))
+                        
+                        # Extract text from document.xml
+                        xml_content = docx_zip.read('word/document.xml')
+                        tree = ET.fromstring(xml_content)
+                        
+                        # Extract all text elements
+                        namespaces = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+                        texts = []
+                        for elem in tree.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'):
+                            if elem.text:
+                                texts.append(elem.text)
+                        
+                        decoded_content = ' '.join(texts)
+                        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file")
+                        
+                    except Exception as e:
+                        logger.error(f"Failed to extract text from DOCX: {e}")
+                        # Fallback to base64
+                        import base64
+                        decoded_content = base64.b64encode(content).decode('ascii')
+                        logger.warning(f"📦 Falling back to base64 encoding for {file.filename}")
+                else:
+                    try:
+                        # Try UTF-8 decoding for text files
+                        decoded_content = content.decode('utf-8')
+                        logger.info(f"✅ Successfully decoded {file.filename} as UTF-8 text ({len(decoded_content)} chars)")
+                    except UnicodeDecodeError:
+                        # For binary files (PDFs, images, etc.), keep as bytes or base64
+                        import base64
+                        decoded_content = base64.b64encode(content).decode('ascii')
+                        logger.info(f"📦 Encoded {file.filename} as base64 (binary file)")
             else:
                 decoded_content = content
                 logger.info(f"📝 File {file.filename} already decoded")

@@ -411,24 +411,24 @@ class CapExAutofillService:
             logger.warning(f"⚠️ No content found in document {filename}")
             return None
         
-        # Check if content is base64 encoded (for binary files)
-        if content_type and 'pdf' in content_type.lower():
-            logger.info(f"📄 PDF document detected: {filename}")
-            # For PDFs, we'd need to extract text first
-            # For now, we'll skip PDFs
-            logger.warning(f"⚠️ PDF extraction not yet implemented for {filename}")
-            return {
-                "data": {},
-                "context": {"source": filename, "doc_type": "pdf", "extraction_method": "not_implemented"}
-            }
-        elif content_type and 'image' in content_type.lower():
-            logger.info(f"🖼️ Image document detected: {filename}")
-            # For images, we'd need OCR
-            logger.warning(f"⚠️ Image extraction not yet implemented for {filename}")
-            return {
-                "data": {},
-                "context": {"source": filename, "doc_type": "image", "extraction_method": "not_implemented"}
-            }
+        # Check if content is still base64 (shouldn't happen if extraction worked)
+        if content and len(content) > 100 and content[:10].replace('/', '').replace('+', '').isalnum():
+            # Looks like base64
+            logger.warning(f"⚠️ Content appears to be base64 encoded for {filename}")
+            logger.warning(f"⚠️ Document type {content_type} may not be supported yet")
+            # Try to process anyway in case it's just encoded text
+            try:
+                import base64
+                decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
+                if decoded and len(decoded) > 10:
+                    content = decoded
+                    logger.info(f"✅ Successfully decoded base64 content")
+            except:
+                logger.warning(f"⚠️ Could not decode base64 content, skipping {filename}")
+                return {
+                    "data": {},
+                    "context": {"source": filename, "doc_type": content_type, "extraction_method": "not_supported"}
+                }
 
         # Detect document type and extract accordingly
         extraction_context = {
