@@ -242,7 +242,12 @@ async def autofill(
             
             # Log each extracted field with details
             if value and str(value) != 'NOT_FOUND' and str(value).strip():
-                logger.info(f"  ✓ {field_name}: '{str(value)[:100]}{'...' if len(str(value)) > 100 else ''}' "
+                # Special handling for dict/list values in logging
+                if isinstance(value, (dict, list)):
+                    value_str = str(value)[:100]
+                else:
+                    value_str = str(value)[:100]
+                logger.info(f"  ✓ {field_name}: '{value_str}{'...' if len(str(value)) > 100 else ''}' "
                           f"(confidence: {confidence_pct}%, source: {source})")
             else:
                 logger.debug(f"  ✗ {field_name}: Not found or empty")
@@ -257,10 +262,18 @@ async def autofill(
         if isinstance(justification_value, dict):
             # Extract business_need from nested structure
             justification = justification_value.get('business_need', '')
+            # Also extract ROI fields from justification if present
+            if not extracted_data.get('roi_percentage') and justification_value.get('roi_estimate'):
+                extracted_data['roi_percentage'] = justification_value.get('roi_estimate')
+            if not extracted_data.get('payback_months') and justification_value.get('payback_period'):
+                extracted_data['payback_months'] = justification_value.get('payback_period')
         else:
             justification = justification_value if justification_value and str(justification_value) != 'NOT_FOUND' else ''
         
-        estimated_cost = extracted_data.get('estimated_cost', extracted_data.get('budget_requested', 0))
+        # Get estimated cost, filtering out invalid values
+        estimated_cost = extracted_data.get('estimated_cost') or extracted_data.get('budget_requested') or 0
+        if estimated_cost and (str(estimated_cost) == '-1' or estimated_cost < 0):
+            estimated_cost = 0
         currency = extracted_data.get('currency', 'INR')
         timeline = extracted_data.get('timeline', '')
         vendor = extracted_data.get('vendor', extracted_data.get('vendor_name', ''))
@@ -312,26 +325,32 @@ async def autofill(
         logger.debug(f"💰 Cost breakdown value: {breakdown_value}, type: {type(breakdown_value)}")
         
         if isinstance(breakdown_value, dict) and breakdown_value:
-            # Clean up the cost breakdown - remove NOT_FOUND values
+            # Clean up the cost breakdown - remove NOT_FOUND and negative values
             cleaned_breakdown = {}
             for key, value in breakdown_value.items():
-                if value and str(value) not in ['NOT_FOUND', '-1', -1]:
-                    try:
-                        # Try to convert to float if it's a number
-                        if isinstance(value, str):
-                            cleaned_breakdown[key] = float(value.replace(',', ''))
-                        else:
-                            cleaned_breakdown[key] = float(value)
-                    except:
-                        # Keep as-is if conversion fails
-                        cleaned_breakdown[key] = value
+                # Skip invalid values
+                if value is None or str(value) in ['NOT_FOUND', 'null']:
+                    continue
+                # Convert to number and check if valid
+                try:
+                    if isinstance(value, str):
+                        num_value = float(value.replace(',', ''))
+                    else:
+                        num_value = float(value)
+                    
+                    # Only include positive values
+                    if num_value > 0:
+                        cleaned_breakdown[key] = num_value
+                except:
+                    # Skip non-numeric values
+                    continue
             
             if cleaned_breakdown:
                 cost_breakdown = cleaned_breakdown
                 logger.info(f"💰 Cost breakdown extracted: {cost_breakdown}")
         
-        # Fallback to simple total if no breakdown available
-        if not cost_breakdown and estimated_cost and estimated_cost != 0 and str(estimated_cost) != 'NOT_FOUND':
+        # Fallback to simple total if no breakdown available and cost is valid
+        if not cost_breakdown and estimated_cost and estimated_cost > 0:
             cost_breakdown = {
                 "total": estimated_cost
             }
