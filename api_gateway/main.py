@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 from fastapi.responses import JSONResponse
@@ -153,11 +154,24 @@ app = FastAPI(
 )
 
 # ----------------------------------------------------------------------------
-# Middleware (production)
+# Middleware
 # ----------------------------------------------------------------------------
-# CORS is handled by nginx/proxy in production
-# For local development, use a proxy or configure your frontend appropriately
-logger.info("CORS handling delegated to nginx/proxy layer")
+# CORS middleware for development (nginx handles in production)
+# Check if we're in local development
+is_local_dev = os.getenv("ENABLE_CORS", "true").lower() == "true"
+
+if is_local_dev:
+    # Add CORS middleware for local development
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:8000"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    logger.info("CORS middleware enabled for local development")
+else:
+    logger.info("CORS handling delegated to nginx/proxy layer")
 
 # Trusted hosts - optional security layer
 # In production, nginx/proxy typically handles this
