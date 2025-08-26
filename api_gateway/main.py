@@ -154,18 +154,20 @@ app = FastAPI(
 # Middleware (production)
 # ----------------------------------------------------------------------------
 # CORS: Only add if enabled (disable when nginx handles CORS)
-if getattr(settings, "ENABLE_CORS_MIDDLEWARE", True):
+# Skip config.py - read directly from environment
+enable_cors = os.getenv("ENABLE_CORS_MIDDLEWARE", "false").lower() == "true"
+
+if enable_cors:
     logger.info("CORS middleware enabled in application")
-    allow_origins = getattr(settings, "CORS_ALLOW_ORIGINS", []) or []
-    # Handle string values from .env file - they come as JSON strings
-    if isinstance(allow_origins, str):
+    # Read CORS origins directly from environment
+    cors_origins_str = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000"]')
+    try:
         import json
-        try:
-            allow_origins = json.loads(allow_origins)
-        except:
-            allow_origins = ["*"]
-    if not allow_origins:
+        allow_origins = json.loads(cors_origins_str)
+        logger.info(f"CORS origins loaded: {allow_origins}")
+    except:
         allow_origins = ["*"]
+        logger.warning(f"Failed to parse CORS_ALLOW_ORIGINS, using wildcard: {cors_origins_str}")
     
     app.add_middleware(
         CORSMiddleware,
@@ -176,30 +178,29 @@ if getattr(settings, "ENABLE_CORS_MIDDLEWARE", True):
         expose_headers=["X-Request-ID", "X-Response-Time"],
         max_age=600,
     )
+    logger.info(f"CORS middleware configured with origins: {allow_origins}")
 else:
     logger.info("CORS middleware disabled - expecting nginx/proxy to handle CORS")
 
-# Trusted hosts (set settings.TRUSTED_HOSTS = ["api.synteraiq.com", "*.synteraiq.com"] in prod)
-trusted_hosts = getattr(settings, "TRUSTED_HOSTS", ["*"])
-# Handle string values from .env file - they come as JSON strings
-if isinstance(trusted_hosts, str):
+# Trusted hosts - read directly from environment
+trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
+try:
     import json
-    try:
-        trusted_hosts = json.loads(trusted_hosts)
-    except:
-        trusted_hosts = ["*"]
-if not trusted_hosts:
+    trusted_hosts = json.loads(trusted_hosts_str)
+    logger.info(f"Trusted hosts loaded: {trusted_hosts}")
+except:
     trusted_hosts = ["*"]
+    logger.warning(f"Failed to parse TRUSTED_HOSTS, using wildcard: {trusted_hosts_str}")
+
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
 
-# HTTPS redirect - disabled for development
-# Only enable in production with ENABLE_HTTPS_REDIRECT=true (not "false")
-enable_https = getattr(settings, "ENABLE_HTTPS_REDIRECT", False)
-# Handle string values from .env file properly
-if isinstance(enable_https, str):
-    enable_https = enable_https.lower() == "true"
+# HTTPS redirect - read directly from environment
+enable_https = os.getenv("ENABLE_HTTPS_REDIRECT", "false").lower() == "true"
 if enable_https:
     app.add_middleware(HTTPSRedirectMiddleware)
+    logger.info("HTTPS redirect middleware enabled")
+else:
+    logger.info("HTTPS redirect middleware disabled")
 
 
 # ----------------------------------------------------------------------------
