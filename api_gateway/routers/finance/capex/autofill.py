@@ -108,55 +108,78 @@ async def autofill(
     
     try:
         # Process documents with enriched context
-        form = await service.autofill_from_documents(
-            files=files,
-            user_context={
-                **user_context.dict(),
-                **request_data.dict()
-            }
+        # Convert files to document format expected by the service
+        documents = []
+        for file in files:
+            documents.append({
+                'content': file['content'],
+                'filename': file['filename'],
+                'content_type': file.get('content_type', 'application/octet-stream')
+            })
+        
+        # Call the service with confidence scoring
+        result = await service.autofill_with_confidence(
+            documents=documents,
+            existing_data=request_data.dict() if request_data else None,
+            target_fields=None  # Extract all fields
         )
         
         # Calculate metrics
         processing_time_ms = int((time.time() - start_time) * 1000)
-        confidences = list(form.confidence_scores.values())
-        overall_confidence = sum(confidences) / len(confidences) if confidences else 0
+        
+        # Extract fields from the result
+        fields = result.get('fields', {})
+        metadata = result.get('metadata', {})
+        
+        # Build extracted data with confidence scores
+        extracted_data = {}
+        confidence_scores = {}
+        
+        for field_name, field_data in fields.items():
+            extracted_data[field_name] = field_data.get('value')
+            confidence_scores[field_name] = round(field_data.get('confidence', 0) * 100, 1)
+        
+        # Get specific fields with defaults
+        proposal_number = extracted_data.get('proposal_number', '')
+        project_name = extracted_data.get('project_name', extracted_data.get('name', ''))
+        description = extracted_data.get('description', '')
+        justification = extracted_data.get('justification', '')
+        estimated_cost = extracted_data.get('estimated_cost', extracted_data.get('budget_requested', 0))
+        currency = extracted_data.get('currency', 'INR')
+        timeline = extracted_data.get('timeline', '')
+        vendor = extracted_data.get('vendor', extracted_data.get('vendor_name', ''))
         
         # Build ROI analysis if available
         roi_analysis = None
-        if form.roi_percentage or form.payback_months:
+        roi_percentage = extracted_data.get('roi_percentage')
+        payback_months = extracted_data.get('payback_months')
+        if roi_percentage or payback_months:
             roi_analysis = {
-                "percentage": form.roi_percentage,
-                "payback_months": form.payback_months
+                "percentage": roi_percentage,
+                "payback_months": payback_months
             }
         
-        # Build cost breakdown if available (placeholder for now)
+        # Build cost breakdown if available
         cost_breakdown = None
-        if form.estimated_cost:
-            # This could be enhanced with actual breakdown from service
+        if estimated_cost:
             cost_breakdown = {
-                "total": form.estimated_cost
+                "total": estimated_cost
             }
-        
-        # Convert confidence scores to percentages for display
-        confidence_percentages = {
-            field: round(score * 100, 1) 
-            for field, score in form.confidence_scores.items()
-        }
         
         return AutoFillResponse(
-            proposal_number=form.proposal_number,
-            project_name=form.project_name,
-            description=form.description,
-            justification=form.justification,
-            estimated_cost=form.estimated_cost,
-            currency=form.currency,
-            timeline=form.timeline,
-            vendor=form.vendor,
-            confidence_scores=confidence_percentages,
+            proposal_number=proposal_number,
+            project_name=project_name,
+            description=description,
+            justification=justification,
+            estimated_cost=estimated_cost,
+            currency=currency,
+            timeline=timeline,
+            vendor=vendor,
+            confidence_scores=confidence_scores,
             cost_breakdown=cost_breakdown,
             roi_analysis=roi_analysis,
-            risks=form.risks,
-            overall_confidence=round(overall_confidence * 100, 1),  # Convert to percentage
+            risks=extracted_data.get('risks', []),
+            overall_confidence=round(metadata.get('overall_confidence', 0.5) * 100, 1),  # Convert to percentage
             extraction_method="ai_enhanced",
             processing_time_ms=processing_time_ms,
             status="success"
