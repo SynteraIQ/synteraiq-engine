@@ -34,6 +34,62 @@ router = APIRouter(prefix="/approvals", tags=["Approvals"])
 security = HTTPBearer()
 
 # ============================================================================
+# UI Helper Functions
+# ============================================================================
+
+def _get_status_display(status) -> str:
+    """Get user-friendly status display text."""
+    status_displays = {
+        'draft': 'Draft',
+        'submitted': 'Submitted', 
+        'pending_approval': 'Pending Approval',
+        'approved': 'Approved',
+        'rejected': 'Rejected',
+        'on_hold': 'On Hold',
+        'cancelled': 'Cancelled'
+    }
+    status_key = status if isinstance(status, str) else getattr(status, 'value', str(status))
+    return status_displays.get(status_key, str(status_key).title())
+
+def _get_priority_display(priority) -> str:
+    """Get user-friendly priority display text with colors."""
+    if not priority:
+        return 'Medium'
+    priority_displays = {
+        'low': 'Low',
+        'medium': 'Medium', 
+        'high': 'High',
+        'critical': 'Critical'
+    }
+    return priority_displays.get(str(priority).lower(), str(priority).title())
+
+def _get_next_approver(approval_workflow) -> Optional[str]:
+    """Get the next approver name from workflow."""
+    if not approval_workflow or not approval_workflow.get('steps'):
+        return None
+    
+    # Find the current step that's in progress
+    for step in approval_workflow['steps']:
+        if step.get('status') == 'in_progress':
+            approvers = step.get('approvers', [])
+            if approvers:
+                return approvers[0].get('name', 'Unknown Approver')
+    
+    return None
+
+def _get_step_status_display(status: str) -> str:
+    """Get user-friendly step status display."""
+    status_displays = {
+        'pending': 'Pending',
+        'in_progress': 'In Progress', 
+        'completed': 'Approved',
+        'rejected': 'Rejected',
+        'on_hold': 'On Hold',
+        'skipped': 'Skipped'
+    }
+    return status_displays.get(status, status.title())
+
+# ============================================================================
 # Request/Response Models
 # ============================================================================
 
@@ -262,12 +318,14 @@ async def get_approval_requests(
                     "name": "GM Approval",
                     "approval_level": "Level 1",
                     "status": step_status,
+                    "status_display": _get_step_status_display(step_status),
                     "required_approvers": 1,
                     "approvers": [{
                         "id": "gm-1",
                         "name": "General Manager",
                         "role": "GM",
-                        "email": "gm@gmrgroup.in"
+                        "email": "gm@gmrgroup.in",
+                        "avatar": None  # Placeholder for future avatar URLs
                     }],
                     "decisions": [{
                         "approver_id": "gm-1",
@@ -275,11 +333,15 @@ async def get_approval_requests(
                         "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
                         "decided_at": proposal.submitted_at.isoformat() if step_status in ["completed", "rejected"] and proposal.submitted_at else None,
                         "comments": "GM level approval" if step_status == "completed" else (proposal.rejection_reason if step_status == "rejected" else None),
-                        "approved_amount": amount if step_status == "completed" else None
+                        "approved_amount": amount if step_status == "completed" else None,
+                        "approved_amount_display": f"₹{amount:.1f}L" if step_status == "completed" else None
                     }] if step_status in ["completed", "rejected"] else [],
                     "timeout_hours": 48,
+                    "timeout_display": "2 days",
                     "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
-                    "completed_at": proposal.submitted_at.isoformat() if step_status in ["completed", "rejected"] and proposal.submitted_at else None
+                    "completed_at": proposal.submitted_at.isoformat() if step_status in ["completed", "rejected"] and proposal.submitted_at else None,
+                    "is_current": step_status == "in_progress",
+                    "can_approve": step_status in ["in_progress", "pending"]
                 })
                 step_number += 1
                 
@@ -294,12 +356,14 @@ async def get_approval_requests(
                         "name": "VP Approval",
                         "approval_level": "Level 2",
                         "status": step_status,
+                        "status_display": _get_step_status_display(step_status),
                         "required_approvers": 1,
                         "approvers": [{
                             "id": "vp-1",
                             "name": "Vice President",
                             "role": "VP",
-                            "email": "vp@gmrgroup.in"
+                            "email": "vp@gmrgroup.in",
+                            "avatar": None
                         }],
                         "decisions": [{
                             "approver_id": "vp-1",
@@ -307,11 +371,15 @@ async def get_approval_requests(
                             "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
                             "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
                             "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
-                            "approved_amount": amount if step_status == "completed" else None
+                            "approved_amount": amount if step_status == "completed" else None,
+                            "approved_amount_display": f"₹{amount:.1f}L" if step_status == "completed" else None
                         }] if step_status in ["completed", "rejected"] else [],
                         "timeout_hours": 72,
+                        "timeout_display": "3 days",
                         "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 2 else None,
-                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                        "is_current": step_status == "in_progress",
+                        "can_approve": step_status in ["in_progress", "pending"]
                     })
                     step_number += 1
                 
@@ -326,12 +394,14 @@ async def get_approval_requests(
                         "name": "EVP Approval",
                         "approval_level": "Level 3",
                         "status": step_status,
+                        "status_display": _get_step_status_display(step_status),
                         "required_approvers": 1,
                         "approvers": [{
                             "id": "evp-1",
                             "name": "Executive Vice President",
                             "role": "EVP",
-                            "email": "evp@gmrgroup.in"
+                            "email": "evp@gmrgroup.in",
+                            "avatar": None
                         }],
                         "decisions": [{
                             "approver_id": "evp-1",
@@ -339,11 +409,15 @@ async def get_approval_requests(
                             "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
                             "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
                             "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
-                            "approved_amount": amount if step_status == "completed" else None
+                            "approved_amount": amount if step_status == "completed" else None,
+                            "approved_amount_display": f"₹{amount:.1f}L" if step_status == "completed" else None
                         }] if step_status in ["completed", "rejected"] else [],
                         "timeout_hours": 96,
+                        "timeout_display": "4 days",
                         "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 3 else None,
-                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                        "is_current": step_status == "in_progress",
+                        "can_approve": step_status in ["in_progress", "pending"]
                     })
                     step_number += 1
                 
@@ -358,12 +432,14 @@ async def get_approval_requests(
                         "name": "Dy. CEO Approval",
                         "approval_level": "Level 4",
                         "status": step_status,
+                        "status_display": _get_step_status_display(step_status),
                         "required_approvers": 1,
                         "approvers": [{
                             "id": "dceo-1",
                             "name": "Deputy CEO",
                             "role": "Dy. CEO",
-                            "email": "dceo@gmrgroup.in"
+                            "email": "dceo@gmrgroup.in",
+                            "avatar": None
                         }],
                         "decisions": [{
                             "approver_id": "dceo-1",
@@ -371,11 +447,15 @@ async def get_approval_requests(
                             "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
                             "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
                             "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
-                            "approved_amount": amount if step_status == "completed" else None
+                            "approved_amount": amount if step_status == "completed" else None,
+                            "approved_amount_display": f"₹{amount:.1f}L" if step_status == "completed" else None
                         }] if step_status in ["completed", "rejected"] else [],
                         "timeout_hours": 120,
+                        "timeout_display": "5 days",
                         "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 4 else None,
-                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                        "is_current": step_status == "in_progress",
+                        "can_approve": step_status in ["in_progress", "pending"]
                     })
                     step_number += 1
                 
@@ -390,12 +470,14 @@ async def get_approval_requests(
                         "name": "CEO Approval",
                         "approval_level": "Level 5",
                         "status": step_status,
+                        "status_display": _get_step_status_display(step_status),
                         "required_approvers": 1,
                         "approvers": [{
                             "id": "ceo-1",
                             "name": "Chief Executive Officer",
                             "role": "CEO",
-                            "email": "ceo@gmrgroup.in"
+                            "email": "ceo@gmrgroup.in",
+                            "avatar": None
                         }],
                         "decisions": [{
                             "approver_id": "ceo-1",
@@ -403,11 +485,15 @@ async def get_approval_requests(
                             "decision": "approved" if step_status == "completed" else ("rejected" if step_status == "rejected" else None),
                             "decided_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
                             "comments": proposal.approval_notes if step_status in ["completed", "rejected"] else None,
-                            "approved_amount": amount if step_status == "completed" else None
+                            "approved_amount": amount if step_status == "completed" else None,
+                            "approved_amount_display": f"₹{amount:.1f}L" if step_status == "completed" else None
                         }] if step_status in ["completed", "rejected"] else [],
                         "timeout_hours": 168,  # 7 days for CEO level
+                        "timeout_display": "7 days",
                         "started_at": proposal.submitted_at.isoformat() if proposal.submitted_at and current_step >= 5 else None,
-                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None
+                        "completed_at": proposal.approved_at.isoformat() if step_status in ["completed", "rejected"] and proposal.approved_at else None,
+                        "is_current": step_status == "in_progress",
+                        "can_approve": step_status in ["in_progress", "pending"]
                     })
                 
                 # Update current_step for completed workflows
@@ -428,25 +514,30 @@ async def get_approval_requests(
                     "steps": steps
                 }
             
-            # Build approval request
+            # Build approval request with UI-friendly data
             approval_request = {
                 "id": str(proposal.id),
-                "proposal_name": proposal.name,
+                "proposal_name": proposal.name or "Untitled Proposal",
                 "requester_name": "System User",  # Would come from user lookup
                 "requester_email": "user@example.com",  # Would come from user lookup
                 "amount": float(proposal.amount),
+                "amount_display": f"₹{proposal.amount:.1f}L",  # Display format: ₹5.0L
                 "status": proposal.status if isinstance(proposal.status, str) else proposal.status.value,
+                "status_display": _get_status_display(proposal.status),
                 "created_at": proposal.created_at.isoformat(),
                 "updated_at": proposal.updated_at.isoformat(),
-                "description": proposal.description,
+                "description": proposal.description or "No description provided",
                 "department": "Finance",  # Would come from user/proposal context
-                "priority": proposal.priority,
+                "priority": proposal.priority or "medium",
+                "priority_display": _get_priority_display(proposal.priority),
                 "due_date": None,  # expected_completion_date field doesn't exist in CapExProposal entity
                 "current_step": current_step,
                 "total_steps": total_steps,
+                "progress_percentage": int((current_step / total_steps) * 100) if total_steps > 0 else 0,
                 "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
                 "step_run_id": current_step_run_id or f"STEP-{proposal.id}",
                 "step_name": current_step_name,
+                "next_approver": _get_next_approver(approval_workflow),
                 "approval_workflow": approval_workflow
             }
             
@@ -455,6 +546,7 @@ async def get_approval_requests(
         # Sort by created_at desc
         approval_requests.sort(key=lambda x: x["created_at"], reverse=True)
         
+        # Return the array directly for backward compatibility with existing UI
         return approval_requests[:limit]
         
     except Exception as e:
