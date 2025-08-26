@@ -44,6 +44,8 @@ from .memory.conversation_memory import (
 from .memory.vector_memory import VectorMemory
 from .memory.context_manager import ContextManager
 
+from .config import get_config_preset
+
 from .metrics.cost_tracker import (
     CostTracker,
     UsageRecord,
