@@ -139,34 +139,54 @@ async def autofill(
                 if is_docx:
                     logger.info(f"📄 DOCX file detected: {file.filename}")
                     try:
-                        # Extract text from DOCX
+                        # Use python-docx for reliable extraction
                         from io import BytesIO
-                        import zipfile
-                        import xml.etree.ElementTree as ET
+                        import docx
                         
-                        # DOCX files are ZIP archives
-                        docx_zip = zipfile.ZipFile(BytesIO(content))
+                        # Load DOCX from bytes
+                        doc = docx.Document(BytesIO(content))
                         
-                        # Extract text from document.xml
-                        xml_content = docx_zip.read('word/document.xml')
-                        tree = ET.fromstring(xml_content)
-                        
-                        # Extract all text elements
-                        namespaces = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+                        # Extract all text from paragraphs
                         texts = []
-                        for elem in tree.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'):
-                            if elem.text:
-                                texts.append(elem.text)
+                        for paragraph in doc.paragraphs:
+                            if paragraph.text.strip():
+                                texts.append(paragraph.text.strip())
                         
-                        decoded_content = ' '.join(texts)
-                        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file")
+                        # Also extract text from tables
+                        for table in doc.tables:
+                            for row in table.rows:
+                                for cell in row.cells:
+                                    if cell.text.strip():
+                                        texts.append(cell.text.strip())
+                        
+                        decoded_content = '\n'.join(texts)
+                        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file using python-docx")
+                        logger.debug(f"📝 First 500 chars of extracted text: {decoded_content[:500]}...")
                         
                     except Exception as e:
-                        logger.error(f"Failed to extract text from DOCX: {e}")
-                        # Fallback to base64
-                        import base64
-                        decoded_content = base64.b64encode(content).decode('ascii')
-                        logger.warning(f"📦 Falling back to base64 encoding for {file.filename}")
+                        logger.error(f"Failed to extract text from DOCX: {e}", exc_info=True)
+                        # Try alternative method with zipfile
+                        try:
+                            import zipfile
+                            import xml.etree.ElementTree as ET
+                            
+                            docx_zip = zipfile.ZipFile(BytesIO(content))
+                            xml_content = docx_zip.read('word/document.xml')
+                            tree = ET.fromstring(xml_content)
+                            
+                            texts = []
+                            for elem in tree.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'):
+                                if elem.text:
+                                    texts.append(elem.text)
+                            
+                            decoded_content = ' '.join(texts)
+                            logger.info(f"✅ Extracted {len(decoded_content)} chars using XML parsing")
+                        except Exception as e2:
+                            logger.error(f"XML extraction also failed: {e2}")
+                            # Final fallback to base64
+                            import base64
+                            decoded_content = base64.b64encode(content).decode('ascii')
+                            logger.warning(f"📦 Falling back to base64 encoding for {file.filename}")
                 else:
                     try:
                         # Try UTF-8 decoding for text files
