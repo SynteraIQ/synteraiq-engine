@@ -267,28 +267,75 @@ async def autofill(
         
         # Build ROI analysis if available
         roi_analysis = None
-        roi_percentage = extracted_data.get('roi_percentage')
-        payback_months = extracted_data.get('payback_months')
+        roi_percentage = extracted_data.get('roi_percentage') or extracted_data.get('payback_roi')
+        payback_months = extracted_data.get('payback_months') or extracted_data.get('payback_period')
         
-        # Clean up NOT_FOUND values
+        # Create ROI analysis if we have ANY ROI-related data
+        roi_data = {}
         if roi_percentage and str(roi_percentage) != 'NOT_FOUND':
-            if payback_months and str(payback_months) != 'NOT_FOUND':
-                roi_analysis = {
-                    "percentage": roi_percentage,
-                    "payback_months": payback_months
-                }
+            # Clean up percentage value - could be "25%" or "25" or 0.25
+            if isinstance(roi_percentage, str):
+                roi_percentage = roi_percentage.replace('%', '').strip()
+                try:
+                    roi_data["percentage"] = float(roi_percentage)
+                except:
+                    roi_data["percentage"] = roi_percentage
+            else:
+                roi_data["percentage"] = roi_percentage
+                
+        if payback_months and str(payback_months) != 'NOT_FOUND':
+            # Clean up payback period - could be "24 months" or "24" or "2 years"
+            if isinstance(payback_months, str):
+                # Extract number from string
+                import re
+                match = re.search(r'(\d+(?:\.\d+)?)', payback_months)
+                if match:
+                    value = float(match.group(1))
+                    # Convert years to months if needed
+                    if 'year' in payback_months.lower():
+                        value = value * 12
+                    roi_data["payback_months"] = value
+                else:
+                    roi_data["payback_months"] = payback_months
+            else:
+                roi_data["payback_months"] = payback_months
+        
+        # Only set roi_analysis if we have data
+        if roi_data:
+            roi_analysis = roi_data
+            logger.info(f"📊 ROI analysis extracted: {roi_analysis}")
         
         # Build cost breakdown if available
         cost_breakdown = None
-        if estimated_cost and estimated_cost != 0 and str(estimated_cost) != 'NOT_FOUND':
-            # Handle if cost_breakdown is already a dict
-            breakdown_value = extracted_data.get('cost_breakdown')
-            if isinstance(breakdown_value, dict):
-                cost_breakdown = breakdown_value
-            else:
-                cost_breakdown = {
-                    "total": estimated_cost
-                }
+        breakdown_value = extracted_data.get('cost_breakdown')
+        
+        logger.debug(f"💰 Cost breakdown value: {breakdown_value}, type: {type(breakdown_value)}")
+        
+        if isinstance(breakdown_value, dict) and breakdown_value:
+            # Clean up the cost breakdown - remove NOT_FOUND values
+            cleaned_breakdown = {}
+            for key, value in breakdown_value.items():
+                if value and str(value) not in ['NOT_FOUND', '-1', -1]:
+                    try:
+                        # Try to convert to float if it's a number
+                        if isinstance(value, str):
+                            cleaned_breakdown[key] = float(value.replace(',', ''))
+                        else:
+                            cleaned_breakdown[key] = float(value)
+                    except:
+                        # Keep as-is if conversion fails
+                        cleaned_breakdown[key] = value
+            
+            if cleaned_breakdown:
+                cost_breakdown = cleaned_breakdown
+                logger.info(f"💰 Cost breakdown extracted: {cost_breakdown}")
+        
+        # Fallback to simple total if no breakdown available
+        if not cost_breakdown and estimated_cost and estimated_cost != 0 and str(estimated_cost) != 'NOT_FOUND':
+            cost_breakdown = {
+                "total": estimated_cost
+            }
+            logger.info(f"💰 Using simple cost breakdown with total: {estimated_cost}")
         
         # Handle risks field - ensure it's a list
         risks_value = extracted_data.get('risks', [])
