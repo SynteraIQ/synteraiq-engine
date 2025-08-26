@@ -8,16 +8,24 @@ Determines approval steps, hierarchy, and routing based on amount thresholds.
 from typing import List, Dict, Any, Optional
 from uuid import UUID
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
+import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
+from sqlalchemy.exc import SQLAlchemyError
 
 from core_platform.entities.finance import ApprovalThreshold
 from core_platform.entities.core import User, Role
+from core_platform.exceptions.workflow_exceptions import (
+    WorkflowNotFoundException,
+    WorkflowValidationException,
+    ThresholdExceededException
+)
+from core_platform.utils.logging import get_logger, log_timing
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class ApprovalMatrixService:
@@ -34,6 +42,7 @@ class ApprovalMatrixService:
     def __init__(self, session: AsyncSession):
         self.session = session
         
+    @log_timing("generate_approval_steps")
     async def generate_approval_steps(
         self,
         amount: Decimal,
@@ -61,23 +70,56 @@ class ApprovalMatrixService:
         Returns:
             List of approval step definitions
         """
-        # Import here to avoid circular dependency
-        from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
-        
-        # Get the appropriate workflow definition
-        workflow_service = WorkflowDefinitionService(self.session)
-        workflow_def = await workflow_service.get_appropriate_workflow(
-            account_id=account_id,
-            workspace_id=workspace_id,
-            amount=amount,
-            is_budgeted=is_budgeted,
-            has_allocated_budget=(allocated_budget is not None),
-            allocated_budget=allocated_budget
+        start_time = time.time()
+        logger.info(
+            "Generating approval steps",
+            extra={
+                "amount": float(amount),
+                "currency": currency,
+                "account_id": str(account_id),
+                "workspace_id": str(workspace_id),
+                "is_budgeted": is_budgeted,
+                "proposal_type": proposal_type,
+                "has_department": department_id is not None
+            }
         )
         
-        if not workflow_def:
-            # Fallback to hardcoded if no definition found
-            logger.warning("No workflow definition found, using hardcoded matrix")
+        try:
+            # Import here to avoid circular dependency
+            from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
+            
+            # Get the appropriate workflow definition
+            workflow_service = WorkflowDefinitionService(self.session)
+            workflow_def = await workflow_service.get_appropriate_workflow(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                amount=amount,
+                is_budgeted=is_budgeted,
+                has_allocated_budget=(allocated_budget is not None),
+                allocated_budget=allocated_budget
+            )
+            
+            if not workflow_def:
+                # Fallback to hardcoded if no definition found
+                logger.warning(
+                    "No workflow definition found, using hardcoded matrix",
+                    extra={
+                        "account_id": str(account_id),
+                        "workspace_id": str(workspace_id),
+                        "fallback": "hardcoded"
+                    }
+                )
+                return await self._generate_hardcoded_steps(amount, currency, account_id, department_id)
+        except Exception as e:
+            logger.error(
+                f"Error getting workflow definition: {e}",
+                extra={
+                    "error_type": type(e).__name__,
+                    "account_id": str(account_id)
+                },
+                exc_info=True
+            )
+            # Fallback to hardcoded on any error
             return await self._generate_hardcoded_steps(amount, currency, account_id, department_id)
         
         # Extract approval levels from workflow definition
@@ -121,11 +163,31 @@ class ApprovalMatrixService:
         
         # Check if cross-utilization needed
         if is_budgeted and allocated_budget and amount > allocated_budget:
+            budget_shortage = float(amount - allocated_budget)
+            logger.warning(
+                "Cross-utilization required - amount exceeds allocated budget",
+                extra={
+                    "amount": float(amount),
+                    "allocated_budget": float(allocated_budget),
+                    "shortage": budget_shortage,
+                    "shortage_percentage": round((budget_shortage / float(allocated_budget)) * 100, 2)
+                }
+            )
             # Add a note that cross-utilization will be triggered
             if steps:
                 steps[0]["notes"] = "Cross-utilization workflow will be triggered due to budget shortage"
                 steps[0]["requires_cross_utilization"] = True
-                steps[0]["budget_shortage"] = float(amount - allocated_budget)
+                steps[0]["budget_shortage"] = budget_shortage
+        
+        elapsed_ms = int((time.time() - start_time) * 1000)
+        logger.info(
+            f"Generated {len(steps)} approval steps",
+            extra={
+                "steps_count": len(steps),
+                "elapsed_ms": elapsed_ms,
+                "approval_levels": [s.get("name") for s in steps]
+            }
+        )
         
         return steps
     
@@ -238,12 +300,23 @@ class ApprovalMatrixService:
         Returns:
             Step definition dictionary
         """
-        # Find users with this role
-        approvers = await self._find_approvers(
-            account_id=account_id,
-            role_code=role_code,
-            department_id=department_id
-        )
+        try:
+            # Find users with this role
+            approvers = await self._find_approvers(
+                account_id=account_id,
+                role_code=role_code,
+                department_id=department_id
+            )
+        except Exception as e:
+            logger.error(
+                f"Error finding approvers for {role_code}: {e}",
+                extra={
+                    "role_code": role_code,
+                    "account_id": str(account_id),
+                    "error_type": type(e).__name__
+                }
+            )
+            approvers = []
         
         return {
             "step_number": step_number,
@@ -291,25 +364,60 @@ class ApprovalMatrixService:
         Returns:
             List of approver dictionaries
         """
-        # Query users with the specified role
-        stmt = select(User).join(User.roles).join(Role).where(
-            and_(
-                User.account_id == account_id,
-                Role.code == role_code,
-                User.is_active == True
-            )
+        logger.debug(
+            f"Finding approvers for role {role_code}",
+            extra={
+                "role_code": role_code,
+                "account_id": str(account_id),
+                "department_id": str(department_id) if department_id else None
+            }
         )
         
-        # Add department filter if specified
-        if department_id and role_code in ["GM", "VP", "EVP"]:
-            # Department-level roles
-            stmt = stmt.where(User.department_id == department_id)
-        
-        result = await self.session.execute(stmt)
-        users = result.scalars().all()
+        try:
+            # Query users with the specified role
+            stmt = select(User).join(User.roles).join(Role).where(
+                and_(
+                    User.account_id == account_id,
+                    Role.code == role_code,
+                    User.is_active == True
+                )
+            )
+            
+            # Add department filter if specified
+            if department_id and role_code in ["GM", "VP", "EVP"]:
+                # Department-level roles
+                stmt = stmt.where(User.department_id == department_id)
+            
+            result = await self.session.execute(stmt)
+            users = result.scalars().all()
+            
+            logger.debug(
+                f"Found {len(users)} users with role {role_code}",
+                extra={
+                    "users_count": len(users),
+                    "role_code": role_code
+                }
+            )
+        except SQLAlchemyError as e:
+            logger.error(
+                f"Database error finding approvers: {e}",
+                extra={
+                    "role_code": role_code,
+                    "error_type": "SQLAlchemyError"
+                },
+                exc_info=True
+            )
+            users = []
         
         # If no users found, create placeholder
         if not users:
+            logger.warning(
+                f"No users found for role {role_code}, using placeholder",
+                extra={
+                    "role_code": role_code,
+                    "account_id": str(account_id)
+                }
+            )
             return [{
                 "id": f"placeholder_{role_code.lower()}",
                 "name": f"{role_code} (Not Assigned)",
