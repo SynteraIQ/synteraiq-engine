@@ -452,11 +452,20 @@ class CapExAutofillService:
                 formatted_prompt = extraction_prompt.template.format(document_content=content[:10000])  # Limit content to 10k chars
                 
                 # Call LLM with the document content
-                result = await self.llm_client.generate(
+                from llm.client import LLMExecutorRequest
+                from llm import OutputFormat
+                
+                llm_request = LLMExecutorRequest(
+                    task_type="extraction",
                     prompt=formatted_prompt,
-                    temperature=extraction_prompt.temperature or 0.1,  # Low temperature for consistent extraction
-                    max_tokens=extraction_prompt.max_tokens or 2000
+                    output_format=OutputFormat.JSON,
+                    temperature=extraction_prompt.temperature or 0.1,
+                    max_tokens=extraction_prompt.max_tokens or 2000,
+                    cache_enabled=True
                 )
+                
+                result_dict = await self.llm_client.execute(llm_request)
+                result = result_dict.get("content", "")
                 
                 logger.info(f"✅ LLM response received for {filename}")
                 logger.debug(f"LLM raw response: {result[:500]}...")  # Log first 500 chars
