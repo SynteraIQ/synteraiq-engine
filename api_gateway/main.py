@@ -153,27 +153,31 @@ app = FastAPI(
 # ----------------------------------------------------------------------------
 # Middleware (production)
 # ----------------------------------------------------------------------------
-# CORS: restrict to configured origins
-allow_origins = getattr(settings, "CORS_ALLOW_ORIGINS", []) or []
-# Handle string values from .env file - they come as JSON strings
-if isinstance(allow_origins, str):
-    import json
-    try:
-        allow_origins = json.loads(allow_origins)
-    except:
+# CORS: Only add if enabled (disable when nginx handles CORS)
+if getattr(settings, "ENABLE_CORS_MIDDLEWARE", True):
+    logger.info("CORS middleware enabled in application")
+    allow_origins = getattr(settings, "CORS_ALLOW_ORIGINS", []) or []
+    # Handle string values from .env file - they come as JSON strings
+    if isinstance(allow_origins, str):
+        import json
+        try:
+            allow_origins = json.loads(allow_origins)
+        except:
+            allow_origins = ["*"]
+    if not allow_origins:
         allow_origins = ["*"]
-if not allow_origins:
-    allow_origins = ["*"]
     
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allow_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allow_headers=["Authorization", "Content-Type", "X-Requested-With", "Accept", "Accept-Language", "Content-Language"],
-    expose_headers=["X-Request-ID", "X-Response-Time"],
-    max_age=600,
-)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allow_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "Accept", "Accept-Language", "Content-Language"],
+        expose_headers=["X-Request-ID", "X-Response-Time"],
+        max_age=600,
+    )
+else:
+    logger.info("CORS middleware disabled - expecting nginx/proxy to handle CORS")
 
 # Trusted hosts (set settings.TRUSTED_HOSTS = ["api.synteraiq.com", "*.synteraiq.com"] in prod)
 trusted_hosts = getattr(settings, "TRUSTED_HOSTS", ["*"])

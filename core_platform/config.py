@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_HOURS: int = 24
 
     # CORS
+    # Default to False - assumes nginx/proxy handles CORS in production
+    # Set to True for local development without proxy
+    ENABLE_CORS_MIDDLEWARE: bool = os.getenv("ENABLE_CORS_MIDDLEWARE", "false").lower() == "true"
     @property
     def BACKEND_CORS_ORIGINS(self) -> list[str]:
         """Get CORS origins from environment or use defaults."""
