@@ -103,8 +103,8 @@ async def autofill(
         role=getattr(current_user, 'role', None)
     )
     
-    # Initialize service
-    service = CapExAutofillService(session)
+    # Initialize service (without passing session - it will create its own LLM client)
+    service = CapExAutofillService()
     
     try:
         logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
