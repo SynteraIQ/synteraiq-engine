@@ -108,13 +108,30 @@ async def autofill(
     
     try:
         # Process documents with enriched context
-        # Convert files to document format expected by the service
+        # Convert UploadFile objects to document format expected by the service
         documents = []
         for file in files:
+            # Read file content
+            content = await file.read()
+            # Reset file pointer in case it needs to be read again
+            await file.seek(0)
+            
+            # Try to decode content based on file type
+            if isinstance(content, bytes):
+                try:
+                    # Try UTF-8 decoding for text files
+                    decoded_content = content.decode('utf-8')
+                except UnicodeDecodeError:
+                    # For binary files (PDFs, images, etc.), keep as bytes or base64
+                    import base64
+                    decoded_content = base64.b64encode(content).decode('ascii')
+            else:
+                decoded_content = content
+            
             documents.append({
-                'content': file['content'],
-                'filename': file['filename'],
-                'content_type': file.get('content_type', 'application/octet-stream')
+                'content': decoded_content,
+                'filename': file.filename,
+                'content_type': file.content_type or 'application/octet-stream'
             })
         
         # Call the service with confidence scoring
