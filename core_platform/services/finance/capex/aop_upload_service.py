@@ -318,19 +318,25 @@ class AOPUploadService:
         processing_time = time.time() - start_time
         processing_time_ms = int(processing_time * 1000)
 
-        # Success means no errors occurred during processing
-        # Projects being created, updated, or skipped are all valid outcomes
-        is_success = len(errors) == 0 and (projects_created > 0 or projects_updated > 0 or projects_skipped > 0)
-
-        # Determine status
-        if is_success:
+        # Calculate total processed successfully
+        total_successful = projects_created + projects_updated
+        total_attempted = len(validated_projects) if validated_projects else len(rows)
+        
+        # Determine status based on success rate
+        # - success: All records processed successfully (100% success)
+        # - partial: Some records succeeded, some failed (1-99% success)
+        # - failed: No records succeeded (0% success)
+        if total_successful > 0 and len(errors) == 0:
             status = 'success'
-        elif len(errors) > 0 and (projects_created > 0 or projects_updated > 0):
+            is_success = True
+        elif total_successful > 0 and len(errors) > 0:
             status = 'partial'
+            is_success = False  # UI should show this as partial success
         else:
             status = 'failed'
+            is_success = False
 
-        logger.info(f"Upload summary: created={projects_created}, updated={projects_updated}, skipped={projects_skipped}, errors={len(errors)}, success={is_success}")
+        logger.info(f"Upload summary: created={projects_created}, updated={projects_updated}, skipped={projects_skipped}, errors={len(errors)}, status={status}")
 
         # Log the actual errors for debugging
         if errors:
@@ -377,15 +383,30 @@ class AOPUploadService:
 
         return {
             'success': is_success,
+            'status': status,  # Include explicit status for UI
             'projects_created': projects_created,
             'projects_updated': projects_updated,
             'projects_skipped': projects_skipped,
             'total_rows': len(rows),
+            'total_successful': total_successful,
+            'total_failed': len(errors),
+            'success_rate': round((total_successful / total_attempted * 100) if total_attempted > 0 else 0, 1),
             'errors': errors[:10] if len(errors) > 10 else errors,  # Limit errors to first 10
+            'error_count': len(errors),  # Include total error count
             'processing_time': processing_time,
             'uploaded_by': str(user_id),
-            'uploaded_at': datetime.utcnow().isoformat()
+            'uploaded_at': datetime.utcnow().isoformat(),
+            'message': self._get_status_message(status, total_successful, len(errors))
         }
+    
+    def _get_status_message(self, status: str, successful: int, failed: int) -> str:
+        """Generate user-friendly status message."""
+        if status == 'success':
+            return f"Successfully processed {successful} record(s)"
+        elif status == 'partial':
+            return f"Partially successful: {successful} record(s) processed, {failed} failed"
+        else:
+            return f"Upload failed: {failed} error(s) encountered"
 
     async def _parse_csv(self, content: bytes) -> List[Dict[str, Any]]:
         """Parse CSV file content."""
