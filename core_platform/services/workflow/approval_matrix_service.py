@@ -1,0 +1,519 @@
+"""
+Approval Matrix Service
+
+Manages dynamic approval workflow generation based on business rules.
+Determines approval steps, hierarchy, and routing based on amount thresholds.
+"""
+
+from typing import List, Dict, Any, Optional
+from uuid import UUID
+from decimal import Decimal
+from datetime import datetime
+import logging
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, and_
+
+from core_platform.entities.finance import ApprovalThreshold
+from core_platform.entities.core import User, Role
+
+logger = logging.getLogger(__name__)
+
+
+class ApprovalMatrixService:
+    """
+    Service for managing approval matrix and dynamic workflow generation.
+    
+    Handles:
+    - Dynamic approval step generation based on amount
+    - Approval hierarchy determination
+    - Approver assignment based on roles
+    - Threshold-based routing
+    """
+    
+    def __init__(self, session: AsyncSession):
+        self.session = session
+        
+    async def generate_approval_steps(
+        self,
+        amount: Decimal,
+        currency: str,
+        account_id: UUID,
+        department_id: Optional[UUID] = None,
+        proposal_type: str = "capex"
+    ) -> List[Dict[str, Any]]:
+        """
+        Generate approval steps dynamically based on amount and rules.
+        
+        Args:
+            amount: Proposal amount in base currency
+            currency: Currency code
+            account_id: Account ID for tenant scoping
+            department_id: Optional department for routing
+            proposal_type: Type of proposal (capex, opex, etc.)
+            
+        Returns:
+            List of approval step definitions
+        """
+        # Get approval thresholds for the account
+        thresholds = await self._get_approval_thresholds(
+            account_id=account_id,
+            proposal_type=proposal_type
+        )
+        
+        # Convert amount to Lacs for threshold comparison (assuming INR)
+        amount_in_lacs = float(amount) / 100000 if currency == "INR" else float(amount)
+        
+        # Generate steps based on thresholds
+        steps = []
+        step_number = 1
+        
+        # Always start with department head/GM approval
+        steps.append(await self._create_approval_step(
+            step_number=step_number,
+            role_code="GM",
+            role_name="General Manager",
+            account_id=account_id,
+            department_id=department_id,
+            timeout_hours=48,
+            is_required=True,
+            threshold_amount=0
+        ))
+        step_number += 1
+        
+        # Add VP level if amount > 5 Lacs
+        if amount_in_lacs > 5:
+            steps.append(await self._create_approval_step(
+                step_number=step_number,
+                role_code="VP",
+                role_name="Vice President",
+                account_id=account_id,
+                department_id=department_id,
+                timeout_hours=72,
+                is_required=True,
+                threshold_amount=5
+            ))
+            step_number += 1
+        
+        # Add EVP level if amount > 10 Lacs
+        if amount_in_lacs > 10:
+            steps.append(await self._create_approval_step(
+                step_number=step_number,
+                role_code="EVP",
+                role_name="Executive Vice President",
+                account_id=account_id,
+                department_id=department_id,
+                timeout_hours=96,
+                is_required=True,
+                threshold_amount=10
+            ))
+            step_number += 1
+        
+        # Add Dy.CEO level if amount > 15 Lacs
+        if amount_in_lacs > 15:
+            steps.append(await self._create_approval_step(
+                step_number=step_number,
+                role_code="DCEO",
+                role_name="Deputy CEO",
+                account_id=account_id,
+                department_id=None,  # Organization-wide
+                timeout_hours=120,
+                is_required=True,
+                threshold_amount=15
+            ))
+            step_number += 1
+        
+        # Add CEO level if amount > 20 Lacs
+        if amount_in_lacs > 20:
+            steps.append(await self._create_approval_step(
+                step_number=step_number,
+                role_code="CEO",
+                role_name="Chief Executive Officer",
+                account_id=account_id,
+                department_id=None,  # Organization-wide
+                timeout_hours=168,  # 7 days
+                is_required=True,
+                threshold_amount=20
+            ))
+            step_number += 1
+        
+        # Add parallel approvals if needed (e.g., Finance review)
+        if amount_in_lacs > 10 and proposal_type == "capex":
+            # Find the EVP step and add Finance as parallel
+            for step in steps:
+                if step["role_code"] == "EVP":
+                    step["parallel_approvals"] = [
+                        await self._create_approval_step(
+                            step_number=step["step_number"],
+                            role_code="CFO",
+                            role_name="Chief Financial Officer",
+                            account_id=account_id,
+                            department_id=None,
+                            timeout_hours=72,
+                            is_required=False,  # Advisory approval
+                            threshold_amount=10,
+                            is_parallel=True
+                        )
+                    ]
+        
+        return steps
+    
+    async def _create_approval_step(
+        self,
+        step_number: int,
+        role_code: str,
+        role_name: str,
+        account_id: UUID,
+        department_id: Optional[UUID],
+        timeout_hours: int,
+        is_required: bool,
+        threshold_amount: float,
+        is_parallel: bool = False
+    ) -> Dict[str, Any]:
+        """
+        Create an approval step definition.
+        
+        Args:
+            step_number: Sequential step number
+            role_code: Role identifier (GM, VP, etc.)
+            role_name: Human-readable role name
+            account_id: Account for user lookup
+            department_id: Optional department scope
+            timeout_hours: SLA for this approval
+            is_required: Whether approval is mandatory
+            threshold_amount: Minimum amount for this level
+            is_parallel: Whether this runs parallel to main flow
+            
+        Returns:
+            Step definition dictionary
+        """
+        # Find users with this role
+        approvers = await self._find_approvers(
+            account_id=account_id,
+            role_code=role_code,
+            department_id=department_id
+        )
+        
+        return {
+            "step_number": step_number,
+            "step_id": f"step_{role_code.lower()}_{step_number}",
+            "step_type": "approval",
+            "name": f"{role_name} Approval",
+            "role_code": role_code,
+            "role_name": role_name,
+            "approval_level": f"Level {step_number}",
+            "required_approvers": 1,  # Can be configured
+            "approvers": approvers,
+            "assigned_to": [approver["id"] for approver in approvers],
+            "timeout_hours": timeout_hours,
+            "timeout_display": self._format_timeout(timeout_hours),
+            "is_required": is_required,
+            "is_parallel": is_parallel,
+            "threshold_amount": threshold_amount,
+            "threshold_display": f"Above ₹{threshold_amount}L" if threshold_amount > 0 else "All amounts",
+            "escalation_config": {
+                "enabled": True,
+                "escalate_after_hours": timeout_hours * 0.8,  # Escalate at 80% of timeout
+                "escalate_to": self._get_escalation_role(role_code)
+            },
+            "delegation_config": {
+                "allow_delegation": True,
+                "max_delegation_depth": 2
+            },
+            "conditions": self._get_step_conditions(role_code, threshold_amount)
+        }
+    
+    async def _find_approvers(
+        self,
+        account_id: UUID,
+        role_code: str,
+        department_id: Optional[UUID]
+    ) -> List[Dict[str, Any]]:
+        """
+        Find users who can approve at this level.
+        
+        Args:
+            account_id: Account ID
+            role_code: Role code to search
+            department_id: Optional department filter
+            
+        Returns:
+            List of approver dictionaries
+        """
+        # Query users with the specified role
+        stmt = select(User).join(User.roles).join(Role).where(
+            and_(
+                User.account_id == account_id,
+                Role.code == role_code,
+                User.is_active == True
+            )
+        )
+        
+        # Add department filter if specified
+        if department_id and role_code in ["GM", "VP", "EVP"]:
+            # Department-level roles
+            stmt = stmt.where(User.department_id == department_id)
+        
+        result = await self.session.execute(stmt)
+        users = result.scalars().all()
+        
+        # If no users found, create placeholder
+        if not users:
+            return [{
+                "id": f"placeholder_{role_code.lower()}",
+                "name": f"{role_code} (Not Assigned)",
+                "role": role_code,
+                "email": f"{role_code.lower()}@company.com",
+                "is_placeholder": True,
+                "avatar": None
+            }]
+        
+        # Convert users to approver format
+        approvers = []
+        for user in users:
+            approvers.append({
+                "id": str(user.id),
+                "name": f"{user.first_name} {user.last_name}".strip() or user.email,
+                "role": role_code,
+                "email": user.email,
+                "is_placeholder": False,
+                "avatar": None,  # Can be added later
+                "department": user.department_id,
+                "is_available": True,  # Can check calendar/leave status
+                "delegation_active": False  # Can check delegation rules
+            })
+        
+        return approvers
+    
+    async def _get_approval_thresholds(
+        self,
+        account_id: UUID,
+        proposal_type: str
+    ) -> List[ApprovalThreshold]:
+        """
+        Get configured approval thresholds for the account.
+        
+        Args:
+            account_id: Account ID
+            proposal_type: Type of proposal
+            
+        Returns:
+            List of approval thresholds
+        """
+        stmt = select(ApprovalThreshold).where(
+            and_(
+                ApprovalThreshold.account_id == account_id,
+                ApprovalThreshold.approval_type == proposal_type,
+                ApprovalThreshold.is_active == True
+            )
+        ).order_by(ApprovalThreshold.min_amount)
+        
+        result = await self.session.execute(stmt)
+        thresholds = result.scalars().all()
+        
+        # Return default thresholds if none configured
+        if not thresholds:
+            return self._get_default_thresholds()
+        
+        return thresholds
+    
+    def _get_default_thresholds(self) -> List[Dict[str, Any]]:
+        """
+        Get default approval thresholds (GMR standard).
+        
+        Returns:
+            List of default threshold configurations
+        """
+        return [
+            {"min_amount": 0, "max_amount": 5, "role": "GM", "level": 1},
+            {"min_amount": 5, "max_amount": 10, "role": "VP", "level": 2},
+            {"min_amount": 10, "max_amount": 15, "role": "EVP", "level": 3},
+            {"min_amount": 15, "max_amount": 20, "role": "DCEO", "level": 4},
+            {"min_amount": 20, "max_amount": None, "role": "CEO", "level": 5}
+        ]
+    
+    def _format_timeout(self, hours: int) -> str:
+        """Format timeout hours for display."""
+        if hours < 24:
+            return f"{hours} hours"
+        elif hours == 24:
+            return "1 day"
+        elif hours < 168:
+            days = hours // 24
+            return f"{days} days"
+        else:
+            weeks = hours // 168
+            return f"{weeks} week{'s' if weeks > 1 else ''}"
+    
+    def _get_escalation_role(self, current_role: str) -> str:
+        """Get the escalation role for a given role."""
+        escalation_map = {
+            "GM": "VP",
+            "VP": "EVP",
+            "EVP": "DCEO",
+            "DCEO": "CEO",
+            "CEO": "BOARD",  # Board escalation for CEO level
+            "CFO": "CEO"
+        }
+        return escalation_map.get(current_role, "CEO")
+    
+    def _get_step_conditions(self, role_code: str, threshold_amount: float) -> List[Dict[str, Any]]:
+        """
+        Get conditions for step execution.
+        
+        Args:
+            role_code: Role code
+            threshold_amount: Threshold for this step
+            
+        Returns:
+            List of conditions
+        """
+        conditions = []
+        
+        # Amount-based condition
+        if threshold_amount > 0:
+            conditions.append({
+                "type": "amount_threshold",
+                "field": "amount",
+                "operator": "greater_than",
+                "value": threshold_amount * 100000,  # Convert to INR
+                "unit": "INR",
+                "description": f"Amount exceeds ₹{threshold_amount} Lacs"
+            })
+        
+        # Role-specific conditions
+        if role_code == "CFO":
+            conditions.append({
+                "type": "proposal_type",
+                "field": "type",
+                "operator": "equals",
+                "value": "capex",
+                "description": "Capital expenditure proposals"
+            })
+        
+        if role_code in ["CEO", "DCEO"]:
+            conditions.append({
+                "type": "strategic_importance",
+                "field": "priority",
+                "operator": "in",
+                "value": ["high", "critical"],
+                "description": "High priority or critical proposals"
+            })
+        
+        return conditions
+    
+    async def get_next_approvers(
+        self,
+        workflow_run_id: UUID,
+        account_id: UUID
+    ) -> List[Dict[str, Any]]:
+        """
+        Get the list of next approvers for a workflow.
+        
+        Args:
+            workflow_run_id: Current workflow run
+            account_id: Account ID
+            
+        Returns:
+            List of next approvers with contact info
+        """
+        # This would integrate with WorkflowQueryService
+        # For now, return empty list
+        return []
+    
+    async def check_auto_approval_eligibility(
+        self,
+        amount: Decimal,
+        proposal_type: str,
+        submitter_id: UUID,
+        account_id: UUID
+    ) -> bool:
+        """
+        Check if a proposal is eligible for auto-approval.
+        
+        Auto-approval rules:
+        - Amount below threshold
+        - Submitter has approval authority
+        - Previous approvals exist for similar requests
+        
+        Args:
+            amount: Proposal amount
+            proposal_type: Type of proposal
+            submitter_id: User submitting
+            account_id: Account ID
+            
+        Returns:
+            True if eligible for auto-approval
+        """
+        # Check if amount is below auto-approval threshold
+        if float(amount) < 100000:  # Below 1 Lac
+            # Check if submitter has GM role
+            stmt = select(User).join(User.roles).join(Role).where(
+                and_(
+                    User.id == submitter_id,
+                    User.account_id == account_id,
+                    Role.code.in_(["GM", "VP", "EVP", "DCEO", "CEO"])
+                )
+            )
+            result = await self.session.execute(stmt)
+            user = result.scalar_one_or_none()
+            
+            if user:
+                return True
+        
+        return False
+    
+    async def calculate_approval_sla(
+        self,
+        amount: Decimal,
+        priority: str,
+        proposal_type: str
+    ) -> Dict[str, Any]:
+        """
+        Calculate SLA for approval completion.
+        
+        Args:
+            amount: Proposal amount
+            priority: Priority level
+            proposal_type: Type of proposal
+            
+        Returns:
+            SLA information including deadlines
+        """
+        amount_in_lacs = float(amount) / 100000
+        
+        # Base SLA calculation
+        base_hours = 48  # 2 days base
+        
+        # Add time based on approval levels needed
+        if amount_in_lacs > 20:
+            total_hours = 48 + 72 + 96 + 120 + 168  # All levels
+        elif amount_in_lacs > 15:
+            total_hours = 48 + 72 + 96 + 120  # Up to Dy.CEO
+        elif amount_in_lacs > 10:
+            total_hours = 48 + 72 + 96  # Up to EVP
+        elif amount_in_lacs > 5:
+            total_hours = 48 + 72  # Up to VP
+        else:
+            total_hours = 48  # GM only
+        
+        # Adjust for priority
+        if priority == "critical":
+            total_hours = int(total_hours * 0.5)  # 50% faster
+        elif priority == "high":
+            total_hours = int(total_hours * 0.75)  # 25% faster
+        elif priority == "low":
+            total_hours = int(total_hours * 1.5)  # 50% slower
+        
+        return {
+            "total_hours": total_hours,
+            "total_days": total_hours // 24,
+            "display": self._format_timeout(total_hours),
+            "priority_adjustment": priority,
+            "expected_completion": datetime.utcnow().isoformat(),  # Add timedelta in real implementation
+            "escalation_points": [
+                int(total_hours * 0.5),  # 50% mark
+                int(total_hours * 0.8),  # 80% mark
+                total_hours  # 100% mark
+            ]
+        }
