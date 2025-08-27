@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.services.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
+from core_platform.services.finance.capex.aop_project_service import AOPProjectService
 from core_platform.services.workflow.approval_service import ApprovalService
 from core_platform.services.workflow.query_service import WorkflowQueryService
 from core_platform.services.workflow.approval_matrix_service import ApprovalMatrixService
@@ -46,9 +47,47 @@ class HoldRequest(BaseModel):
     reason: str = Field(..., description="Reason for holding")
     expected_resume_date: Optional[datetime] = Field(None, description="Expected date to resume")
 
+class ProposalDetails(BaseModel):
+    """Detailed proposal information for approvals"""
+    proposal_id: str
+    proposal_no: str
+    category: str  # budgeted/unbudgeted
+    category_display: str
+    
+    # Budget information
+    budget_available: float  # From AOP project if budgeted, 0 if unbudgeted
+    budget_available_display: str
+    budget_requested: float  # Amount requested
+    budget_requested_display: str
+    
+    # AOP Project info (if budgeted)
+    aop_project_id: Optional[str] = None
+    aop_project_name: Optional[str] = None
+    aop_project_no: Optional[str] = None
+    wbs_number: Optional[str] = None
+    
+    # Department info
+    department_id: Optional[str] = None
+    department_name: Optional[str] = None
+    
+    # Financial details
+    fiscal_year: int
+    cost_breakdown: Optional[Dict[str, Any]] = None  # CAPEX/OPEX breakdown
+    total_capex: float
+    total_opex: float
+    total_cost: float
+    
+    # Additional proposal fields
+    justification: Optional[str] = None
+    payback_roi: Optional[str] = None
+    notes_for_approval: Optional[str] = None
+    
+    # Attachment count
+    attachment_count: int = 0
+
 class ApprovalRequestResponse(BaseModel):
     """Response model for approval request"""
-    id: str
+    id: str  # This is the approval request ID (same as proposal ID for now)
     proposal_name: str
     requester_name: str
     requester_email: str
@@ -73,6 +112,9 @@ class ApprovalRequestResponse(BaseModel):
     
     # Approval workflow details
     approval_workflow: Optional[Dict[str, Any]]
+    
+    # Proposal details (NEW)
+    proposal_details: Optional[ProposalDetails] = None
 
 # ============================================================================
 # Dependencies
@@ -144,6 +186,7 @@ async def get_approval_requests(
     """
     try:
         capex_service = CapExProposalService(session)
+        aop_project_service = AOPProjectService(session)
         workflow_query_service = WorkflowQueryService(session)
         approval_matrix_service = ApprovalMatrixService(session)
         
@@ -291,6 +334,94 @@ async def get_approval_requests(
                 'critical': 'Critical'
             }.get(str(proposal.priority).lower(), str(proposal.priority).title())
             
+            # Build proposal details
+            proposal_details = None
+            try:
+                # Initialize budget information
+                budget_available = 0.0
+                aop_project_name = None
+                aop_project_no = None
+                wbs_number = None
+                department_name = None
+                
+                # If budgeted, fetch AOP project details
+                if proposal.aop_project_id:
+                    aop_project = await aop_project_service.get_project(
+                        proposal.aop_project_id,
+                        account_id
+                    )
+                    if aop_project:
+                        aop_project_name = aop_project.name
+                        aop_project_no = aop_project.project_no
+                        wbs_number = aop_project.wbs_number
+                        
+                        # Get budget for the fiscal year
+                        year_allocation = aop_project.get_year_allocation(proposal.fiscal_year)
+                        if year_allocation:
+                            # Budget available = planned - actuals - estimate
+                            budget_available = float(year_allocation.balance)
+                        
+                        # Get department name if available
+                        if aop_project.department_entity:
+                            department_name = aop_project.department_entity.name
+                
+                # If not from AOP, try to get department from proposal
+                if not department_name and proposal.department:
+                    department_name = proposal.department.name if hasattr(proposal.department, 'name') else "Finance"
+                
+                # Calculate totals from cost breakdown
+                total_capex = float(proposal.total_capex) if hasattr(proposal, 'total_capex') else float(proposal.amount)
+                total_opex = float(proposal.total_opex) if hasattr(proposal, 'total_opex') else 0.0
+                total_cost = float(proposal.total_cost) if hasattr(proposal, 'total_cost') else float(proposal.amount)
+                
+                # Count attachments
+                attachment_count = len(proposal.attachments) if hasattr(proposal, 'attachments') and proposal.attachments else 0
+                
+                proposal_details = ProposalDetails(
+                    proposal_id=str(proposal.id),
+                    proposal_no=proposal.proposal_no,
+                    category=proposal.category,
+                    category_display="Budgeted" if proposal.category == "budgeted" else "Unbudgeted",
+                    
+                    # Budget information (values already in Lacs)
+                    budget_available=budget_available,
+                    budget_available_display=f"₹{budget_available:.1f}L",
+                    budget_requested=float(proposal.amount),
+                    budget_requested_display=f"₹{float(proposal.amount):.1f}L",
+                    
+                    # AOP Project info
+                    aop_project_id=str(proposal.aop_project_id) if proposal.aop_project_id else None,
+                    aop_project_name=aop_project_name,
+                    aop_project_no=aop_project_no,
+                    wbs_number=wbs_number,
+                    
+                    # Department info
+                    department_id=str(proposal.department_id) if proposal.department_id else None,
+                    department_name=department_name or "Finance",
+                    
+                    # Financial details
+                    fiscal_year=proposal.fiscal_year,
+                    cost_breakdown=proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None,
+                    total_capex=total_capex,
+                    total_opex=total_opex,
+                    total_cost=total_cost,
+                    
+                    # Additional fields
+                    justification=proposal.justification if hasattr(proposal, 'justification') else None,
+                    payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
+                    # Combine notes_for_approval with additional_context if both exist
+                    notes_for_approval=(
+                        proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') and proposal.notes_for_approval
+                        else proposal.additional_context if hasattr(proposal, 'additional_context') and proposal.additional_context
+                        else None
+                    ),
+                    
+                    attachment_count=attachment_count
+                )
+            except Exception as e:
+                logger.warning(f"Could not build proposal details for {proposal.id}: {e}")
+                # Continue without proposal details if there's an error
+            
             # Build approval request response
             approval_request = ApprovalRequestResponse(
                 id=str(proposal.id),
@@ -313,7 +444,8 @@ async def get_approval_requests(
                 current_step_name=current_step_name,
                 step_run_id=current_step_run_id,
                 next_approver=next_approver,
-                approval_workflow=approval_workflow
+                approval_workflow=approval_workflow,
+                proposal_details=proposal_details  # Include proposal details
             )
             
             approval_requests.append(approval_request)

@@ -116,6 +116,7 @@ class CapExProposalService(BaseService):
         offset: int = 0
     ) -> List[CapExProposal]:
         """List CapEx proposals by account with filters (for approvals across all workspaces)"""
+        from sqlalchemy.orm import selectinload, joinedload
         
         stmt = select(CapExProposal).where(
             CapExProposal.account_id == account_id
@@ -130,11 +131,18 @@ class CapExProposalService(BaseService):
         if created_by:
             stmt = stmt.where(CapExProposal.created_by == created_by)
         
+        # Eager load relationships for approval details
+        stmt = stmt.options(
+            joinedload(CapExProposal.department),
+            joinedload(CapExProposal.aop_project),
+            selectinload(CapExProposal.attachments)
+        )
+        
         stmt = stmt.order_by(CapExProposal.created_at.desc())
         stmt = stmt.offset(offset).limit(limit)
         
         result = await self.session.execute(stmt)
-        return result.scalars().all()
+        return result.scalars().unique().all()  # Use unique() due to joinedload
 
     async def list_proposals(
         self,
