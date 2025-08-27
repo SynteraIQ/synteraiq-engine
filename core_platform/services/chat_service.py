@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
+from llm.langchain import LangChainAgent
 
 logger = get_logger(__name__)
 
@@ -63,6 +64,7 @@ class ChatService(BaseService):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
+        self.langchain_agent = LangChainAgent(session)
     
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -248,87 +250,44 @@ class ChatService(BaseService):
     ) -> ChatResponse:
         """Process message using actual LLM"""
         
-        # Log that we're using LLM
-        self.logger.info(
-            "🤖 CHAT: Using LLM for response",
+        # Log that we're using LangChain agent
+        self.logger.debug(
+            "🤖 CHAT: Using LangChain agent for response",
             extra={
                 "message_length": len(message),
                 "user_id": context.get("user_id"),
                 "llm_used": True,
-                "response_type": "llm_powered"
+                "response_type": "langchain_agent"
             }
         )
         
         try:
-            # Import and use LLM client
-            from llm import EnhancedLLMClient, LLMExecutorRequest, OutputFormat
-            import os
+            # Use LangChain agent
+            result = await self.langchain_agent.process_message(message, context)
+        
+            if result.get("fallback", False):
+                # Fall back to rule -based if agent fails
+                self.logger.info("LangChain agent failed, falling back to rule-based")
+                return await self._process_rule_based(message, context)
             
-            # Build system prompt for business assistant
-            system_prompt = """You are a helpful business assistant for SynteraIQ, a platform that manages CapEx proposals, workflows, and financial planning. 
-
-            You can help with:
-            - CapEx proposal questions and guidance
-            - Workflow management and approval processes
-            - Financial planning and budgeting
-            - System navigation and features
-            
-            Provide helpful, accurate responses. If you're unsure about specific data or processes, suggest the user check the relevant section or contact support."""
-            
-            # Build contextual prompt
-            user_context = f"""
-            User Context:
-            - User ID: {context.get('user_id', 'unknown')}
-            - Account: {context.get('account_id', 'unknown')}
-            - Capabilities: {', '.join(context.get('capabilities', []))}
-            
-            User Question: {message}
-            
-            Please provide a helpful response with specific suggestions or next steps where appropriate.
-            """
-            
-            # Try to use OpenAI provider directly to bypass router issues
-            from llm.providers.openai import OpenAIProvider
-            from llm.base import LLMRequest
-            
-            # Create OpenAI provider directly
-            openai_key = os.getenv("OPENAI_API_KEY")
-            if not openai_key:
-                raise ValueError("OPENAI_API_KEY not found")
-                
-            provider = OpenAIProvider(openai_key)
-            
-            # Create direct LLM request
-            llm_request = LLMRequest(
-                prompt=user_context,
-                system_prompt=system_prompt,
-                temperature=0.7,
-                max_tokens=500
-            )
-            
-            # Make direct OpenAI API call
-            response = await provider.complete(llm_request)
-            
-            # Generate contextual suggestions based on the message
+            # Generate suggestions
             suggestions = await self._generate_llm_suggestions(message, context)
             
             return ChatResponse(
-                message=response.content,
+                message=result["output"],
                 suggestions=suggestions,
                 actions=[],
                 metadata={
                     "llm_used": True,
-                    "model": response.model,
-                    "provider": response.provider,
-                    "tokens": response.usage,
-                    "cost": response.cost_usd,
-                    "cached": response.cached
+                    "model": "langchain_agent",
+                    "tools_used": result.get("tools_used", []),
+                    "response_type": "langchain_agent"
                 }
             )
                 
         except Exception as e:
-            # Fall back to rule-based if LLM unavailable
-            self.logger.error(f"LLM unavailable, falling back to rule-based: {e}")
+            # Fall back to rule-based if LangChain fails
+            self.logger.error(f"LangChain unavailable, falling back to rule-based: {e}")
             return await self._process_rule_based(message, context)
     
     async def _process_rule_based(
