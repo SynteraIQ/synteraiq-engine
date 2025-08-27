@@ -387,7 +387,9 @@ async def autofill(
         else:
             risks = []
 
-        if field:
+        #Proposal number was always being returned no matter what, So I added this validation
+        # when there is a specific field, it only returns it if the field is proposal_no
+        if field and field != 'proposal_no':
             logger.info(f"🎯 Clearing non-specific fields for field '{field}'")
             proposal_number = None
         
