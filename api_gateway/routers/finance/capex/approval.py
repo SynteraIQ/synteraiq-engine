@@ -25,10 +25,89 @@ from core_platform.services.workflow.approval_matrix_service import ApprovalMatr
 from core_platform.services.workflow.execution_service import WorkflowExecutionService
 from core_platform.services.workflow.tat_service import TATCalculationService
 from core_platform.services.core.user_service import UserService
+from core_platform.auth.rbac import (
+    RequireApprover, RequireAuditViewer, check_proposal_access, 
+    RoleGroups, require_any_role, get_user_roles, get_user_permissions
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
 security = HTTPBearer()
+
+
+async def should_user_see_approval(
+    proposal, 
+    user_roles: List[str], 
+    user_permissions: List[str],
+    current_step_name: str,
+    user_id: UUID,
+    session: AsyncSession
+) -> bool:
+    """
+    Determine if user should see this approval based on their role and the current workflow step.
+    Only show approvals that are pending at the user's level.
+    """
+    try:
+        # Admin users (SPG Admin, IT Admin) can see all approvals for audit purposes
+        if any(role in RoleGroups.ADMIN_ROLES for role in user_roles):
+            return True
+        
+        # If user has audit viewing permissions, they can see all
+        if "audit_view" in user_permissions:
+            return True
+        
+        # Get proposal amount to determine approval level required
+        proposal_amount = float(proposal.amount) * 100000  # Convert from Lacs to actual amount
+        
+        # Map current step name to required role
+        step_to_role_mapping = {
+            "GM Approval": "gm",
+            "General Manager Approval": "gm", 
+            "VP Approval": "vp",
+            "Vice President Approval": "vp",
+            "EVP Approval": "evp", 
+            "Executive Vice President Approval": "evp",
+            "Deputy CEO Approval": "deputy_ceo",
+            "CEO Approval": "ceo",
+            "Final Approval": "ceo" if proposal_amount > 2000000 else "deputy_ceo"  # >20L goes to CEO
+        }
+        
+        # Check if the current step matches any of the user's roles
+        required_role = None
+        for step_pattern, role in step_to_role_mapping.items():
+            if step_pattern.lower() in current_step_name.lower():
+                required_role = role
+                break
+        
+        # If we found a matching role requirement
+        if required_role:
+            if required_role in user_roles:
+                logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
+                return True
+            else:
+                logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
+                return False
+        
+        # For proposals at stages we don't recognize, check general approval authority
+        if any(role in RoleGroups.APPROVER_ROLES for role in user_roles):
+            # Show to approvers if it's in a pending state
+            if proposal.status in ["submitted", "pending_approval"]:
+                logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} - general approver authority")
+                return True
+        
+        # For initiators, only show if they created the proposal (for tracking purposes)
+        if "initiator" in user_roles and proposal.created_by == user_id:
+            logger.info(f"User {user_id} can see own proposal {proposal.id}")
+            return True
+        
+        # Default: don't show
+        logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} at step '{current_step_name}'")
+        return False
+        
+    except Exception as e:
+        logger.error(f"Error checking approval visibility for user {user_id}, proposal {proposal.id}: {e}")
+        # On error, err on the side of caution and don't show
+        return False
 
 # ============================================================================
 # Request/Response Models
@@ -180,8 +259,9 @@ async def get_user_id(current_user: dict = Depends(get_current_user)) -> UUID:
 
 @router.get(
     "",
-    summary="Get All Approval Requests", 
-    description="Get all approval requests with real workflow information",
+    summary="Get All Approval Requests",
+    dependencies=[Depends(require_any_role(RoleGroups.APPROVER_ROLES + RoleGroups.AUDIT_VIEWERS))], 
+    description="Get approval requests pending for the current user based on their role and approval authority",
     response_model=List[ApprovalRequestResponse]
 )
 async def get_approval_requests(
@@ -226,6 +306,10 @@ async def get_approval_requests(
                 offset=offset
             )
             all_proposals.extend(proposals)
+        
+        # Get user's roles to filter approvals they can act on
+        user_roles = await get_user_roles(user_id, account_id, session)
+        user_permissions = await get_user_permissions(user_id, account_id, session)
         
         # Transform to approval format with real workflow data
         approval_requests = []
@@ -505,7 +589,13 @@ async def get_approval_requests(
                 tat_metrics=tat_metrics  # Include TAT metrics
             )
             
-            approval_requests.append(approval_request)
+            # Filter: Only show approvals that this user can act on
+            should_include = await should_user_see_approval(
+                proposal, user_roles, user_permissions, current_step_name, user_id, session
+            )
+            
+            if should_include:
+                approval_requests.append(approval_request)
         
         # Sort by created date descending
         approval_requests.sort(key=lambda x: x.created_at, reverse=True)
@@ -526,7 +616,8 @@ async def get_approval_requests(
 @router.post(
     "/requests/{request_id}/approve",
     summary="Approve Request",
-    description="Approve a proposal by its ID"
+    description="Approve a proposal by its ID. Requires approval authority.",
+    dependencies=[Depends(RequireApprover())]
 )
 async def approve_request(
     request_id: str,
@@ -574,8 +665,9 @@ async def approve_request(
 
 @router.post(
     "/requests/{request_id}/reject",
-    summary="Reject Request",
-    description="Reject a proposal by its ID"
+    summary="Reject Request", 
+    description="Reject a proposal by its ID. Requires approval authority.",
+    dependencies=[Depends(RequireApprover())]
 )
 async def reject_request(
     request_id: str,
@@ -694,7 +786,8 @@ async def reject_step(
 @router.post(
     "/requests/{request_id}/hold",
     summary="Put Request On Hold",
-    description="Put an approval request on hold"
+    description="Put an approval request on hold. Requires approval authority.",
+    dependencies=[Depends(RequireApprover())]
 )
 async def hold_request(
     request_id: str,
@@ -813,9 +906,10 @@ async def hold_request(
         )
 
 @router.post(
-    "/requests/{request_id}/release",
+    "/requests/{request_id}/release", 
     summary="Release Hold on Request",
-    description="Release a held approval request to resume workflow"
+    description="Release a held approval request to resume workflow. Requires approval authority.",
+    dependencies=[Depends(RequireApprover())]
 )
 async def release_request(
     request_id: str,
@@ -937,8 +1031,9 @@ async def release_request(
 
 @router.get(
     "/pending",
-    summary="Get Pending Approvals",
-    description="Get approvals pending for the current user"
+    summary="Get My Pending Approvals",
+    description="Get approvals specifically pending for the current user's action based on workflow step",
+    dependencies=[Depends(RequireApprover())]
 )
 async def get_pending_approvals(
     limit: int = Query(100, ge=1, le=1000),
