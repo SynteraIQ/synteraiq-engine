@@ -16,9 +16,22 @@ async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ) -> dict:
     """Extract current user from JWT token"""
-    token = credentials.credentials
-    payload = decode_token(token)
-    return payload
+    from fastapi import HTTPException, status
+    
+    try:
+        token = credentials.credentials
+        payload = decode_token(token)
+        if not payload:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid authentication credentials"
+            )
+        return payload
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authenticated"
+        )
 
 
 async def get_user_id(current_user: dict = Depends(get_current_user)) -> UUID:
