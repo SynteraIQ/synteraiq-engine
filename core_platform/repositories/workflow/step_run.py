@@ -113,3 +113,23 @@ class StepRunRepository(BaseRepository[StepRun]):
         await self.session.commit()
         
         return result.scalar_one_or_none()
+    
+    async def get_current_step(self, workflow_run_id: UUID) -> Optional[StepRun]:
+        """
+        Get the current active step for a workflow run.
+        
+        Args:
+            workflow_run_id: Workflow run UUID
+            
+        Returns:
+            Current StepRun entity or None if no active step
+        """
+        stmt = select(StepRun).where(
+            and_(
+                StepRun.workflow_run_id == workflow_run_id,
+                StepRun.status.in_(["pending", "running", "paused", "waiting"])
+            )
+        ).order_by(StepRun.sequence.asc())
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()

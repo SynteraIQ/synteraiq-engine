@@ -531,9 +531,31 @@ async def hold_request(
                 detail="Failed to put request on hold"
             )
         
-        # If there's an active workflow, pause it
+        # If there's an active workflow, pause it and record in step
         if proposal.workflow_run_id:
             workflow_service = WorkflowExecutionService(session)
+            
+            # Find the current step run to record the hold action
+            from core_platform.repositories.workflow.step_run import StepRunRepository
+            step_repo = StepRunRepository(session)
+            current_step = await step_repo.get_current_step(proposal.workflow_run_id)
+            
+            if current_step:
+                # Record hold action in step result
+                hold_result = {
+                    "action": "hold",
+                    "reason": body.reason,
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "user_id": str(user_id),
+                    "previous_status": current_step.status,
+                    "metadata": {
+                        "expected_resume_date": body.expected_resume_date.isoformat() if body.expected_resume_date else None
+                    }
+                }
+                current_step.result = {**(current_step.result or {}), **hold_result}
+                current_step.status = "paused"
+                await session.flush()
+            
             await workflow_service.pause_workflow(
                 workflow_run_id=proposal.workflow_run_id,
                 user_id=user_id,
@@ -615,9 +637,32 @@ async def release_request(
                 detail="Failed to release request from hold"
             )
         
-        # If there's a paused workflow, resume it
+        # If there's a paused workflow, resume it and record in step
         if proposal.workflow_run_id:
             workflow_service = WorkflowExecutionService(session)
+            
+            # Find the current step run to record the release action
+            from core_platform.repositories.workflow.step_run import StepRunRepository
+            step_repo = StepRunRepository(session)
+            current_step = await step_repo.get_current_step(proposal.workflow_run_id)
+            
+            if current_step:
+                # Record release action in step result
+                release_result = {
+                    "action": "release",
+                    "reason": comment or "Released from hold",
+                    "timestamp": datetime.utcnow().isoformat(), 
+                    "user_id": str(user_id),
+                    "previous_status": current_step.status,
+                    "metadata": {}
+                }
+                current_step.result = {**(current_step.result or {}), **release_result}
+                
+                # Restore step to its previous status (from hold_result if available)
+                hold_result = current_step.result.get("previous_status", "pending")
+                current_step.status = hold_result
+                await session.flush()
+            
             await workflow_service.resume_workflow(
                 workflow_run_id=proposal.workflow_run_id,
                 user_id=user_id
