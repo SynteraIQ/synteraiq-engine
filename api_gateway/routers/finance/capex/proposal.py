@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
 from api_gateway.dependencies import get_current_user, CurrentUser
+from core_platform.auth.rbac import RequireProposalCreator, require_any_role, RoleGroups
 
 # Import contracts
 from api_gateway.contracts.v1.finance.capex.proposal import (
@@ -33,7 +34,13 @@ router = APIRouter(prefix="/proposals", tags=["proposals"])
 # Endpoints
 # ============================================================================
 
-@router.get("", response_model=ProposalListResponse)
+@router.get(
+    "", 
+    response_model=ProposalListResponse,
+    summary="List Proposals",
+    description="List proposals. Shows department-specific data based on user role.",
+    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+)
 async def list_proposals(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),

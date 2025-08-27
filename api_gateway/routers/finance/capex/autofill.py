@@ -24,6 +24,7 @@ from api_gateway.contracts.v1.finance.capex.autofill import (
 from api_gateway.contracts.v1.base import UserContext
 from api_gateway.contracts.v1.enums import ProposalType
 from api_gateway.contracts.v1.base import ErrorResponse
+from core_platform.auth.rbac import RequireProposalCreator, require_any_role, RoleGroups
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,9 @@ router = APIRouter(
 @router.post(
     "/autofill",
     response_model=AutoFillResponse,
+    summary="AI Document Autofill",
+    description="Extract proposal data from documents using AI. Requires proposal creation permission.",
+    dependencies=[Depends(require_any_role(RoleGroups.PROPOSAL_CREATORS + RoleGroups.ADMIN_ROLES))],
     responses={
         400: {"model": ErrorResponse},
         413: {"model": ErrorResponse},
