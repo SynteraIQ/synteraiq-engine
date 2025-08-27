@@ -262,7 +262,8 @@ async def get_approval_requests(
                     }
             
             # Format amount display
-            amount_in_lacs = float(proposal.amount) / 100000
+            # Amount is already stored in Lacs in the database
+            amount_in_lacs = float(proposal.amount)
             amount_display = f"₹{amount_in_lacs:.1f}L"
             
             # Get status display

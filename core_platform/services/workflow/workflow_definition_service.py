@@ -599,8 +599,8 @@ class WorkflowDefinitionService:
         Returns:
             List of approval levels to execute
         """
-        # Convert amount to Lacs for comparison
-        amount_in_lacs = float(amount) / 100000
+        # Amount is already stored in Lacs in the database
+        amount_in_lacs = float(amount)
         
         # Get approval matrix from definition field (fixed from schema_json)
         approval_matrix = workflow_def.definition.get("approval_matrix", [])

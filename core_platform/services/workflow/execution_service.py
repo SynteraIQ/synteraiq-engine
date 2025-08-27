@@ -344,19 +344,19 @@ class WorkflowExecutionService:
         """Apply approval matrix rules based on context."""
         applied_matrix = matrix.copy()
 
-        # Example dynamic rules
-        if amount > 1000000:
+        # Example dynamic rules (amounts are in Lacs)
+        if amount > 100:  # > 100 Lacs (1 Crore)
             applied_matrix['required_levels'] = ['L1', 'L2', 'L3', 'Board']
-        elif amount > 100000:
+        elif amount > 10:  # > 10 Lacs
             applied_matrix['required_levels'] = ['L1', 'L2', 'L3']
-        elif amount > 10000:
+        elif amount > 1:  # > 1 Lac
             applied_matrix['required_levels'] = ['L1', 'L2']
         else:
             applied_matrix['required_levels'] = ['L1']
 
-        # Department-specific rules
+        # Department-specific rules (amounts are in Lacs)
         if department in ['IT', 'Technology']:
-            applied_matrix['cto_approval_required'] = amount > 50000
+            applied_matrix['cto_approval_required'] = amount > 5  # > 5 Lacs
 
         # Currency adjustments
         if currency != 'USD':

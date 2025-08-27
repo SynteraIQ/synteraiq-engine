@@ -199,7 +199,8 @@ class ApprovalMatrixService:
         department_id: Optional[UUID]
     ) -> List[Dict[str, Any]]:
         """Fallback to hardcoded steps if no workflow definition."""
-        amount_in_lacs = float(amount) / 100000 if currency == "INR" else float(amount)
+        # Amount is already stored in Lacs in the database
+        amount_in_lacs = float(amount)
         
         steps = []
         step_number = 1
@@ -535,7 +536,7 @@ class ApprovalMatrixService:
                 "type": "amount_threshold",
                 "field": "amount",
                 "operator": "greater_than",
-                "value": threshold_amount * 100000,  # Convert to INR
+                "value": threshold_amount,  # Already in Lacs
                 "unit": "INR",
                 "description": f"Amount exceeds ₹{threshold_amount} Lacs"
             })
@@ -605,7 +606,8 @@ class ApprovalMatrixService:
             True if eligible for auto-approval
         """
         # Check if amount is below auto-approval threshold
-        if float(amount) < 100000:  # Below 1 Lac
+        # Amount is already in Lacs
+        if float(amount) < 1:  # Below 1 Lac
             # Check if submitter has GM role
             stmt = select(User).join(User.roles).join(Role).where(
                 and_(
@@ -639,7 +641,8 @@ class ApprovalMatrixService:
         Returns:
             SLA information including deadlines
         """
-        amount_in_lacs = float(amount) / 100000
+        # Amount is already stored in Lacs
+        amount_in_lacs = float(amount)
         
         # Base SLA calculation
         base_hours = 48  # 2 days base
