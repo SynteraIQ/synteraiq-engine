@@ -375,3 +375,100 @@ class WorkflowExecutionService:
             'Board': float('inf')
         }
         return dop_thresholds.get(dop_level, 0)
+    
+    async def pause_workflow(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: str = None
+    ) -> bool:
+        """
+        Pause a workflow run.
+        
+        Args:
+            workflow_run_id: The workflow run to pause
+            user_id: The user pausing the workflow
+            reason: Optional reason for pausing
+            
+        Returns:
+            True if successfully paused
+        """
+        workflow_run = await self.run_repo.get_by_id(workflow_run_id)
+        
+        if not workflow_run:
+            raise ValueError(f"Workflow run {workflow_run_id} not found")
+        
+        if workflow_run.status not in ['running', 'pending']:
+            raise ValueError(f"Cannot pause workflow in {workflow_run.status} status")
+        
+        # Update workflow run status
+        workflow_run.status = 'paused'
+        workflow_run.context = {
+            **workflow_run.context,
+            'paused_at': datetime.utcnow().isoformat(),
+            'paused_by': str(user_id),
+            'pause_reason': reason
+        }
+        
+        await self.session.flush()
+        
+        # If using Temporal, send pause signal
+        if self.temporal_client:
+            try:
+                handle = self.temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await handle.signal("pause_workflow", {"reason": reason})
+            except Exception as e:
+                # Log but don't fail - workflow might not be in Temporal
+                import logging
+                logging.warning(f"Could not pause Temporal workflow: {e}")
+        
+        return True
+    
+    async def resume_workflow(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID
+    ) -> bool:
+        """
+        Resume a paused workflow run.
+        
+        Args:
+            workflow_run_id: The workflow run to resume
+            user_id: The user resuming the workflow
+            
+        Returns:
+            True if successfully resumed
+        """
+        workflow_run = await self.run_repo.get_by_id(workflow_run_id)
+        
+        if not workflow_run:
+            raise ValueError(f"Workflow run {workflow_run_id} not found")
+        
+        if workflow_run.status != 'paused':
+            raise ValueError(f"Workflow is not paused (status: {workflow_run.status})")
+        
+        # Update workflow run status
+        workflow_run.status = 'running'
+        workflow_run.context = {
+            **workflow_run.context,
+            'resumed_at': datetime.utcnow().isoformat(),
+            'resumed_by': str(user_id)
+        }
+        
+        await self.session.flush()
+        
+        # If using Temporal, send resume signal
+        if self.temporal_client:
+            try:
+                handle = self.temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await handle.signal("resume_workflow", {})
+            except Exception as e:
+                # Log but don't fail - workflow might not be in Temporal
+                import logging
+                logging.warning(f"Could not resume Temporal workflow: {e}")
+        
+        return True

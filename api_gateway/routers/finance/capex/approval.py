@@ -21,6 +21,7 @@ from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.workflow.approval_service import ApprovalService
 from core_platform.services.workflow.query_service import WorkflowQueryService
 from core_platform.services.workflow.approval_matrix_service import ApprovalMatrixService
+from core_platform.services.workflow.execution_service import WorkflowExecutionService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
@@ -39,6 +40,11 @@ class RejectionRequest(BaseModel):
     """Request body for rejection"""
     reason: str = Field(..., description="Rejection reason")
     comment: Optional[str] = Field(None, description="Additional comments")
+
+class HoldRequest(BaseModel):
+    """Request body for putting approval on hold"""
+    reason: str = Field(..., description="Reason for holding")
+    expected_resume_date: Optional[datetime] = Field(None, description="Expected date to resume")
 
 class ApprovalRequestResponse(BaseModel):
     """Response model for approval request"""
@@ -466,6 +472,171 @@ async def reject_step(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to reject step: {str(e)}"
+        )
+
+@router.post(
+    "/requests/{request_id}/hold",
+    summary="Put Request On Hold",
+    description="Put an approval request on hold"
+)
+async def hold_request(
+    request_id: str,
+    body: HoldRequest,
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Put an approval request on hold.
+    
+    This pauses the approval workflow until released.
+    """
+    try:
+        # Get the proposal
+        capex_service = CapExProposalService(session)
+        proposal = await capex_service.get_proposal(UUID(request_id))
+        
+        if not proposal:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Request {request_id} not found"
+            )
+        
+        # Check if proposal can be put on hold
+        if proposal.status not in ['submitted', 'pending_approval']:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot put request on hold in {proposal.status} status"
+            )
+        
+        # Update proposal status to on_hold
+        updated_proposal = await capex_service.update_proposal(
+            session=session,
+            proposal_id=UUID(request_id),
+            updated_by=user_id,
+            status='on_hold',
+            workflow_state={
+                **proposal.workflow_state,
+                'previous_status': proposal.status,  # Store the previous status
+                'hold_reason': body.reason,
+                'held_by': str(user_id),
+                'held_at': datetime.utcnow().isoformat(),
+                'expected_resume_date': body.expected_resume_date.isoformat() if body.expected_resume_date else None
+            }
+        )
+        
+        if not updated_proposal:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to put request on hold"
+            )
+        
+        # If there's an active workflow, pause it
+        if proposal.workflow_run_id:
+            workflow_service = WorkflowExecutionService(session)
+            await workflow_service.pause_workflow(
+                workflow_run_id=proposal.workflow_run_id,
+                user_id=user_id,
+                reason=body.reason
+            )
+        
+        return {
+            "success": True,
+            "message": f"Request {request_id} has been put on hold",
+            "status": "on_hold",
+            "held_by": str(user_id),
+            "reason": body.reason
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error putting request {request_id} on hold: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to put request on hold: {str(e)}"
+        )
+
+@router.post(
+    "/requests/{request_id}/release",
+    summary="Release Hold on Request",
+    description="Release a held approval request to resume workflow"
+)
+async def release_request(
+    request_id: str,
+    comment: Optional[str] = None,
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Release a held approval request.
+    
+    This resumes the approval workflow.
+    """
+    try:
+        # Get the proposal
+        capex_service = CapExProposalService(session)
+        proposal = await capex_service.get_proposal(UUID(request_id))
+        
+        if not proposal:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Request {request_id} not found"
+            )
+        
+        # Check if proposal is on hold
+        if proposal.status != 'on_hold':
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Request is not on hold (current status: {proposal.status})"
+            )
+        
+        # Determine the status to return to
+        previous_status = proposal.workflow_state.get('previous_status', 'pending_approval')
+        
+        # Update proposal status
+        updated_proposal = await capex_service.update_proposal(
+            session=session,
+            proposal_id=UUID(request_id),
+            updated_by=user_id,
+            status=previous_status,
+            workflow_state={
+                **proposal.workflow_state,
+                'released_by': str(user_id),
+                'released_at': datetime.utcnow().isoformat(),
+                'release_comment': comment
+            }
+        )
+        
+        if not updated_proposal:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to release request from hold"
+            )
+        
+        # If there's a paused workflow, resume it
+        if proposal.workflow_run_id:
+            workflow_service = WorkflowExecutionService(session)
+            await workflow_service.resume_workflow(
+                workflow_run_id=proposal.workflow_run_id,
+                user_id=user_id
+            )
+        
+        return {
+            "success": True,
+            "message": f"Request {request_id} has been released from hold",
+            "status": previous_status,
+            "released_by": str(user_id)
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error releasing request {request_id} from hold: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to release request from hold: {str(e)}"
         )
 
 @router.get(
