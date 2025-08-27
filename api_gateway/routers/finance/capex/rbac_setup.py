@@ -316,10 +316,8 @@ async def create_system_permissions(
         if not existing:
             permission = Permission(
                 id=uuid4(),
-                code=perm_data["code"],
-                name=perm_data["name"],
+                key=perm_data["code"],  # Permission uses 'key' not 'code'
                 description=perm_data["description"],
-                resource_type="capex",  # For CapEx system
                 created_at=datetime.utcnow(),
                 updated_at=datetime.utcnow()
             )
@@ -365,9 +363,8 @@ async def create_system_roles(
     permission_assignments = []
     
     for role_data in SYSTEM_ROLES:
-        # Check if role exists
+        # Check if role exists (Roles are global, not account-scoped)
         stmt = select(Role).where(
-            Role.account_id == account_id,
             Role.slug == role_data["code"]
         )
         result = await session.execute(stmt)
@@ -376,11 +373,9 @@ async def create_system_roles(
         if not existing:
             role = Role(
                 id=uuid4(),
-                account_id=account_id,
-                code=role_data["code"],
+                slug=role_data["code"],  # Role uses 'slug' not 'code'
                 name=role_data["name"],
                 description=role_data["description"],
-                level=role_data["level"],
                 created_at=datetime.utcnow(),
                 updated_at=datetime.utcnow(),
                 created_by=user_id,
@@ -473,9 +468,8 @@ async def create_users_with_roles(
                 # Assign role
                 role_code = user_data.get("role_code", "initiator")
                 
-                # Get role by code
+                # Get role by code (Roles are global)
                 role_stmt = select(Role).where(
-                    Role.account_id == account_id,
                     Role.slug == role_code
                 )
                 role_result = await session.execute(role_stmt)
@@ -618,7 +612,7 @@ async def check_rbac_status(
         permissions_count = len(perm_result.scalars().all())
         
         # Count roles
-        role_stmt = select(Role).where(Role.account_id == account_id)
+        role_stmt = select(Role)  # Roles are global, not account-scoped
         role_result = await session.execute(role_stmt)
         roles = role_result.scalars().all()
         roles_count = len(roles)
@@ -642,7 +636,6 @@ async def check_rbac_status(
             role_details.append({
                 "code": role.slug,
                 "name": role.name,
-                "level": role.level,
                 "permissions_assigned": perm_count
             })
         
