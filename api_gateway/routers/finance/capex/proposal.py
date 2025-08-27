@@ -568,20 +568,28 @@ async def submit_proposal(
     
     # Update proposal status and lock it atomically
     logger.info(f"[5/6] Updating proposal status and locking...")
-    logger.info(f"  Setting status: draft -> pending_approval")
-    logger.info(f"  Setting is_locked: true")
-    logger.info(f"  Linking workflow_definition_id: {workflow_def.id}")
-    logger.info(f"  Linking workflow_run_id: {workflow_run.id}")
+    logger.info(f"  Current proposal state:")
+    logger.info(f"    - Status: {existing.status}")
+    logger.info(f"    - is_locked: {existing.is_locked}")
+    logger.info(f"  Target state:")
+    logger.info(f"    - Status: pending_approval")
+    logger.info(f"    - is_locked: True")
+    logger.info(f"    - workflow_definition_id: {workflow_def.id}")
+    logger.info(f"    - workflow_run_id: {workflow_run.id}")
     
     try:
         # Change status to pending_approval and lock in one operation
         # (database constraint requires non-draft status to be locked)
+        logger.info(f"  [DB] Calling service.update_proposal()...")
         proposal = await service.update_proposal(
             session=session,
             proposal_id=proposal_id,
             updated_by=current_user.id,
             status='pending_approval',  # Change status first
-            is_locked=True,  # Then lock the proposal
+            is_locked=True,  # Lock the proposal
+            locked_at=datetime.now(timezone.utc).replace(tzinfo=None),  # Set lock timestamp
+            locked_by=current_user.id,  # Set who locked it
+            lock_reason='submitted_for_approval',  # Set reason for locking
             workflow_definition_id=workflow_def.id,
             workflow_run_id=workflow_run.id,
             workflow_state={
@@ -595,16 +603,46 @@ async def submit_proposal(
         )
         
         if not proposal:
+            logger.error(f"  [ERROR] service.update_proposal returned None")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to submit proposal"
             )
         
+        logger.info(f"  [DB] Update successful, verifying state:")
+        logger.info(f"    - Status: {proposal.status}")
+        logger.info(f"    - is_locked: {proposal.is_locked}")
+        logger.info(f"    - locked_at: {proposal.locked_at if hasattr(proposal, 'locked_at') else 'N/A'}")
+        logger.info(f"    - locked_by: {proposal.locked_by if hasattr(proposal, 'locked_by') else 'N/A'}")
+        logger.info(f"    - lock_reason: {proposal.lock_reason if hasattr(proposal, 'lock_reason') else 'N/A'}")
+        logger.info(f"    - workflow_run_id: {proposal.workflow_run_id}")
+        
+        # Query the database directly to verify the lock was persisted
+        logger.info(f"  [DB] Verifying lock in database...")
+        from sqlalchemy import text
+        verify_stmt = text("""
+            SELECT is_locked, locked_at, locked_by, lock_reason, status, workflow_run_id 
+            FROM capex_proposals 
+            WHERE id = :proposal_id
+        """)
+        verify_result = await session.execute(verify_stmt, {"proposal_id": proposal_id})
+        verify_row = verify_result.fetchone()
+        if verify_row:
+            logger.info(f"    [DB VERIFICATION] Direct query results:")
+            logger.info(f"      - is_locked: {verify_row[0]}")
+            logger.info(f"      - locked_at: {verify_row[1]}")
+            logger.info(f"      - locked_by: {verify_row[2]}")
+            logger.info(f"      - lock_reason: {verify_row[3]}")
+            logger.info(f"      - status: {verify_row[4]}")
+            logger.info(f"      - workflow_run_id: {verify_row[5]}")
+        
         logger.info(f"✓ Proposal status changed and locked successfully")
         
         # Update workflow run status to confirm it's running
+        logger.info(f"  [DB] Setting workflow run status to 'running'...")
         workflow_run.status = "running"
         await session.flush()
+        logger.info(f"  [DB] Workflow run status updated")
         
     except Exception as e:
         logger.error(f"Failed to update proposal: {e}")
@@ -634,6 +672,39 @@ async def submit_proposal(
         logger.error(f"Failed to update proposal {proposal_id}")
 
     logger.info(f"[6/6] Workflow submission complete!")
+    
+    # Final verification query to ensure everything is persisted
+    logger.info(f"[FINAL VERIFICATION] Querying database for final state...")
+    from sqlalchemy import text
+    final_verify_stmt = text("""
+        SELECT 
+            status, is_locked, locked_at, locked_by, lock_reason,
+            workflow_run_id, workflow_definition_id, submitted_by, submitted_at
+        FROM capex_proposals 
+        WHERE id = :proposal_id
+    """)
+    final_result = await session.execute(final_verify_stmt, {"proposal_id": proposal_id})
+    final_row = final_result.fetchone()
+    
+    if final_row:
+        logger.info(f"  Final database state:")
+        logger.info(f"    - status: {final_row[0]}")
+        logger.info(f"    - is_locked: {final_row[1]}")
+        logger.info(f"    - locked_at: {final_row[2]}")
+        logger.info(f"    - locked_by: {final_row[3]}")
+        logger.info(f"    - lock_reason: {final_row[4]}")
+        logger.info(f"    - workflow_run_id: {final_row[5]}")
+        logger.info(f"    - workflow_definition_id: {final_row[6]}")
+        logger.info(f"    - submitted_by: {final_row[7]}")
+        logger.info(f"    - submitted_at: {final_row[8]}")
+        
+        # Check if locking worked correctly
+        if not final_row[1]:  # is_locked is False
+            logger.error(f"  [WARNING] Proposal is NOT locked after submission!")
+            logger.error(f"    This may allow unintended modifications during approval")
+    else:
+        logger.error(f"  [ERROR] Could not verify final state - proposal not found!")
+    
     logger.info("="*80)
     logger.info(f"WORKFLOW SUBMISSION SUMMARY")
     logger.info(f"  Proposal: {existing.proposal_no}")
@@ -642,6 +713,7 @@ async def submit_proposal(
     logger.info(f"  Run Number: {workflow_run.run_number}")
     logger.info(f"  Steps Created: {len(workflow_steps)}")
     logger.info(f"  Status: {proposal.status}")
+    logger.info(f"  Is Locked: {proposal.is_locked}")
     logger.info("="*80)
     
     return ProposalResponse.from_entity(proposal)

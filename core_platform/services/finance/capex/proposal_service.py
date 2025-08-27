@@ -175,45 +175,94 @@ class CapExProposalService(BaseService):
         
         import logging
         logger = logging.getLogger(__name__)
-        logger.info(f"Updating proposal {proposal_id} with updates: {updates}")
+        logger.info("="*80)
+        logger.info(f"[UPDATE_PROPOSAL] Starting update for proposal {proposal_id}")
+        logger.info(f"Updated by: {updated_by}")
+        logger.info(f"Updates requested: {list(updates.keys())}")
+        logger.info("-"*40)
+        
+        # Log each update field
+        for key, value in updates.items():
+            if key == 'workflow_state':
+                logger.info(f"  {key}: {value if value else '{}'}")
+            else:
+                logger.info(f"  {key}: {value}")
+        logger.info("-"*40)
         
         stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
         result = await session.execute(stmt)
         proposal = result.scalar_one_or_none()
         
         if not proposal:
-            logger.error(f"Proposal {proposal_id} not found")
+            logger.error(f"[ERROR] Proposal {proposal_id} not found in database")
             return None
         
-        logger.info(f"Current proposal status: {proposal.status}")
-        logger.info(f"Proposal is_locked: {proposal.is_locked}")
+        logger.info(f"[CURRENT STATE] Found proposal:")
+        logger.info(f"  - Status: {proposal.status}")
+        logger.info(f"  - is_locked: {proposal.is_locked}")
+        logger.info(f"  - locked_at: {proposal.locked_at if hasattr(proposal, 'locked_at') else 'N/A'}")
+        logger.info(f"  - locked_by: {proposal.locked_by if hasattr(proposal, 'locked_by') else 'N/A'}")
+        logger.info(f"  - lock_reason: {proposal.lock_reason if hasattr(proposal, 'lock_reason') else 'N/A'}")
         
         # Check if this is a system update (includes is_locked, status, workflow fields)
-        system_fields = {'is_locked', 'status', 'workflow_definition_id', 'workflow_run_id', 
+        system_fields = {'is_locked', 'locked_at', 'locked_by', 'lock_reason',  # Lock fields
+                        'status', 'workflow_definition_id', 'workflow_run_id', 
                         'workflow_state', 'submitted_by', 'submitted_at', 'approved_by', 
-                        'approved_at', 'rejection_reason'}
+                        'approved_at', 'rejection_reason', 'notes_for_approval'}
         is_system_update = any(field in updates for field in system_fields)
+        logger.info(f"[VALIDATION] Is system update: {is_system_update}")
+        
+        if is_system_update:
+            logger.info(f"  System fields being updated: {[f for f in updates.keys() if f in system_fields]}")
         
         # If proposal is locked and this isn't a system update, reject the change
         if proposal.is_locked and not is_system_update:
-            logger.warning(f"Attempt to update locked proposal {proposal_id}")
+            logger.warning(f"[LOCKED] Attempt to update locked proposal {proposal_id}")
+            logger.warning(f"  Requested non-system updates: {[k for k in updates.keys() if k not in system_fields]}")
             raise ValueError(f"Proposal is locked and cannot be modified")
         
         # Only allow non-system updates if proposal is in draft or returned status
         if not is_system_update and proposal.status not in ["draft", "returned"]:
+            logger.warning(f"[STATUS CHECK] Cannot update proposal in {proposal.status} status")
             raise ValueError(f"Cannot update proposal in {proposal.status} status")
         
         # Update fields
+        logger.info("[UPDATING FIELDS]")
         for key, value in updates.items():
             if hasattr(proposal, key) and value is not None:
-                logger.info(f"Setting {key} = {value}")
+                old_value = getattr(proposal, key)
                 setattr(proposal, key, value)
+                new_value = getattr(proposal, key)
+                
+                # Log the change
+                if key == 'workflow_state':
+                    logger.info(f"  {key}: Updated")
+                elif old_value != new_value:
+                    logger.info(f"  {key}: {old_value} -> {new_value}")
+                else:
+                    logger.info(f"  {key}: No change ({new_value})")
         
         proposal.updated_by = updated_by
+        logger.info(f"  updated_by: {updated_by}")
+        
+        # Log the final state before flush
+        logger.info("[FINAL STATE BEFORE FLUSH]")
+        logger.info(f"  - Status: {proposal.status}")
+        logger.info(f"  - is_locked: {proposal.is_locked}")
+        logger.info(f"  - workflow_run_id: {proposal.workflow_run_id}")
         
         # Force flush to ensure changes are persisted
+        logger.info("[DATABASE] Flushing changes to database...")
         await session.flush()
-        logger.info(f"Proposal {proposal_id} updated successfully, new status: {proposal.status}")
+        
+        # Verify the changes after flush
+        logger.info("[VERIFICATION AFTER FLUSH]")
+        logger.info(f"  - Status: {proposal.status}")
+        logger.info(f"  - is_locked: {proposal.is_locked}")
+        logger.info(f"  - workflow_run_id: {proposal.workflow_run_id}")
+        
+        logger.info(f"[SUCCESS] Proposal {proposal_id} updated successfully")
+        logger.info("="*80)
         
         return proposal
     
