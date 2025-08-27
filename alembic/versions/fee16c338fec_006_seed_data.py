@@ -356,14 +356,15 @@ def upgrade() -> None:
          '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}')
     """)
     
-    # === Create Workflow Definitions ===
+    # === Create Workflow Templates ===
     
-    # Create Budgeted CapEx Approval Workflow
-    BUDGETED_WORKFLOW_ID = uuid4()
-    budgeted_definition = {
+    # Create Budgeted CapEx Template
+    BUDGETED_TEMPLATE_ID = uuid4()
+    budgeted_template_schema = {
+        "name": "Budgeted CapEx Approval Template",
+        "description": "Standard approval workflow template for budgeted capital expenditures",
         "category": "budgeted",
         "version": "1.0.0",
-        "description": "Standard approval workflow for budgeted capital expenditures",
         "approval_matrix": [
             {
                 "min_amount": 0,
@@ -398,34 +399,35 @@ def upgrade() -> None:
         }
     }
     
+    # Insert Budgeted Template
     op.execute(f"""
-        INSERT INTO workflow_definitions (
-            id, template_id, account_id, workspace_id, name, description, 
-            workflow_type, definition, settings, is_active,
+        INSERT INTO workflow_templates (
+            id, name, description, template_type, template_schema,
+            scope, account_id, is_published, version_number,
             created_by, updated_by
         )
         VALUES (
-            '{BUDGETED_WORKFLOW_ID}',
-            NULL,
-            '{TEST_ACCOUNT_ID}',
-            '{TEST_WORKSPACE_ID}',
-            'Budgeted CapEx Approval',
-            'Standard approval workflow for budgeted capital expenditure proposals',
+            '{BUDGETED_TEMPLATE_ID}',
+            'Budgeted CapEx Approval Template',
+            'Reusable template for budgeted capital expenditure approval workflows',
             'capex_approval',
-            '{json.dumps(budgeted_definition)}'::jsonb,
-            '{{"notifications_enabled": true, "version": "1.0.0"}}'::jsonb,
+            '{json.dumps(budgeted_template_schema)}'::jsonb,
+            'account',
+            '{TEST_ACCOUNT_ID}',
             true,
+            1,
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )
     """)
     
-    # Create Unbudgeted CapEx Approval Workflow
-    UNBUDGETED_WORKFLOW_ID = uuid4()
-    unbudgeted_definition = {
+    # Create Unbudgeted CapEx Template
+    UNBUDGETED_TEMPLATE_ID = uuid4()
+    unbudgeted_template_schema = {
+        "name": "Unbudgeted CapEx Approval Template",
+        "description": "Enhanced approval workflow template for unbudgeted capital expenditures",
         "category": "unbudgeted",
         "version": "1.0.0",
-        "description": "Enhanced approval workflow for unbudgeted capital expenditures",
         "approval_matrix": [
             {
                 "min_amount": 0,
@@ -470,21 +472,71 @@ def upgrade() -> None:
         }
     }
     
+    # Insert Unbudgeted Template
+    op.execute(f"""
+        INSERT INTO workflow_templates (
+            id, name, description, template_type, template_schema,
+            scope, account_id, is_published, version_number,
+            created_by, updated_by
+        )
+        VALUES (
+            '{UNBUDGETED_TEMPLATE_ID}',
+            'Unbudgeted CapEx Approval Template',
+            'Reusable template for unbudgeted capital expenditure approval workflows',
+            'capex_approval',
+            '{json.dumps(unbudgeted_template_schema)}'::jsonb,
+            'account',
+            '{TEST_ACCOUNT_ID}',
+            true,
+            1,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # === Create Workflow Definitions from Templates ===
+    
+    # Create Budgeted CapEx Workflow Definition
+    BUDGETED_WORKFLOW_ID = uuid4()
     op.execute(f"""
         INSERT INTO workflow_definitions (
-            id, template_id, account_id, workspace_id, name, description, 
+            id, template_id, account_id, workspace_id, name, description,
+            workflow_type, definition, settings, is_active,
+            created_by, updated_by
+        )
+        VALUES (
+            '{BUDGETED_WORKFLOW_ID}',
+            '{BUDGETED_TEMPLATE_ID}',
+            '{TEST_ACCOUNT_ID}',
+            '{TEST_WORKSPACE_ID}',
+            'Budgeted CapEx Approval',
+            'Instance of budgeted approval workflow for this workspace',
+            'capex_approval',
+            '{json.dumps(budgeted_template_schema)}'::jsonb,
+            '{{"notifications_enabled": true, "version": "1.0.0"}}'::jsonb,
+            true,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Create Unbudgeted CapEx Workflow Definition
+    UNBUDGETED_WORKFLOW_ID = uuid4()
+    op.execute(f"""
+        INSERT INTO workflow_definitions (
+            id, template_id, account_id, workspace_id, name, description,
             workflow_type, definition, settings, is_active,
             created_by, updated_by
         )
         VALUES (
             '{UNBUDGETED_WORKFLOW_ID}',
-            NULL,
+            '{UNBUDGETED_TEMPLATE_ID}',
             '{TEST_ACCOUNT_ID}',
             '{TEST_WORKSPACE_ID}',
             'Unbudgeted CapEx Approval',
-            'Enhanced approval workflow for unbudgeted capital expenditure proposals',
+            'Instance of unbudgeted approval workflow for this workspace',
             'capex_approval',
-            '{json.dumps(unbudgeted_definition)}'::jsonb,
+            '{json.dumps(unbudgeted_template_schema)}'::jsonb,
             '{{"notifications_enabled": true, "version": "1.0.0", "strict_mode": true}}'::jsonb,
             true,
             '{SYSTEM_USER_ID}',
@@ -498,6 +550,9 @@ def downgrade() -> None:
     
     # Delete workflow definitions
     op.execute(f"DELETE FROM workflow_definitions WHERE workspace_id = '{TEST_WORKSPACE_ID}'")
+    
+    # Delete workflow templates
+    op.execute(f"DELETE FROM workflow_templates WHERE account_id = '{TEST_ACCOUNT_ID}'")
     
     # Delete approval thresholds
     op.execute(f"DELETE FROM approval_thresholds WHERE workspace_id = '{TEST_WORKSPACE_ID}'")
