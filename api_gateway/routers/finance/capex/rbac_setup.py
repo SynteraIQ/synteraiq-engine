@@ -392,12 +392,12 @@ async def create_system_roles(
                 permission = perm_result.scalar_one_or_none()
                 
                 if permission:
+                    # RolePermission is a junction table with composite PK (role_id, permission_id)
                     role_permission = RolePermission(
-                        id=uuid4(),
                         role_id=role.id,
                         permission_id=permission.id,
-                        created_at=datetime.utcnow(),
-                        updated_at=datetime.utcnow()
+                        created_by=user_id,
+                        updated_by=user_id
                     )
                     session.add(role_permission)
                     permission_assignments.append(f"{role_data['code']}.{perm_code}")
@@ -480,11 +480,12 @@ async def create_users_with_roles(
                         id=uuid4(),
                         user_id=new_user.id,
                         role_id=role.id,
-                        account_id=account_id,
-                        scope="account",  # Account-level role
+                        account_id=account_id,  # Account-scoped role
+                        workspace_id=None,  # Not workspace-specific
                         created_at=datetime.utcnow(),
                         updated_at=datetime.utcnow(),
-                        created_by=user_id
+                        created_by=user_id,
+                        updated_by=user_id
                     )
                     session.add(user_role)
                     role_assignments.append(f"{user_data['name']} -> {role_code}")
