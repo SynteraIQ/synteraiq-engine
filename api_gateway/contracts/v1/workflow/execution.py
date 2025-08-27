@@ -19,6 +19,7 @@ class WorkflowRunStatus(str, Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     SUSPENDED = "suspended"
+    PAUSED = "paused"
 
 
 class StartWorkflowRunRequest(BaseRequest):
