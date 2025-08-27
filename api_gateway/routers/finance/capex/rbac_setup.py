@@ -450,7 +450,7 @@ async def create_users_with_roles(
     for user_data in request.users:
         try:
             # Check if user exists
-            existing_user = await user_service.get_by_email(user_data["email"])
+            existing_user = await user_service.get_user_by_email(user_data["email"])
             
             if not existing_user:
                 # Create user (global - no account_id)
