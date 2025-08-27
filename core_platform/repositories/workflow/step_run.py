@@ -129,7 +129,7 @@ class StepRunRepository(BaseRepository[StepRun]):
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status.in_(["pending", "running", "paused", "waiting"])
             )
-        ).order_by(StepRun.sequence.asc())
+        ).order_by(StepRun.created_at.asc())  # Order by creation time
         
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
