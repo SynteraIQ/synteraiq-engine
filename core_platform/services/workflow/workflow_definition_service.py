@@ -34,8 +34,8 @@ class WorkflowDefinitionService:
     """
     Service for managing workflow definitions.
     
-    Creates predefined workflow definitions based on GMR approval matrix:
-    - Budgeted projects (with cross-utilization)
+    Creates predefined workflow definitions based on standard approval matrices:
+    - Budgeted projects (with cross-utilization option)
     - Unbudgeted projects (with higher approval requirements)
     """
     

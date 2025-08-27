@@ -1,8 +1,8 @@
 """
-GMR-specific CapEx Workflow Builder.
+Standard CapEx Workflow Builder.
 
-Provides a clean GMR approval workflow with only the required approval levels
-based on INR amounts. No finance hygiene or WBS/IO creation steps.
+Provides a clean approval workflow with hierarchical approval levels
+based on amount thresholds. No finance hygiene or WBS/IO creation steps.
 """
 
 from typing import Dict, Any, Optional, List
@@ -11,11 +11,11 @@ from datetime import datetime
 from decimal import Decimal
 
 
-class GMRCapExWorkflowBuilder:
+class StandardCapExWorkflowBuilder:
     """
-    Builder for GMR-specific CapEx approval workflows.
+    Builder for standard CapEx approval workflows.
     
-    Creates clean approval workflows with only the required GMR hierarchy:
+    Creates clean approval workflows with hierarchical approval levels:
     - GM (≤ 5L)
     - GM + VP (> 5L)  
     - GM + VP + EVP (> 10L)
@@ -23,34 +23,34 @@ class GMRCapExWorkflowBuilder:
     - GM + VP + EVP + Dy.CEO + CEO (> 20L)
     """
     
-    # GMR Thresholds in Lacs (user enters amounts in Lacs)
+    # Standard Thresholds in Lacs (user enters amounts in Lacs)
     VP_THRESHOLD = 5        # 5 Lacs
     EVP_THRESHOLD = 10       # 10 Lacs
     DCEO_THRESHOLD = 15      # 15 Lacs
     CEO_THRESHOLD = 20       # 20 Lacs
     
     @classmethod
-    def build_gmr_workflow(
+    def build_standard_workflow(
         cls,
         account_id: Optional[UUID] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
-        Build a clean GMR CapEx approval workflow.
+        Build a clean standard CapEx approval workflow.
         
         Args:
             account_id: Account ID for customization
             metadata: Additional metadata to include
             
         Returns:
-            Complete workflow schema with only GMR approval steps
+            Complete workflow schema with standard approval steps
         """
         
         workflow_schema = {
-            "name": "GMR CapEx Approval Workflow",
-            "description": "Clean GMR Capital Expenditure approval workflow with hierarchical approvals",
+            "name": "Standard CapEx Approval Workflow",
+            "description": "Clean Capital Expenditure approval workflow with hierarchical approvals",
             "version": "1.0.0",
-            "slug": "gmr-capex-approval",
+            "slug": "standard-capex-approval",
             
             # Only approval steps - no hygiene or WBS steps
             "steps": [

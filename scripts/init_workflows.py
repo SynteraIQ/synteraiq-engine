@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Initialize GMR-specific workflow definitions directly.
+Initialize standard workflow definitions for the test account.
 Creates both budgeted and unbudgeted CapEx approval workflows.
 """
 
@@ -24,8 +24,8 @@ from core_platform.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
-async def init_gmr_workflows():
-    """Initialize GMR workflow definitions."""
+async def init_workflows():
+    """Initialize standard workflow definitions for test account."""
     async for session in get_async_session():
         try:
             # Get test account
@@ -131,11 +131,11 @@ async def init_gmr_workflows():
 
 
 if __name__ == "__main__":
-    success = asyncio.run(init_gmr_workflows())
+    success = asyncio.run(init_workflows())
     if success:
-        print("\n✅ GMR workflow definitions initialized successfully!")
+        print("\n✅ Workflow definitions initialized successfully!")
         print("The system now has proper budgeted, unbudgeted, and cross-utilization workflows.")
         print("Test by creating proposals with different amounts and budget status.")
     else:
-        print("\n❌ Failed to initialize GMR workflow definitions")
+        print("\n❌ Failed to initialize workflow definitions")
         sys.exit(1)

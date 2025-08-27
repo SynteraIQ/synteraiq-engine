@@ -14,6 +14,7 @@ Initial seed data for bootstrap:
 from typing import Sequence, Union
 from uuid import uuid4
 from datetime import datetime
+import json
 
 from alembic import op
 import sqlalchemy as sa
@@ -354,10 +355,149 @@ def upgrade() -> None:
          true, 'Large purchases requiring VP approval',
          '{TEST_USER_ID}', '{TEST_USER_ID}', '{TEST_ACCOUNT_ID}')
     """)
+    
+    # === Create Workflow Definitions ===
+    
+    # Create Budgeted CapEx Approval Workflow
+    BUDGETED_WORKFLOW_ID = uuid4()
+    budgeted_definition = {
+        "category": "budgeted",
+        "version": "1.0.0",
+        "description": "Standard approval workflow for budgeted capital expenditures",
+        "approval_matrix": [
+            {
+                "min_amount": 0,
+                "max_amount": 50,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48}
+                ]
+            },
+            {
+                "min_amount": 50,
+                "max_amount": 100,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72}
+                ]
+            },
+            {
+                "min_amount": 100,
+                "max_amount": None,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
+                    {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96}
+                ]
+            }
+        ],
+        "rules": {
+            "auto_approve_below": 5,
+            "escalation_days": 3,
+            "allow_delegation": True,
+            "require_all_approvals": True
+        }
+    }
+    
+    op.execute(f"""
+        INSERT INTO workflow_definitions (
+            id, template_id, account_id, workspace_id, name, description, 
+            workflow_type, definition, settings, is_active,
+            created_by, updated_by
+        )
+        VALUES (
+            '{BUDGETED_WORKFLOW_ID}',
+            NULL,
+            '{TEST_ACCOUNT_ID}',
+            '{TEST_WORKSPACE_ID}',
+            'Budgeted CapEx Approval',
+            'Standard approval workflow for budgeted capital expenditure proposals',
+            'capex_approval',
+            '{json.dumps(budgeted_definition)}'::jsonb,
+            '{{"notifications_enabled": true, "version": "1.0.0"}}'::jsonb,
+            true,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Create Unbudgeted CapEx Approval Workflow
+    UNBUDGETED_WORKFLOW_ID = uuid4()
+    unbudgeted_definition = {
+        "category": "unbudgeted",
+        "version": "1.0.0",
+        "description": "Enhanced approval workflow for unbudgeted capital expenditures",
+        "approval_matrix": [
+            {
+                "min_amount": 0,
+                "max_amount": 20,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
+                    {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96},
+                    {"level": 4, "name": "Deputy CEO", "role": "DCEO", "timeout_hours": 120}
+                ]
+            },
+            {
+                "min_amount": 20,
+                "max_amount": 50,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
+                    {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96},
+                    {"level": 4, "name": "Deputy CEO", "role": "DCEO", "timeout_hours": 120},
+                    {"level": 5, "name": "CEO", "role": "CEO", "timeout_hours": 144}
+                ]
+            },
+            {
+                "min_amount": 50,
+                "max_amount": None,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
+                    {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96},
+                    {"level": 4, "name": "Deputy CEO", "role": "DCEO", "timeout_hours": 120},
+                    {"level": 5, "name": "CEO", "role": "CEO", "timeout_hours": 144},
+                    {"level": 6, "name": "Managing Director/Committee", "role": "MD", "timeout_hours": 168}
+                ]
+            }
+        ],
+        "rules": {
+            "auto_approve_below": 0,
+            "escalation_days": 2,
+            "allow_delegation": True,
+            "require_all_approvals": True,
+            "additional_scrutiny": True
+        }
+    }
+    
+    op.execute(f"""
+        INSERT INTO workflow_definitions (
+            id, template_id, account_id, workspace_id, name, description, 
+            workflow_type, definition, settings, is_active,
+            created_by, updated_by
+        )
+        VALUES (
+            '{UNBUDGETED_WORKFLOW_ID}',
+            NULL,
+            '{TEST_ACCOUNT_ID}',
+            '{TEST_WORKSPACE_ID}',
+            'Unbudgeted CapEx Approval',
+            'Enhanced approval workflow for unbudgeted capital expenditure proposals',
+            'capex_approval',
+            '{json.dumps(unbudgeted_definition)}'::jsonb,
+            '{{"notifications_enabled": true, "version": "1.0.0", "strict_mode": true}}'::jsonb,
+            true,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
 
 
 def downgrade() -> None:
     # Delete in reverse order due to foreign key constraints
+    
+    # Delete workflow definitions
+    op.execute(f"DELETE FROM workflow_definitions WHERE workspace_id = '{TEST_WORKSPACE_ID}'")
     
     # Delete approval thresholds
     op.execute(f"DELETE FROM approval_thresholds WHERE workspace_id = '{TEST_WORKSPACE_ID}'")

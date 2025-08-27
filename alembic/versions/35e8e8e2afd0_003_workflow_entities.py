@@ -5,7 +5,8 @@ Revises: 0ccc54c6c4cf
 Create Date: 2025-08-23 21:47:27.467986
 
 Workflow engine entities:
-- workflow_definitions: Workflow templates and configurations
+- workflow_templates: Reusable workflow patterns (global/account/workspace scope)
+- workflow_definitions: Instantiated workflow configurations for specific workspaces
 - workflow_runs: Runtime instances of workflow executions
 - step_runs: Individual step execution records within workflows
 
@@ -24,8 +25,61 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Create workflow_templates table (for reusable workflow patterns)
+    op.create_table('workflow_templates',
+        sa.Column('name', sa.String(length=255), nullable=False),
+        sa.Column('description', sa.Text(), nullable=True),
+        sa.Column('template_type', sa.String(length=100), nullable=False),
+        sa.Column('template_schema', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column('scope', sa.String(length=50), server_default=sa.text("'account'"), nullable=False),
+        sa.Column('scope_id', sa.UUID(), nullable=True),
+        sa.Column('is_published', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('is_archived', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('version_type', sa.String(length=20), server_default=sa.text("'major'"), nullable=False),
+        sa.Column('version_number', sa.Integer(), server_default=sa.text('1'), nullable=False),
+        sa.Column('parent_version_id', sa.UUID(), nullable=True),
+        sa.Column('is_current_version', sa.Boolean(), server_default=sa.text('true'), nullable=False),
+        sa.Column('published_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('published_by', sa.UUID(), nullable=True),
+        sa.Column('archive_reason', sa.Text(), nullable=True),
+        sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('archived_by', sa.UUID(), nullable=True),
+        sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
+        sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
+        sa.Column('id', sa.UUID(), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('account_id', sa.UUID(), nullable=False),
+        sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True, comment='Soft delete timestamp'),
+        sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
+        sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
+        sa.CheckConstraint("scope IN ('global', 'account', 'workspace')", name='ck_workflow_template_scope_valid'),
+        sa.CheckConstraint("version_type IN ('major', 'minor', 'patch')", name='ck_workflow_template_version_type_valid'),
+        sa.CheckConstraint('version_number > 0', name='ck_workflow_template_version_positive'),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_workflow_templates_account', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['archived_by'], ['users.id'], name='fk_workflow_templates_archived_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_workflow_templates_deleted_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['parent_version_id'], ['workflow_templates.id'], name='fk_workflow_templates_parent_version', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['published_by'], ['users.id'], name='fk_workflow_templates_published_by', ondelete='SET NULL'),
+        sa.PrimaryKeyConstraint('id', name='pk_workflow_templates'),
+        sa.UniqueConstraint('account_id', 'name', 'version_number', name='uq_workflow_templates_account_name_version'),
+        comment='Reusable workflow templates with versioning support'
+    )
+    op.create_index('ix_workflow_templates_account_id', 'workflow_templates', ['account_id'], unique=False)
+    op.create_index('ix_workflow_templates_created_at', 'workflow_templates', ['created_at'], unique=False)
+    op.create_index('ix_workflow_templates_created_by', 'workflow_templates', ['created_by'], unique=False)
+    op.create_index('ix_workflow_templates_current_version', 'workflow_templates', ['account_id', 'is_current_version'], 
+                   postgresql_where=sa.text("is_current_version = true"), unique=False)
+    op.create_index('ix_workflow_templates_deleted_at', 'workflow_templates', ['deleted_at'], unique=False)
+    op.create_index('ix_workflow_templates_published', 'workflow_templates', ['account_id', 'is_published'], 
+                   postgresql_where=sa.text("is_published = true"), unique=False)
+    op.create_index('ix_workflow_templates_scope', 'workflow_templates', ['scope', 'scope_id'], unique=False)
+    op.create_index('ix_workflow_templates_template_type', 'workflow_templates', ['template_type'], unique=False)
+    op.create_index('ix_workflow_templates_updated_by', 'workflow_templates', ['updated_by'], unique=False)
+    
     # Create workflow_definitions table
     op.create_table('workflow_definitions',
+        sa.Column('template_id', sa.UUID(), nullable=True),
         sa.Column('workspace_id', sa.UUID(), nullable=False),
         sa.Column('name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
@@ -46,6 +100,7 @@ def upgrade() -> None:
         sa.CheckConstraint('length(name) >= 3', name='ck_workflow_name_min_length'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_workflow_definitions_account', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_workflow_definitions_deleted_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['template_id'], ['workflow_templates.id'], name='fk_workflow_definitions_template', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_workflow_definitions_workspace', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_workflow_definitions'),
         sa.UniqueConstraint('workspace_id', 'name', name='uq_workflow_definitions_workspace_name'),
@@ -157,3 +212,4 @@ def downgrade() -> None:
     op.drop_table('step_runs')
     op.drop_table('workflow_runs')
     op.drop_table('workflow_definitions')
+    op.drop_table('workflow_templates')
