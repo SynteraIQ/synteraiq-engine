@@ -452,7 +452,7 @@ async def submit_proposal(
         "proposal_no": existing.proposal_no,
         "proposal_name": existing.name,
         "amount": float(str(existing.amount)),
-        "approval_amount": float(str(existing.amount)),  # Add approval_amount field
+        "approval_amount": float(str(existing.amount)),  # Same as amount, in Lacs
         "category": existing.category,
         "priority": existing.priority,
         "submitter_id": str(current_user.id),
