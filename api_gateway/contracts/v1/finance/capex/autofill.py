@@ -42,6 +42,12 @@ class AutoFillRequest(BaseRequest):
         description="Optional additional context or special instructions"
     )
 
+    field: Optional[str] = Field(
+        None,
+        description="Specific field to autofill (if provided, only this field will be extracted)",
+        example="estimated_cost"
+    )
+
     @validator('aop_id')
     def validate_aop_id_required(cls, v, values):
         """Validate AOP ID is provided for budgeted proposals"""

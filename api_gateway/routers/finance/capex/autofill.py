@@ -48,6 +48,7 @@ async def autofill(
     category: Optional[str] = Form(None),
     priority: Optional[str] = Form("medium"),
     additional_context: Optional[str] = Form(None),
+    field: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> AutoFillResponse:
@@ -61,6 +62,7 @@ async def autofill(
         category: Project category
         priority: Priority level (high/medium/low)
         additional_context: Optional context or instructions
+        field: Optional specific field to autofill (if provided, only this field will be extracted)
     """
     start_time = time.time()
     
@@ -86,7 +88,8 @@ async def autofill(
             aop_id=aop_id,
             category=category,
             priority=priority,
-            additional_context=additional_context
+            additional_context=additional_context,
+            field=field
         )
     except ValueError as e:
         raise HTTPException(
@@ -108,7 +111,7 @@ async def autofill(
     
     try:
         logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
-        logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}")
+        logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
         
         # Process documents with enriched context
         # Convert UploadFile objects to document format expected by the service
@@ -218,10 +221,14 @@ async def autofill(
         
         # Call the service with confidence scoring
         logger.info(f"🤖 Calling autofill service with {len(documents)} documents...")
+        
+        # If field is specified, only extract that specific field
+        target_fields = [field] if field else None
+        
         result = await service.autofill_with_confidence(
             documents=documents,
             existing_data=request_data.dict() if request_data else None,
-            target_fields=None  # Extract all fields
+            target_fields=target_fields
         )
         
         # Calculate metrics
@@ -233,7 +240,15 @@ async def autofill(
         
         logger.info(f"📊 Extraction completed in {processing_time_ms}ms")
         logger.info(f"📈 Overall confidence: {metadata.get('overall_confidence', 0) * 100:.1f}%")
-        logger.info(f"🔢 Extracted {len(fields)} fields from documents")
+        
+        if field:
+            logger.info(f"🎯 Requested specific field: {field}")
+            if field in fields:
+                logger.info(f"✅ Successfully extracted field '{field}'")
+            else:
+                logger.info(f"⚠️ Field '{field}' not found in documents")
+        else:
+            logger.info(f"🔢 Extracted {len(fields)} fields from documents")
         
         # Build extracted data with confidence scores
         extracted_data = {}
@@ -371,6 +386,10 @@ async def autofill(
             risks = [r for r in risks_value if r and str(r) != 'NOT_FOUND']
         else:
             risks = []
+
+        if field:
+            logger.info(f"🎯 Clearing non-specific fields for field '{field}'")
+            proposal_number = None
         
         return AutoFillResponse(
             proposal_number=proposal_number,
