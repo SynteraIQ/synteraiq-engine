@@ -73,6 +73,39 @@ async def run_migrations():
         else:
             alembic_cmd = "alembic"
             logger.info("⚠️  Using system alembic")
+        
+        # Check if alembic.ini exists
+        alembic_ini = project_root / "alembic.ini"
+        if alembic_ini.exists():
+            logger.info(f"✅ Found alembic.ini: {alembic_ini}")
+        else:
+            logger.error(f"❌ Missing alembic.ini at: {alembic_ini}")
+            return
+        
+        # Check if alembic directory exists
+        alembic_dir = project_root / "alembic"
+        if alembic_dir.exists():
+            logger.info(f"✅ Found alembic directory: {alembic_dir}")
+        else:
+            logger.error(f"❌ Missing alembic directory at: {alembic_dir}")
+            return
+
+        # Test database connectivity first
+        logger.info("🔍 Testing database connectivity...")
+        try:
+            test_result = subprocess.run(
+                ["docker", "compose", "exec", "-T", "postgres", "pg_isready", "-U", "postgres"],
+                capture_output=True,
+                text=True,
+                cwd=str(project_root),
+                timeout=10
+            )
+            if test_result.returncode == 0:
+                logger.info("✅ Database is ready")
+            else:
+                logger.warning(f"⚠️  Database connectivity check failed: {test_result.stderr}")
+        except Exception as e:
+            logger.warning(f"⚠️  Could not test database connectivity: {e}")
 
         # Check current migration status
         logger.info("🔍 Checking current migration status...")
@@ -107,7 +140,34 @@ async def run_migrations():
                         logger.info(f"  📝 {line}")
         else:
             logger.error(f"❌ Migration failed with return code {result.returncode}")
-            logger.error(f"❌ Error output: {result.stderr}")
+            logger.error(f"❌ Command: {' '.join([alembic_cmd, 'upgrade', 'head'])}")
+            logger.error(f"❌ Working directory: {project_root}")
+            
+            # Log both stdout and stderr with better formatting
+            if result.stderr and result.stderr.strip():
+                logger.error("❌ STDERR output:")
+                for line in result.stderr.strip().split('\n'):
+                    if line.strip():
+                        logger.error(f"   {line}")
+            else:
+                logger.error("❌ No STDERR output available")
+                
+            if result.stdout and result.stdout.strip():
+                logger.error("❌ STDOUT output:")
+                for line in result.stdout.strip().split('\n'):
+                    if line.strip():
+                        logger.error(f"   {line}")
+            else:
+                logger.error("❌ No STDOUT output available")
+            
+            # Check environment variables
+            logger.error(f"❌ DATABASE_URL present: {'DATABASE_URL' in env}")
+            if 'DATABASE_URL' in env:
+                db_url = env['DATABASE_URL']
+                # Mask password for logging
+                masked_url = db_url.replace(':', ':***@', 1) if '@' in db_url else db_url
+                logger.error(f"❌ DATABASE_URL: {masked_url}")
+            
             # Don't crash the app - let it start for debugging
             logger.warning("⚠️  Continuing without migrations for debugging...")
 
