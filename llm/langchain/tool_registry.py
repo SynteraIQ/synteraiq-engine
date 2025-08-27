@@ -6,6 +6,7 @@ from typing import List, Dict, Any
 from langchain.tools import BaseTool
 from .tools import BudgetTools
 from core_platform.utils.logging import get_logger
+from core_platform.services.finance.capex.aop_project_service import AOPProjectService
 
 class ToolRegistry:
     """Central registry for all chat tools"""
@@ -16,10 +17,13 @@ class ToolRegistry:
         self._initialize_tools()
     
     def _initialize_tools(self):
-        """Initialize all tool collections"""
-        # TODO: Pass actual services when they're available
-        self.budget_tools = BudgetTools()
-        # self.project_tools = ProjectTools()
+        """Initialize all tool collections with actual services"""
+        # Create actual AOP service
+        self.aop_service = AOPProjectService(self.session)
+        
+        # Pass the service to tools
+        self.budget_tools = BudgetTools(aop_service=self.aop_service)
+        # self.project_tools = ProjectTools(aop_service=self.aop_service)
         # self.workflow_tools = WorkflowTools()
         # self.user_tools = UserTools()
     
@@ -37,14 +41,9 @@ class ToolRegistry:
         available_tools = []
         
         if 'capex_proposals' in user_capabilities:
-            available_tools.extend(self.budget_tools.get_all_tools())
-            # available_tools.extend(self.project_tools.get_all_tools())
-        
-        # if 'workflow_management' in user_capabilities:
-        #     available_tools.extend(self.workflow_tools.get_all_tools())
-        
-        # if 'user_management' in user_capabilities:
-        #     available_tools.extend(self.user_tools.get_all_tools())
+            tools = self.budget_tools.get_all_tools()
+            # No need to attach context anymore since tools get account_id as parameter
+            available_tools.extend(tools)
         
         # Always include basic tools
         if not available_tools:

@@ -59,9 +59,12 @@ class LangChainAgent:
         # Get LLM model
         llm = self.config.get_default_model()
         
+        # Create prompt template with context values
+        system_prompt = self._get_system_prompt(context)
+        
         # Create prompt template
         prompt = ChatPromptTemplate.from_messages([
-            ("system", self._get_system_prompt(context)),
+            ("system", system_prompt),
             MessagesPlaceholder(variable_name="chat_history"),
             ("human", "{input}"),
             MessagesPlaceholder(variable_name="agent_scratchpad"),
@@ -70,7 +73,7 @@ class LangChainAgent:
         # Create agent
         agent = create_openai_tools_agent(llm, tools, prompt)
         
-        # Create executor
+        # Create executor with context
         executor = AgentExecutor(
             agent=agent,
             tools=tools,
@@ -80,23 +83,28 @@ class LangChainAgent:
         )
         
         return executor
-    
+
     def _get_system_prompt(self, context: Dict[str, Any]) -> str:
         """Get system prompt for LangChain agent"""
         return f"""You are a helpful business assistant for SynteraIQ, a platform that manages CapEx proposals, workflows, and financial planning.
 
-You have access to tools that can help with:
-- Getting project budgets and financial information
-- Searching for projects and departments
-- Workflow management and approval processes
-- User information and team management
+    You have access to tools that can help with:
+    - Getting project budgets and financial information
+    - Searching for projects and departments
+    - Workflow management and approval processes
+    - User information and team management
 
-Always use the available tools when appropriate to provide accurate, up-to-date information.
-If you're unsure about specific data, use the tools to look it up.
+    Always use the available tools when appropriate to provide accurate, up-to-date information.
+    If you're unsure about specific data, use the tools to look it up.
 
-User Context:
-- User ID: {context.get('user_id', 'unknown')}
-- Account: {context.get('account_id', 'unknown')}
-- Capabilities: {', '.join(context.get('capabilities', []))}
+    IMPORTANT: When calling tools, you MUST provide these values:
+    - account_id: {context.get('account_id', 'unknown')}
+    - workspace_id: {context.get('workspace_id', 'unknown')}
 
-Be helpful, accurate, and use tools when needed. If a tool fails, provide a helpful response based on your knowledge."""
+    User Context:
+    - User ID: {context.get('user_id', 'unknown')}
+    - Account: {context.get('account_id', 'unknown')}
+    - Workspace: {context.get('workspace_id', 'unknown')}
+    - Capabilities: {', '.join(context.get('capabilities', []))}
+
+    Be helpful, accurate, and use tools when needed. If a tool fails, provide a helpful response based on your knowledge."""

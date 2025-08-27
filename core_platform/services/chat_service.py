@@ -75,7 +75,7 @@ class ChatService(BaseService):
         message: str,
         agent_type: str,
         user_id: UUID,
-        # workspace_id: UUID,
+        workspace_id: UUID,
         account_id: UUID,
         context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
@@ -97,7 +97,7 @@ class ChatService(BaseService):
             "Processing chat message",
             extra={
                 "user_id": str(user_id),
-                # "workspace_id": str(workspace_id),
+                "workspace_id": str(workspace_id),
                 "account_id": str(account_id),
                 "agent_type": agent_type,
                 "message_length": len(message)
@@ -106,7 +106,7 @@ class ChatService(BaseService):
         
         # For MVP, use a simplified approach without workspace_id
         # In production, you'd get workspace_id from user context
-        workspace_id = account_id  # Temporary workaround
+        # workspace_id = account_id  # Temporary workaround
         
         # Build context for AI
         ai_context = await self._build_context(
@@ -115,7 +115,7 @@ class ChatService(BaseService):
             account_id=account_id,
             additional_context=context
         )
-        
+
         # Process message with AI
         response = await self._process_with_ai(
             message=message,

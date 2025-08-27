@@ -109,9 +109,14 @@ async def send_message(
         # Get user and account info
         user_id = UUID(current_user.get("user_id", current_user.get("sub")))
         account_id = current_user.get("account_id")
+        workspace_id = current_user.get("workspace_id")
         if account_id:
             account_id = UUID(account_id)
         
+        logger.info(f"Workspace ID: {workspace_id}")
+        logger.info(f"Account ID: {account_id}")
+        logger.info(f"User ID: {user_id}")
+
         # Initialize chat service
         chat_service = ChatService(session)
         
@@ -119,6 +124,7 @@ async def send_message(
         response = await chat_service.process_message(
             message=request.message,
             agent_type=request.agent_type,
+            workspace_id=workspace_id,
             user_id=user_id,
             account_id=account_id,
             context=request.context
