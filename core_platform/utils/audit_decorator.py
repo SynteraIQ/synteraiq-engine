@@ -63,10 +63,10 @@ def audit_action(
                 logger.warning(f"No session found for audit in {func.__name__}")
                 return await func(*args, **kwargs)
             
-            # Initialize audit service
+            # Initialize audit service (only takes session)
             request_id = getattr(self, "request_id", None) if self else None
             session_id = getattr(self, "session_id", None) if self else None
-            audit_service = AuditService(session, request_id, session_id)
+            audit_service = AuditService(session)
             
             # Prepare audit metadata
             metadata = {
@@ -188,7 +188,7 @@ def audit_action(
                                 new_values={"error": error_message},
                                 reason=f"Error in {func.__name__}: {error_message}",
                                 metadata={**metadata, **captured_args},
-                                severity=AuditSeverity.ERROR,
+                                severity=AuditSeverity.CRITICAL,  # Errors are critical
                                 alert=True
                             )
                         except Exception as audit_error:
@@ -322,7 +322,7 @@ def audit_security(
             return await audit_action(
                 action=action,
                 capture_args=list(inspect.signature(func).parameters.keys())[1:],
-                severity=AuditSeverity.SECURITY,
+                severity=AuditSeverity.CRITICAL,  # Security operations are critical
                 alert_on_error=True
             )(func)(*args, **kwargs)
             

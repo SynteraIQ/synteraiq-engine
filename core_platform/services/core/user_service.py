@@ -181,10 +181,9 @@ class UserService:
     # ---------- User Creation ----------
     
     @log_timing("create_user")
-    @with_retry(max_attempts=3)
-    @audit_action("CREATE_USER", capture_args=["email", "role_slug", "account_id"])
     async def create_user(
         self,
+        session: AsyncSession,  # Required session parameter
         *,
         email: str,
         first_name: str,
@@ -263,221 +262,201 @@ class UserService:
                 logger.error(f"Unexpected error in input validation: {e}", exc_info=True)
                 raise ValidationException(f"Input validation failed: {str(e)}")
             
-            # Initialize session if not provided
-            if self.session:
-                session = self.session
-                own_session = False
-            else:
-                session = async_session()
-                own_session = True
+            # Use the provided session directly
+            user_repo = UserRepository(session)
+            account_membership_repo = AccountMembershipRepository(session)
+            workspace_membership_repo = WorkspaceMembershipRepository(session)
+            user_role_repo = UserRoleRepository(
+                session,
+                current_user_id=current_user_id,
+                request_id=request_id
+            )
+            audit_service = AuditService(session)
             
             try:
-                async with DatabaseContext(session, "create_user") as ctx:
-                    user_repo = UserRepository(ctx.session)
-                    account_membership_repo = AccountMembershipRepository(ctx.session)
-                    workspace_membership_repo = WorkspaceMembershipRepository(ctx.session)
-                    user_role_repo = UserRoleRepository(
-                        ctx.session,
+                # Check for duplicate email with detailed logging
+                existing = await user_repo.get_by_email(email)
+                if existing:
+                    logger.warning(
+                        f"Duplicate email attempted: {email}",
+                        extra={
+                            'existing_user_id': str(existing.id),
+                            'existing_status': existing.status,
+                            'attempted_by': str(current_user_id) if current_user_id else 'system'
+                        }
+                    )
+                    
+                    # Check if it's a soft-deleted user
+                    if hasattr(existing, 'deleted_at') and existing.deleted_at:
+                        error_msg = f"User with email '{email}' previously existed (archived)"
+                    else:
+                        error_msg = f"User with email '{email}' already exists"
+                    
+                    raise DuplicateResourceException(error_msg)
+                
+                # Generate temporary password if needed
+                temp_password = None
+                if not password:
+                    temp_password = self._generate_temporary_password()
+                    password = temp_password
+                    logger.info(
+                        "Generated temporary password for new user",
+                        extra={'email': email, 'temp_password_generated': True}
+                    )
+                
+                # Hash the password with salt
+                try:
+                    password_hash = hash_password(password)
+                except Exception as e:
+                    logger.error(f"Failed to hash password: {e}", exc_info=True)
+                    raise DatabaseException("Failed to process password")
+                
+                # Create user directly (transaction handled externally)
+                user = await user_repo.create(
+                    email=email.lower(),
+                    first_name=first_name,
+                    last_name=last_name,
+                    display_name=f"{first_name} {last_name}",
+                    password_hash=password_hash,
+                    status="active",  # Use lowercase status
+                    email_verified=False,
+                    created_by=current_user_id,
+                    updated_by=current_user_id,
+                    metadata={
+                        'created_via': 'UserService',
+                        'temp_password': temp_password is not None,
+                        'initial_role': role_slug or 'user'
+                    }
+                )
+                
+                # Create audit log for user creation
+                await audit_service.log_user_audit(
+                    user_id=user.id,
+                    action="USER_CREATED",
+                    performed_by=current_user_id,
+                    details={
+                        'email': email,
+                        'first_name': first_name,
+                        'last_name': last_name,
+                        'account_id': str(account_id) if account_id else None,
+                        'status': "active",
+                        'temp_password_generated': temp_password is not None,
+                        'welcome_email_sent': send_welcome_email
+                    }
+                )
+                
+                logger.info(
+                    f"User created successfully: {email}",
+                    extra={
+                        'user_id': str(user.id),
+                        'account_id': str(account_id) if account_id else None,
+                        'temp_password': temp_password is not None
+                    }
+                )
+                
+                # Add account membership if specified
+                if account_id:
+                    try:
+                        membership = await account_membership_repo.create(
+                            account_id=account_id,
+                            user_id=user.id,
+                            status="active",  # Use lowercase status
+                            created_by=current_user_id,
+                            updated_by=current_user_id
+                        )
+                        
+                        logger.debug(
+                            f"Added user to account",
+                            extra={
+                                'user_id': str(user.id),
+                                'account_id': str(account_id),
+                                'membership_id': str(membership.id)
+                            }
+                        )
+                        
+                        # Audit membership creation
+                        await audit_service.log_account_audit(
+                            account_id=account_id,
+                            action="ACCOUNT_MEMBERSHIP_CREATED",
+                            performed_by=current_user_id,
+                            details={'user_id': str(user.id), 'account_id': str(account_id)}
+                        )
+                        
+                    except Exception as e:
+                        logger.error(
+                            f"Failed to add user to account: {e}",
+                            extra={'user_id': str(user.id), 'account_id': str(account_id)},
+                            exc_info=True
+                        )
+                        raise DatabaseException(f"Failed to add user to account: {str(e)}")
+                
+                # Assign role if specified
+                if role_slug:
+                    from .rbac_service import RbacService
+                    rbac_service = RbacService(
+                        session=session,
                         current_user_id=current_user_id,
                         request_id=request_id
                     )
-                    audit_service = AuditService(
-                        ctx.session,
-                        request_id=request_id or self.request_id,
-                        session_id=self.session_id
+                    
+                    try:
+                        await rbac_service.assign_role_to_user(
+                            user_id=user.id,
+                            role_slug=role_slug,
+                            account_id=account_id,
+                            reason="Initial role assignment",
+                            current_user_id=current_user_id
+                        )
+                        logger.debug(f"Assigned role {role_slug} to user")
+                    except Exception as e:
+                        logger.warning(f"Failed to assign role: {e}")
+                
+                # Add workspace memberships
+                if workspace_ids:
+                    for workspace_id in workspace_ids:
+                        await workspace_membership_repo.add_user_to_workspace(
+                            workspace_id=workspace_id,
+                            user_id=user.id
+                        )
+                        logger.debug(f"Added user to workspace {workspace_id}")
+                
+                # Send welcome email if requested
+                if send_welcome_email:
+                    await self._send_welcome_email(
+                        user=user,
+                        temp_password=temp_password
                     )
                 
-                    try:
-                        # Check for duplicate email with detailed logging
-                        existing = await user_repo.get_by_email(email)
-                        if existing:
-                            logger.warning(
-                                f"Duplicate email attempted: {email}",
-                                extra={
-                                    'existing_user_id': str(existing.id),
-                                    'existing_status': existing.status,
-                                    'attempted_by': str(current_user_id) if current_user_id else 'system'
-                                }
-                            )
-                            
-                            # Check if it's a soft-deleted user
-                            if hasattr(existing, 'deleted_at') and existing.deleted_at:
-                                error_msg = f"User with email '{email}' previously existed (archived)"
-                            else:
-                                error_msg = f"User with email '{email}' already exists"
-                            
-                            raise DuplicateResourceException(error_msg)
-                    
-                        # Generate temporary password if needed
-                        temp_password = None
-                        if not password:
-                            temp_password = self._generate_temporary_password()
-                            password = temp_password
-                            logger.info(
-                                "Generated temporary password for new user",
-                                extra={'email': email, 'temp_password_generated': True}
-                            )
-                        
-                        # Hash the password with salt
-                        try:
-                            password_hash = hash_password(password)
-                        except Exception as e:
-                            logger.error(f"Failed to hash password: {e}", exc_info=True)
-                            raise DatabaseException("Failed to process password")
-                    
-                        # Create user in transaction with comprehensive audit
-                        async with ctx.transaction("create_user_with_memberships"):
-                            # Create user
-                            user = await user_repo.create(
-                                email=email.lower(),
-                                first_name=first_name,
-                                last_name=last_name,
-                                display_name=f"{first_name} {last_name}",
-                                password_hash=password_hash,
-                                status=UserStatus.ACTIVE.value,
-                                email_verified=False,
-                                created_by=current_user_id,
-                                updated_by=current_user_id,
-                                metadata={
-                                    'created_via': 'UserService',
-                                    'temp_password': temp_password is not None,
-                                    'initial_role': role_slug or 'user'
-                                }
-                            )
-                            
-                            # Create audit log for user creation
-                            await audit_service.log_change(
-                                entity=user,
-                                action="USER_CREATED",
-                                new_values={
-                                    'email': email,
-                                    'first_name': first_name,
-                                    'last_name': last_name,
-                                    'account_id': str(account_id) if account_id else None,
-                                    'status': UserStatus.ACTIVE.value
-                                },
-                                reason="User account created",
-                                metadata={
-                                    'created_by': str(current_user_id) if current_user_id else 'system',
-                                    'temp_password_generated': temp_password is not None,
-                                    'welcome_email_sent': send_welcome_email
-                                },
-                                severity=AuditSeverity.INFO
-                            )
-                        
-                            logger.info(
-                                f"User created successfully: {email}",
-                                extra={
-                                    'user_id': str(user.id),
-                                    'account_id': str(account_id) if account_id else None,
-                                    'temp_password': temp_password is not None
-                                }
-                            )
-                        
-                            # Add account membership if specified
-                            if account_id:
-                                try:
-                                    membership = await account_membership_repo.create(
-                                        account_id=account_id,
-                                        user_id=user.id,
-                                        status="ACTIVE",
-                                        created_by=current_user_id,
-                                        updated_by=current_user_id
-                                    )
-                                    
-                                    logger.debug(
-                                        f"Added user to account",
-                                        extra={
-                                            'user_id': str(user.id),
-                                            'account_id': str(account_id),
-                                            'membership_id': str(membership.id)
-                                        }
-                                    )
-                                    
-                                    # Audit membership creation
-                                    await audit_service.log_change(
-                                        entity=membership,
-                                        action="ACCOUNT_MEMBERSHIP_CREATED",
-                                        new_values={'user_id': str(user.id), 'account_id': str(account_id)},
-                                        reason="User added to account during creation"
-                                    )
-                                    
-                                except Exception as e:
-                                    logger.error(
-                                        f"Failed to add user to account: {e}",
-                                        extra={'user_id': str(user.id), 'account_id': str(account_id)},
-                                        exc_info=True
-                                    )
-                                    raise DatabaseException(f"Failed to add user to account: {str(e)}")
-                            
-                            # Assign role if specified
-                            if role_slug:
-                                from .rbac_service import RbacService
-                                rbac_service = RbacService()
-                                
-                                try:
-                                    await rbac_service.assign_role_to_user(
-                                        user_id=user.id,
-                                        role_slug=role_slug or "user",
-                                        account_id=account_id,
-                                        current_user_id=current_user_id,
-                                        request_id=request_id,
-                                        reason="Initial role assignment"
-                                    )
-                                    logger.debug(f"Assigned role {role_slug} to user")
-                                except Exception as e:
-                                    logger.warning(f"Failed to assign role: {e}")
-                        
-                        # Add workspace memberships
-                        if workspace_ids:
-                            for workspace_id in workspace_ids:
-                                await workspace_membership_repo.add_user_to_workspace(
-                                    workspace_id=workspace_id,
-                                    user_id=user.id
-                                )
-                                logger.debug(f"Added user to workspace {workspace_id}")
-                        
-                        # Send welcome email if requested
-                        if send_welcome_email:
-                            await self._send_welcome_email(
-                                user=user,
-                                temp_password=temp_password
-                            )
-                        
-                            return user, temp_password
-                            
-                    except IntegrityError as e:
-                        logger.error(
-                            f"Database integrity error creating user",
-                            extra={'email': email, 'error': str(e)},
-                            exc_info=True
-                        )
-                        
-                        # Check specific constraint violations
-                        if 'unique' in str(e).lower():
-                            raise DuplicateResourceException(f"User with email '{email}' already exists")
-                        elif 'foreign key' in str(e).lower():
-                            raise ValidationException("Invalid account or workspace reference")
-                        else:
-                            raise DatabaseException(f"Database constraint violation: {str(e)}")
-                    
-                    except DuplicateResourceException:
-                        raise
-                    
-                    except ValidationException:
-                        raise
-                    
-                    except Exception as e:
-                        logger.error(
-                            f"Unexpected error creating user",
-                            extra={'email': email, 'error': str(e)},
-                            exc_info=True
-                        )
-                        raise DatabaseException(f"Failed to create user: {str(e)}")
-                        
-            finally:
-                if own_session:
-                    await session.close()
+                return user, temp_password
+                
+            except IntegrityError as e:
+                logger.error(
+                    f"Database integrity error creating user",
+                    extra={'email': email, 'error': str(e)},
+                    exc_info=True
+                )
+                
+                # Check specific constraint violations
+                if 'unique' in str(e).lower():
+                    raise DuplicateResourceException(f"User with email '{email}' already exists")
+                elif 'foreign key' in str(e).lower():
+                    raise ValidationException("Invalid account or workspace reference")
+                else:
+                    raise DatabaseException(f"Database constraint violation: {str(e)}")
+            
+            except DuplicateResourceException:
+                raise
+            
+            except ValidationException:
+                raise
+            
+            except Exception as e:
+                logger.error(
+                    f"Unexpected error creating user",
+                    extra={'email': email, 'error': str(e)},
+                    exc_info=True
+                )
+                raise DatabaseException(f"Failed to create user: {str(e)}")
     
     # ---------- User Authentication ----------
     

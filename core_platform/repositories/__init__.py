@@ -26,6 +26,7 @@ from .core.workspace_membership import WorkspaceMembershipRepository
 
 # RBAC repositories
 from .core.permission import PermissionRepository
+from .core.role import RoleRepository
 from .core.user_role import UserRoleRepository
 
 # Finance repositories
@@ -56,6 +57,7 @@ __all__ = [
     
     # RBAC repositories
     "PermissionRepository",
+    "RoleRepository",
     "UserRoleRepository",
     
     # Finance repositories

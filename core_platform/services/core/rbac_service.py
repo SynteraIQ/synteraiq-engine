@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.repositories import PermissionRepository
+from core_platform.repositories import RoleRepository
 from core_platform.repositories import UserRoleRepository
-# RoleRepository not needed - using UserRoleRepository for role operations
 from core_platform.repositories import UserRepository
 
 from core_platform.entities.core.rbac import Role, Permission, UserRole
@@ -197,170 +197,146 @@ class RbacService:
                 logger.warning(f"Role validation failed: {e}")
                 raise
             
-            # Initialize session
-            if self.session:
-                session = self.session
-                own_session = False
-            else:
-                session = async_session()
-                own_session = True
+            # Use provided session directly
+            if not self.session:
+                raise ValueError("Session is required for create_role")
+            
+            session = self.session
+            
+            role_repo = RoleRepository(
+                session,
+                current_user_id=current_user_id or self.current_user_id,
+                request_id=request_id or self.request_id
+            )
+            perm_repo = PermissionRepository(session)
+            audit_service = AuditService(session)
             
             try:
-                async with DatabaseContext(session, "create_role") as ctx:
-                    role_repo = RoleRepository(
-                        ctx.session,
-                        current_user_id=current_user_id or self.current_user_id,
-                        request_id=request_id or self.request_id
-                    )
-                    perm_repo = PermissionRepository(
-                        ctx.session,
-                        current_user_id=current_user_id or self.current_user_id,
-                        request_id=request_id or self.request_id
-                    )
-                    audit_service = AuditService(
-                        ctx.session,
-                        request_id=request_id or self.request_id,
-                        session_id=self.session_id
-                    )
-                
-                    try:
-                        # Check for duplicate slug with detailed logging
-                        existing = await role_repo.get_by_slug(slug)
-                        if existing:
-                            logger.warning(
-                                f"Duplicate role slug attempted: {slug}",
-                                extra={
-                                    'existing_role_id': str(existing.id),
-                                    'existing_role_name': existing.name,
-                                    'attempted_by': str(current_user_id or self.current_user_id) if (current_user_id or self.current_user_id) else 'system'
-                                }
-                            )
-                            
-                            # Check if it's a soft-deleted role
-                            if hasattr(existing, 'deleted_at') and existing.deleted_at:
-                                error_msg = f"Role with slug '{slug}' previously existed (archived)"
-                            else:
-                                error_msg = f"Role with slug '{slug}' already exists"
-                            
-                            raise DuplicateResourceException(error_msg)
-                    
-                        # Validate and get permission IDs
-                        permission_ids = []
-                        critical_permissions = []
-                        
-                        if permission_keys:
-                            for key in permission_keys:
-                                # Check if permission exists
-                                perm = await perm_repo.get_by_key(key)
-                                if not perm:
-                                    logger.warning(
-                                        f"Permission not found: {key}",
-                                        extra={'role_slug': slug, 'permission_key': key}
-                                    )
-                                    raise ResourceNotFoundException(f"Permission '{key}' not found")
-                                
-                                permission_ids.append(perm.id)
-                                
-                                # Track critical permissions
-                                if self._is_critical_permission(key):
-                                    critical_permissions.append(key)
-                        
-                        # Warn about critical permissions
-                        if critical_permissions:
-                            logger.warning(
-                                f"Role being created with critical permissions",
-                                extra={
-                                    'role_slug': slug,
-                                    'critical_permissions': critical_permissions,
-                                    'created_by': str(current_user_id or self.current_user_id)
-                                }
-                            )
-                    
-                        # Create role with permissions in transaction
-                        async with ctx.transaction("create_role_with_permissions"):
-                            role = await role_repo.create_with_permissions(
-                                role_data={
-                                    "name": name,
-                                    "slug": slug,
-                                    "description": description,
-                                    "created_by": current_user_id or self.current_user_id,
-                                    "updated_by": current_user_id or self.current_user_id,
-                                    "metadata": {
-                                        'created_via': 'RbacService',
-                                        'role_type': RoleType.CUSTOM.value,
-                                        'has_critical_permissions': len(critical_permissions) > 0
-                                    }
-                                },
-                                permission_ids=permission_ids
-                            )
-                            
-                            # Audit role creation
-                            await audit_service.log_change(
-                                entity=role,
-                                action="ROLE_CREATED",
-                                new_values={
-                                    'name': name,
-                                    'slug': slug,
-                                    'permissions': permission_keys or [],
-                                    'critical_permissions': critical_permissions
-                                },
-                                reason="New role created",
-                                metadata={
-                                    'created_by': str(current_user_id or self.current_user_id) if (current_user_id or self.current_user_id) else 'system',
-                                    'permission_count': len(permission_ids)
-                                },
-                                severity=AuditSeverity.SECURITY if critical_permissions else AuditSeverity.INFO
-                            )
-                            
-                            # Clear permission cache
-                            self._permission_cache.clear()
-                        
-                            logger.info(
-                                f"Role created successfully: {slug}",
-                                extra={
-                                    'role_id': str(role.id),
-                                    'role_name': name,
-                                    'permissions_assigned': len(permission_ids),
-                                    'has_critical': len(critical_permissions) > 0
-                                }
-                            )
-                            
-                            return role
-                            
-                    except IntegrityError as e:
-                        logger.error(
-                            f"Database integrity error creating role",
-                            extra={'role_slug': slug, 'error': str(e)},
-                            exc_info=True
+                    # Check for duplicate slug with detailed logging
+                    existing = await role_repo.get_by_slug(slug)
+                    if existing:
+                        logger.warning(
+                            f"Duplicate role slug attempted: {slug}",
+                            extra={
+                                'existing_role_id': str(existing.id),
+                                'existing_role_name': existing.name,
+                                'attempted_by': str(current_user_id or self.current_user_id) if (current_user_id or self.current_user_id) else 'system'
+                            }
                         )
                         
-                        if 'unique' in str(e).lower():
-                            raise DuplicateResourceException(f"Role with slug '{slug}' already exists")
-                        elif 'foreign key' in str(e).lower():
-                            raise ValidationException("Invalid permission reference")
+                        # Check if it's a soft-deleted role
+                        if hasattr(existing, 'deleted_at') and existing.deleted_at:
+                            error_msg = f"Role with slug '{slug}' previously existed (archived)"
                         else:
-                            raise DatabaseException(f"Database constraint violation: {str(e)}")
-                    
-                    except DuplicateResourceException:
-                        raise
-                    
-                    except ResourceNotFoundException:
-                        raise
-                    
-                    except ValidationException:
-                        raise
-                    
-                    except Exception as e:
-                        logger.error(
-                            f"Unexpected error creating role",
-                            extra={'role_slug': slug, 'error': str(e)},
-                            exc_info=True
-                        )
-                        raise DatabaseException(f"Failed to create role: {str(e)}")
+                            error_msg = f"Role with slug '{slug}' already exists"
                         
-            finally:
-                if own_session:
-                    await session.close()
+                        raise DuplicateResourceException(error_msg)
+                    
+                    # Validate and get permission IDs
+                    permission_ids = []
+                    critical_permissions = []
+                    
+                    if permission_keys:
+                        for key in permission_keys:
+                            # Check if permission exists
+                            perm = await perm_repo.get_by_key(key)
+                            if not perm:
+                                logger.warning(
+                                    f"Permission not found: {key}",
+                                    extra={'role_slug': slug, 'permission_key': key}
+                                )
+                                raise ResourceNotFoundException(f"Permission '{key}' not found")
+                            
+                            permission_ids.append(perm.id)
+                            
+                            # Track critical permissions
+                            if self._is_critical_permission(key):
+                                critical_permissions.append(key)
+                    
+                    # Warn about critical permissions
+                    if critical_permissions:
+                        logger.warning(
+                            f"Role being created with critical permissions",
+                            extra={
+                                'role_slug': slug,
+                                'critical_permissions': critical_permissions,
+                                'created_by': str(current_user_id or self.current_user_id)
+                            }
+                        )
+                    
+                    # Create role with permissions
+                    role = await role_repo.create_with_permissions(
+                        name=name,
+                        slug=slug,
+                        description=description,
+                        permission_ids=permission_ids,
+                        account_id=None,  # System role
+                        metadata={
+                            'created_via': 'RbacService',
+                            'role_type': RoleType.CUSTOM.value,
+                            'has_critical_permissions': len(critical_permissions) > 0
+                        }
+                    )
+                    
+                    # Audit role creation
+                    await audit_service.log_role_audit(
+                        role_id=role.id,
+                        action="ROLE_CREATED",
+                        performed_by=current_user_id or self.current_user_id,
+                        details={
+                            'name': name,
+                            'slug': slug,
+                            'permissions': permission_keys or [],
+                            'critical_permissions': critical_permissions,
+                            'permission_count': len(permission_ids)
+                        }
+                    )
+                    
+                    # Clear permission cache
+                    self._permission_cache.clear()
+                    
+                    logger.info(
+                        f"Role created successfully: {slug}",
+                        extra={
+                            'role_id': str(role.id),
+                            'role_name': name,
+                            'permissions_assigned': len(permission_ids),
+                            'has_critical': len(critical_permissions) > 0
+                        }
+                    )
+                    
+                    return role
+                
+            except IntegrityError as e:
+                logger.error(
+                    f"Database integrity error creating role",
+                    extra={'role_slug': slug, 'error': str(e)},
+                    exc_info=True
+                )
+                
+                if 'unique' in str(e).lower():
+                    raise DuplicateResourceException(f"Role with slug '{slug}' already exists")
+                elif 'foreign key' in str(e).lower():
+                    raise ValidationException("Invalid permission reference")
+                else:
+                    raise DatabaseException(f"Database constraint violation: {str(e)}")
+            
+            except DuplicateResourceException:
+                raise
+            
+            except ResourceNotFoundException:
+                raise
+            
+            except ValidationException:
+                raise
+            
+            except Exception as e:
+                logger.error(
+                    f"Unexpected error creating role",
+                    extra={'role_slug': slug, 'error': str(e)},
+                    exc_info=True
+                )
+                raise DatabaseException(f"Failed to create role: {str(e)}")
     
     @log_timing("assign_role_to_user")
     @with_retry(max_attempts=3)
@@ -435,11 +411,7 @@ class RbacService:
                         request_id=request_id or self.request_id
                     )
                     user_repo = UserRepository(ctx.session)
-                    audit_service = AuditService(
-                        ctx.session,
-                        request_id=request_id or self.request_id,
-                        session_id=self.session_id
-                    )
+                    audit_service = AuditService(ctx.session)
                 
                     try:
                         # Validate user exists
@@ -529,7 +501,7 @@ class RbacService:
                                     'assigned_by': str(current_user_id or self.current_user_id) if (current_user_id or self.current_user_id) else 'system',
                                     'scope': self._get_scope_string(account_id, workspace_id)
                                 },
-                                severity=AuditSeverity.SECURITY if is_critical_role else AuditSeverity.INFO
+                                severity=AuditSeverity.CRITICAL if is_critical_role else AuditSeverity.LOW
                             )
                             
                             # Clear permission cache for user
