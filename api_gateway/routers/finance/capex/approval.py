@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.services.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
+from core_platform.auth.dependencies import get_current_user, get_user_id, get_account_id
 from core_platform.services.finance.capex.aop_project_service import AOPProjectService
 from core_platform.services.workflow.approval_service import ApprovalService
 from core_platform.services.workflow.query_service import WorkflowQueryService
@@ -210,51 +211,7 @@ class ApprovalRequestResponse(BaseModel):
     tat_metrics: Optional[TATMetrics] = None
 
 # ============================================================================
-# Dependencies
-# ============================================================================
-
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
-) -> dict:
-    """Get current user from JWT token."""
-    try:
-        payload = decode_token(credentials.credentials)
-        if not payload:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials"
-            )
-        return payload
-    except Exception as e:
-        logger.error(f"Token validation error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials"
-        )
-
-async def get_account_id(current_user: dict = Depends(get_current_user)) -> UUID:
-    """Extract account ID from current user."""
-    account_id = current_user.get("account_id")
-    if not account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No account associated with user"
-        )
-    return UUID(account_id)
-
-async def get_user_id(current_user: dict = Depends(get_current_user)) -> UUID:
-    """Extract user ID from current user."""
-    user_id = current_user.get("sub") or current_user.get("user_id")
-    if not user_id:
-        logger.error(f"No user ID found in token. Token contents: {current_user}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No user ID in authentication token"
-        )
-    return UUID(user_id)
-
-# ============================================================================
-# Approval Endpoints
+# Approval Endpoints  
 # ============================================================================
 
 @router.get(

@@ -7,7 +7,7 @@ from .user import User
 from .workspace import Workspace
 from .department import Department
 from .memberships import AccountMembership
-from .rbac import Role
+from .rbac import Role, Permission, UserRole, RolePermission
 
 __all__ = [
     "Account", 
@@ -15,5 +15,8 @@ __all__ = [
     "Workspace", 
     "Department", 
     "AccountMembership",
-    "Role"
+    "Role",
+    "Permission", 
+    "UserRole", 
+    "RolePermission"
 ]

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core import Role, Permission, UserRole, RolePermission
-from api_gateway.routers.finance.capex.approval import get_user_id, get_account_id
+from core_platform.auth.dependencies import get_user_id, get_account_id
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ async def get_user_permissions(
             for role_perm in role_permissions:
                 permission = await session.get(Permission, role_perm.permission_id)
                 if permission:
-                    permissions.add(permission.code)
+                    permissions.add(permission.key)
         
         return permissions
         
@@ -97,7 +97,7 @@ async def get_user_roles(
         for user_role in user_roles:
             role = await session.get(Role, user_role.role_id)
             if role:
-                role_codes.append(role.code)
+                role_codes.append(role.slug)
         
         return role_codes
         
@@ -186,7 +186,7 @@ async def require_role(required_role: str):
     return role_checker
 
 
-async def require_any_role(required_roles: List[str]):
+def require_any_role(required_roles: List[str]):
     """FastAPI dependency to require any of the specified roles"""
     async def role_checker(
         user_id: UUID = Depends(get_user_id),

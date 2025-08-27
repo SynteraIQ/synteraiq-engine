@@ -268,7 +268,7 @@ async def check_admin_permission(user_id: UUID, session: AsyncSession) -> bool:
             
             for user_role in user_roles:
                 role = await session.get(Role, user_role.role_id)
-                if role and role.code in ["spg_admin", "system_admin", "it_admin"]:
+                if role and role.slug in ["spg_admin", "system_admin", "it_admin"]:
                     return True
         
         # For first-time setup, allow any authenticated user to create admin structure
@@ -308,7 +308,7 @@ async def create_system_permissions(
     for perm_data in SYSTEM_PERMISSIONS:
         # Check if permission exists
         stmt = select(Permission).where(
-            Permission.code == perm_data["code"]
+            Permission.key == perm_data["code"]
         )
         result = await session.execute(stmt)
         existing = result.scalar_one_or_none()
@@ -368,7 +368,7 @@ async def create_system_roles(
         # Check if role exists
         stmt = select(Role).where(
             Role.account_id == account_id,
-            Role.code == role_data["code"]
+            Role.slug == role_data["code"]
         )
         result = await session.execute(stmt)
         existing = result.scalar_one_or_none()
@@ -392,7 +392,7 @@ async def create_system_roles(
             # Assign permissions to role
             for perm_code in role_data["permissions"]:
                 # Get permission by code
-                perm_stmt = select(Permission).where(Permission.code == perm_code)
+                perm_stmt = select(Permission).where(Permission.key == perm_code)
                 perm_result = await session.execute(perm_stmt)
                 permission = perm_result.scalar_one_or_none()
                 
@@ -476,7 +476,7 @@ async def create_users_with_roles(
                 # Get role by code
                 role_stmt = select(Role).where(
                     Role.account_id == account_id,
-                    Role.code == role_code
+                    Role.slug == role_code
                 )
                 role_result = await session.execute(role_stmt)
                 role = role_result.scalar_one_or_none()
@@ -640,7 +640,7 @@ async def check_rbac_status(
             perm_count = len(role_perm_result.scalars().all())
             
             role_details.append({
-                "code": role.code,
+                "code": role.slug,
                 "name": role.name,
                 "level": role.level,
                 "permissions_assigned": perm_count

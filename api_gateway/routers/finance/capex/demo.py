@@ -121,7 +121,7 @@ async def check_user_permission(
         # Check if user has admin role (SPG Team/Admin)
         for user_role in user_roles:
             role = await session.get(Role, user_role.role_id)
-            if role and role.code in ["spg_admin", "system_admin", "it_admin"]:
+            if role and role.slug in ["spg_admin", "system_admin", "it_admin"]:
                 return True
         
         # For demo purposes, also allow if user has specific permission
@@ -572,7 +572,7 @@ async def get_user_roles(user_id: UUID, session: AsyncSession) -> List[str]:
     for user_role in user_roles:
         role = await session.get(Role, user_role.role_id)
         if role:
-            role_codes.append(role.code)
+            role_codes.append(role.slug)
     
     return role_codes
 
