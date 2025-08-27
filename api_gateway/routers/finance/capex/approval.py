@@ -7,7 +7,7 @@ Follows layered architecture: Router → Service → Repository → Entity
 
 import logging
 from typing import List, Optional, Dict, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -23,6 +23,8 @@ from core_platform.services.workflow.approval_service import ApprovalService
 from core_platform.services.workflow.query_service import WorkflowQueryService
 from core_platform.services.workflow.approval_matrix_service import ApprovalMatrixService
 from core_platform.services.workflow.execution_service import WorkflowExecutionService
+from core_platform.services.workflow.tat_service import TATCalculationService
+from core_platform.services.core.user_service import UserService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
@@ -85,6 +87,15 @@ class ProposalDetails(BaseModel):
     # Attachment count
     attachment_count: int = 0
 
+class TATMetrics(BaseModel):
+    """TAT (Total Approval Time) metrics"""
+    total_elapsed_days: float = Field(..., description="Total days since submission")
+    business_days: int = Field(..., description="Business days elapsed")
+    days_at_current_stage: float = Field(..., description="Days pending at current stage")
+    sla_status: str = Field(..., description="SLA compliance status: on_track, at_risk, breached")
+    sla_percentage: float = Field(..., description="Percentage of SLA consumed")
+    target_days: int = Field(..., description="SLA target days based on priority")
+
 class ApprovalRequestResponse(BaseModel):
     """Response model for approval request"""
     id: str  # This is the approval request ID (same as proposal ID for now)
@@ -115,6 +126,9 @@ class ApprovalRequestResponse(BaseModel):
     
     # Proposal details (NEW)
     proposal_details: Optional[ProposalDetails] = None
+    
+    # TAT metrics (NEW)
+    tat_metrics: Optional[TATMetrics] = None
 
 # ============================================================================
 # Dependencies
@@ -189,6 +203,8 @@ async def get_approval_requests(
         aop_project_service = AOPProjectService(session)
         workflow_query_service = WorkflowQueryService(session)
         approval_matrix_service = ApprovalMatrixService(session)
+        tat_service = TATCalculationService(session)
+        user_service = UserService(session)
         
         # Get proposals that need approval
         approval_statuses = ['submitted', 'pending_approval', 'on_hold']
@@ -422,19 +438,59 @@ async def get_approval_requests(
                 logger.warning(f"Could not build proposal details for {proposal.id}: {e}")
                 # Continue without proposal details if there's an error
             
+            # Calculate TAT metrics
+            tat_metrics = None
+            try:
+                if proposal.submitted_at:
+                    tat_data = await tat_service.calculate_proposal_tat(
+                        proposal.id,
+                        account_id
+                    )
+                    if tat_data and tat_data.get("sla_status"):
+                        tat_metrics = TATMetrics(
+                            total_elapsed_days=tat_data.get("total_elapsed_days", 0),
+                            business_days=tat_data.get("business_days", 0),
+                            days_at_current_stage=tat_data.get("days_at_current_stage", 0),
+                            sla_status=tat_data["sla_status"]["status"],
+                            sla_percentage=tat_data["sla_status"]["percentage"],
+                            target_days=tat_data["sla_status"]["target_days"]
+                        )
+            except Exception as e:
+                logger.warning(f"Could not calculate TAT for {proposal.id}: {e}")
+            
+            # Get user information if available
+            requester_name = "Unknown User"
+            requester_email = "noemail@company.com"
+            if proposal.submitted_by:
+                try:
+                    user = await user_service.get_user_by_id(proposal.submitted_by)
+                    if user:
+                        requester_name = user.name or user.email.split('@')[0]
+                        requester_email = user.email
+                except Exception as e:
+                    logger.warning(f"Could not fetch user info for {proposal.submitted_by}: {e}")
+            
+            # Get department name if available
+            department_name = "Unknown Department"
+            if hasattr(proposal, 'department') and proposal.department:
+                department_name = proposal.department.name
+            elif hasattr(proposal, 'department_id') and proposal.department_id:
+                # If department relationship not loaded, just use a default
+                department_name = "Operations"  # Default department
+            
             # Build approval request response
             approval_request = ApprovalRequestResponse(
                 id=str(proposal.id),
                 proposal_name=proposal.name or "Untitled Proposal",
-                requester_name="System User",  # Would come from user service
-                requester_email="user@example.com",  # Would come from user service
+                requester_name=requester_name,
+                requester_email=requester_email,
                 amount=amount_in_lacs,
                 amount_display=amount_display,
                 status=proposal.status,
                 status_display=status_display,
                 priority=proposal.priority or "medium",
                 priority_display=priority_display,
-                department="Finance",  # Would come from proposal context
+                department=department_name,
                 created_at=proposal.created_at.isoformat(),
                 submitted_at=proposal.submitted_at.isoformat() if proposal.submitted_at else None,
                 description=proposal.description or "No description provided",
@@ -445,7 +501,8 @@ async def get_approval_requests(
                 step_run_id=current_step_run_id,
                 next_approver=next_approver,
                 approval_workflow=approval_workflow,
-                proposal_details=proposal_details  # Include proposal details
+                proposal_details=proposal_details,  # Include proposal details
+                tat_metrics=tat_metrics  # Include TAT metrics
             )
             
             approval_requests.append(approval_request)
@@ -459,7 +516,11 @@ async def get_approval_requests(
         logger.error(f"Error getting approval requests: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get approval requests: {str(e)}"
+            detail={
+                "message": "Unable to load approval requests. Please try again or contact support if the issue persists.",
+                "code": "APPROVAL_LOAD_ERROR",
+                "support_id": str(uuid4())[:8]  # Short ID for support reference
+            }
         )
 
 @router.post(
@@ -494,9 +555,21 @@ async def approve_request(
         
     except Exception as e:
         logger.error(f"Error approving request {request_id}: {e}", exc_info=True)
+        if "not found" in str(e).lower():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "message": "Approval request not found or already processed.",
+                    "code": "REQUEST_NOT_FOUND"
+                }
+            )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to approve request: {str(e)}"
+            detail={
+                "message": "Unable to approve the request. Please refresh and try again.",
+                "code": "APPROVAL_FAILED",
+                "request_id": request_id
+            }
         )
 
 @router.post(
@@ -531,9 +604,21 @@ async def reject_request(
         
     except Exception as e:
         logger.error(f"Error rejecting request {request_id}: {e}", exc_info=True)
+        if "not found" in str(e).lower():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "message": "Approval request not found or already processed.",
+                    "code": "REQUEST_NOT_FOUND"
+                }
+            )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to reject request: {str(e)}"
+            detail={
+                "message": "Unable to reject the request. Please refresh and try again.",
+                "code": "REJECTION_FAILED",
+                "request_id": request_id
+            }
         )
 
 @router.post(
@@ -720,7 +805,11 @@ async def hold_request(
         logger.error(f"Error putting request {request_id} on hold: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to put request on hold: {str(e)}"
+            detail={
+                "message": "Unable to put the request on hold. Please ensure you have the required permissions.",
+                "code": "HOLD_FAILED",
+                "request_id": request_id
+            }
         )
 
 @router.post(
@@ -839,7 +928,11 @@ async def release_request(
         logger.error(f"Error releasing request {request_id} from hold: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to release request from hold: {str(e)}"
+            detail={
+                "message": "Unable to release the request from hold. Please refresh and try again.",
+                "code": "RELEASE_FAILED",
+                "request_id": request_id
+            }
         )
 
 @router.get(
@@ -920,4 +1013,96 @@ async def get_approval_history(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get approval history: {str(e)}"
+        )
+
+# ============================================================================
+# TAT Dashboard Endpoints
+# ============================================================================
+
+@router.get(
+    "/tat/dashboard",
+    summary="Get TAT Dashboard Data",
+    description="Get comprehensive TAT metrics and analytics for approvals"
+)
+async def get_tat_dashboard(
+    workspace_id: Optional[str] = Query(None, description="Filter by workspace"),
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Get TAT (Total Approval Time) dashboard data.
+    
+    Returns:
+    - Summary metrics (avg approval time, total proposals)
+    - Stage-level performance metrics
+    - Currently pending proposals with days waiting
+    - SLA compliance statistics
+    """
+    try:
+        tat_service = TATCalculationService(session)
+        
+        workspace_uuid = UUID(workspace_id) if workspace_id else None
+        
+        dashboard_data = await tat_service.get_tat_dashboard_data(
+            account_id=account_id,
+            workspace_id=workspace_uuid
+        )
+        
+        return dashboard_data
+        
+    except Exception as e:
+        logger.error(f"Error getting TAT dashboard: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get TAT dashboard: {str(e)}"
+        )
+
+@router.get(
+    "/tat/stage-metrics",
+    summary="Get Stage-Level TAT Metrics",
+    description="Get detailed TAT metrics broken down by approval stage"
+)
+async def get_stage_tat_metrics(
+    days: int = Query(30, description="Number of days to analyze"),
+    session: AsyncSession = Depends(get_async_session),
+    account_id: UUID = Depends(get_account_id),
+    user_id: UUID = Depends(get_user_id)
+):
+    """
+    Get stage-level TAT metrics showing performance per approval stage.
+    
+    Returns metrics like:
+    - Average approval time per stage
+    - Min/Max approval times
+    - Bottleneck identification
+    """
+    try:
+        tat_service = TATCalculationService(session)
+        
+        from datetime import datetime, timedelta
+        date_from = datetime.utcnow() - timedelta(days=days)
+        
+        stage_metrics = await tat_service.get_stage_performance_metrics(
+            account_id=account_id,
+            date_from=date_from
+        )
+        
+        # Identify bottleneck (stage with highest average time)
+        bottleneck_stage = None
+        if stage_metrics:
+            bottleneck_stage = max(stage_metrics, key=lambda x: x.get("avg_days", 0))
+        
+        return {
+            "period_days": days,
+            "stage_metrics": stage_metrics,
+            "bottleneck_stage": bottleneck_stage.get("stage_name") if bottleneck_stage else None,
+            "bottleneck_avg_days": bottleneck_stage.get("avg_days") if bottleneck_stage else 0
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting stage TAT metrics: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get stage TAT metrics: {str(e)}"
         )
