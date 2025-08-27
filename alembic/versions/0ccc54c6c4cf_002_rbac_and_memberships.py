@@ -28,10 +28,11 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Create permissions table
+    # Create permissions table (account-scoped for multi-tenancy)
     op.create_table('permissions',
         sa.Column('key', sa.String(length=128), nullable=False),
         sa.Column('description', sa.String(length=255), nullable=True),
+        sa.Column('account_id', sa.UUID(), nullable=False, comment='Tenant/Account owner'),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -42,22 +43,25 @@ def upgrade() -> None:
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
         sa.CheckConstraint("key ~ '^[a-z0-9._]+$'", name='ck_permissions_key_format'),
         sa.CheckConstraint('length(key) >= 3', name='ck_permissions_key_min_length'),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_permissions_account', ondelete='RESTRICT'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_permissions_deleted_by', ondelete='SET NULL'),
         sa.PrimaryKeyConstraint('id', name='pk_permissions'),
-        sa.UniqueConstraint('key', name='uq_permissions_key'),
-        comment='Permission definitions for RBAC system'
+        sa.UniqueConstraint('account_id', 'key', name='uq_permissions_account_key'),
+        comment='Permission definitions for RBAC system (account-scoped)'
     )
+    op.create_index('ix_permissions_account_id', 'permissions', ['account_id'], unique=False)
     op.create_index('ix_permissions_created_at', 'permissions', ['created_at'], unique=False)
     op.create_index('ix_permissions_created_by', 'permissions', ['created_by'], unique=False)
     op.create_index('ix_permissions_deleted_at', 'permissions', ['deleted_at'], unique=False)
     op.create_index('ix_permissions_updated_by', 'permissions', ['updated_by'], unique=False)
-    op.create_index('ux_permissions_lower_key', 'permissions', [sa.text('lower(key)')], unique=True)
+    op.create_index('ux_permissions_account_lower_key', 'permissions', ['account_id', sa.text('lower(key)')], unique=True)
     
-    # Create roles table
+    # Create roles table (account-scoped for multi-tenancy)
     op.create_table('roles',
         sa.Column('name', sa.String(length=64), nullable=False),
         sa.Column('slug', sa.String(length=64), nullable=False),
         sa.Column('description', sa.String(length=255), nullable=True),
+        sa.Column('account_id', sa.UUID(), nullable=False, comment='Tenant/Account owner'),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -68,17 +72,19 @@ def upgrade() -> None:
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
         sa.CheckConstraint('length(name) >= 2', name='ck_roles_name_min_length'),
         sa.CheckConstraint('length(slug) >= 2', name='ck_roles_slug_min_length'),
+        sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_roles_account', ondelete='RESTRICT'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_roles_deleted_by', ondelete='SET NULL'),
         sa.PrimaryKeyConstraint('id', name='pk_roles'),
-        sa.UniqueConstraint('name', name='uq_roles_name'),
-        sa.UniqueConstraint('slug', name='uq_roles_slug'),
-        comment='Role definitions for RBAC system'
+        sa.UniqueConstraint('account_id', 'name', name='uq_roles_account_name'),
+        sa.UniqueConstraint('account_id', 'slug', name='uq_roles_account_slug'),
+        comment='Role definitions for RBAC system (account-scoped)'
     )
+    op.create_index('ix_roles_account_id', 'roles', ['account_id'], unique=False)
     op.create_index('ix_roles_created_at', 'roles', ['created_at'], unique=False)
     op.create_index('ix_roles_created_by', 'roles', ['created_by'], unique=False)
     op.create_index('ix_roles_deleted_at', 'roles', ['deleted_at'], unique=False)
     op.create_index('ix_roles_updated_by', 'roles', ['updated_by'], unique=False)
-    op.create_index('ux_roles_lower_slug', 'roles', [sa.text('lower(slug)')], unique=True)
+    op.create_index('ux_roles_account_lower_slug', 'roles', ['account_id', sa.text('lower(slug)')], unique=True)
     
     # Create role_permissions junction table
     op.create_table('role_permissions',

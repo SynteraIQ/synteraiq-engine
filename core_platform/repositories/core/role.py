@@ -39,19 +39,22 @@ class RoleRepository(BaseRepository[Role]):
         self.current_user_id = current_user_id
         self.request_id = request_id
     
-    async def get_by_slug(self, slug: str) -> Optional[Role]:
+    async def get_by_slug(self, slug: str, account_id: Optional[UUID] = None) -> Optional[Role]:
         """
-        Get role by slug.
+        Get role by slug within an account.
         
         Args:
             slug: Role slug identifier
+            account_id: Account ID for multi-tenancy (optional for backward compat)
             
         Returns:
             Role if found, None otherwise
         """
-        stmt = select(self.model).where(
-            self.model.slug == slug
-        )
+        conditions = [self.model.slug == slug]
+        if account_id:
+            conditions.append(self.model.account_id == account_id)
+        
+        stmt = select(self.model).where(and_(*conditions))
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
     
@@ -75,9 +78,9 @@ class RoleRepository(BaseRepository[Role]):
         self,
         name: str,
         slug: str,
+        account_id: UUID,
         description: Optional[str] = None,
         permission_ids: Optional[List[UUID]] = None,
-        account_id: Optional[UUID] = None,
         **kwargs
     ) -> Role:
         """
@@ -86,15 +89,15 @@ class RoleRepository(BaseRepository[Role]):
         Args:
             name: Role display name
             slug: Role slug identifier
+            account_id: Account ID for multi-tenancy
             description: Role description
             permission_ids: List of permission IDs to assign
-            account_id: Account ID for scoped roles
             **kwargs: Additional role attributes
             
         Returns:
             Created role with permissions
         """
-        # Create the role
+        # Create the role (account-scoped for multi-tenancy)
         role = Role(
             name=name,
             slug=slug,

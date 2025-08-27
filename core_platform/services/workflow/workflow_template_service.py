@@ -37,7 +37,8 @@ class WorkflowTemplateService:
     async def create_core_templates(
         self,
         account_id: UUID,
-        created_by: UUID
+        created_by: UUID,
+        session: Optional[AsyncSession] = None
     ) -> List[WorkflowTemplate]:
         """
         Create core workflow templates for CapEx approvals.
@@ -239,7 +240,6 @@ class WorkflowTemplateService:
         }
         
         template = WorkflowTemplate(
-            id=uuid4(),
             account_id=account_id,
             slug="wf-capex-budgeted",
             name="WF_CAPEX_BUDGETED",
@@ -247,16 +247,14 @@ class WorkflowTemplateService:
             domain="finance",
             category="capex",
             template_schema=template_schema,
-            version="1.0.0",
             created_by=created_by,
-            is_active=True,
-            is_published=True
+            is_published=True  # Mark as published so it can be found
         )
         
         self.session.add(template)
-        await self.session.commit()
+        # Commit handled by transaction decorator
         
-        logger.info(f"Created WF_CAPEX_BUDGETED template v{template.version}")
+        logger.info(f"Created WF_CAPEX_BUDGETED template: {template.slug}")
         return template
     
     async def create_unbudgeted_capex_template(
@@ -397,7 +395,6 @@ class WorkflowTemplateService:
         }
         
         template = WorkflowTemplate(
-            id=uuid4(),
             account_id=account_id,
             slug="wf-capex-unbudgeted",
             name="WF_CAPEX_UNBUDGETED",
@@ -405,16 +402,14 @@ class WorkflowTemplateService:
             domain="finance",
             category="capex",
             template_schema=template_schema,
-            version="1.0.0",
             created_by=created_by,
-            is_active=True,
-            is_published=True
+            is_published=True  # Mark as published so it can be found
         )
         
         self.session.add(template)
-        await self.session.commit()
+        # Commit handled by transaction decorator
         
-        logger.info(f"Created WF_CAPEX_UNBUDGETED template v{template.version}")
+        logger.info(f"Created WF_CAPEX_UNBUDGETED template: {template.slug}")
         return template
     
     async def create_cross_utilization_activity(
@@ -619,7 +614,6 @@ class WorkflowTemplateService:
         }
         
         template = WorkflowTemplate(
-            id=uuid4(),
             account_id=account_id,
             slug="act-xutil",
             name="ACT_XUTIL",
@@ -627,16 +621,14 @@ class WorkflowTemplateService:
             domain="finance",
             category="budget",
             template_schema=template_schema,
-            version="1.0.0",
             created_by=created_by,
-            is_active=True,
-            is_published=True
+            is_published=True  # Mark as published so it can be found
         )
         
         self.session.add(template)
-        await self.session.commit()
+        # Commit handled by transaction decorator
         
-        logger.info(f"Created ACT_XUTIL activity template v{template.version}")
+        logger.info(f"Created ACT_XUTIL activity template: {template.slug}")
         return template
     
     async def get_template_by_code(
@@ -720,12 +712,35 @@ class WorkflowTemplateService:
             template_schema={**existing.template_schema, **changes.get('schema_changes', {})},
             version=new_version,
             created_by=created_by,
-            is_active=True,
             is_published=False  # New versions start as draft
         )
         
         self.session.add(new_template)
-        await self.session.commit()
+        # Commit handled by caller
         
         logger.info(f"Created new version {new_version} of template {existing.name}")
         return new_template
+    
+    async def get_published_templates(
+        self,
+        account_id: UUID
+    ) -> List[WorkflowTemplate]:
+        """
+        Get all published templates for an account.
+        
+        Args:
+            account_id: Account ID
+            
+        Returns:
+            List of published templates
+        """
+        stmt = select(WorkflowTemplate).where(
+            and_(
+                WorkflowTemplate.account_id == account_id,
+                WorkflowTemplate.is_published == True,
+                WorkflowTemplate.deleted_at.is_(None)
+            )
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalars().all()

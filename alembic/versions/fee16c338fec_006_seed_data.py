@@ -8,7 +8,9 @@ Initial seed data for bootstrap:
 - Test account and workspace
 - Default permissions
 - Default roles
-- Test user for development
+- Test user for development (test@example.com / Test@123)
+  NOTE: Test user has SUPER ADMIN role with FULL ACCESS to all features
+        This is for development convenience - developers don't need to worry about RBAC
 
 """
 from typing import Sequence, Union
@@ -151,65 +153,65 @@ def upgrade() -> None:
     
     # Account permissions
     op.execute(f"""
-        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
         VALUES 
-        ('{PERM_ACCOUNT_CREATE}', 'account.create', 'Create new accounts', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_ACCOUNT_READ}', 'account.read', 'View account details', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_ACCOUNT_UPDATE}', 'account.update', 'Update account information', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_ACCOUNT_DELETE}', 'account.delete', 'Delete accounts', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        ('{PERM_ACCOUNT_CREATE}', 'account.create', 'Create new accounts', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ACCOUNT_READ}', 'account.read', 'View account details', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ACCOUNT_UPDATE}', 'account.update', 'Update account information', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ACCOUNT_DELETE}', 'account.delete', 'Delete accounts', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # User permissions
     op.execute(f"""
-        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
         VALUES 
-        ('{PERM_USER_CREATE}', 'user.create', 'Create new users', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_USER_READ}', 'user.read', 'View user details', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_USER_UPDATE}', 'user.update', 'Update user information', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_USER_DELETE}', 'user.delete', 'Delete users', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        ('{PERM_USER_CREATE}', 'user.create', 'Create new users', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_USER_READ}', 'user.read', 'View user details', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_USER_UPDATE}', 'user.update', 'Update user information', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_USER_DELETE}', 'user.delete', 'Delete users', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # Workspace permissions
     op.execute(f"""
-        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
         VALUES 
-        ('{PERM_WORKSPACE_CREATE}', 'workspace.create', 'Create new workspaces', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_WORKSPACE_READ}', 'workspace.read', 'View workspace details', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_WORKSPACE_UPDATE}', 'workspace.update', 'Update workspace information', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_WORKSPACE_DELETE}', 'workspace.delete', 'Delete workspaces', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        ('{PERM_WORKSPACE_CREATE}', 'workspace.create', 'Create new workspaces', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKSPACE_READ}', 'workspace.read', 'View workspace details', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKSPACE_UPDATE}', 'workspace.update', 'Update workspace information', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKSPACE_DELETE}', 'workspace.delete', 'Delete workspaces', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # CapEx permissions
     op.execute(f"""
-        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
         VALUES 
-        ('{PERM_CAPEX_CREATE}', 'capex.create', 'Create CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_CAPEX_READ}', 'capex.read', 'View CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_CAPEX_UPDATE}', 'capex.update', 'Update CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_CAPEX_DELETE}', 'capex.delete', 'Delete CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_CAPEX_APPROVE}', 'capex.approve', 'Approve CapEx proposals', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        ('{PERM_CAPEX_CREATE}', 'capex.create', 'Create CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_READ}', 'capex.read', 'View CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_UPDATE}', 'capex.update', 'Update CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_DELETE}', 'capex.delete', 'Delete CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_CAPEX_APPROVE}', 'capex.approve', 'Approve CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # Workflow permissions
     op.execute(f"""
-        INSERT INTO permissions (id, key, description, created_by, updated_by)
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
         VALUES 
-        ('{PERM_WORKFLOW_CREATE}', 'workflow.create', 'Create workflow definitions', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_WORKFLOW_READ}', 'workflow.read', 'View workflow definitions', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_WORKFLOW_EXECUTE}', 'workflow.execute', 'Execute workflows', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        ('{PERM_WORKFLOW_CREATE}', 'workflow.create', 'Create workflow definitions', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKFLOW_READ}', 'workflow.read', 'View workflow definitions', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_WORKFLOW_EXECUTE}', 'workflow.execute', 'Execute workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # === Create Roles ===
     
     op.execute(f"""
-        INSERT INTO roles (id, name, slug, description, created_by, updated_by)
+        INSERT INTO roles (id, name, slug, description, account_id, created_by, updated_by)
         VALUES 
-        ('{SUPER_ADMIN_ROLE_ID}', 'Super Admin', 'super-admin', 'Full system access', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{ACCOUNT_ADMIN_ROLE_ID}', 'Account Admin', 'account-admin', 'Account-level administration', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{WORKSPACE_ADMIN_ROLE_ID}', 'Workspace Admin', 'workspace-admin', 'Workspace-level administration', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{FINANCE_MANAGER_ROLE_ID}', 'Finance Manager', 'finance-manager', 'Finance and CapEx management', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{EMPLOYEE_ROLE_ID}', 'Employee', 'employee', 'Standard employee access', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{VIEWER_ROLE_ID}', 'Viewer', 'viewer', 'Read-only access', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        ('{SUPER_ADMIN_ROLE_ID}', 'Super Admin', 'super-admin', 'Full system access', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{ACCOUNT_ADMIN_ROLE_ID}', 'Account Admin', 'account-admin', 'Account-level administration', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{WORKSPACE_ADMIN_ROLE_ID}', 'Workspace Admin', 'workspace-admin', 'Workspace-level administration', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', 'Finance Manager', 'finance-manager', 'Finance and CapEx management', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', 'Employee', 'employee', 'Standard employee access', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', 'Viewer', 'viewer', 'Read-only access', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # === Assign Permissions to Roles ===
@@ -302,7 +304,20 @@ def upgrade() -> None:
     
     # === Assign Roles to Test User ===
     
-    # Make test user Account Admin for test account
+    # Make test user SUPER ADMIN - full access to everything for development
+    op.execute(f"""
+        INSERT INTO user_roles (id, user_id, role_id, account_id, created_by, updated_by)
+        VALUES (
+            '{uuid4()}',
+            '{TEST_USER_ID}',
+            '{SUPER_ADMIN_ROLE_ID}',
+            '{TEST_ACCOUNT_ID}',
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Also keep Account Admin role for backwards compatibility
     op.execute(f"""
         INSERT INTO user_roles (id, user_id, role_id, account_id, created_by, updated_by)
         VALUES (
@@ -315,7 +330,7 @@ def upgrade() -> None:
         )
     """)
     
-    # Also make test user Finance Manager
+    # And Finance Manager for CapEx operations
     op.execute(f"""
         INSERT INTO user_roles (id, user_id, role_id, account_id, created_by, updated_by)
         VALUES (
@@ -402,20 +417,22 @@ def upgrade() -> None:
     # Insert Budgeted Template
     op.execute(f"""
         INSERT INTO workflow_templates (
-            id, name, description, template_type, template_schema,
-            scope, account_id, is_published, version_number,
+            id, slug, name, description, domain, category, 
+            template_schema, account_id, is_published,
+            version, version_tag, is_current, is_draft,
             created_by, updated_by
         )
         VALUES (
             '{BUDGETED_TEMPLATE_ID}',
+            'wf-capex-budgeted',
             'Budgeted CapEx Approval Template',
             'Reusable template for budgeted capital expenditure approval workflows',
-            'capex_approval',
-            '{json.dumps(budgeted_template_schema)}'::jsonb,
-            'account',
+            'finance',
+            'capex',
+            '{json.dumps(budgeted_template_schema)}'::json,
             '{TEST_ACCOUNT_ID}',
             true,
-            1,
+            1, 'v1.0.0', true, false,
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )
@@ -475,20 +492,70 @@ def upgrade() -> None:
     # Insert Unbudgeted Template
     op.execute(f"""
         INSERT INTO workflow_templates (
-            id, name, description, template_type, template_schema,
-            scope, account_id, is_published, version_number,
+            id, slug, name, description, domain, category,
+            template_schema, account_id, is_published,
+            version, version_tag, is_current, is_draft,
             created_by, updated_by
         )
         VALUES (
             '{UNBUDGETED_TEMPLATE_ID}',
+            'wf-capex-unbudgeted',
             'Unbudgeted CapEx Approval Template',
             'Reusable template for unbudgeted capital expenditure approval workflows',
-            'capex_approval',
-            '{json.dumps(unbudgeted_template_schema)}'::jsonb,
-            'account',
+            'finance',
+            'capex',
+            '{json.dumps(unbudgeted_template_schema)}'::json,
             '{TEST_ACCOUNT_ID}',
             true,
-            1,
+            1, 'v1.0.0', true, false,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Create Cross-Utilization Template
+    XUTIL_TEMPLATE_ID = uuid4()
+    xutil_template_schema = {
+        "name": "Cross-Utilization Activity",
+        "description": "Reusable activity for budget reallocation",
+        "category": "budget",
+        "version": "1.0.0",
+        "type": "subprocess",
+        "activity": {
+            "phases": [
+                {
+                    "name": "Phase 1 - Same Department",
+                    "max_projects": 5,
+                    "approvers": ["HOD", "VP"]
+                },
+                {
+                    "name": "Phase 2 - Cross Department",
+                    "max_projects": 5,
+                    "approvers": ["HOD", "VP", "CFO", "CEO"]
+                }
+            ]
+        }
+    }
+    
+    # Insert Cross-Utilization Template
+    op.execute(f"""
+        INSERT INTO workflow_templates (
+            id, slug, name, description, domain, category,
+            template_schema, account_id, is_published,
+            version, version_tag, is_current, is_draft,
+            created_by, updated_by
+        )
+        VALUES (
+            '{XUTIL_TEMPLATE_ID}',
+            'act-xutil',
+            'Cross-Utilization Activity',
+            'Cross-utilization subprocess for budget reallocation',
+            'finance',
+            'budget',
+            '{json.dumps(xutil_template_schema)}'::json,
+            '{TEST_ACCOUNT_ID}',
+            true,
+            1, 'v1.0.0', true, false,
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )
@@ -502,6 +569,7 @@ def upgrade() -> None:
         INSERT INTO workflow_definitions (
             id, template_id, account_id, workspace_id, name, description,
             workflow_type, definition, settings, is_active,
+            version, version_tag, is_current, is_draft,
             created_by, updated_by
         )
         VALUES (
@@ -513,8 +581,9 @@ def upgrade() -> None:
             'Instance of budgeted approval workflow for this workspace',
             'capex_approval',
             '{json.dumps(budgeted_template_schema)}'::jsonb,
-            '{{"notifications_enabled": true, "version": "1.0.0"}}'::jsonb,
+            '{{"notifications_enabled": true}}'::jsonb,
             true,
+            1, 'v1.0.0', true, false,
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )
@@ -526,6 +595,7 @@ def upgrade() -> None:
         INSERT INTO workflow_definitions (
             id, template_id, account_id, workspace_id, name, description,
             workflow_type, definition, settings, is_active,
+            version, version_tag, is_current, is_draft,
             created_by, updated_by
         )
         VALUES (
@@ -537,8 +607,35 @@ def upgrade() -> None:
             'Instance of unbudgeted approval workflow for this workspace',
             'capex_approval',
             '{json.dumps(unbudgeted_template_schema)}'::jsonb,
-            '{{"notifications_enabled": true, "version": "1.0.0", "strict_mode": true}}'::jsonb,
+            '{{"notifications_enabled": true, "strict_mode": true}}'::jsonb,
             true,
+            1, 'v1.0.0', true, false,
+            '{SYSTEM_USER_ID}',
+            '{SYSTEM_USER_ID}'
+        )
+    """)
+    
+    # Create Cross-Utilization Workflow Definition
+    XUTIL_WORKFLOW_ID = uuid4()
+    op.execute(f"""
+        INSERT INTO workflow_definitions (
+            id, template_id, account_id, workspace_id, name, description,
+            workflow_type, definition, settings, is_active,
+            version, version_tag, is_current, is_draft,
+            created_by, updated_by
+        )
+        VALUES (
+            '{XUTIL_WORKFLOW_ID}',
+            '{XUTIL_TEMPLATE_ID}',
+            '{TEST_ACCOUNT_ID}',
+            '{TEST_WORKSPACE_ID}',
+            'Cross-Utilization Approval',
+            'Budget reallocation workflow for this workspace',
+            'custom',
+            '{json.dumps(xutil_template_schema)}'::jsonb,
+            '{{"notifications_enabled": true}}'::jsonb,
+            true,
+            1, 'v1.0.0', true, false,
             '{SYSTEM_USER_ID}',
             '{SYSTEM_USER_ID}'
         )

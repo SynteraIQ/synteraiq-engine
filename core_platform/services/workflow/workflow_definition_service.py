@@ -243,7 +243,7 @@ class WorkflowDefinitionService:
         )
         
         self.session.add(workflow_def)
-        await self.session.commit()
+        # Don't commit here - let transaction handler manage it
         
         logger.info(f"Created budgeted workflow definition: {workflow_def.id}")
         return workflow_def
@@ -382,7 +382,7 @@ class WorkflowDefinitionService:
         )
         
         self.session.add(workflow_def)
-        await self.session.commit()
+        # Don't commit here - let transaction handler manage it
         
         logger.info(f"Created unbudgeted workflow definition: {workflow_def.id}")
         return workflow_def
@@ -476,7 +476,7 @@ class WorkflowDefinitionService:
         )
         
         self.session.add(workflow_def)
-        await self.session.commit()
+        # Don't commit here - let transaction handler manage it
         
         logger.info(f"Created cross-utilization workflow definition: {workflow_def.id}")
         return workflow_def
@@ -573,9 +573,16 @@ class WorkflowDefinitionService:
                 created_by=account_id  # System creation
             )
             
-            # Find the one we need
+            # Find the one we need (WorkflowDefinition doesn't have slug, use name)
             for def_item in definitions:
-                if def_item.slug == workflow_slug:
+                # Check if name matches the slug pattern (e.g., "Budgeted CapEx Approval" for "budgeted-capex")
+                if workflow_slug == "budgeted-capex" and "Budgeted" in def_item.name:
+                    workflow = def_item
+                    break
+                elif workflow_slug == "unbudgeted-capex" and "Unbudgeted" in def_item.name:
+                    workflow = def_item
+                    break
+                elif workflow_slug == "cross-utilization" and "Cross-Utilization" in def_item.name:
                     workflow = def_item
                     break
         
@@ -717,10 +724,11 @@ class WorkflowDefinitionService:
         definition = WorkflowDefinition(
             id=uuid4(),
             template_id=template.id,
+            account_id=template.account_id,  # Must set account_id from template
             workspace_id=workspace_id,
             name=template.name,
             description=template.description,
-            workflow_type=template.category or "general",
+            workflow_type="capex_approval" if template.category == "capex" else "custom",
             is_active=True,
             definition={
                 "template_id": str(template.id),
@@ -732,10 +740,11 @@ class WorkflowDefinitionService:
         )
         
         self.session.add(definition)
-        await self.session.commit()
+        # Don't commit here - let transaction handler manage it
         
         # Track usage
-        template.increment_usage()
+        if hasattr(template, 'increment_usage'):
+            template.increment_usage()
         
         logger.info(f"Created workflow definition from template: {definition.id}")
         return definition
@@ -772,10 +781,11 @@ class WorkflowDefinitionService:
             "template_version": template.version,
             "schema": template.template_schema
         }
-        definition.version = template.version
+        # Version is now an integer from VersionedEntityMixin
+        definition.version = template.version if isinstance(template.version, int) else 1
         definition.updated_by = updated_by
         
-        await self.session.commit()
+        # Don't commit here - let transaction handler manage it
         
         logger.info(f"Updated workflow definition {definition_id} from template")
         return definition

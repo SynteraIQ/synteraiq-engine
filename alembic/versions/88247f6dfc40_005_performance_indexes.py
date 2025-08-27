@@ -98,9 +98,9 @@ def upgrade() -> None:
     op.create_index('ix_aop_year_fiscal', 'aop_project_years', ['fiscal_year', 'project_id'], unique=False)
     
     # Audit trail date ranges
-    op.create_index('ix_account_audit_range', 'account_audit_logs', ['entity_id', 'changed_at', 'action'], unique=False)
-    op.create_index('ix_user_audit_range', 'user_audit_logs', ['entity_id', 'changed_at', 'action'], unique=False)
-    op.create_index('ix_capex_audit_range', 'capex_proposal_audit', ['entity_id', 'changed_at', 'action'], unique=False)
+    op.create_index('ix_account_audit_range', 'account_audit_logs', ['entity_id', 'performed_at', 'action'], unique=False)
+    op.create_index('ix_user_audit_range', 'user_audit_logs', ['entity_id', 'performed_at', 'action'], unique=False)
+    op.create_index('ix_capex_audit_range', 'capex_proposal_audit', ['entity_id', 'performed_at', 'action'], unique=False)
     
     # === Foreign key performance indexes ===
     

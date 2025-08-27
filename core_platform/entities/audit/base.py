@@ -5,7 +5,7 @@ Provides common fields and functionality for audit trail tracking.
 """
 
 from typing import Optional, Dict, Any
-from datetime import datetime, timezone
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import String, DateTime, Index, text
@@ -38,19 +38,19 @@ class BaseAuditLog(BaseEntity):
         comment="ID of entity being audited"
     )
     
-    user_id: Mapped[Optional[UUID]] = mapped_column(
+    performed_by: Mapped[Optional[UUID]] = mapped_column(
         PG_UUID(as_uuid=True),
-        nullable=True,
+        nullable=True,  # Can be null for system actions
         index=True,
         comment="User who performed the action"
     )
     
-    timestamp: Mapped[datetime] = mapped_column(
+    performed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        server_default=text('now()'),
         nullable=False,
         index=True,
-        comment="When the action occurred"
+        comment="When the action was performed"
     )
     
     old_values: Mapped[Optional[Dict[str, Any]]] = mapped_column(

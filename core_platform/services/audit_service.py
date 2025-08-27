@@ -60,7 +60,7 @@ class AuditService:
         entity_type: str,
         entity_id: UUID,
         action: str,
-        user_id: Optional[UUID] = None,
+        performed_by: Optional[UUID] = None,
         details: Optional[Dict[str, Any]] = None,
         severity: AuditSeverity = AuditSeverity.LOW,
         ip_address: Optional[str] = None,
@@ -73,7 +73,7 @@ class AuditService:
             entity_type: Type of entity (e.g., 'account', 'user', 'workspace')
             entity_id: ID of the entity being audited
             action: Action performed (e.g., 'create', 'update', 'delete')
-            user_id: ID of the user performing the action
+            performed_by: ID of the user performing the action
             details: Additional details about the action
             severity: Severity level of the audit event
             ip_address: IP address of the request
@@ -92,20 +92,18 @@ class AuditService:
                     entity_id,
                     action,
                     performed_by,
-                    details,
-                    severity,
+                    performed_at,
+                    new_values,
                     ip_address,
-                    user_agent,
-                    timestamp
+                    user_agent
                 ) VALUES (
                     :entity_id,
                     :action,
                     :performed_by,
-                    :details,
-                    :severity,
+                    :performed_at,
+                    :new_values,
                     :ip_address,
-                    :user_agent,
-                    :timestamp
+                    :user_agent
                 )
             """)
             
@@ -114,12 +112,11 @@ class AuditService:
                 {
                     "entity_id": entity_id,
                     "action": action,
-                    "performed_by": user_id,
-                    "details": details_json,
-                    "severity": severity.value if isinstance(severity, AuditSeverity) else severity,
+                    "performed_by": performed_by,
+                    "performed_at": datetime.utcnow(),
+                    "new_values": details,
                     "ip_address": ip_address,
-                    "user_agent": user_agent,
-                    "timestamp": datetime.utcnow()
+                    "user_agent": user_agent
                 }
             )
             
@@ -131,7 +128,7 @@ class AuditService:
                     "entity_type": entity_type,
                     "entity_id": str(entity_id),
                     "action": action,
-                    "user_id": str(user_id) if user_id else None
+                    "performed_by": str(performed_by) if performed_by else None
                 }
             )
             
@@ -151,7 +148,7 @@ class AuditService:
         self,
         account_id: UUID,
         action: str,
-        user_id: Optional[UUID] = None,
+        performed_by: Optional[UUID] = None,
         details: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> None:
@@ -160,7 +157,7 @@ class AuditService:
             entity_type="account",
             entity_id=account_id,
             action=action,
-            user_id=user_id,
+            performed_by=performed_by,
             details=details,
             **kwargs
         )
@@ -178,7 +175,7 @@ class AuditService:
             entity_type="user",
             entity_id=user_id,
             action=action,
-            user_id=performed_by or user_id,  # Default to self if not specified
+            performed_by=performed_by,
             details=details,
             **kwargs
         )
@@ -187,7 +184,7 @@ class AuditService:
         self,
         workspace_id: UUID,
         action: str,
-        user_id: Optional[UUID] = None,
+        performed_by: Optional[UUID] = None,
         details: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> None:
@@ -196,7 +193,7 @@ class AuditService:
             entity_type="workspace",
             entity_id=workspace_id,
             action=action,
-            user_id=user_id,
+            performed_by=performed_by,
             details=details,
             **kwargs
         )

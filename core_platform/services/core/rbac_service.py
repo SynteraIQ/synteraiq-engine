@@ -160,6 +160,7 @@ class RbacService:
         *,
         name: str,
         slug: str,
+        account_id: UUID,
         description: Optional[str] = None,
         permission_keys: Optional[List[str]] = None,
         current_user_id: Optional[UUID] = None,
@@ -170,7 +171,8 @@ class RbacService:
         
         Args:
             name: Display name for the role
-            slug: Unique identifier slug
+            slug: Unique identifier slug (unique per account)
+            account_id: Account ID for multi-tenancy
             description: Role description
             permission_keys: List of permission keys to assign
             current_user_id: User creating the role
@@ -212,8 +214,8 @@ class RbacService:
             audit_service = AuditService(session)
             
             try:
-                    # Check for duplicate slug with detailed logging
-                    existing = await role_repo.get_by_slug(slug)
+                    # Check for duplicate slug within the account
+                    existing = await role_repo.get_by_slug(slug, account_id)
                     if existing:
                         logger.warning(
                             f"Duplicate role slug attempted: {slug}",
@@ -239,11 +241,11 @@ class RbacService:
                     if permission_keys:
                         for key in permission_keys:
                             # Check if permission exists
-                            perm = await perm_repo.get_by_key(key)
+                            perm = await perm_repo.get_by_key(key, account_id=account_id)
                             if not perm:
                                 logger.warning(
                                     f"Permission not found: {key}",
-                                    extra={'role_slug': slug, 'permission_key': key}
+                                    extra={'role_slug': slug, 'permission_key': key, 'account_id': str(account_id)}
                                 )
                                 raise ResourceNotFoundException(f"Permission '{key}' not found")
                             
@@ -268,9 +270,9 @@ class RbacService:
                     role = await role_repo.create_with_permissions(
                         name=name,
                         slug=slug,
+                        account_id=account_id,
                         description=description,
                         permission_ids=permission_ids,
-                        account_id=None,  # System role
                         metadata={
                             'created_via': 'RbacService',
                             'role_type': RoleType.CUSTOM.value,

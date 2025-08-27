@@ -15,12 +15,13 @@ from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
+from core_platform.entities.mixins.audit import VersionedEntityMixin
 
 
 # WorkflowStatus enum removed - using is_active boolean instead
 
 
-class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
+class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin):
     """
     Workflow Definition Entity
     
@@ -29,6 +30,7 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
     """
     
     __tablename__ = "workflow_definitions"
+    __version_unique_with__ = ['name', 'workspace_id']  # Each workspace can have versions of same workflow
     __table_args__ = (
         UniqueConstraint("workspace_id", "name", name="uq_workflow_definitions_workspace_name"),
         Index("ix_workflow_def_workspace", "workspace_id"),
@@ -117,12 +119,6 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin):
             return self.definition.get('rules', {})
         return {}
     
-    @property
-    def version(self) -> str:
-        """Get workflow version from settings"""
-        if isinstance(self.settings, dict):
-            return self.settings.get('version', '1.0.0')
-        return '1.0.0'
     
     @property
     def step_count(self) -> int:

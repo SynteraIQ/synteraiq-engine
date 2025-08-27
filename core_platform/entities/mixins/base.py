@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.ext.declarative import declared_attr
 from sqlalchemy.ext.hybrid import hybrid_property
 
+from .audit import VersionedEntityMixin
+
 # ----------------------------------------------------------------------------
 # BASE MIXINS
 # ----------------------------------------------------------------------------
@@ -124,10 +126,11 @@ class WorkspaceEntityMixin(TenantScopedMixin, WorkspaceScopedMixin, SoftDeleteMi
         Index("ix_ws_entity_account_workspace", "account_id", "workspace_id"),
     )
 
-class VersionedBusinessEntityMixin(TenantScopedMixin, SoftDeleteMixin):
+class VersionedBusinessEntityMixin(TenantScopedMixin, SoftDeleteMixin, VersionedEntityMixin):
     """
     For critical business entities needing version control.
     Includes soft delete for managing version lifecycle.
-    Examples: CapExProposal, Contract, WorkflowDefinition.
+    Provides version, version_tag, is_current fields.
+    Examples: CapExProposal, Contract, WorkflowDefinition, WorkflowTemplate.
     """
     pass

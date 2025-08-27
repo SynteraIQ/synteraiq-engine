@@ -34,6 +34,7 @@ class PermissionRepository(BaseRepository[Permission]):
     async def get_by_key(
         self,
         key: str,
+        account_id: Optional[UUID] = None,
         include_deleted: bool = False
     ) -> Optional[Permission]:
         """
@@ -41,14 +42,18 @@ class PermissionRepository(BaseRepository[Permission]):
         
         Args:
             key: Permission key (case-insensitive)
+            account_id: Account ID to scope permission lookup
             include_deleted: Include soft-deleted permissions
             
         Returns:
             Permission or None
         """
-        stmt = select(Permission).where(
-            func.lower(Permission.key) == key.lower()
-        )
+        conditions = [func.lower(Permission.key) == key.lower()]
+        
+        if account_id:
+            conditions.append(Permission.account_id == account_id)
+            
+        stmt = select(Permission).where(*conditions)
         
         if not include_deleted:
             stmt = self._apply_soft_delete_filter(stmt)

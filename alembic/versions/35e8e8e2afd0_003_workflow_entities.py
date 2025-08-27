@@ -27,23 +27,47 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     # Create workflow_templates table (for reusable workflow patterns)
     op.create_table('workflow_templates',
-        sa.Column('name', sa.String(length=255), nullable=False),
-        sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('template_type', sa.String(length=100), nullable=False),
-        sa.Column('template_schema', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-        sa.Column('scope', sa.String(length=50), server_default=sa.text("'account'"), nullable=False),
-        sa.Column('scope_id', sa.UUID(), nullable=True),
+        # Identity
+        sa.Column('slug', sa.String(length=100), nullable=False, comment='URL-friendly identifier'),
+        sa.Column('name', sa.String(length=255), nullable=False, comment='Template name'),
+        sa.Column('description', sa.Text(), nullable=True, comment='Template description'),
+        
+        # Categorization
+        sa.Column('domain', sa.String(length=50), nullable=False, server_default=sa.text("'general'"), comment='Business domain'),
+        sa.Column('category', sa.String(length=100), nullable=True, comment='Category within domain'),
+        
+        # Schema and configuration
+        sa.Column('template_schema', postgresql.JSON(), nullable=False, comment='Template definition'),
+        sa.Column('default_config', postgresql.JSON(), nullable=True, server_default=sa.text("'{}'::json"), comment='Default configuration'),
+        sa.Column('tags', postgresql.JSON(), nullable=True, server_default=sa.text("'[]'::json"), comment='Tags for filtering'),
+        
+        # Publishing
         sa.Column('is_published', sa.Boolean(), server_default=sa.text('false'), nullable=False),
-        sa.Column('is_archived', sa.Boolean(), server_default=sa.text('false'), nullable=False),
-        sa.Column('version_type', sa.String(length=20), server_default=sa.text("'major'"), nullable=False),
-        sa.Column('version_number', sa.Integer(), server_default=sa.text('1'), nullable=False),
-        sa.Column('parent_version_id', sa.UUID(), nullable=True),
-        sa.Column('is_current_version', sa.Boolean(), server_default=sa.text('true'), nullable=False),
         sa.Column('published_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('published_by', sa.UUID(), nullable=True),
-        sa.Column('archive_reason', sa.Text(), nullable=True),
-        sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('archived_by', sa.UUID(), nullable=True),
+        
+        # Deprecation
+        sa.Column('is_deprecated', sa.Boolean(), server_default=sa.text('false'), nullable=False),
+        sa.Column('deprecated_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('replacement_template_id', sa.UUID(), nullable=True),
+        
+        # Versioning support
+        sa.Column('version', sa.Integer(), server_default=sa.text('1'), nullable=False, comment='Version number'),
+        sa.Column('version_tag', sa.String(length=50), nullable=True, comment="Version tag (e.g., 'v1.0', 'draft', 'final')"),
+        sa.Column('is_current', sa.Boolean(), server_default=sa.text('true'), nullable=False, comment='Is this the current version?'),
+        sa.Column('is_draft', sa.Boolean(), server_default=sa.text('false'), nullable=False, comment='Is this a draft version?'),
+        sa.Column('previous_version_id', sa.UUID(), nullable=True, comment='ID of previous version'),
+        sa.Column('version_created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False, comment='When this version was created'),
+        sa.Column('version_created_by', sa.UUID(), nullable=True, comment='User who created this version'),
+        sa.Column('version_notes', sa.String(length=1000), nullable=True, comment='Notes about this version'),
+        sa.Column('published_version_at', sa.DateTime(timezone=True), nullable=True, comment='When this version was published'),
+        sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True, comment='When this version was archived'),
+        sa.Column('archived_by', sa.UUID(), nullable=True, comment='User who archived this version'),
+        sa.Column('archive_reason', sa.String(length=500), nullable=True, comment='Reason for archiving'),
+        
+        # Usage tracking
+        sa.Column('usage_count', sa.Integer(), server_default=sa.text('0'), nullable=False),
+        sa.Column('last_used_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -53,28 +77,26 @@ def upgrade() -> None:
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True, comment='Soft delete timestamp'),
         sa.Column('deleted_by', sa.UUID(), nullable=True, comment='User who deleted this record'),
         sa.Column('delete_reason', sa.String(length=500), nullable=True, comment='Reason for deletion'),
-        sa.CheckConstraint("scope IN ('global', 'account', 'workspace')", name='ck_workflow_template_scope_valid'),
-        sa.CheckConstraint("version_type IN ('major', 'minor', 'patch')", name='ck_workflow_template_version_type_valid'),
-        sa.CheckConstraint('version_number > 0', name='ck_workflow_template_version_positive'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_workflow_templates_account', ondelete='CASCADE'),
-        sa.ForeignKeyConstraint(['archived_by'], ['users.id'], name='fk_workflow_templates_archived_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_workflow_templates_deleted_by', ondelete='SET NULL'),
-        sa.ForeignKeyConstraint(['parent_version_id'], ['workflow_templates.id'], name='fk_workflow_templates_parent_version', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['published_by'], ['users.id'], name='fk_workflow_templates_published_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['replacement_template_id'], ['workflow_templates.id'], name='fk_workflow_templates_replacement', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['previous_version_id'], ['workflow_templates.id'], name='fk_workflow_templates_parent_version', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['archived_by'], ['users.id'], name='fk_workflow_templates_archived_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['version_created_by'], ['users.id'], name='fk_workflow_templates_version_created_by', ondelete='SET NULL'),
         sa.PrimaryKeyConstraint('id', name='pk_workflow_templates'),
-        sa.UniqueConstraint('account_id', 'name', 'version_number', name='uq_workflow_templates_account_name_version'),
+        sa.UniqueConstraint('account_id', 'slug', name='uq_workflow_templates_account_slug'),
         comment='Reusable workflow templates with versioning support'
     )
     op.create_index('ix_workflow_templates_account_id', 'workflow_templates', ['account_id'], unique=False)
+    op.create_index('ix_workflow_templates_slug', 'workflow_templates', ['slug'], unique=False)
+    op.create_index('ix_workflow_templates_domain', 'workflow_templates', ['domain'], unique=False)
+    op.create_index('ix_workflow_templates_category', 'workflow_templates', ['category'], unique=False)
     op.create_index('ix_workflow_templates_created_at', 'workflow_templates', ['created_at'], unique=False)
     op.create_index('ix_workflow_templates_created_by', 'workflow_templates', ['created_by'], unique=False)
-    op.create_index('ix_workflow_templates_current_version', 'workflow_templates', ['account_id', 'is_current_version'], 
-                   postgresql_where=sa.text("is_current_version = true"), unique=False)
     op.create_index('ix_workflow_templates_deleted_at', 'workflow_templates', ['deleted_at'], unique=False)
     op.create_index('ix_workflow_templates_published', 'workflow_templates', ['account_id', 'is_published'], 
                    postgresql_where=sa.text("is_published = true"), unique=False)
-    op.create_index('ix_workflow_templates_scope', 'workflow_templates', ['scope', 'scope_id'], unique=False)
-    op.create_index('ix_workflow_templates_template_type', 'workflow_templates', ['template_type'], unique=False)
     op.create_index('ix_workflow_templates_updated_by', 'workflow_templates', ['updated_by'], unique=False)
     
     # Create workflow_definitions table
@@ -87,6 +109,21 @@ def upgrade() -> None:
         sa.Column('definition', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column('settings', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
         sa.Column('is_active', sa.Boolean(), server_default=sa.text('true'), nullable=False),
+        
+        # Versioning support
+        sa.Column('version', sa.Integer(), server_default=sa.text('1'), nullable=False, comment='Version number'),
+        sa.Column('version_tag', sa.String(length=50), nullable=True, comment="Version tag (e.g., 'v1.0', 'draft', 'final')"),
+        sa.Column('is_current', sa.Boolean(), server_default=sa.text('true'), nullable=False, comment='Is this the current version?'),
+        sa.Column('is_draft', sa.Boolean(), server_default=sa.text('false'), nullable=False, comment='Is this a draft version?'),
+        sa.Column('previous_version_id', sa.UUID(), nullable=True, comment='ID of previous version'),
+        sa.Column('version_created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False, comment='When this version was created'),
+        sa.Column('version_created_by', sa.UUID(), nullable=True, comment='User who created this version'),
+        sa.Column('version_notes', sa.String(length=1000), nullable=True, comment='Notes about this version'),
+        sa.Column('published_version_at', sa.DateTime(timezone=True), nullable=True, comment='When this version was published'),
+        sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True, comment='When this version was archived'),
+        sa.Column('archived_by', sa.UUID(), nullable=True, comment='User who archived this version'),
+        sa.Column('archive_reason', sa.String(length=500), nullable=True, comment='Reason for archiving'),
+        
         sa.Column('created_by', sa.UUID(), nullable=True, comment='User ID who created this record (no FK constraint)'),
         sa.Column('updated_by', sa.UUID(), nullable=True, comment='User ID who last updated this record (no FK constraint)'),
         sa.Column('id', sa.UUID(), nullable=False),
@@ -102,6 +139,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(['deleted_by'], ['users.id'], name='fk_workflow_definitions_deleted_by', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['template_id'], ['workflow_templates.id'], name='fk_workflow_definitions_template', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name='fk_workflow_definitions_workspace', ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['previous_version_id'], ['workflow_definitions.id'], name='fk_workflow_definitions_parent_version', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['archived_by'], ['users.id'], name='fk_workflow_definitions_archived_by', ondelete='SET NULL'),
+        sa.ForeignKeyConstraint(['version_created_by'], ['users.id'], name='fk_workflow_definitions_version_created_by', ondelete='SET NULL'),
         sa.PrimaryKeyConstraint('id', name='pk_workflow_definitions'),
         sa.UniqueConstraint('workspace_id', 'name', name='uq_workflow_definitions_workspace_name'),
         comment='Workflow definitions and templates for business processes'

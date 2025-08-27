@@ -46,6 +46,7 @@ from core_platform.utils.audit_decorator import audit_action, audit_security
 # Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit_service import AuditService, AuditSeverity
+import asyncio
 
 logger = get_logger(__name__)
 
@@ -104,6 +105,26 @@ class UserService:
         
         # Track rate limiting
         self._rate_limit_cache: Dict[str, List[datetime]] = {}
+    
+    async def _async_audit_log(self, audit_service: AuditService, method_name: str, *args, **kwargs):
+        """
+        Fire-and-forget async audit logging.
+        Runs in background without blocking main operation.
+        Logs any errors but doesn't raise them.
+        """
+        try:
+            # Get the method from audit service
+            method = getattr(audit_service, method_name)
+            # Call it with provided arguments
+            await method(*args, **kwargs)
+            logger.debug(f"Async audit log successful: {method_name}")
+        except Exception as e:
+            # Log the error but don't propagate it
+            logger.error(
+                f"Async audit logging failed for {method_name}: {e}",
+                extra={'method': method_name, 'error': str(e)},
+                exc_info=True
+            )
     
     def _check_rate_limit(self, key: str) -> bool:
         """
@@ -329,20 +350,24 @@ class UserService:
                     }
                 )
                 
-                # Create audit log for user creation
-                await audit_service.log_user_audit(
-                    user_id=user.id,
-                    action="USER_CREATED",
-                    performed_by=current_user_id,
-                    details={
-                        'email': email,
-                        'first_name': first_name,
-                        'last_name': last_name,
-                        'account_id': str(account_id) if account_id else None,
-                        'status': "active",
-                        'temp_password_generated': temp_password is not None,
-                        'welcome_email_sent': send_welcome_email
-                    }
+                # Create audit log for user creation (async, non-blocking)
+                asyncio.create_task(
+                    self._async_audit_log(
+                        audit_service,
+                        'log_user_audit',
+                        user_id=user.id,
+                        action="USER_CREATED",
+                        performed_by=current_user_id,
+                        details={
+                            'email': email,
+                            'first_name': first_name,
+                            'last_name': last_name,
+                            'account_id': str(account_id) if account_id else None,
+                            'status': "active",
+                            'temp_password_generated': temp_password is not None,
+                            'welcome_email_sent': send_welcome_email
+                        }
+                    )
                 )
                 
                 logger.info(
@@ -374,12 +399,16 @@ class UserService:
                             }
                         )
                         
-                        # Audit membership creation
-                        await audit_service.log_account_audit(
-                            account_id=account_id,
-                            action="ACCOUNT_MEMBERSHIP_CREATED",
-                            performed_by=current_user_id,
-                            details={'user_id': str(user.id), 'account_id': str(account_id)}
+                        # Audit membership creation (async, non-blocking)
+                        asyncio.create_task(
+                            self._async_audit_log(
+                                audit_service,
+                                'log_account_audit',
+                                account_id=account_id,
+                                action="ACCOUNT_MEMBERSHIP_CREATED",
+                                performed_by=current_user_id,
+                                details={'user_id': str(user.id), 'account_id': str(account_id)}
+                            )
                         )
                         
                     except Exception as e:

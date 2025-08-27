@@ -62,7 +62,8 @@ class WorkflowInitializationService:
             # Step 1: Create workflow templates for the account
             templates = await self.template_service.create_core_templates(
                 account_id=account_id,
-                created_by=created_by
+                created_by=created_by,
+                session=self.session
             )
             created_templates = templates
             
@@ -117,7 +118,8 @@ class WorkflowInitializationService:
                 logger.warning(f"No templates found for account {account_id}, creating defaults")
                 templates = await self.template_service.create_core_templates(
                     account_id=account_id,
-                    created_by=created_by
+                    created_by=created_by,
+                    session=self.session
                 )
             
             # Create workflow definitions from templates
@@ -172,7 +174,6 @@ class WorkflowInitializationService:
                     {
                         "id": str(d.id),
                         "name": d.name,
-                        "slug": d.slug,
                         "type": d.workflow_type
                     }
                     for d in created_definitions

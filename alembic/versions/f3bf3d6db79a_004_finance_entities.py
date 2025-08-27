@@ -328,8 +328,8 @@ def upgrade() -> None:
     op.create_table('capex_proposal_audit',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -340,22 +340,22 @@ def upgrade() -> None:
         sa.Column('approval_notes', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_capex_audit_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_capex_audit_user', ondelete='RESTRICT'),
         sa.ForeignKeyConstraint(['entity_id'], ['capex_proposals.id'], name='fk_capex_audit_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_capex_proposal_audit'),
         comment='Audit trail for CapEx proposal changes'
     )
     op.create_index('ix_capex_audit_action', 'capex_proposal_audit', ['action'], unique=False)
-    op.create_index('ix_capex_audit_changed_at', 'capex_proposal_audit', ['changed_at'], unique=False)
-    op.create_index('ix_capex_audit_changed_by', 'capex_proposal_audit', ['changed_by'], unique=False)
+    op.create_index('ix_capex_audit_performed_at', 'capex_proposal_audit', ['performed_at'], unique=False)
+    op.create_index('ix_capex_audit_performed_by', 'capex_proposal_audit', ['performed_by'], unique=False)
     op.create_index('ix_capex_audit_entity_id', 'capex_proposal_audit', ['entity_id'], unique=False)
     
     # Create aop_project_audit table
     op.create_table('aop_project_audit',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -365,22 +365,22 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_aop_project_audit_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_aop_project_audit_user', ondelete='RESTRICT'),
         sa.ForeignKeyConstraint(['entity_id'], ['aop_projects.id'], name='fk_aop_project_audit_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_aop_project_audit'),
         comment='Audit trail for AOP project changes'
     )
     op.create_index('ix_aop_project_audit_action', 'aop_project_audit', ['action'], unique=False)
-    op.create_index('ix_aop_project_audit_changed_at', 'aop_project_audit', ['changed_at'], unique=False)
-    op.create_index('ix_aop_project_audit_changed_by', 'aop_project_audit', ['changed_by'], unique=False)
+    op.create_index('ix_aop_project_audit_performed_at', 'aop_project_audit', ['performed_at'], unique=False)
+    op.create_index('ix_aop_project_audit_performed_by', 'aop_project_audit', ['performed_by'], unique=False)
     op.create_index('ix_aop_project_audit_entity_id', 'aop_project_audit', ['entity_id'], unique=False)
     
     # Create aop_project_year_audit table
     op.create_table('aop_project_year_audit',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -390,22 +390,22 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_aop_year_audit_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_aop_year_audit_user', ondelete='RESTRICT'),
         sa.ForeignKeyConstraint(['entity_id'], ['aop_project_years.id'], name='fk_aop_year_audit_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_aop_project_year_audit'),
         comment='Audit trail for AOP project year changes'
     )
     op.create_index('ix_aop_year_audit_action', 'aop_project_year_audit', ['action'], unique=False)
-    op.create_index('ix_aop_year_audit_changed_at', 'aop_project_year_audit', ['changed_at'], unique=False)
-    op.create_index('ix_aop_year_audit_changed_by', 'aop_project_year_audit', ['changed_by'], unique=False)
+    op.create_index('ix_aop_year_audit_performed_at', 'aop_project_year_audit', ['performed_at'], unique=False)
+    op.create_index('ix_aop_year_audit_performed_by', 'aop_project_year_audit', ['performed_by'], unique=False)
     op.create_index('ix_aop_year_audit_entity_id', 'aop_project_year_audit', ['entity_id'], unique=False)
     
     # Create approval_threshold_audit table
     op.create_table('approval_threshold_audit',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -415,14 +415,14 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_threshold_audit_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_threshold_audit_user', ondelete='RESTRICT'),
         sa.ForeignKeyConstraint(['entity_id'], ['approval_thresholds.id'], name='fk_threshold_audit_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_approval_threshold_audit'),
         comment='Audit trail for approval threshold changes'
     )
     op.create_index('ix_threshold_audit_action', 'approval_threshold_audit', ['action'], unique=False)
-    op.create_index('ix_threshold_audit_changed_at', 'approval_threshold_audit', ['changed_at'], unique=False)
-    op.create_index('ix_threshold_audit_changed_by', 'approval_threshold_audit', ['changed_by'], unique=False)
+    op.create_index('ix_threshold_audit_performed_at', 'approval_threshold_audit', ['performed_at'], unique=False)
+    op.create_index('ix_threshold_audit_performed_by', 'approval_threshold_audit', ['performed_by'], unique=False)
     op.create_index('ix_threshold_audit_entity_id', 'approval_threshold_audit', ['entity_id'], unique=False)
 
 

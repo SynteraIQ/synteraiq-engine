@@ -4,9 +4,9 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from ..base import BaseEntity, Base
-from ..mixins import SoftDeleteMixin, AuditMixin
+from ..mixins import StandardEntityMixin, SoftDeleteMixin, AuditMixin
 
-class Role(BaseEntity, SoftDeleteMixin, AuditMixin):
+class Role(BaseEntity, StandardEntityMixin, AuditMixin):
     """Role definition with soft delete support for safe role management.
     Full audit trail for security and compliance.
     
@@ -26,12 +26,13 @@ class Role(BaseEntity, SoftDeleteMixin, AuditMixin):
     description = Column(String(255))
 
     __table_args__ = (
-        # Unique constraints
-        UniqueConstraint("slug", name="uq_roles_slug"),
-        UniqueConstraint("name", name="uq_roles_name"),
-        Index("ux_roles_lower_slug", func.lower(slug), unique=True),
+        # Unique constraints (scoped per account for multi-tenancy)
+        UniqueConstraint("account_id", "slug", name="uq_roles_account_slug"),
+        UniqueConstraint("account_id", "name", name="uq_roles_account_name"),
+        Index("ux_roles_account_lower_slug", "account_id", func.lower(slug), unique=True),
         
         # Performance indexes
+        Index("ix_roles_account_id", "account_id"),
         Index("ix_roles_created_at", "created_at"),
         
         # Check constraints
@@ -39,14 +40,14 @@ class Role(BaseEntity, SoftDeleteMixin, AuditMixin):
         CheckConstraint("length(name) >= 2", name="ck_roles_name_min_length"),
         
         # Table comment
-        {'comment': 'Role definitions for RBAC system'},
+        {'comment': 'Role definitions for RBAC system (account-scoped)'},
     )
 
     role_permissions = relationship("RolePermission", back_populates="role", cascade="all, delete-orphan")
     user_roles       = relationship("UserRole", back_populates="role", cascade="all, delete-orphan")
 
 
-class Permission(BaseEntity, SoftDeleteMixin, AuditMixin):
+class Permission(BaseEntity, StandardEntityMixin, AuditMixin):
     """Permission definition with soft delete support for safe permission management.
     Full audit trail for security and compliance.
     
@@ -65,11 +66,12 @@ class Permission(BaseEntity, SoftDeleteMixin, AuditMixin):
     description = Column(String(255))
 
     __table_args__ = (
-        # Unique constraints
-        UniqueConstraint("key", name="uq_permissions_key"),
-        Index("ux_permissions_lower_key", func.lower(key), unique=True),
+        # Unique constraints (scoped per account for multi-tenancy)
+        UniqueConstraint("account_id", "key", name="uq_permissions_account_key"),
+        Index("ux_permissions_account_lower_key", "account_id", func.lower(key), unique=True),
         
         # Performance indexes
+        Index("ix_permissions_account_id", "account_id"),
         Index("ix_permissions_created_at", "created_at"),
         
         # Check constraints
@@ -77,7 +79,7 @@ class Permission(BaseEntity, SoftDeleteMixin, AuditMixin):
         CheckConstraint("key ~ '^[a-z0-9._]+$'", name="ck_permissions_key_format"),
         
         # Table comment
-        {'comment': 'Permission definitions for RBAC system'},
+        {'comment': 'Permission definitions for RBAC system (account-scoped)'},
     )
 
     role_permissions = relationship("RolePermission", back_populates="permission", cascade="all, delete-orphan")

@@ -203,8 +203,8 @@ def upgrade() -> None:
     op.create_table('account_audit_logs',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -214,22 +214,22 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_account_audit_logs_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_account_audit_logs_user', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['entity_id'], ['accounts.id'], name='fk_account_audit_logs_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_account_audit_logs'),
         comment='Audit trail for account changes'
     )
     op.create_index('ix_account_audit_action', 'account_audit_logs', ['action'], unique=False)
-    op.create_index('ix_account_audit_changed_at', 'account_audit_logs', ['changed_at'], unique=False)
-    op.create_index('ix_account_audit_changed_by', 'account_audit_logs', ['changed_by'], unique=False)
+    op.create_index('ix_account_audit_performed_at', 'account_audit_logs', ['performed_at'], unique=False)
+    op.create_index('ix_account_audit_performed_by', 'account_audit_logs', ['performed_by'], unique=False)
     op.create_index('ix_account_audit_entity_id', 'account_audit_logs', ['entity_id'], unique=False)
     
     # Create user_audit_logs table
     op.create_table('user_audit_logs',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -239,22 +239,22 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_user_audit_logs_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_user_audit_logs_user', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['entity_id'], ['users.id'], name='fk_user_audit_logs_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_user_audit_logs'),
         comment='Audit trail for user changes'
     )
     op.create_index('ix_user_audit_action', 'user_audit_logs', ['action'], unique=False)
-    op.create_index('ix_user_audit_changed_at', 'user_audit_logs', ['changed_at'], unique=False)
-    op.create_index('ix_user_audit_changed_by', 'user_audit_logs', ['changed_by'], unique=False)
+    op.create_index('ix_user_audit_performed_at', 'user_audit_logs', ['performed_at'], unique=False)
+    op.create_index('ix_user_audit_performed_by', 'user_audit_logs', ['performed_by'], unique=False)
     op.create_index('ix_user_audit_entity_id', 'user_audit_logs', ['entity_id'], unique=False)
     
     # Create workspace_audit_logs table
     op.create_table('workspace_audit_logs',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -264,22 +264,22 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_workspace_audit_logs_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_workspace_audit_logs_user', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['entity_id'], ['workspaces.id'], name='fk_workspace_audit_logs_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_workspace_audit_logs'),
         comment='Audit trail for workspace changes'
     )
     op.create_index('ix_workspace_audit_action', 'workspace_audit_logs', ['action'], unique=False)
-    op.create_index('ix_workspace_audit_changed_at', 'workspace_audit_logs', ['changed_at'], unique=False)
-    op.create_index('ix_workspace_audit_changed_by', 'workspace_audit_logs', ['changed_by'], unique=False)
+    op.create_index('ix_workspace_audit_performed_at', 'workspace_audit_logs', ['performed_at'], unique=False)
+    op.create_index('ix_workspace_audit_performed_by', 'workspace_audit_logs', ['performed_by'], unique=False)
     op.create_index('ix_workspace_audit_entity_id', 'workspace_audit_logs', ['entity_id'], unique=False)
     
     # Create department_audit_logs table
     op.create_table('department_audit_logs',
         sa.Column('entity_id', sa.UUID(), nullable=False),
         sa.Column('action', sa.String(length=50), nullable=False),
-        sa.Column('changed_by', sa.UUID(), nullable=False),
-        sa.Column('changed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+        sa.Column('performed_by', sa.UUID(), nullable=True),
+        sa.Column('performed_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('old_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('new_values', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), server_default=sa.text("'{}'::jsonb"), nullable=False),
@@ -289,14 +289,14 @@ def upgrade() -> None:
         sa.Column('user_agent', sa.Text(), nullable=True),
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.ForeignKeyConstraint(['changed_by'], ['users.id'], name='fk_department_audit_logs_user', ondelete='RESTRICT'),
+        sa.ForeignKeyConstraint(['performed_by'], ['users.id'], name='fk_department_audit_logs_user', ondelete='SET NULL'),
         sa.ForeignKeyConstraint(['entity_id'], ['departments.id'], name='fk_department_audit_logs_entity', ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name='pk_department_audit_logs'),
         comment='Audit trail for department changes'
     )
     op.create_index('ix_department_audit_action', 'department_audit_logs', ['action'], unique=False)
-    op.create_index('ix_department_audit_changed_at', 'department_audit_logs', ['changed_at'], unique=False)
-    op.create_index('ix_department_audit_changed_by', 'department_audit_logs', ['changed_by'], unique=False)
+    op.create_index('ix_department_audit_performed_at', 'department_audit_logs', ['performed_at'], unique=False)
+    op.create_index('ix_department_audit_performed_by', 'department_audit_logs', ['performed_by'], unique=False)
     op.create_index('ix_department_audit_entity_id', 'department_audit_logs', ['entity_id'], unique=False)
 
 

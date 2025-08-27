@@ -5,7 +5,7 @@ Follows proper layered architecture: Router → Service → Repository → Entit
 """
 
 import logging
-from typing import List, Dict
+from typing import List, Dict, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Body
@@ -23,6 +23,17 @@ router = APIRouter(prefix="/rbac-setup", tags=["RBAC Setup"])
 
 
 # ==================== Contract Models ====================
+
+class AccountSetupData(BaseModel):
+    """Account setup data for RBAC initialization"""
+    company_name: str = "GMR Group"
+    admin_email: str = "admin@gmrgroup.in"
+    admin_first_name: str = "Rajesh"
+    admin_last_name: str = "Kumar"
+    admin_password: str = "Test@123"  # Default password for demo
+    subscription_tier: str = "enterprise"
+    industry: str = "infrastructure"  # GMR is in infrastructure
+    workspace_name: str = "Hyderabad Airports"
 
 class UserCreateData(BaseModel):
     """User creation data for RBAC setup"""
@@ -59,6 +70,16 @@ class CompleteSetupResponse(BaseModel):
     permissions: RbacSetupResponse
     roles: RbacSetupResponse
     users: RbacSetupResponse
+
+class AccountRbacSetupResponse(BaseModel):
+    """Response for complete account and RBAC setup"""
+    success: bool
+    message: str
+    account_id: Optional[UUID] = None
+    account_name: Optional[str] = None
+    admin_user_id: Optional[UUID] = None
+    rbac: Optional[CompleteSetupResponse] = None
+    errors: List[str] = []
 
 
 # ==================== Data Definitions ====================
@@ -157,63 +178,63 @@ SYSTEM_PERMISSIONS: List[PermissionData] = [
     PermissionData(code="demo_data_management", description="Create and manage demo data")
 ]
 
-# Default users for demo
+# Default users for demo - Indian names for GMR Group
 DEFAULT_USERS: List[UserCreateData] = [
     UserCreateData(
-        first_name="SPG",
-        last_name="Admin",
-        email="spg.admin@company.com",
+        first_name="Priya",
+        last_name="Sharma",
+        email="priya.sharma@gmrgroup.in",
         role_code="spg_admin",
-        department="Finance"
+        department="Strategic Planning Group"
     ),
     UserCreateData(
-        first_name="IT",
-        last_name="Admin",
-        email="it.admin@company.com",
+        first_name="Amit",
+        last_name="Patel",
+        email="amit.patel@gmrgroup.in",
         role_code="it_admin",
         department="IT Infrastructure"
     ),
     UserCreateData(
-        first_name="John",
-        last_name="Smith",
-        email="john.smith@company.com",
+        first_name="Suresh",
+        last_name="Reddy",
+        email="suresh.reddy@gmrgroup.in",
         role_code="gm",
-        department="IT Infrastructure"
+        department="Airport Operations"
     ),
     UserCreateData(
-        first_name="Sarah",
-        last_name="Johnson",
-        email="sarah.johnson@company.com",
+        first_name="Anita",
+        last_name="Gupta",
+        email="anita.gupta@gmrgroup.in",
         role_code="vp",
         department="Finance"
     ),
     UserCreateData(
-        first_name="Michael",
-        last_name="Chen",
-        email="michael.chen@company.com",
+        first_name="Vikram",
+        last_name="Singh",
+        email="vikram.singh@gmrgroup.in",
         role_code="evp",
         department="Operations"
     ),
     UserCreateData(
-        first_name="Emily",
-        last_name="Rodriguez",
-        email="emily.rodriguez@company.com",
+        first_name="Lakshmi",
+        last_name="Nair",
+        email="lakshmi.nair@gmrgroup.in",
         role_code="deputy_ceo",
         department="Corporate"
     ),
     UserCreateData(
-        first_name="David",
-        last_name="Kumar",
-        email="david.kumar@company.com",
+        first_name="Kiran",
+        last_name="Rao",
+        email="kiran.rao@gmrgroup.in",
         role_code="ceo",
         department="Corporate"
     ),
     UserCreateData(
-        first_name="Lisa",
-        last_name="Anderson",
-        email="lisa.anderson@company.com",
+        first_name="Deepa",
+        last_name="Menon",
+        email="deepa.menon@gmrgroup.in",
         role_code="initiator",
-        department="Manufacturing"
+        department="Engineering"
     )
 ]
 
@@ -259,14 +280,17 @@ async def create_system_permissions(
     
     for perm_data in SYSTEM_PERMISSIONS:
         try:
-            # Check if permission exists
-            existing = await perm_repo.get_by_key(perm_data.code)
+            # Check if permission exists for this account
+            existing = await perm_repo.get_by_key(perm_data.code, account_id=account_id)
             
             if not existing:
-                # Create permission
+                # Create permission with account_id
                 permission = await perm_repo.create(
                     key=perm_data.code,
-                    description=perm_data.description
+                    description=perm_data.description,
+                    account_id=account_id,
+                    created_by=user_id,
+                    updated_by=user_id
                 )
                 created_permissions.append(perm_data.code)
                 logger.info(f"Created permission: {perm_data.code}")
@@ -327,14 +351,15 @@ async def create_system_roles(
     
     for role_data in SYSTEM_ROLES:
         try:
-            # Check if role already exists
-            existing_role = await role_repo.get_by_slug(role_data.code)
+            # Check if role already exists in this account
+            existing_role = await role_repo.get_by_slug(role_data.code, account_id)
             
             if not existing_role:
                 # Create role with permissions
                 role = await rbac_service.create_role(
                     name=role_data.name,
                     slug=role_data.code,
+                    account_id=account_id,
                     description=role_data.description,
                     permission_keys=role_data.permissions,
                     current_user_id=user_id
@@ -394,26 +419,44 @@ async def create_demo_users(
     )
     
     for user_data in users:
+        # Each user gets its own transaction to prevent cascade failures
         try:
             # Check if user exists
             existing_user = await user_service.get_user_by_email(email=user_data.email)
             
             if not existing_user:
-                # Create user with service (pass session as first parameter)
-                new_user, temp_password = await user_service.create_user(
-                    session=session,  # Pass session for @transactional methods
-                    email=user_data.email,
-                    first_name=user_data.first_name,
-                    last_name=user_data.last_name,
-                    password="Test@12345678",  # Default password for demo (12+ chars required)
-                    account_id=account_id,
-                    role_slug=user_data.role_code,
-                    current_user_id=user_id
-                )
-                
-                # Role assignment is already handled in create_user when role_slug is provided
-                created_users.append(f"{user_data.first_name} {user_data.last_name} ({user_data.email})")
-                logger.info(f"Created user: {user_data.email} with role: {user_data.role_code}")
+                try:
+                    # Create user with service (pass session as first parameter)
+                    new_user, temp_password = await user_service.create_user(
+                        session=session,  # Pass session for @transactional methods
+                        email=user_data.email,
+                        first_name=user_data.first_name,
+                        last_name=user_data.last_name,
+                        password="Test@12345678",  # Default password for demo (12+ chars required)
+                        account_id=account_id,
+                        role_slug=user_data.role_code,
+                        current_user_id=user_id
+                    )
+                    
+                    # Commit after each successful user creation
+                    await session.commit()
+                    
+                    # Role assignment is already handled in create_user when role_slug is provided
+                    created_users.append(f"{user_data.first_name} {user_data.last_name} ({user_data.email})")
+                    logger.info(f"Created user: {user_data.email} with role: {user_data.role_code}")
+                    
+                except Exception as create_error:
+                    # Rollback on error to clean the session
+                    await session.rollback()
+                    
+                    # Check if it's a duplicate that appeared after our check
+                    if "already exists" in str(create_error).lower():
+                        skipped_users.append(f"{user_data.email} (already exists)")
+                        logger.debug(f"User already exists: {user_data.email}")
+                    else:
+                        logger.error(f"Error creating user {user_data.email}: {create_error}")
+                        errors.append(f"{user_data.email}: Failed to create user")
+                        
             else:
                 # User exists, just assign role if needed
                 try:
@@ -424,16 +467,20 @@ async def create_demo_users(
                         reason=f"RBAC setup - adding {user_data.role_code} role",
                         current_user_id=user_id
                     )
+                    await session.commit()
                     skipped_users.append(f"{user_data.email} (role assigned)")
                 except Exception as role_error:
-                    if "already has role" in str(role_error):
+                    await session.rollback()
+                    if "already has role" in str(role_error) or "already assigned" in str(role_error).lower():
                         skipped_users.append(f"{user_data.email} (already has role)")
                     else:
-                        raise role_error
+                        logger.warning(f"Could not assign role to {user_data.email}: {role_error}")
+                        skipped_users.append(f"{user_data.email} (role assignment skipped)")
                 
         except Exception as e:
-            logger.error(f"Error creating user {user_data.email}: {e}")
-            errors.append(f"{user_data.email}: {str(e)}")
+            # This outer exception shouldn't normally happen, but handle it gracefully
+            logger.error(f"Unexpected error processing user {user_data.email}: {e}")
+            errors.append(f"{user_data.email}: {str(e)[:100]}")  # Truncate long errors
     
     return RbacSetupResponse(
         success=len(errors) == 0,
@@ -442,6 +489,132 @@ async def create_demo_users(
         skipped=skipped_users,
         errors=errors
     )
+
+
+@router.post(
+    "/create-account-with-rbac",
+    response_model=AccountRbacSetupResponse,
+    summary="Create Account with Complete RBAC Setup",
+    description="Create a new account and set up all permissions, roles, and users"
+)
+async def create_account_with_rbac(
+    account_data: AccountSetupData
+) -> AccountRbacSetupResponse:
+    """
+    Create a new account with complete RBAC setup.
+    
+    This endpoint:
+    1. Creates a new account using the signup flow
+    2. Creates system permissions for the account
+    3. Creates system roles with permission assignments
+    4. Creates demo users with role assignments
+    """
+    
+    logger.info(f"Starting account creation with RBAC for {account_data.company_name}")
+    
+    errors = []
+    account_id = None
+    admin_user_id = None
+    
+    try:
+        # Step 1: Create account using the account service (it manages its own sessions)
+        from core_platform.services.core.account_service import AccountService
+        
+        try:
+            account_service = AccountService()
+            
+            # Generate a slug from company name
+            import re
+            account_slug = re.sub(r'[^a-z0-9]+', '-', account_data.company_name.lower()).strip('-')
+            
+            # Prepare account data
+            account_dict = {
+                "name": account_data.company_name,
+                "slug": account_slug,
+                "subscription_tier": account_data.subscription_tier,
+                "industry": account_data.industry,
+                "status": "ACTIVE",
+                "is_active": True
+            }
+            
+            # Create account with admin user and default workspace
+            # AccountService manages its own transactions
+            account, workspace_id, admin_user_id, temp_password = await account_service.create_account_with_admin(
+                account_data=account_dict,
+                admin_email=account_data.admin_email,
+                admin_first_name=account_data.admin_first_name,
+                admin_last_name=account_data.admin_last_name,
+                admin_password=account_data.admin_password,
+                default_workspace_name=account_data.workspace_name
+            )
+            
+            account_id = account.id
+            
+            logger.info(f"Successfully created account {account_id} with admin user {admin_user_id}")
+            
+        except Exception as e:
+            error_msg = f"Failed to create account: {str(e)}"
+            logger.error(error_msg)
+            errors.append(error_msg)
+            return AccountRbacSetupResponse(
+                success=False,
+                message="Account creation failed",
+                errors=errors
+            )
+        
+        # Step 2: Set up RBAC for the new account
+        if account_id and admin_user_id:
+            logger.info(f"Setting up RBAC for account {account_id}")
+            
+            # Create permissions
+            async for session in get_async_session():
+                perm_result = await create_system_permissions(session, account_id, admin_user_id)
+                await session.commit()
+                logger.info(f"Permissions: Created {len(perm_result.created)}, Skipped {len(perm_result.skipped)}")
+                break
+            
+            # Create roles
+            async for session in get_async_session():
+                role_result = await create_system_roles(session, account_id, admin_user_id)
+                await session.commit()
+                logger.info(f"Roles: Created {len(role_result.created)}, Skipped {len(role_result.skipped)}")
+                break
+            
+            # Create users
+            async for session in get_async_session():
+                user_result = await create_demo_users(session, account_id, admin_user_id)
+                await session.commit()
+                logger.info(f"Users: Created {len(user_result.created)}, Skipped {len(user_result.skipped)}")
+                break
+            
+            rbac_response = CompleteSetupResponse(
+                success=(perm_result.success and role_result.success and user_result.success),
+                message="RBAC setup completed",
+                permissions=perm_result,
+                roles=role_result,
+                users=user_result
+            )
+            
+            return AccountRbacSetupResponse(
+                success=True,
+                message=f"Successfully created account '{account_data.company_name}' with complete RBAC setup",
+                account_id=account_id,
+                account_name=account_data.company_name,
+                admin_user_id=admin_user_id,
+                rbac=rbac_response,
+                errors=errors
+            )
+            
+    except Exception as e:
+        error_msg = f"Unexpected error during account setup: {str(e)}"
+        logger.error(error_msg)
+        errors.append(error_msg)
+        
+        return AccountRbacSetupResponse(
+            success=False,
+            message="Account setup failed",
+            errors=errors
+        )
 
 
 @router.post(
