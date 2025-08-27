@@ -13,7 +13,7 @@ No direct database access - all operations go through services.
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
@@ -33,10 +33,36 @@ router = APIRouter(
 
 # Request/Response Models
 class PermissionCheckRequest(BaseModel):
-    """Request model for permission check"""
-    permission_key: str
+    """Request model for permission check - supports both formats"""
+    # New format
+    permission_key: Optional[str] = None
     resource_id: Optional[UUID] = None
     resource_type: Optional[str] = None
+    
+    # Legacy format (frontend compatibility)
+    user_id: Optional[UUID] = None
+    module: Optional[str] = None
+    resource: Optional[str] = None
+    action: Optional[str] = None
+    context: Optional[Dict[str, Any]] = None
+    
+    def get_permission_key(self) -> str:
+        """Convert request to standard permission key format"""
+        if self.permission_key:
+            return self.permission_key
+        elif self.module and self.action:
+            # Convert module.action format: aop_management.read -> aop.read
+            module_name = self.module.replace('_management', '').replace('_', '')
+            return f"{module_name}.{self.action}"
+        else:
+            raise ValueError("Either permission_key or (module + action) must be provided")
+    
+    @model_validator(mode='after')
+    def validate_request_format(self):
+        """Validate that either permission_key or (module + action) is provided"""
+        if not self.permission_key and not (self.module and self.action):
+            raise ValueError("Either permission_key or (module + action) must be provided")
+        return self
 
 
 class PermissionCheckResponse(BaseModel):
@@ -87,17 +113,20 @@ async def check_permission(
     )
     
     try:
+        # Get permission key from request (supports both formats)
+        permission_key = request.get_permission_key()
+        
         # Check permission through service
         has_permission, role_names, message = await rbac_service.check_user_permission(
             user_id=current_user.id,
-            permission_key=request.permission_key,
+            permission_key=permission_key,
             resource_id=request.resource_id,
             resource_type=request.resource_type
         )
         
         return PermissionCheckResponse(
             has_permission=has_permission,
-            permission_key=request.permission_key,
+            permission_key=permission_key,
             user_id=current_user.id,
             roles=role_names,
             message=message

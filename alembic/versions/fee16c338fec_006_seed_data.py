@@ -71,6 +71,26 @@ PERM_WORKFLOW_CREATE = str(uuid4())
 PERM_WORKFLOW_READ = str(uuid4())
 PERM_WORKFLOW_EXECUTE = str(uuid4())
 
+# AOP (Annual Operating Plan) permissions
+PERM_AOP_CREATE = str(uuid4())
+PERM_AOP_READ = str(uuid4())
+PERM_AOP_UPDATE = str(uuid4())
+PERM_AOP_DELETE = str(uuid4())
+PERM_AOP_APPROVE = str(uuid4())
+
+# Additional module permissions for frontend compatibility
+PERM_APPROVAL_READ = str(uuid4())
+PERM_APPROVAL_MANAGE = str(uuid4())
+
+# Proposal permissions (generic proposal management)
+PERM_PROPOSAL_CREATE = str(uuid4())
+PERM_PROPOSAL_READ = str(uuid4())
+PERM_PROPOSAL_UPDATE = str(uuid4())
+PERM_PROPOSAL_DELETE = str(uuid4())
+PERM_PROPOSAL_APPROVE = str(uuid4())
+PERM_PROPOSAL_SUBMIT = str(uuid4())
+PERM_PROPOSAL_REVIEW = str(uuid4())
+
 
 def upgrade() -> None:
     # Create test user with pre-hashed password for Test@123
@@ -201,6 +221,38 @@ def upgrade() -> None:
         ('{PERM_WORKFLOW_EXECUTE}', 'workflow.execute', 'Execute workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
+    # AOP (Annual Operating Plan) permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
+        VALUES 
+        ('{PERM_AOP_CREATE}', 'aop.create', 'Create AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_READ}', 'aop.read', 'View AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_UPDATE}', 'aop.update', 'Update AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_DELETE}', 'aop.delete', 'Delete AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_APPROVE}', 'aop.approve', 'Approve AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Additional module permissions for frontend compatibility
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
+        VALUES 
+        ('{PERM_APPROVAL_READ}', 'approval.read', 'View approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_MANAGE}', 'approval.manage', 'Manage approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
+    # Proposal permissions (generic proposal management)
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
+        VALUES 
+        ('{PERM_PROPOSAL_CREATE}', 'proposal.create', 'Create proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_READ}', 'proposal.read', 'View proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_UPDATE}', 'proposal.update', 'Update proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_DELETE}', 'proposal.delete', 'Delete proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_APPROVE}', 'proposal.approve', 'Approve proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_SUBMIT}', 'proposal.submit', 'Submit proposals for approval', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_REVIEW}', 'proposal.review', 'Review and comment on proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+    
     # === Create Roles ===
     
     op.execute(f"""
@@ -239,7 +291,7 @@ def upgrade() -> None:
         ('{ACCOUNT_ADMIN_ROLE_ID}', '{PERM_WORKSPACE_DELETE}', '{SYSTEM_USER_ID}')
     """)
     
-    # Finance Manager gets CapEx and workflow permissions
+    # Finance Manager gets CapEx, AOP, Proposal, and workflow permissions
     op.execute(f"""
         INSERT INTO role_permissions (role_id, permission_id, created_by)
         VALUES 
@@ -248,19 +300,41 @@ def upgrade() -> None:
         ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_UPDATE}', '{SYSTEM_USER_ID}'),
         ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_DELETE}', '{SYSTEM_USER_ID}'),
         ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_CAPEX_APPROVE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_AOP_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_AOP_READ}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_AOP_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_AOP_DELETE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_AOP_APPROVE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_READ}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_DELETE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_APPROVE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_SUBMIT}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_PROPOSAL_REVIEW}', '{SYSTEM_USER_ID}'),
         ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}'),
-        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_WORKFLOW_EXECUTE}', '{SYSTEM_USER_ID}')
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_WORKFLOW_EXECUTE}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_APPROVAL_READ}', '{SYSTEM_USER_ID}'),
+        ('{FINANCE_MANAGER_ROLE_ID}', '{PERM_APPROVAL_MANAGE}', '{SYSTEM_USER_ID}')
     """)
     
-    # Employee gets basic CapEx permissions
+    # Employee gets basic CapEx, AOP, and Proposal permissions
     op.execute(f"""
         INSERT INTO role_permissions (role_id, permission_id, created_by)
         VALUES 
         ('{EMPLOYEE_ROLE_ID}', '{PERM_CAPEX_CREATE}', '{SYSTEM_USER_ID}'),
         ('{EMPLOYEE_ROLE_ID}', '{PERM_CAPEX_READ}', '{SYSTEM_USER_ID}'),
         ('{EMPLOYEE_ROLE_ID}', '{PERM_CAPEX_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_AOP_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_AOP_READ}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_AOP_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_PROPOSAL_CREATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_PROPOSAL_READ}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_PROPOSAL_UPDATE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_PROPOSAL_SUBMIT}', '{SYSTEM_USER_ID}'),
         ('{EMPLOYEE_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}'),
-        ('{EMPLOYEE_ROLE_ID}', '{PERM_WORKFLOW_EXECUTE}', '{SYSTEM_USER_ID}')
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_WORKFLOW_EXECUTE}', '{SYSTEM_USER_ID}'),
+        ('{EMPLOYEE_ROLE_ID}', '{PERM_APPROVAL_READ}', '{SYSTEM_USER_ID}')
     """)
     
     # Viewer gets read-only permissions
@@ -271,7 +345,10 @@ def upgrade() -> None:
         ('{VIEWER_ROLE_ID}', '{PERM_USER_READ}', '{SYSTEM_USER_ID}'),
         ('{VIEWER_ROLE_ID}', '{PERM_WORKSPACE_READ}', '{SYSTEM_USER_ID}'),
         ('{VIEWER_ROLE_ID}', '{PERM_CAPEX_READ}', '{SYSTEM_USER_ID}'),
-        ('{VIEWER_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}')
+        ('{VIEWER_ROLE_ID}', '{PERM_AOP_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_PROPOSAL_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_WORKFLOW_READ}', '{SYSTEM_USER_ID}'),
+        ('{VIEWER_ROLE_ID}', '{PERM_APPROVAL_READ}', '{SYSTEM_USER_ID}')
     """)
     
     # === Create Memberships ===
