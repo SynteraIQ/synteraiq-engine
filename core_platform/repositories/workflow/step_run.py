@@ -129,7 +129,7 @@ class StepRunRepository(BaseRepository[StepRun]):
                 StepRun.workflow_run_id == workflow_run_id,
                 StepRun.status.in_(["pending", "running", "paused", "waiting"])
             )
-        ).order_by(StepRun.created_at.asc())  # Order by creation time
+        ).order_by(StepRun.created_at.asc()).limit(1)  # Get only the first/oldest active step
         
         result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        return result.scalars().first()

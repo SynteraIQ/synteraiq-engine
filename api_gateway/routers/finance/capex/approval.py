@@ -538,9 +538,13 @@ async def hold_request(
             # Find the current step run to record the hold action
             from core_platform.repositories.workflow.step_run import StepRunRepository
             step_repo = StepRunRepository(session)
+            
+            logger.info(f"Looking for current step in workflow run {proposal.workflow_run_id}")
             current_step = await step_repo.get_current_step(proposal.workflow_run_id)
             
             if current_step:
+                logger.info(f"Found current step: {current_step.step_name} (status: {current_step.status})")
+                
                 # Record hold action in step result
                 hold_result = {
                     "action": "hold",
@@ -552,9 +556,17 @@ async def hold_request(
                         "expected_resume_date": body.expected_resume_date.isoformat() if body.expected_resume_date else None
                     }
                 }
-                current_step.result = {**(current_step.result or {}), **hold_result}
+                
+                # Merge with existing result data
+                existing_result = current_step.result or {}
+                existing_result.update(hold_result)
+                current_step.result = existing_result
                 current_step.status = "paused"
+                
+                logger.info(f"Updated step {current_step.id} with hold action")
                 await session.flush()
+            else:
+                logger.warning(f"No active step found for workflow run {proposal.workflow_run_id}")
             
             await workflow_service.pause_workflow(
                 workflow_run_id=proposal.workflow_run_id,
@@ -644,24 +656,38 @@ async def release_request(
             # Find the current step run to record the release action
             from core_platform.repositories.workflow.step_run import StepRunRepository
             step_repo = StepRunRepository(session)
+            
+            logger.info(f"Looking for current step in workflow run {proposal.workflow_run_id}")
             current_step = await step_repo.get_current_step(proposal.workflow_run_id)
             
             if current_step:
+                logger.info(f"Found current step: {current_step.step_name} (status: {current_step.status})")
+                
+                # Get the previous status from the hold action if available
+                existing_result = current_step.result or {}
+                previous_status = existing_result.get("previous_status", "pending")
+                
                 # Record release action in step result
                 release_result = {
                     "action": "release",
                     "reason": comment or "Released from hold",
                     "timestamp": datetime.utcnow().isoformat(), 
                     "user_id": str(user_id),
-                    "previous_status": current_step.status,
+                    "restored_status": previous_status,
                     "metadata": {}
                 }
-                current_step.result = {**(current_step.result or {}), **release_result}
                 
-                # Restore step to its previous status (from hold_result if available)
-                hold_result = current_step.result.get("previous_status", "pending")
-                current_step.status = hold_result
+                # Merge with existing result data
+                existing_result.update(release_result)
+                current_step.result = existing_result
+                
+                # Restore step to its previous status
+                current_step.status = previous_status
+                
+                logger.info(f"Updated step {current_step.id} with release action, restored to status: {previous_status}")
                 await session.flush()
+            else:
+                logger.warning(f"No active step found for workflow run {proposal.workflow_run_id}")
             
             await workflow_service.resume_workflow(
                 workflow_run_id=proposal.workflow_run_id,
