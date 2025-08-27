@@ -30,6 +30,7 @@ from api_gateway.routers.core.auth import router as auth_router
 from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
 from api_gateway.routers.core.role import router as role_router
+from api_gateway.routers.core.rbac import router as rbac_router
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
 
@@ -353,6 +354,7 @@ API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
 
 app.include_router(health_router,     prefix=API_V1_STR)
 app.include_router(auth_router,       prefix=API_V1_STR)
+app.include_router(rbac_router)  # RBAC router with its own prefix
 app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
 app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{API_V1_STR}/core")

@@ -64,6 +64,17 @@ class AccountMembershipRepository(BaseRepository[AccountMembership]):
         stmt = select(AccountMembership).where(AccountMembership.user_id == user_id)
         res = await self.session.execute(stmt)
         return list(res.scalars().all())
+    
+    async def get_user_membership(self, user_id: UUID) -> Optional[AccountMembership]:
+        """Get the first (primary) account membership for a user."""
+        stmt = (
+            select(AccountMembership)
+            .where(AccountMembership.user_id == user_id)
+            .order_by(AccountMembership.created_at.asc())
+            .limit(1)
+        )
+        res = await self.session.execute(stmt)
+        return res.scalar_one_or_none()
 
     async def count_users(self, account_id: UUID, active_only: bool = False) -> int:
         from sqlalchemy import select, func

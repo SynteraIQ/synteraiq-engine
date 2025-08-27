@@ -623,67 +623,54 @@ class RbacService:
                 }
             )
             
-            # Initialize session
-            if self.session:
-                session = self.session
-                own_session = False
-            else:
-                session = async_session()
-                own_session = True
+            # Use provided session directly
+            if not self.session:
+                raise ValueError("Session is required for check_permission")
+            
+            session = self.session
+            has_permission = False
             
             try:
-                async with DatabaseContext(session, "check_permission") as ctx:
-                    user_role_repo = UserRoleRepository(
-                        ctx.session,
-                        request_id=request_id or self.request_id
-                    )
-                    
-                    has_permission = await user_role_repo.has_permission(
-                        user_id=user_id,
-                        permission_key=permission_key,
-                        account_id=account_id,
-                        workspace_id=workspace_id
-                    )
-                    
-                    # Cache the result
-                    self._permission_cache[cache_key] = has_permission
-                    
-                    # Log permission check result
-                    if has_permission:
-                        logger.debug(
-                            f"Permission granted: {permission_key}",
-                            extra={
-                                'user_id': str(user_id),
-                                'permission': permission_key,
-                                'granted': True
-                            }
-                        )
-                    else:
-                        logger.debug(
-                            f"Permission denied: {permission_key}",
-                            extra={
-                                'user_id': str(user_id),
-                                'permission': permission_key,
-                                'granted': False
-                            }
-                        )
-                    
-                    return has_permission
-                    
-            finally:
-                if own_session:
-                    await session.close()
-                
-                logger.debug(
-                    f"Permission check result: {has_permission}",
-                    extra={
-                        'user_id': str(user_id),
-                        'permission': permission_key,
-                        'result': has_permission
-                    }
+                user_role_repo = UserRoleRepository(
+                    session,
+                    request_id=request_id or self.request_id
                 )
                 
-                return has_permission
+                has_permission = await user_role_repo.has_permission(
+                    user_id=user_id,
+                    permission_key=permission_key,
+                    account_id=account_id,
+                    workspace_id=workspace_id
+                )
+                
+                # Cache the result
+                self._permission_cache[cache_key] = has_permission
+                
+                # Log permission check result
+                if has_permission:
+                    logger.debug(
+                        f"Permission granted: {permission_key}",
+                        extra={
+                            'user_id': str(user_id),
+                            'permission': permission_key,
+                            'granted': True
+                        }
+                    )
+                else:
+                    logger.debug(
+                        f"Permission denied: {permission_key}",
+                        extra={
+                            'user_id': str(user_id),
+                            'permission': permission_key,
+                            'granted': False
+                        }
+                    )
+                    
+            except Exception as e:
+                logger.error(f"Error checking permission: {e}")
+                has_permission = False
+            
+            return has_permission
     
     @log_timing("get_user_permissions")
     async def get_user_permissions(
@@ -846,45 +833,57 @@ class RbacService:
         Returns:
             List of role dictionaries with details
         """
-        with LogContext(request_id=request_id):
+        logger.debug(
+            "Getting user roles",
+            extra={
+                'user_id': str(user_id),
+                'context': self._get_scope_string(account_id, workspace_id),
+                'include_inherited': include_inherited
+            }
+        )
+        
+        # Use provided session or create new one
+        if self.session:
+            session = self.session
+            own_session = False
+        else:
+            from core_platform.db.async_session import AsyncSessionLocal
+            session = AsyncSessionLocal()
+            own_session = True
+        
+        try:
+            user_role_repo = UserRoleRepository(session, request_id=request_id)
+            
+            roles = await user_role_repo.get_user_roles(
+                user_id=user_id,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                include_inherited=include_inherited
+            )
+            
+            role_data = []
+            for role in roles:
+                role_data.append({
+                    "id": str(role.id),
+                    "name": role.name,
+                    "slug": role.slug,
+                    "description": role.description,
+                    "permission_count": len(role.role_permissions) if hasattr(role, 'role_permissions') and role.role_permissions else 0
+                })
+            
             logger.debug(
-                "Getting user roles",
+                f"User has {len(role_data)} roles",
                 extra={
                     'user_id': str(user_id),
-                    'context': self._get_scope_string(account_id, workspace_id),
-                    'include_inherited': include_inherited
+                    'role_count': len(role_data)
                 }
             )
             
-            async with DatabaseContext(async_session, "get_user_roles") as ctx:
-                user_role_repo = UserRoleRepository(ctx.session, request_id=request_id)
-                
-                roles = await user_role_repo.get_user_roles(
-                    user_id=user_id,
-                    account_id=account_id,
-                    workspace_id=workspace_id,
-                    include_inherited=include_inherited
-                )
-                
-                role_data = []
-                for role in roles:
-                    role_data.append({
-                        "id": str(role.id),
-                        "name": role.name,
-                        "slug": role.slug,
-                        "description": role.description,
-                        "permission_count": len(role.role_permissions) if role.role_permissions else 0
-                    })
-                
-                logger.debug(
-                    f"User has {len(role_data)} roles",
-                    extra={
-                        'user_id': str(user_id),
-                        'role_count': len(role_data)
-                    }
-                )
-                
-                return role_data
+            return role_data
+            
+        finally:
+            if own_session:
+                await session.close()
     
     # ---------- System Setup ----------
     
@@ -1001,3 +1000,230 @@ class RbacService:
             return f"account:{account_id}"
         else:
             return "global"
+    
+    # ---------- API Support Methods (For Routers) ----------
+    
+    async def check_user_permission(
+        self,
+        user_id: UUID,
+        permission_key: str,
+        resource_id: Optional[UUID] = None,
+        resource_type: Optional[str] = None
+    ) -> Tuple[bool, List[str], Optional[str]]:
+        """
+        Check if a user has a specific permission and return their roles.
+        Designed for router use - coordinates with other services.
+        
+        Returns:
+            Tuple of (has_permission, role_names, message)
+        """
+        from core_platform.repositories import AccountMembershipRepository
+        
+        if not self.session:
+            return (False, [], "Session required")
+        
+        try:
+            # Get user's account membership
+            membership_repo = AccountMembershipRepository(self.session)
+            membership = await membership_repo.get_user_membership(user_id)
+            
+            if not membership:
+                return (False, [], "User account membership not found")
+            
+            # Get user's roles
+            user_roles = await self.get_user_roles(
+                user_id=user_id,
+                account_id=membership.account_id,
+                request_id=self.request_id
+            )
+            
+            role_names = [role["name"] for role in user_roles] if user_roles else []
+            
+            # Check permission
+            has_permission = await self.check_permission(
+                user_id=user_id,
+                permission_key=permission_key,
+                account_id=membership.account_id,
+                request_id=self.request_id
+            )
+            
+            message = "Permission granted" if has_permission else "Permission denied"
+            return (has_permission, role_names, message)
+            
+        except Exception as e:
+            logger.error(f"Error in check_user_permission: {e}")
+            return (False, [], f"Error: {str(e)}")
+    
+    async def get_user_permissions_detail(
+        self,
+        user_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Get detailed permissions and roles for a user.
+        Designed for router use - returns formatted data.
+        """
+        from core_platform.repositories import UserRepository, AccountMembershipRepository
+        
+        if self.session:
+            session = self.session
+            own_session = False
+        else:
+            session = async_session()
+            own_session = True
+        
+        try:
+            # Get user details
+            user_repo = UserRepository(session)
+            user = await user_repo.get_by_id(user_id)
+            
+            if not user:
+                raise ResourceNotFoundException("User not found")
+            
+            # Get account membership
+            membership_repo = AccountMembershipRepository(session)
+            membership = await membership_repo.get_user_membership(user_id)
+            
+            if not membership:
+                return {
+                    "user_id": user_id,
+                    "email": user.email,
+                    "roles": [],
+                    "permissions": [],
+                    "total_permissions": 0
+                }
+            
+            # Get roles with details
+            user_roles = await self.get_user_roles(
+                user_id=user_id,
+                account_id=membership.account_id,
+                include_inherited=True,
+                request_id=self.request_id
+            )
+            
+            # Get permissions
+            permission_keys = await self.get_user_permissions(
+                user_id=user_id,
+                account_id=membership.account_id,
+                request_id=self.request_id
+            )
+            
+            # Get permission details from repository
+            perm_repo = PermissionRepository(session)
+            permissions_data = []
+            for key in permission_keys:
+                perm = await perm_repo.get_by_key(key, account_id=membership.account_id)
+                if perm:
+                    permissions_data.append({
+                        "id": str(perm.id),
+                        "key": perm.key,
+                        "description": perm.description
+                    })
+            
+            return {
+                "user_id": user_id,
+                "email": user.email,
+                "roles": user_roles,
+                "permissions": permissions_data,
+                "total_permissions": len(permissions_data)
+            }
+            
+        finally:
+            if own_session:
+                await session.close()
+    
+    async def get_account_roles(
+        self,
+        account_id: UUID
+    ) -> List[Dict[str, Any]]:
+        """
+        Get all roles for an account.
+        Designed for router use.
+        """
+        if self.session:
+            session = self.session
+            own_session = False
+        else:
+            session = async_session()
+            own_session = True
+        
+        try:
+            role_repo = RoleRepository(session)
+            roles = await role_repo.find_by_account(account_id)
+            
+            return [
+                {
+                    "id": str(role.id),
+                    "name": role.name,
+                    "slug": role.slug,
+                    "description": role.description
+                }
+                for role in roles
+            ]
+            
+        finally:
+            if own_session:
+                await session.close()
+    
+    async def get_account_permissions(
+        self,
+        account_id: UUID
+    ) -> List[Dict[str, Any]]:
+        """
+        Get all permissions for an account.
+        Designed for router use.
+        """
+        if self.session:
+            session = self.session
+            own_session = False
+        else:
+            session = async_session()
+            own_session = True
+        
+        try:
+            perm_repo = PermissionRepository(session)
+            permissions = await perm_repo.find_by_account(account_id)
+            
+            return [
+                {
+                    "id": str(perm.id),
+                    "key": perm.key,
+                    "description": perm.description
+                }
+                for perm in permissions
+            ]
+            
+        finally:
+            if own_session:
+                await session.close()
+    
+    async def check_admin_permission(
+        self,
+        user_id: UUID,
+        target_user_id: UUID
+    ) -> bool:
+        """
+        Check if a user has admin permission to view another user's data.
+        """
+        # Users can always view their own data
+        if user_id == target_user_id:
+            return True
+        
+        # Check for admin roles
+        user_roles = await self.get_user_roles(
+            user_id=user_id,
+            request_id=self.request_id
+        )
+        
+        admin_role_slugs = ['super-admin', 'super_admin', 'account-admin', 'admin']
+        for role in user_roles:
+            if role.get('slug') in admin_role_slugs:
+                return True
+        
+        # Check for specific permission
+        has_permission = await self.check_permission(
+            user_id=user_id,
+            permission_key="user.read",
+            request_id=self.request_id
+        )
+        
+        return has_permission

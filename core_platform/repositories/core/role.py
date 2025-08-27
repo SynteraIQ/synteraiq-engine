@@ -74,6 +74,23 @@ class RoleRepository(BaseRepository[Role]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
     
+    async def find_by_account(self, account_id: UUID) -> List[Role]:
+        """
+        Find all roles for an account.
+        
+        Args:
+            account_id: Account ID
+            
+        Returns:
+            List of roles for the account
+        """
+        stmt = select(self.model).where(
+            self.model.account_id == account_id
+        ).order_by(self.model.name)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
     async def create_with_permissions(
         self,
         name: str,

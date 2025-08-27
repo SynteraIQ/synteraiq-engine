@@ -303,6 +303,23 @@ class PermissionRepository(BaseRepository[Permission]):
             "by_prefix": prefix_stats
         }
     
+    async def find_by_account(self, account_id: UUID) -> List[Permission]:
+        """
+        Find all permissions for an account.
+        
+        Args:
+            account_id: Account ID
+            
+        Returns:
+            List of permissions for the account
+        """
+        stmt = select(self.model).where(
+            self.model.account_id == account_id
+        ).order_by(self.model.key)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
     async def create_standard_permissions(self) -> List[Permission]:
         """
         Create standard permissions for the system.

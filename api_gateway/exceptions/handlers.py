@@ -112,18 +112,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     logger.warning(f"Endpoint: {request.method} {request.url.path}")
     logger.warning("="*60)
     
-    # Try to log the request body for debugging
-    try:
-        body = await request.body()
-        if body:
-            import json
-            try:
-                body_data = json.loads(body)
-                logger.warning(f"Request Body: {json.dumps(body_data, indent=2)}")
-            except:
-                logger.warning(f"Request Body (raw): {body.decode('utf-8', errors='ignore')[:500]}")
-    except:
-        pass
+    # Log that we can't easily re-read the consumed body
+    logger.warning("Request body was already consumed during FastAPI validation")
     
     logger.warning("\nValidation Errors:")
     for idx, error in enumerate(exc.errors(), 1):
