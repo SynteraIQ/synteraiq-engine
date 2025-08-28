@@ -392,174 +392,175 @@ class RbacService:
             if account_id and workspace_id:
                 raise ValidationException("Cannot assign role with both account and workspace scope")
             
-            # Initialize session
+            # Use existing session or create new one
             if self.session:
                 session = self.session
                 own_session = False
             else:
-                session = async_session()
-                own_session = True
-            
-            try:
-                async with DatabaseContext(session, "assign_role") as ctx:
-                    role_repo = RoleRepository(
-                        ctx.session,
-                        current_user_id=current_user_id or self.current_user_id,
-                        request_id=request_id or self.request_id
-                    )
-                    user_role_repo = UserRoleRepository(
-                        ctx.session,
-                        current_user_id=current_user_id or self.current_user_id,
-                        request_id=request_id or self.request_id
-                    )
-                    user_repo = UserRepository(ctx.session)
-                    audit_service = AuditService(ctx.session)
+                # Create new session via async generator
+                from core_platform.db.async_session import get_async_session
+                async for session in get_async_session():
+                    own_session = True
+                    break
                 
-                    try:
-                        # Validate user exists
-                        user = await user_repo.get_by_id(user_id)
-                        if not user:
-                            logger.warning(
-                                f"User not found for role assignment",
-                                extra={'user_id': str(user_id), 'role_slug': role_slug}
-                            )
-                            raise ResourceNotFoundException(f"User {user_id} not found")
+            try:
+                # Initialize repositories with session
+                role_repo = RoleRepository(
+                    session,
+                    current_user_id=current_user_id or self.current_user_id,
+                    request_id=request_id or self.request_id
+                )
+                user_role_repo = UserRoleRepository(
+                    session,
+                    current_user_id=current_user_id or self.current_user_id,
+                    request_id=request_id or self.request_id
+                )
+                user_repo = UserRepository(session)
+                audit_service = AuditService(session)
+                
+                # Continue with the logic
+                # Validate user exists
+                user = await user_repo.get_by_id(user_id)
+                if not user:
+                    logger.warning(
+                        f"User not found for role assignment",
+                        extra={'user_id': str(user_id), 'role_slug': role_slug}
+                    )
+                    raise ResourceNotFoundException(f"User {user_id} not found")
                         
-                        # Get role by slug with permission loading
-                        role = await role_repo.get_by_slug(role_slug, include_permissions=True)
-                        if not role:
-                            logger.warning(
-                                f"Role not found for assignment",
-                                extra={'role_slug': role_slug, 'user_id': str(user_id)}
-                            )
-                            raise ResourceNotFoundException(f"Role '{role_slug}' not found")
+                # Get role by slug
+                role = await role_repo.get_by_slug(role_slug, account_id=account_id)
+                if not role:
+                    logger.warning(
+                        f"Role not found for assignment",
+                        extra={'role_slug': role_slug, 'user_id': str(user_id)}
+                    )
+                    raise ResourceNotFoundException(f"Role '{role_slug}' not found")
                         
-                        # Check if assigning critical role
-                        is_critical_role = role_slug in self.SYSTEM_ROLES or role_slug.startswith('admin')
-                        if is_critical_role:
-                            logger.warning(
-                                f"Assigning critical role {role_slug}",
-                                extra={
-                                    'user_id': str(user_id),
-                                    'role_slug': role_slug,
-                                    'assigned_by': str(current_user_id or self.current_user_id)
-                                }
-                            )
+                # Check if assigning critical role
+                is_critical_role = role_slug in self.SYSTEM_ROLES or role_slug.startswith('admin')
+                if is_critical_role:
+                    logger.warning(
+                        f"Assigning critical role {role_slug}",
+                        extra={
+                            'user_id': str(user_id),
+                            'role_slug': role_slug,
+                            'assigned_by': str(current_user_id or self.current_user_id)
+                        }
+                    )
+                
+                # Validate assignment
+                is_valid = await role_repo.validate_role_assignment(
+                    user_id=user_id,
+                    role_id=role.id,
+                    account_id=account_id,
+                    workspace_id=workspace_id
+                )
+                
+                if not is_valid:
+                    logger.warning(
+                        f"Invalid role assignment attempted",
+                        extra={
+                            'user_id': str(user_id),
+                            'role_id': str(role.id),
+                            'role_slug': role_slug,
+                            'reason': 'Conflict or invalid scope'
+                        }
+                    )
                     
-                        # Validate assignment
-                        is_valid = await role_repo.validate_role_assignment(
-                            user_id=user_id,
-                            role_id=role.id,
-                            account_id=account_id,
-                            workspace_id=workspace_id
-                        )
-                        
-                        if not is_valid:
-                            logger.warning(
-                                f"Invalid role assignment attempted",
-                                extra={
-                                    'user_id': str(user_id),
-                                    'role_id': str(role.id),
-                                    'role_slug': role_slug,
-                                    'reason': 'Conflict or invalid scope'
-                                }
-                            )
-                            
-                            # Check if role already assigned
-                            existing = await user_role_repo.get_user_role(
-                                user_id=user_id,
-                                role_id=role.id,
-                                account_id=account_id,
-                                workspace_id=workspace_id
-                            )
-                            if existing:
-                                raise ValidationException(f"User already has role '{role_slug}' in this scope")
-                            else:
-                                raise ValidationException("Role assignment is invalid or conflicts with existing assignment")
-                    
-                        # Assign role in transaction with audit
-                        async with ctx.transaction("assign_user_role"):
-                            user_role = await user_role_repo.assign_role(
-                                user_id=user_id,
-                                role_id=role.id,
-                                account_id=account_id,
-                                workspace_id=workspace_id,
-                                reason=reason or f"Role {role_slug} assigned"
-                            )
-                            
-                            # Audit role assignment
-                            await audit_service.log_change(
-                                entity=user_role,
-                                action="ROLE_ASSIGNED",
-                                new_values={
-                                    'user_id': str(user_id),
-                                    'role_id': str(role.id),
-                                    'role_slug': role_slug,
-                                    'account_id': str(account_id) if account_id else None,
-                                    'workspace_id': str(workspace_id) if workspace_id else None
-                                },
-                                reason=reason or f"Role {role_slug} assigned to user",
-                                metadata={
-                                    'assigned_by': str(current_user_id or self.current_user_id) if (current_user_id or self.current_user_id) else 'system',
-                                    'scope': self._get_scope_string(account_id, workspace_id)
-                                },
-                                severity=AuditSeverity.CRITICAL if is_critical_role else AuditSeverity.LOW
-                            )
-                            
-                            # Clear permission cache for user
-                            cache_key = f"user:{user_id}"
-                            if cache_key in self._permission_cache:
-                                del self._permission_cache[cache_key]
-                            
-                            logger.info(
-                                f"Role assignment successful",
-                                extra={
-                                    'user_id': str(user_id),
-                                    'user_role_id': str(user_role.id),
-                                    'role_slug': role_slug,
-                                    'scope': self._get_scope_string(account_id, workspace_id),
-                                    'is_critical': is_critical_role
-                                }
-                            )
-                            
-                            return user_role
-                            
-                    except IntegrityError as e:
-                        logger.error(
-                            f"Database integrity error assigning role",
-                            extra={
-                                'user_id': str(user_id),
-                                'role_slug': role_slug,
-                                'error': str(e)
-                            },
-                            exc_info=True
-                        )
-                        
-                        if 'unique' in str(e).lower():
-                            raise DuplicateResourceException("Role assignment already exists")
-                        elif 'foreign key' in str(e).lower():
-                            raise ValidationException("Invalid user or role reference")
-                        else:
-                            raise DatabaseException(f"Database constraint violation: {str(e)}")
-                    
-                    except ResourceNotFoundException:
-                        raise
-                    
-                    except ValidationException:
-                        raise
-                    
-                    except Exception as e:
-                        logger.error(
-                            f"Unexpected error assigning role",
-                            extra={
-                                'user_id': str(user_id),
-                                'role_slug': role_slug,
-                                'error': str(e)
-                            },
-                            exc_info=True
-                        )
-                        raise DatabaseException(f"Failed to assign role: {str(e)}")
-                        
+                    # Check if role already assigned
+                    existing = await user_role_repo.get_user_role(
+                        user_id=user_id,
+                        role_id=role.id,
+                        account_id=account_id,
+                        workspace_id=workspace_id
+                    )
+                    if existing:
+                        raise ValidationException(f"User already has role '{role_slug}' in this scope")
+                    else:
+                        raise ValidationException("Role assignment is invalid or conflicts with existing assignment")
+                
+                # Assign role without nested transaction (already in transaction)
+                user_role = await user_role_repo.assign_role(
+                    user_id=user_id,
+                    role_id=role.id,
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    reason=reason or f"Role {role_slug} assigned"
+                )
+                
+                # Audit role assignment
+                await audit_service.log_change(
+                    entity=user_role,
+                    action="ROLE_ASSIGNED",
+                    new_values={
+                        'user_id': str(user_id),
+                        'role_id': str(role.id),
+                        'role_slug': role_slug,
+                        'account_id': str(account_id) if account_id else None,
+                        'workspace_id': str(workspace_id) if workspace_id else None
+                    },
+                    reason=reason or f"Role {role_slug} assigned to user",
+                    metadata={
+                        'assigned_by': str(current_user_id or self.current_user_id) if (current_user_id or self.current_user_id) else 'system',
+                        'scope': self._get_scope_string(account_id, workspace_id)
+                    },
+                    severity=AuditSeverity.CRITICAL if is_critical_role else AuditSeverity.LOW
+                )
+                
+                # Clear permission cache for user
+                cache_key = f"user:{user_id}"
+                if cache_key in self._permission_cache:
+                    del self._permission_cache[cache_key]
+                
+                logger.info(
+                    f"Role assignment successful",
+                    extra={
+                        'user_id': str(user_id),
+                        'user_role_id': str(user_role.id),
+                        'role_slug': role_slug,
+                        'scope': self._get_scope_string(account_id, workspace_id),
+                        'is_critical': is_critical_role
+                    }
+                )
+                
+                return user_role
+                
+            except IntegrityError as e:
+                logger.error(
+                    f"Database integrity error assigning role",
+                    extra={
+                        'user_id': str(user_id),
+                        'role_slug': role_slug,
+                        'error': str(e)
+                    },
+                    exc_info=True
+                )
+                
+                if 'unique' in str(e).lower():
+                    raise DuplicateResourceException("Role assignment already exists")
+                elif 'foreign key' in str(e).lower():
+                    raise ValidationException("Invalid user or role reference")
+                else:
+                    raise DatabaseException(f"Database constraint violation: {str(e)}")
+            
+            except ResourceNotFoundException:
+                raise
+            
+            except ValidationException:
+                raise
+            
+            except Exception as e:
+                logger.error(
+                    f"Unexpected error assigning role",
+                    extra={
+                        'user_id': str(user_id),
+                        'role_slug': role_slug,
+                        'error': str(e)
+                    },
+                    exc_info=True
+                )
+                raise DatabaseException(f"Failed to assign role: {str(e)}")
             finally:
                 if own_session:
                     await session.close()

@@ -15,6 +15,7 @@ from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.services.core.rbac_service import RbacService
+from api_gateway.mappers.finance.capex.proposal_mapper import CapExProposalMapper
 
 # Import contracts
 from api_gateway.contracts.v1.finance.capex.proposal import (
@@ -81,6 +82,7 @@ async def list_proposals(
             detail="Workspace ID is required"
         )
     
+    # Get complete data from service
     result = await service.list_proposals(
         workspace_id=ws_id,
         status=proposal_status,
@@ -88,38 +90,17 @@ async def list_proposals(
         limit=page_size,
         offset=offset
     )
-
-    # The service should return a properly formatted result with all needed data
-    # For now, create a simple response
+    
+    # Import response models
     from api_gateway.contracts.v1.finance.capex.proposal import ProposalListResponse, ProposalListItemResponse
-
-    # Map proposals to list items (simplified view)
+    
+    # Map data to response items using mapper
     items = []
-    for proposal in result:
-        items.append(ProposalListItemResponse(
-            id=proposal.id,
-            proposal_no=proposal.proposal_no,
-            name=proposal.name,
-            category=proposal.category,
-            status=proposal.status,
-            priority=proposal.priority,
-            workspace_name=None,  # TODO: Load from relationship
-            aop_project_id=proposal.aop_project_id,
-            aop_project_name=None,  # TODO: Load from relationship
-            is_budgeted=proposal.category == 'BUDGETED',
-            budget_base=proposal.amount,
-            base_currency='INR',  # Should come from account config
-            original_currency='INR',  # Single currency for MVP
-            total_cost=proposal.amount,
-            submitter_name=None,  # TODO: Load from user relationship
-            submitted_at=proposal.submitted_at,
-            workflow_definition_id=getattr(proposal, 'workflow_definition_id', None),
-            workflow_run_id=getattr(proposal, 'workflow_run_id', None),
-            created_at=proposal.created_at,
-            updated_at=proposal.updated_at
-        ))
-
-    total_items = len(result)  # TODO: Get actual count from service
+    for proposal_data in result['proposals']:
+        items.append(CapExProposalMapper.to_list_item_response(proposal_data))
+    
+    # Calculate pagination
+    total_items = result['total_count']
     total_pages = (total_items + page_size - 1) // page_size if total_items > 0 else 1
 
     return ProposalListResponse(
@@ -264,6 +245,7 @@ async def create_proposal(
             workspace_id=current_user.workspace_id,
             created_by=current_user.id,
             aop_project_id=request.aop_project_id,
+            department_id=request.department_id,
             payback_roi=request.payback_roi,
             notes_for_approval=request.notes_for_approval
         )
@@ -336,6 +318,8 @@ async def update_proposal(
         update_data['expected_completion_date'] = request.expected_completion_date
     if request.aop_project_id is not None:
         update_data['aop_project_id'] = request.aop_project_id
+    if request.department_id is not None:
+        update_data['department_id'] = request.department_id
 
     proposal = await service.update_proposal(
         session=session,

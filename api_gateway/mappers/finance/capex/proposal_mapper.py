@@ -5,11 +5,11 @@ Handles conversion between CapExProposal entity and response models.
 Ensures ALL computed properties are included.
 """
 
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from decimal import Decimal
 
 from core_platform.entities.finance.capex import CapExProposal
-from api_gateway.contracts.v1.finance.capex.proposal import ProposalResponse
+from api_gateway.contracts.v1.finance.capex.proposal import ProposalResponse, ProposalListItemResponse
 from api_gateway.mappers.base import BaseMapper
 
 
@@ -167,6 +167,102 @@ class CapExProposalMapper(BaseMapper):
             List of ProposalResponse instances
         """
         return [CapExProposalMapper.to_response(proposal) for proposal in proposals]
+    
+    @staticmethod
+    def to_list_item_response(enriched_data: Dict[str, Any]) -> ProposalListItemResponse:
+        """
+        Convert enriched proposal data to ProposalListItemResponse with ALL entity fields.
+        
+        Args:
+            enriched_data: Dictionary with enriched proposal data from service
+            
+        Returns:
+            ProposalListItemResponse instance with complete entity data
+        """
+        proposal = enriched_data['proposal']
+        workflow_progress = enriched_data.get('workflow_progress', {})
+        
+        return ProposalListItemResponse(
+            # Core Identification
+            id=proposal.id,
+            proposal_no=proposal.proposal_no,
+            name=proposal.name,
+            description=proposal.description if hasattr(proposal, 'description') else None,
+            
+            # Business Fields
+            justification=proposal.justification if hasattr(proposal, 'justification') else None,
+            payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
+            notes_for_approval=proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') else None,
+            
+            # Category and Status
+            category=proposal.category,
+            status=proposal.status,
+            priority=proposal.priority,
+            fiscal_year=proposal.fiscal_year if hasattr(proposal, 'fiscal_year') else None,
+            
+            # Organization
+            workspace_id=proposal.workspace_id if hasattr(proposal, 'workspace_id') else None,
+            workspace_name=enriched_data.get('workspace_name'),
+            department_id=proposal.department_id if hasattr(proposal, 'department_id') else None,
+            department=enriched_data.get('department_name'),
+            
+            # AOP Linkage
+            aop_project_id=proposal.aop_project_id,
+            aop_project_name=enriched_data.get('aop_project_name'),
+            is_budgeted=proposal.category == 'budgeted',
+            
+            # Financial Information
+            amount=proposal.amount,
+            budget_base=proposal.amount,
+            base_currency='INR',  # TODO: Get from account config
+            original_currency='INR',  # Single currency for MVP
+            total_cost=proposal.amount,
+            capex=Decimal(str(enriched_data.get('capex_amount', proposal.amount))),
+            opex=Decimal(str(enriched_data.get('opex_amount', 0))),
+            cost_breakdown=proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None,
+            
+            # Submission Information
+            submitted_by=proposal.submitted_by if hasattr(proposal, 'submitted_by') else None,
+            submitter_name=enriched_data.get('submitter_name'),
+            submitted_at=proposal.submitted_at if hasattr(proposal, 'submitted_at') else None,
+            submission_count=proposal.submission_count if hasattr(proposal, 'submission_count') else 0,
+            
+            # Requester Information
+            created_by=proposal.created_by if hasattr(proposal, 'created_by') else None,
+            requester_name=enriched_data.get('requester_name'),
+            
+            # Approval Information
+            approved_by=proposal.approved_by if hasattr(proposal, 'approved_by') else None,
+            approver_name=enriched_data.get('approver_name'),
+            approved_at=proposal.approved_at if hasattr(proposal, 'approved_at') else None,
+            approval_notes=proposal.approval_notes if hasattr(proposal, 'approval_notes') else None,
+            rejection_reason=proposal.rejection_reason if hasattr(proposal, 'rejection_reason') else None,
+            
+            # Workflow Information
+            workflow_definition_id=proposal.workflow_definition_id if hasattr(proposal, 'workflow_definition_id') else None,
+            workflow_run_id=proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else None,
+            workflow_state=proposal.workflow_state if hasattr(proposal, 'workflow_state') else None,
+            current_step=workflow_progress.get('current_step') if workflow_progress else None,
+            total_steps=workflow_progress.get('total_steps') if workflow_progress else None,
+            
+            # Lock Information
+            is_locked=proposal.is_locked if hasattr(proposal, 'is_locked') else False,
+            unlocked=not proposal.is_locked if hasattr(proposal, 'is_locked') else True,
+            locked_at=proposal.locked_at if hasattr(proposal, 'locked_at') else None,
+            locked_by=proposal.locked_by if hasattr(proposal, 'locked_by') else None,
+            lock_reason=proposal.lock_reason if hasattr(proposal, 'lock_reason') else None,
+            
+            # Metrics and Flags
+            tat=enriched_data.get('tat_days'),
+            has_estimate=proposal.amount > 0,
+            attachment_count=enriched_data.get('attachment_count', 0),
+            has_sow=enriched_data.get('has_sow', False),
+            
+            # Audit Fields
+            created_at=proposal.created_at,
+            updated_at=proposal.updated_at,
+            updated_by=proposal.updated_by if hasattr(proposal, 'updated_by') else None
+        )
     
     @staticmethod
     def validate_coverage():

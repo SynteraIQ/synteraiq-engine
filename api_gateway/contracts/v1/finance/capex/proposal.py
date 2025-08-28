@@ -93,6 +93,11 @@ class CreateProposalRequest(BaseRequest):
         description="Workspace ID (auto-determined if not provided)"
     )
     
+    department_id: Optional[UUID] = Field(
+        None,
+        description="Department ID for the proposal (required for unbudgeted, optional for budgeted - defaults to AOP project's department)"
+    )
+    
     # Budget Amount (single currency - MVP approach)
     amount: Decimal = Field(
         ..., 
@@ -299,6 +304,11 @@ class UpdateProposalRequest(BaseRequest):
     aop_project_id: Optional[UUID] = Field(
         None,
         description="Updated AOP link"
+    )
+    
+    department_id: Optional[UUID] = Field(
+        None,
+        description="Updated department ID"
     )
     
     # Budget Update (single currency - MVP approach)
@@ -768,27 +778,62 @@ class ProposalResponse(TimestampedContract):
 
 
 class ProposalListItemResponse(BaseRequest):
-    """Contract for proposal list item (lightweight)"""
+    """Contract for proposal list item with complete entity fields"""
     
-    # Core Fields
+    # ========== Core Identification ==========
     id: UUID
     proposal_no: str
     name: str
+    description: Optional[str] = Field(
+        None,
+        description="Detailed description of the proposal"
+    )
     
-    # Category and Status
+    # ========== Business Fields ==========
+    justification: Optional[str] = Field(
+        None,
+        description="Business justification for the expenditure"
+    )
+    
+    payback_roi: Optional[str] = Field(
+        None,
+        description="Payback period and ROI details"
+    )
+    
+    notes_for_approval: Optional[str] = Field(
+        None,
+        description="Special notes or instructions for approvers"
+    )
+    
+    # ========== Category and Status ==========
     category: str
     status: str
     priority: str
+    fiscal_year: Optional[int] = Field(
+        None,
+        description="Fiscal year for this proposal"
+    )
     
-    # Department
+    # ========== Organization ==========
+    workspace_id: Optional[UUID] = None
     workspace_name: Optional[str] = None
+    department_id: Optional[UUID] = None
+    department: Optional[str] = Field(
+        None,
+        description="Department name"
+    )
     
-    # AOP Link
+    # ========== AOP Linkage ==========
     aop_project_id: Optional[UUID] = None
     aop_project_name: Optional[str] = None
     is_budgeted: bool
     
-    # Budget (in base currency)
+    # ========== Financial Information ==========
+    amount: Decimal = Field(
+        ...,
+        description="Total amount requested"
+    )
+    
     budget_base: Decimal = Field(
         ...,
         description="Budget in BASE CURRENCY"
@@ -804,23 +849,119 @@ class ProposalListItemResponse(BaseRequest):
         description="Original request currency"
     )
     
-    # Totals (in base currency)
     total_cost: Decimal = Field(
         ...,
         description="Total cost in BASE CURRENCY"
     )
     
-    # Submission
+    # Separate CapEx and OpEx amounts
+    capex: Decimal = Field(
+        ...,
+        description="Total CapEx amount in BASE CURRENCY"
+    )
+    
+    opex: Decimal = Field(
+        ...,
+        description="Total OpEx amount in BASE CURRENCY"
+    )
+    
+    cost_breakdown: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Detailed cost breakdown by type and fiscal year"
+    )
+    
+    # ========== Submission Information ==========
+    submitted_by: Optional[UUID] = None
     submitter_name: Optional[str] = None
     submitted_at: Optional[datetime] = None
+    submission_count: int = Field(
+        0,
+        description="Number of times proposal has been submitted"
+    )
     
-    # Workflow
+    # ========== Requester (Creator) Information ==========
+    created_by: Optional[UUID] = None
+    requester_name: Optional[str] = Field(
+        None,
+        description="Name of the person who created/requested the proposal"
+    )
+    
+    # ========== Approval Information ==========
+    approved_by: Optional[UUID] = None
+    approver_name: Optional[str] = None
+    approved_at: Optional[datetime] = None
+    approval_notes: Optional[str] = Field(
+        None,
+        description="Notes from approver"
+    )
+    
+    rejection_reason: Optional[str] = Field(
+        None,
+        description="Reason for rejection if rejected"
+    )
+    
+    # ========== Workflow Information ==========
     workflow_definition_id: Optional[UUID] = None
     workflow_run_id: Optional[UUID] = None
+    workflow_state: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Current workflow state and metadata"
+    )
     
-    # Timestamps
+    # Workflow Progress
+    current_step: Optional[int] = Field(
+        None,
+        description="Current step number in the workflow"
+    )
+    
+    total_steps: Optional[int] = Field(
+        None,
+        description="Total number of steps in the workflow"
+    )
+    
+    # ========== Lock Information ==========
+    is_locked: bool = Field(
+        False,
+        description="Whether entity is locked for editing"
+    )
+    
+    unlocked: bool = Field(
+        True,
+        description="Whether the proposal is unlocked for editing (opposite of is_locked)"
+    )
+    
+    locked_at: Optional[datetime] = None
+    locked_by: Optional[UUID] = None
+    lock_reason: Optional[str] = None
+    
+    # ========== Metrics and Flags ==========
+    
+    # TAT (Turn Around Time)
+    tat: Optional[int] = Field(
+        None,
+        description="Turn Around Time in days since submission"
+    )
+    
+    # Additional flags
+    has_estimate: bool = Field(
+        False,
+        description="Whether proposal has a cost estimate"
+    )
+    
+    attachment_count: int = Field(
+        0,
+        description="Number of attachments"
+    )
+    
+    has_sow: bool = Field(
+        False,
+        description="Whether proposal has a Statement of Work attachment"
+    )
+    
+    # ========== Audit Fields ==========
     created_at: datetime
     updated_at: datetime
+    updated_by: Optional[UUID] = None
     
     class Config:
         title = "Proposal List Item"

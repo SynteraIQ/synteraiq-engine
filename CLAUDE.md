@@ -2,16 +2,87 @@
 
 ## 🚨 CRITICAL RULES - DO NOT VIOLATE
 
-### 1. Layered Architecture (STRICT - NO EXCEPTIONS)
+### 1. Complete Data Flow Architecture (STRICT - NO EXCEPTIONS)
+
+#### Full Request/Response Flow:
 ```
-Router (api_gateway/routers/) → Service (core_platform/services/) → Repository (core_platform/repositories/) → Entity (entities/)
+UI (synteraiq-ui/) 
+  ↓ HTTP Request
+Types (UI TypeScript types)
+  ↓ 
+Router (api_gateway/routers/) 
+  ↓ Validates against
+Contract (api_gateway/contracts/) 
+  ↓ Calls
+Service (core_platform/services/) 
+  ↓ Uses
+Repository (core_platform/repositories/) 
+  ↓ Queries
+Entity (core_platform/entities/)
+  ↓ Returns to Service
+Service (processes & enriches data)
+  ↓ Returns to Router
+Mapper (api_gateway/mappers/)
+  ↓ Transforms to
+Contract (response model)
+  ↓ JSON Response
+UI Types
+  ↓ Renders in
+UI Components
 ```
 
-**CRITICAL RULES:**
-- **Routers**: HTTP only, NO business logic, NO direct DB access, NO repository imports, MUST use services
-- **Services**: ALL business logic, orchestrates repositories, handles transactions
-- **Repositories**: Database operations ONLY (in core_platform/repositories/), extends BaseRepository
-- **Entities**: SQLAlchemy models, NO business logic
+#### Layer Responsibilities:
+
+**UI Types** (`synteraiq-ui/apps/admin/src/types/`)
+- TypeScript interfaces matching API contracts
+- Type safety for frontend components
+- Auto-generated from backend contracts where possible
+
+**Routers** (`api_gateway/routers/`)
+- HTTP endpoint definitions
+- Request/response handling
+- Authentication/authorization checks via decorators
+- Input validation via contracts
+- NO business logic, NO direct DB access
+- Calls service methods only
+- Uses mappers to transform service results to response contracts
+
+**Contracts** (`api_gateway/contracts/`)
+- Pydantic models for request/response validation
+- API documentation (OpenAPI)
+- Field validation rules
+- Single source of truth for API interface
+
+**Services** (`core_platform/services/`)
+- ALL business logic and orchestration
+- Transaction management
+- Cross-repository operations
+- Data enrichment and aggregation
+- Complex calculations
+- Workflow coordination
+- Returns complete data (no "enriched" naming)
+
+**Mappers** (`api_gateway/mappers/`)
+- Transform entities/service results to response contracts
+- Handle computed properties
+- Format data for API responses
+- NO business logic, only transformation
+
+**Repositories** (`core_platform/repositories/`)
+- Database operations ONLY
+- Extends BaseRepository
+- Query construction
+- Basic CRUD operations
+- NO business logic
+
+**Entities** (`core_platform/entities/`)
+- SQLAlchemy ORM models
+- Database schema definition
+- Relationships
+- Basic validations
+- Computed properties (via @property)
+
+### 2. Layered Architecture Rules
 
 **🚨 STRICT COMMUNICATION RULES:**
 - Router → Service: ALWAYS (never skip to repository/entity)
@@ -19,7 +90,88 @@ Router (api_gateway/routers/) → Service (core_platform/services/) → Reposito
 - Service → Service: ALLOWED (for complex operations)
 - Repository → Entity: Direct access
 - Router MUST use Response Models (Pydantic) for API contracts
-- Service returns entities, Router converts to Response Models
+- Service returns complete data, Mapper converts to Response Models
+
+### 3. Naming Conventions & Best Practices
+
+**Service Methods:**
+```python
+# ✅ CORRECT - Clean, simple names that return complete data
+async def get_proposal(proposal_id: UUID) -> Dict[str, Any]:
+    """Get complete proposal data with all relationships"""
+    
+async def list_proposals(workspace_id: UUID) -> Dict[str, Any]:
+    """List proposals with complete data"""
+    
+# ❌ WRONG - Avoid "enriched", "enhanced", "detailed" suffixes
+async def get_proposal_enriched(...)  # NO!
+async def list_proposals_enhanced(...)  # NO!
+```
+
+**Service Pattern for Complete Data:**
+```python
+class CapExProposalService:
+    async def get_proposal(self, proposal_id: UUID) -> Dict[str, Any]:
+        """Always returns COMPLETE data"""
+        proposal = await self.repo.get_by_id(proposal_id)
+        
+        # Load all relationships and compute all fields
+        workflow_progress = await self._get_workflow_progress(proposal)
+        user_details = await self._get_user_details(proposal)
+        attachments = await self._get_attachments(proposal)
+        
+        return {
+            'proposal': proposal,
+            'workflow_progress': workflow_progress,
+            'user_details': user_details,
+            'attachments': attachments,
+            # ... all other needed data
+        }
+    
+    async def list_proposals(self, **filters) -> Dict[str, Any]:
+        """Wrapper that returns list with complete data"""
+        proposals = await self._get_proposals_base(**filters)
+        
+        # Enrich ALL proposals with complete data
+        enriched = []
+        for proposal in proposals:
+            # Add workflow, users, etc.
+            enriched.append(self._enrich_proposal_data(proposal))
+        
+        return {
+            'proposals': enriched,
+            'total_count': await self._get_total_count(**filters),
+            'metadata': {...}
+        }
+```
+
+**Router Pattern (Clean, No DB Access):**
+```python
+@router.get("/proposals", response_model=ProposalListResponse)
+async def list_proposals(
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    # 1. Check permissions
+    rbac_service = RbacService(session, current_user.id)
+    has_permission = await rbac_service.check_permission("proposal.read")
+    
+    # 2. Call service for complete data
+    service = CapExProposalService(session)
+    result = await service.list_proposals(workspace_id=current_user.workspace_id)
+    
+    # 3. Use mapper to transform to response
+    items = []
+    for proposal_data in result['proposals']:
+        items.append(CapExProposalMapper.to_list_item_response(proposal_data))
+    
+    # 4. Return response contract
+    return ProposalListResponse(
+        items=items,
+        total=result['total_count'],
+        metadata=result.get('metadata', {})
+    )
+```
 
 **❌ FORBIDDEN IN ROUTERS:**
 - NO `from core_platform.repositories import ...`
@@ -77,7 +229,45 @@ class WorkflowExecutionService:
         return {"workflow_run": workflow_run, "steps": steps}
 ```
 
-### 2. Project Structure
+### 4. Performance Considerations (Future Optimization)
+
+**Current Approach (MVP):**
+- Services return complete data for all items
+- Suitable for small to medium datasets
+- Simplifies frontend development
+
+**Future Optimizations:**
+```python
+# 1. Lazy Loading Pattern
+async def list_proposals_lazy(self, **filters):
+    """Return minimal data, let frontend request details as needed"""
+    proposals = await self._get_proposals_minimal(**filters)
+    return {'proposals': proposals, 'lazy': True}
+
+# 2. Field Selection Pattern
+async def list_proposals(self, fields: List[str] = None, **filters):
+    """Allow client to specify which fields to include"""
+    if 'workflow_progress' in fields:
+        # Only compute if requested
+        
+# 3. Pagination with Cursor
+async def list_proposals(self, cursor: str = None, **filters):
+    """Use cursor-based pagination for large datasets"""
+    
+# 4. Caching Layer
+@cache(ttl=60)  # Cache for 60 seconds
+async def get_proposal_cached(self, proposal_id: UUID):
+    """Cache frequently accessed data"""
+```
+
+**Performance Rules:**
+1. Start simple, optimize when needed
+2. Measure before optimizing
+3. Consider database indexes for common queries
+4. Use eager loading to avoid N+1 queries
+5. Implement caching for read-heavy operations
+
+### 5. Project Structure
 ```
 synteraiq-engine/
 ├── api_gateway/routers/   # HTTP routing (organized by domain)

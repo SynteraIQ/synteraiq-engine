@@ -43,6 +43,7 @@ class CapExProposalService(BaseService):
         workspace_id: UUID,
         created_by: UUID,
         aop_project_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
         **additional_data
     ) -> CapExProposal:
         """Create a new CapEx proposal"""
@@ -57,7 +58,7 @@ class CapExProposalService(BaseService):
         
         # Filter out fields that don't exist in the entity
         filtered_additional = {k: v for k, v in additional_data.items() 
-                             if k not in ['proposal_no', 'expected_completion_date']}
+                             if k not in ['proposal_no', 'expected_completion_date', 'department_id']}
         
         # Get account_id from workspace
         from sqlalchemy import select
@@ -66,6 +67,13 @@ class CapExProposalService(BaseService):
         stmt = select(Workspace.account_id).where(Workspace.id == workspace_id)
         result = await session.execute(stmt)
         account_id = result.scalar_one()
+        
+        # If department_id not provided but AOP project is, get department from AOP
+        if not department_id and aop_project_id:
+            from core_platform.entities.finance.capex import AOPProject
+            aop_stmt = select(AOPProject.department_id).where(AOPProject.id == aop_project_id)
+            aop_result = await session.execute(aop_stmt)
+            department_id = aop_result.scalar_one_or_none()
         
         proposal = CapExProposal(
             name=name,  # Correct field name
@@ -77,6 +85,7 @@ class CapExProposalService(BaseService):
             account_id=account_id,  # Add account_id
             workspace_id=workspace_id,
             aop_project_id=aop_project_id,
+            department_id=department_id,  # Add department_id
             status="draft",
             proposal_no=proposal_no,
             fiscal_year=datetime.datetime.now().year,  # Current year for MVP
@@ -145,7 +154,7 @@ class CapExProposalService(BaseService):
         result = await self.session.execute(stmt)
         return result.scalars().unique().all()  # Use unique() due to joinedload
 
-    async def list_proposals(
+    async def _get_proposals_base(
         self,
         workspace_id: UUID,
         status: Optional[str] = None,
@@ -154,7 +163,8 @@ class CapExProposalService(BaseService):
         limit: int = 50,
         offset: int = 0
     ) -> List[CapExProposal]:
-        """List CapEx proposals with filters"""
+        """Internal method to get proposals with eager loading"""
+        from sqlalchemy.orm import selectinload, joinedload
         
         stmt = select(CapExProposal).where(
             CapExProposal.workspace_id == workspace_id
@@ -167,10 +177,191 @@ class CapExProposalService(BaseService):
         if created_by:
             stmt = stmt.where(CapExProposal.created_by == created_by)
         
+        # Eager load relationships
+        from core_platform.entities.finance.capex import AOPProject
+        stmt = stmt.options(
+            joinedload(CapExProposal.department),
+            joinedload(CapExProposal.aop_project).joinedload(AOPProject.department_entity),
+            joinedload(CapExProposal.submitter),
+            selectinload(CapExProposal.attachments)
+        )
+        
         stmt = stmt.limit(limit).offset(offset).order_by(CapExProposal.created_at.desc())
         
         result = await self.session.execute(stmt)
-        return result.scalars().all()
+        return result.scalars().unique().all()  # Use unique() due to joinedload
+    
+    async def list_proposals(
+        self,
+        workspace_id: UUID,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        created_by: Optional[UUID] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> Dict[str, Any]:
+        """List CapEx proposals with complete data including workflow progress"""
+        from sqlalchemy import select, func
+        from sqlalchemy.orm import selectinload, joinedload
+        from core_platform.entities.workflow.step_run import StepRun
+        from core_platform.entities.workflow.workflow_run import WorkflowRun
+        from core_platform.entities.core.user import User
+        from core_platform.entities.core.workspace import Workspace
+        from datetime import datetime, timezone
+        
+        # Get proposals with eager loading
+        proposals = await self._get_proposals_base(
+            workspace_id=workspace_id,
+            status=status,
+            category=category,
+            created_by=created_by,
+            limit=limit,
+            offset=offset
+        )
+        
+        # Get workspace info
+        ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
+        ws_result = await self.session.execute(ws_stmt)
+        workspace = ws_result.scalar_one_or_none()
+        
+        # Enrich each proposal with additional data
+        enriched_proposals = []
+        for proposal in proposals:
+            # Get department name - from proposal directly or from AOP project
+            department_name = None
+            if proposal.department:
+                department_name = proposal.department.name
+            elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
+                department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
+            
+            enriched = {
+                'proposal': proposal,
+                'workspace_name': workspace.name if workspace else None,
+                'department_name': department_name,
+                'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
+                'submitter_name': None,
+                'requester_name': None,
+                'approver_name': None,
+                'workflow_progress': None,
+                'tat_days': None,
+                'capex_amount': proposal.amount,  # Default to full amount
+                'opex_amount': 0,
+                'attachment_count': 0,
+                'has_sow': False
+            }
+            
+            # Get submitter name
+            if proposal.submitter:
+                enriched['submitter_name'] = (
+                    proposal.submitter.full_name 
+                    if hasattr(proposal.submitter, 'full_name') and proposal.submitter.full_name
+                    else proposal.submitter.email
+                )
+            
+            # Get requester (created_by) name
+            if proposal.created_by:
+                user_stmt = select(User).where(User.id == proposal.created_by)
+                user_result = await self.session.execute(user_stmt)
+                user = user_result.scalar_one_or_none()
+                if user:
+                    enriched['requester_name'] = (
+                        user.full_name if hasattr(user, 'full_name') and user.full_name
+                        else user.email
+                    )
+            
+            # Get approver name if approved
+            if hasattr(proposal, 'approved_by') and proposal.approved_by:
+                approver_stmt = select(User).where(User.id == proposal.approved_by)
+                approver_result = await self.session.execute(approver_stmt)
+                approver = approver_result.scalar_one_or_none()
+                if approver:
+                    enriched['approver_name'] = (
+                        approver.full_name if hasattr(approver, 'full_name') and approver.full_name
+                        else approver.email
+                    )
+            
+            # Calculate workflow progress
+            if proposal.workflow_run_id:
+                from sqlalchemy import case
+                workflow_stmt = select(
+                    WorkflowRun,
+                    func.count(StepRun.id).label('total_steps'),
+                    func.sum(
+                        case(
+                            (StepRun.status.in_(['completed', 'skipped']), 1),
+                            else_=0
+                        )
+                    ).label('completed_steps')
+                ).outerjoin(
+                    StepRun, StepRun.workflow_run_id == WorkflowRun.id
+                ).where(
+                    WorkflowRun.id == proposal.workflow_run_id
+                ).group_by(WorkflowRun.id)
+                
+                workflow_result = await self.session.execute(workflow_stmt)
+                workflow_data = workflow_result.first()
+                if workflow_data:
+                    total_steps = workflow_data.total_steps or 0
+                    completed_steps = workflow_data.completed_steps or 0
+                    current_step = completed_steps + 1 if completed_steps < total_steps else total_steps
+                    enriched['workflow_progress'] = {
+                        'current_step': current_step,
+                        'total_steps': total_steps
+                    }
+            
+            # Calculate TAT (Turn Around Time)
+            if proposal.submitted_at:
+                time_diff = datetime.now(timezone.utc) - proposal.submitted_at.replace(tzinfo=timezone.utc)
+                enriched['tat_days'] = time_diff.days
+            
+            # Parse cost breakdown
+            if hasattr(proposal, 'cost_breakdown') and proposal.cost_breakdown:
+                if isinstance(proposal.cost_breakdown, dict):
+                    capex_data = proposal.cost_breakdown.get('capex', {})
+                    opex_data = proposal.cost_breakdown.get('opex', {})
+                    if isinstance(capex_data, dict):
+                        enriched['capex_amount'] = sum(
+                            float(v) for v in capex_data.values() 
+                            if isinstance(v, (int, float))
+                        ) or proposal.amount
+                    if isinstance(opex_data, dict):
+                        enriched['opex_amount'] = sum(
+                            float(v) for v in opex_data.values() 
+                            if isinstance(v, (int, float))
+                        )
+            
+            # Check attachments
+            if hasattr(proposal, 'attachments') and proposal.attachments:
+                enriched['attachment_count'] = len(proposal.attachments)
+                # Check for SOW
+                for attachment in proposal.attachments:
+                    if hasattr(attachment, 'attachment_type'):
+                        attachment_type = attachment.attachment_type.lower()
+                        if 'sow' in attachment_type or 'statement' in attachment_type:
+                            enriched['has_sow'] = True
+                            break
+            
+            enriched_proposals.append(enriched)
+        
+        # Get total count for pagination
+        count_stmt = select(func.count()).select_from(CapExProposal).where(
+            CapExProposal.workspace_id == workspace_id
+        )
+        if status:
+            count_stmt = count_stmt.where(CapExProposal.status == status)
+        if category:
+            count_stmt = count_stmt.where(CapExProposal.category == category)
+        if created_by:
+            count_stmt = count_stmt.where(CapExProposal.created_by == created_by)
+        
+        count_result = await self.session.execute(count_stmt)
+        total_count = count_result.scalar() or 0
+        
+        return {
+            'proposals': enriched_proposals,
+            'total_count': total_count,
+            'workspace': workspace
+        }
     
     @transactional()
     async def update_proposal(

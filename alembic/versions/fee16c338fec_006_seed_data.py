@@ -460,26 +460,47 @@ def upgrade() -> None:
         "approval_matrix": [
             {
                 "min_amount": 0,
-                "max_amount": 50,
+                "max_amount": 5,
                 "levels": [
                     {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48}
                 ]
             },
             {
-                "min_amount": 50,
-                "max_amount": 100,
+                "min_amount": 5,
+                "max_amount": 10,
                 "levels": [
                     {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
                     {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72}
                 ]
             },
             {
-                "min_amount": 100,
-                "max_amount": None,
+                "min_amount": 10,
+                "max_amount": 15,
                 "levels": [
                     {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
                     {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
                     {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96}
+                ]
+            },
+            {
+                "min_amount": 15,
+                "max_amount": 20,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
+                    {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96},
+                    {"level": 4, "name": "Deputy CEO", "role": "DCEO", "timeout_hours": 120}
+                ]
+            },
+            {
+                "min_amount": 20,
+                "max_amount": None,
+                "levels": [
+                    {"level": 1, "name": "General Manager", "role": "GM", "timeout_hours": 48},
+                    {"level": 2, "name": "Vice President", "role": "VP", "timeout_hours": 72},
+                    {"level": 3, "name": "Executive VP", "role": "EVP", "timeout_hours": 96},
+                    {"level": 4, "name": "Deputy CEO", "role": "DCEO", "timeout_hours": 120},
+                    {"level": 5, "name": "Chief Executive Officer", "role": "CEO", "timeout_hours": 168}
                 ]
             }
         ],
