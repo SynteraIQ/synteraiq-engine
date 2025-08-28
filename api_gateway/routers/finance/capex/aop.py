@@ -26,10 +26,7 @@ from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectMetadataResponse
 )
 from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
-from core_platform.auth.rbac import (
-    RequireAdmin, RequireAOPManager, require_any_role, require_permission,
-    RoleGroups, PermissionGroups
-)
+from core_platform.services.core.rbac_service import RbacService
 
 
 logger = logging.getLogger(__name__)
@@ -43,6 +40,36 @@ security = HTTPBearer()
 # Use the common get_current_user from dependencies
 get_current_user = get_current_user_from_deps
 
+def require_aop_permission(permission_key: str):
+    """Helper dependency to check AOP permissions using new RBAC system"""
+    async def permission_checker(
+        current_user: CurrentUser = Depends(get_current_user),
+        session: AsyncSession = Depends(get_async_session)
+    ):
+        rbac_service = RbacService(
+            session=session,
+            current_user_id=current_user.id
+        )
+        
+        has_permission, role_names, message = await rbac_service.check_user_permission(
+            user_id=current_user.id,
+            permission_key=permission_key
+        )
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": f"Access denied. Required permission: {permission_key}",
+                    "code": "INSUFFICIENT_PERMISSION",
+                    "required_permission": permission_key,
+                    "user_roles": role_names
+                }
+            )
+        return True
+    
+    return permission_checker
+
 # ============================================================================
 # Project Endpoints
 # ============================================================================
@@ -52,8 +79,8 @@ get_current_user = get_current_user_from_deps
     response_model=AOPProjectResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create AOP Project",
-    description="Create a new AOP project with optional year allocations. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Create a new AOP project with optional year allocations. Requires AOP create permission.",
+    dependencies=[Depends(require_aop_permission("aop.create"))]
 )
 async def create_project(
     request: AOPProjectWithYearsCreate,
@@ -111,8 +138,8 @@ async def create_project(
     "/projects/{project_id}",
     response_model=AOPProjectResponse,
     summary="Get AOP Project",
-    description="Get a project by ID with all year data and computed fields. Requires AOP viewing permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    description="Get a project by ID with all year data and computed fields. Requires AOP read permission.",
+    dependencies=[Depends(require_aop_permission("aop.read"))]
 )
 async def get_project(
     project_id: UUID,
@@ -154,7 +181,7 @@ async def get_project(
     response_model=List[AOPProjectResponse],
     summary="List AOP Projects",
     description="List all projects for the account with optional filters. Shows department-specific data based on user role.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    dependencies=[Depends(require_aop_permission("aop.read"))]
 )
 async def list_projects(
     dept_id: Optional[UUID] = Query(None, description="Filter by department ID"),
@@ -209,8 +236,8 @@ async def list_projects(
     "/projects/{project_id}",
     response_model=AOPProjectResponse,
     summary="Update AOP Project",
-    description="Update project and/or year allocations. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Update project and/or year allocations. Requires AOP update permission.",
+    dependencies=[Depends(require_aop_permission("aop.update"))]
 )
 async def update_project(
     project_id: UUID,
@@ -268,8 +295,8 @@ async def update_project(
     "/projects/{project_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete AOP Project",
-    description="Soft delete a project and its year allocations. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Soft delete a project and its year allocations. Requires AOP delete permission.",
+    dependencies=[Depends(require_aop_permission("aop.delete"))]
 )
 async def delete_project(
     project_id: UUID,
@@ -311,8 +338,8 @@ async def delete_project(
     "/projects/{project_id}/upload",
     response_model=AOPProjectResponse,
     summary="Upload/Import Project Data",
-    description="Upload new project data and increment version. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Upload new project data and increment version. Requires AOP update permission.",
+    dependencies=[Depends(require_aop_permission("aop.update"))]
 )
 async def upload_project_data(
     project_id: UUID,
@@ -422,8 +449,8 @@ async def update_project_status(
     response_model=List[AOPProjectResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Bulk Create AOP Projects",
-    description="Create multiple AOP projects with their year allocations. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Create multiple AOP projects with their year allocations. Requires AOP create permission.",
+    dependencies=[Depends(require_aop_permission("aop.create"))]
 )
 async def bulk_create_projects(
     projects_data: List[AOPProjectWithYearsCreate],
@@ -473,8 +500,8 @@ async def bulk_create_projects(
 @router.get(
     "/projects/version/latest",
     summary="Get Latest Version",
-    description="Get the highest version number for projects in the account. Requires AOP viewing permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    description="Get the highest version number for projects in the account. Requires AOP read permission.",
+    dependencies=[Depends(require_aop_permission("aop.read"))]
 )
 async def get_latest_version(
     current_user: CurrentUser = Depends(get_current_user),
@@ -506,8 +533,8 @@ async def get_latest_version(
 @router.get(
     "/stats/summary",
     summary="Get Project Statistics",
-    description="Get statistics for projects in the account. Requires AOP viewing permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    description="Get statistics for projects in the account. Requires AOP read permission.",
+    dependencies=[Depends(require_aop_permission("aop.read"))]
 )
 async def get_project_statistics(
     dept_id: Optional[UUID] = Query(None, description="Filter by department"),
@@ -540,8 +567,8 @@ async def get_project_statistics(
 @router.get(
     "/metadata/filters",
     summary="Get Filter Options",
-    description="Get available filter options for projects list (departments, statuses, etc.). Requires AOP viewing permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    description="Get available filter options for projects list (departments, statuses, etc.). Requires AOP read permission.",
+    dependencies=[Depends(require_aop_permission("aop.read"))]
 )
 async def get_filter_metadata(
     current_user: CurrentUser = Depends(get_current_user),
@@ -574,8 +601,8 @@ async def get_filter_metadata(
     "/metadata",
     response_model=AOPProjectMetadataResponse,
     summary="Get Project Metadata",
-    description="Get comprehensive metadata for project filtering and display. Requires AOP viewing permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    description="Get comprehensive metadata for project filtering and display. Requires AOP read permission.",
+    dependencies=[Depends(require_aop_permission("aop.read"))]
 )
 async def get_project_metadata(
     current_user: CurrentUser = Depends(get_current_user),
@@ -733,8 +760,8 @@ async def get_project_metadata(
 @router.post(
     "/upload",
     summary="Upload AOP Projects",
-    description="Upload AOP projects from Excel/CSV file with automatic validation and processing. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Upload AOP projects from Excel/CSV file with automatic validation and processing. Requires AOP create permission.",
+    dependencies=[Depends(require_aop_permission("aop.create"))]
 )
 async def upload_excel(
     file: UploadFile = File(...),
@@ -842,7 +869,7 @@ async def upload_excel(
     response_model=AOPUploadHistoryListResponse,
     summary="Get AOP Upload History",
     description="Get history of AOP file uploads with statistics. Requires AOP viewing permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))],
+    dependencies=[Depends(require_aop_permission("aop.read"))],
     responses={
         200: {"description": "Upload history retrieved successfully"},
         500: {"description": "Server error"}
