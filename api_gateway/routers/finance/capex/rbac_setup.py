@@ -347,10 +347,12 @@ async def create_system_roles(
     
     # Need to check if roles exist first
     from core_platform.repositories import RoleRepository
-    role_repo = RoleRepository(session)
     
     for role_data in SYSTEM_ROLES:
         try:
+            # Use a fresh repository instance for each role to avoid transaction issues
+            role_repo = RoleRepository(session)
+            
             # Check if role already exists in this account
             existing_role = await role_repo.get_by_slug(role_data.code, account_id)
             
@@ -364,6 +366,7 @@ async def create_system_roles(
                     permission_keys=role_data.permissions,
                     current_user_id=user_id
                 )
+                await session.commit()  # Commit after each successful role creation
                 created_roles.append(role_data.code)
                 logger.info(f"Created role: {role_data.code} with {len(role_data.permissions)} permissions")
             else:
@@ -371,8 +374,15 @@ async def create_system_roles(
                 logger.debug(f"Role already exists: {role_data.code}")
                 
         except Exception as e:
-            logger.error(f"Error creating role {role_data.code}: {e}")
-            errors.append(f"{role_data.code}: {str(e)}")
+            # Rollback the failed transaction
+            await session.rollback()
+            logger.error(f"Error creating role {role_data.code}: {e}", exc_info=True)
+            # Include more detail about the error for debugging
+            error_msg = str(e)
+            if "Permission" in error_msg and "not found" in error_msg:
+                errors.append(f"{role_data.code}: Missing permissions - {error_msg}")
+            else:
+                errors.append(f"{role_data.code}: {error_msg[:200]}")  # Truncate long errors
     
     return RbacSetupResponse(
         success=len(errors) == 0,
