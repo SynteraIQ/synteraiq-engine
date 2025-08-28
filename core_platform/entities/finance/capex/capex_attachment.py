@@ -10,12 +10,12 @@ from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, Index
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship, validates
 from datetime import datetime, timezone
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import StandardEntityMixin
+from core_platform.entities.mixins import WorkspaceEntityMixin
 
 
 class AttachmentType(str, enum.Enum):
@@ -27,12 +27,13 @@ class AttachmentType(str, enum.Enum):
     OTHER = "other"
 
 
-class CapExAttachment(BaseEntity, StandardEntityMixin):
+class CapExAttachment(BaseEntity, WorkspaceEntityMixin):
     """
     CapEx Attachment Entity
     
     Represents file attachments associated with CapEx proposals.
     Tracks metadata about uploaded files without storing the actual file content.
+    Now includes AI processing capabilities for text extraction, embeddings, and summaries.
     """
     
     __tablename__ = "capex_attachments"
@@ -40,6 +41,10 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
         Index('ix_capex_attachments_proposal', 'proposal_id'),
         Index('ix_capex_attachments_account', 'account_id'),
         Index('ix_capex_attachments_uploaded_at', 'uploaded_at'),
+        Index('ix_capex_attachments_file_path', 'file_path'),
+        Index('ix_capex_attachments_checksum', 'checksum'),
+        Index('ix_capex_attachments_extracted_text', 'extracted_text', postgresql_using='gin'),
+        Index('ix_capex_attachments_vector_embeddings', 'vector_embeddings', postgresql_using='gin'),
     )
     
     # Link to proposal
@@ -69,6 +74,19 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
         comment="File size in bytes"
     )
     
+    # File path and integrity
+    file_path = Column(
+        String(1000),
+        nullable=True,
+        comment="File path in storage system (e.g., /data/attachments/2024/12/uuid/filename.pdf)"
+    )
+    
+    checksum = Column(
+        String(64),
+        nullable=True,
+        comment="SHA-256 hash for file integrity verification"
+    )
+    
     # Storage reference
     storage_path = Column(
         String(500),
@@ -91,7 +109,7 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
     )
     
     uploaded_at = Column(
-        DateTime,
+        DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
         comment="Timestamp when file was uploaded"
@@ -108,6 +126,31 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
         String(50),
         nullable=True,
         comment="Type of attachment (e.g., 'quote', 'specification', 'approval')"
+    )
+    
+    # AI Processing Results
+    extracted_text = Column(
+        Text,
+        nullable=True,
+        comment="Extracted text content from the document for LLM processing"
+    )
+    
+    vector_embeddings = Column(
+        JSONB,
+        nullable=True,
+        comment="Vector embeddings for semantic search and similarity matching"
+    )
+    
+    ai_summary = Column(
+        Text,
+        nullable=True,
+        comment="AI-generated summary of the document content"
+    )
+    
+    ai_metadata = Column(
+        JSONB,
+        nullable=True,
+        comment="Structured metadata extracted by AI (amounts, dates, entities, etc.)"
     )
     
     # Relationships
@@ -151,6 +194,23 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
         """Check if file type is acceptable for CapEx"""
         return self.is_document or self.is_image
     
+    @property
+    def has_ai_processing(self) -> bool:
+        """Check if AI processing has been completed"""
+        return bool(self.extracted_text or self.vector_embeddings or self.ai_summary)
+    
+    @property
+    def ai_processing_status(self) -> str:
+        """Get the status of AI processing"""
+        if not self.has_ai_processing:
+            return "not_processed"
+        elif self.extracted_text and self.vector_embeddings and self.ai_summary:
+            return "fully_processed"
+        elif self.extracted_text and self.vector_embeddings:
+            return "partially_processed"
+        else:
+            return "minimally_processed"
+    
     # ========== Validations ==========
     @validates('file_size')
     def validate_file_size(self, key, value):
@@ -171,6 +231,13 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
             # Allow custom types but log warning
             import logging
             logging.warning(f"Non-standard attachment type: {value}")
+        return value
+    
+    @validates('checksum')
+    def validate_checksum(self, key, value):
+        """Validate checksum format (SHA-256 should be 64 characters)"""
+        if value and len(value) != 64:
+            raise ValueError("Checksum must be 64 characters (SHA-256)")
         return value
     
     def __repr__(self):
