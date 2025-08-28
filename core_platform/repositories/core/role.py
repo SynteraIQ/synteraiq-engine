@@ -141,11 +141,11 @@ class RoleRepository(BaseRepository[Role]):
         
         await self.session.flush()
         
-        # Load permissions relationship
+        # Load permissions relationship with eager loading of Permission objects
         stmt = select(Role).where(
             Role.id == role.id
         ).options(
-            selectinload(Role.permissions)
+            selectinload(Role.role_permissions).selectinload(RolePermission.permission)
         )
         result = await self.session.execute(stmt)
         return result.scalar_one()
@@ -258,14 +258,14 @@ class RoleRepository(BaseRepository[Role]):
                     self.model.account_id == account_id
                 )
             ).options(
-                selectinload(Role.permissions)
+                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
             )
         else:
             # Get only global roles
             stmt = select(self.model).where(
                 self.model.account_id.is_(None)
             ).options(
-                selectinload(Role.permissions)
+                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
             )
         
         result = await self.session.execute(stmt)
@@ -279,7 +279,7 @@ class RoleRepository(BaseRepository[Role]):
             List of all roles
         """
         stmt = select(self.model).options(
-            selectinload(Role.permissions)
+            selectinload(Role.role_permissions).selectinload(RolePermission.permission)
         ).order_by(Role.name)
         
         result = await self.session.execute(stmt)

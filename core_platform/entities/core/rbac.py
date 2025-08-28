@@ -45,6 +45,14 @@ class Role(BaseEntity, StandardEntityMixin, AuditMixin):
 
     role_permissions = relationship("RolePermission", back_populates="role", cascade="all, delete-orphan")
     user_roles       = relationship("UserRole", back_populates="role", cascade="all, delete-orphan")
+    
+    # Convenience property to access permissions directly
+    @property
+    def permissions(self):
+        """Get list of permissions for this role"""
+        if not self.role_permissions:
+            return []
+        return [rp.permission for rp in self.role_permissions if rp.permission]
 
 
 class Permission(BaseEntity, StandardEntityMixin, AuditMixin):
