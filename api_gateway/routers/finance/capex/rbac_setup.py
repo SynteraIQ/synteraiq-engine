@@ -85,14 +85,17 @@ class AccountRbacSetupResponse(BaseModel):
 # ==================== Data Definitions ====================
 
 # Define the role hierarchy based on your RBAC matrix
+# Using standard dot-notation permissions that match our seed data
 SYSTEM_ROLES: List[RoleData] = [
     RoleData(
         code="spg_admin",
         name="SPG Team/Assistant Admin",
         description="Full system access - AOP Management, Proposal Management, User Management, Audit Access",
         permissions=[
-            "aop_full_access", "proposal_full_access", "approval_limited",
-            "user_management", "audit_view", "demo_data_management"
+            "aop.create", "aop.read", "aop.update", "aop.delete", "aop.approve",
+            "proposal.create", "proposal.read", "proposal.update", "proposal.delete", "proposal.approve",
+            "user.create", "user.read", "user.update", "user.delete",
+            "workspace.create", "workspace.read", "workspace.update", "workspace.delete"
         ]
     ),
     RoleData(
@@ -100,8 +103,10 @@ SYSTEM_ROLES: List[RoleData] = [
         name="IT/System Admin",
         description="System administration - User Management, Audit Access",
         permissions=[
-            "user_management", "system_admin", "audit_view",
-            "aop_view", "proposal_view_all"
+            "user.create", "user.read", "user.update", "user.delete",
+            "account.read", "account.update",
+            "workspace.read", "workspace.update",
+            "aop.read", "proposal.read"
         ]
     ),
     RoleData(
@@ -109,7 +114,8 @@ SYSTEM_ROLES: List[RoleData] = [
         name="Initiator - All Departments",
         description="Create and manage proposals",
         permissions=[
-            "proposal_full_access", "aop_view_dept", "approval_limited"
+            "proposal.create", "proposal.read", "proposal.update", "proposal.submit",
+            "aop.read", "capex.create", "capex.read", "capex.update"
         ]
     ),
     RoleData(
@@ -117,7 +123,8 @@ SYSTEM_ROLES: List[RoleData] = [
         name="General Manager",
         description="Department head with approval authority",
         permissions=[
-            "aop_view", "proposal_view_dept", "approval_authority"
+            "aop.read", "proposal.read", "proposal.approve",
+            "capex.read", "capex.approve", "workflow.read", "workflow.execute"
         ]
     ),
     RoleData(
@@ -125,7 +132,8 @@ SYSTEM_ROLES: List[RoleData] = [
         name="Vice President",
         description="VP level approval authority",
         permissions=[
-            "aop_view", "proposal_view_dept", "approval_authority"
+            "aop.read", "proposal.read", "proposal.approve",
+            "capex.read", "capex.approve", "workflow.read", "workflow.execute"
         ]
     ),
     RoleData(
@@ -133,7 +141,8 @@ SYSTEM_ROLES: List[RoleData] = [
         name="Executive Vice President",
         description="EVP level approval authority",
         permissions=[
-            "aop_view", "proposal_view_dept", "approval_authority"
+            "aop.read", "proposal.read", "proposal.approve",
+            "capex.read", "capex.approve", "workflow.read", "workflow.execute"
         ]
     ),
     RoleData(
@@ -141,7 +150,10 @@ SYSTEM_ROLES: List[RoleData] = [
         name="Deputy CEO",
         description="Deputy CEO with final approval for >20L",
         permissions=[
-            "aop_view", "proposal_view_all", "approval_final", "audit_view"
+            "aop.read", "aop.approve",
+            "proposal.read", "proposal.approve", "proposal.review",
+            "capex.read", "capex.approve",
+            "workflow.read", "workflow.execute"
         ]
     ),
     RoleData(
@@ -149,33 +161,21 @@ SYSTEM_ROLES: List[RoleData] = [
         name="Chief Executive Officer",
         description="Ultimate approval authority",
         permissions=[
-            "aop_view", "proposal_view_all", "approval_final", "audit_view"
+            "aop.read", "aop.approve",
+            "proposal.read", "proposal.approve", "proposal.review",
+            "capex.read", "capex.approve",
+            "workflow.read", "workflow.execute"
         ]
     )
 ]
 
 # Define system permissions based on RBAC matrix
+# These should match what's already in our seed data migration (fee16c338fec_006_seed_data.py)
+# We're not creating new permissions here, just documenting what should exist
 SYSTEM_PERMISSIONS: List[PermissionData] = [
-    # AOP Management Permissions
-    PermissionData(code="aop_full_access", description="Full access to AOP management (Create/Edit/Delete/Export)"),
-    PermissionData(code="aop_view", description="View AOP data only"),
-    PermissionData(code="aop_view_dept", description="View AOP data for own department"),
-    
-    # Proposal Management Permissions
-    PermissionData(code="proposal_full_access", description="Full access to proposals (Create/Edit/Delete)"),
-    PermissionData(code="proposal_view_dept", description="View proposals from own department"),
-    PermissionData(code="proposal_view_all", description="View all proposals across departments"),
-    
-    # Approval Permissions
-    PermissionData(code="approval_limited", description="Limited approval access (View/Comment/Update)"),
-    PermissionData(code="approval_authority", description="Approval authority as per DoP matrix"),
-    PermissionData(code="approval_final", description="Final approval authority"),
-    
-    # Administrative Permissions
-    PermissionData(code="user_management", description="Create and manage users"),
-    PermissionData(code="system_admin", description="System administration access"),
-    PermissionData(code="audit_view", description="View audit logs and history"),
-    PermissionData(code="demo_data_management", description="Create and manage demo data")
+    # Note: These permissions should already exist from seed data migration
+    # This list is kept empty to avoid creating duplicates
+    # The seed data migration creates all necessary permissions with dot notation
 ]
 
 # Default users for demo - Indian names for GMR Group
@@ -253,62 +253,63 @@ async def check_admin_permission(user_id: UUID, session: AsyncSession) -> bool:
 @router.post(
     "/permissions",
     response_model=RbacSetupResponse,
-    summary="Create System Permissions",
-    description="Create all system permissions defined in the RBAC matrix"
+    summary="Check System Permissions",
+    description="Check that all required system permissions exist (created by seed data migration)"
 )
 async def create_system_permissions(
     session: AsyncSession = Depends(get_async_session),
     account_id: UUID = Depends(get_account_id),
     user_id: UUID = Depends(get_user_id)
 ) -> RbacSetupResponse:
-    """Create system permissions using PermissionRepository"""
+    """Check that system permissions exist (they should be created by seed data migration)"""
     
     if not await check_admin_permission(user_id, session):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
-                "message": "Only administrators can create system permissions",
+                "message": "Only administrators can check system permissions",
                 "code": "INSUFFICIENT_PERMISSIONS"
             }
         )
     
-    created_permissions = []
-    skipped_permissions = []
+    # List of expected permissions from seed data
+    expected_permissions = [
+        "account.create", "account.read", "account.update", "account.delete",
+        "user.create", "user.read", "user.update", "user.delete",
+        "workspace.create", "workspace.read", "workspace.update", "workspace.delete",
+        "capex.create", "capex.read", "capex.update", "capex.delete", "capex.approve",
+        "aop.create", "aop.read", "aop.update", "aop.delete", "aop.approve",
+        "proposal.create", "proposal.read", "proposal.update", "proposal.delete", 
+        "proposal.approve", "proposal.submit", "proposal.review",
+        "workflow.create", "workflow.read", "workflow.execute"
+    ]
+    
+    found_permissions = []
+    missing_permissions = []
     errors = []
     
     perm_repo = PermissionRepository(session)
     
-    for perm_data in SYSTEM_PERMISSIONS:
+    for perm_key in expected_permissions:
         try:
             # Check if permission exists for this account
-            existing = await perm_repo.get_by_key(perm_data.code, account_id=account_id)
+            existing = await perm_repo.get_by_key(perm_key, account_id=account_id)
             
-            if not existing:
-                # Create permission with account_id
-                permission = await perm_repo.create(
-                    key=perm_data.code,
-                    description=perm_data.description,
-                    account_id=account_id,
-                    created_by=user_id,
-                    updated_by=user_id
-                )
-                created_permissions.append(perm_data.code)
-                logger.info(f"Created permission: {perm_data.code}")
+            if existing:
+                found_permissions.append(perm_key)
             else:
-                skipped_permissions.append(perm_data.code)
-                logger.debug(f"Permission already exists: {perm_data.code}")
+                missing_permissions.append(perm_key)
+                logger.warning(f"Expected permission not found: {perm_key}")
                 
         except Exception as e:
-            logger.error(f"Error creating permission {perm_data.code}: {e}")
-            errors.append(f"{perm_data.code}: {str(e)}")
-    
-    await session.commit()
+            logger.error(f"Error checking permission {perm_key}: {e}")
+            errors.append(f"{perm_key}: {str(e)}")
     
     return RbacSetupResponse(
-        success=len(errors) == 0,
-        message=f"Created {len(created_permissions)} permissions",
-        created=created_permissions,
-        skipped=skipped_permissions,
+        success=len(missing_permissions) == 0 and len(errors) == 0,
+        message=f"Found {len(found_permissions)} permissions, missing {len(missing_permissions)}",
+        created=found_permissions,  # Use 'created' to show found permissions
+        skipped=missing_permissions,  # Use 'skipped' to show missing permissions
         errors=errors
     )
 
