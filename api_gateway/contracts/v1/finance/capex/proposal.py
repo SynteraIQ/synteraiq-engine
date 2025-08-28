@@ -95,7 +95,10 @@ class CreateProposalRequest(BaseRequest):
     
     department_id: Optional[UUID] = Field(
         None,
-        description="Department ID for the proposal (required for unbudgeted, optional for budgeted - defaults to AOP project's department)"
+        description="""Department ID for the proposal.
+        - REQUIRED for unbudgeted proposals (no AOP to inherit from)
+        - OPTIONAL for budgeted proposals (defaults to AOP project's department)
+        - Can be used to override AOP department for cross-department initiatives"""
     )
     
     # Budget Amount (single currency - MVP approach)
@@ -215,10 +218,14 @@ class CreateProposalRequest(BaseRequest):
     
     @model_validator(mode='after')
     def validate_category_and_aop(self):
-        """Validate AOP linking requirements"""
+        """
+        Validate department and AOP linking requirements:
+        - Budgeted proposals: Must have AOP project ID (department comes from AOP)
+        - Unbudgeted proposals: Must have department ID (no AOP to inherit from)
+        """
         import logging
         logger = logging.getLogger(__name__)
-        logger.info(f"[VALIDATOR] category_and_aop - Category: '{self.category}', AOP Project ID: '{self.aop_project_id}'")
+        logger.info(f"[VALIDATOR] category_and_aop - Category: '{self.category}', AOP Project ID: '{self.aop_project_id}', Department ID: '{self.department_id}'")
         
         if self.category == "budgeted" and not self.aop_project_id:
             logger.error(f"[VALIDATOR] category_and_aop - FAILED: Budgeted proposal requires AOP project ID")
@@ -226,10 +233,18 @@ class CreateProposalRequest(BaseRequest):
             logger.error(f"  AOP Project ID: {self.aop_project_id}")
             raise ValueError("AOP project ID is required for budgeted proposals. Either provide aop_project_id or change category to 'unbudgeted'")
         
-        if self.category == "unbudgeted" and self.aop_project_id:
-            # Just log a warning but don't fail - we'll ignore the AOP ID
-            logger.warning(f"[VALIDATOR] category_and_aop - WARNING: Unbudgeted proposal has AOP project ID")
-            logger.warning(f"  Category: {self.category}")
+        if self.category == "unbudgeted":
+            if self.aop_project_id:
+                # Just log a warning but don't fail - we'll ignore the AOP ID
+                logger.warning(f"[VALIDATOR] category_and_aop - WARNING: Unbudgeted proposal has AOP project ID (will be ignored)")
+                logger.warning(f"  Category: {self.category}")
+            
+            # Unbudgeted proposals MUST have department_id
+            if not self.department_id:
+                logger.error(f"[VALIDATOR] category_and_aop - FAILED: Unbudgeted proposal requires department ID")
+                logger.error(f"  Category: {self.category}")
+                logger.error(f"  Department ID: {self.department_id}")
+                raise ValueError("Department ID is required for unbudgeted proposals. Please select the department that will own this proposal.")
             logger.warning(f"  AOP Project ID: {self.aop_project_id}")
             logger.warning(f"  The AOP project ID will be ignored for unbudgeted proposals")
             # Clear the AOP project ID for unbudgeted proposals
