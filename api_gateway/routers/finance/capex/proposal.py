@@ -5,10 +5,11 @@ Simplified CapEx proposal management endpoints.
 """
 
 import logging
-from typing import Optional
+from typing import Optional, List
 from uuid import UUID
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, File, UploadFile, Form
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
@@ -172,8 +173,20 @@ async def get_proposal(
 
 @router.post("", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
-    request: CreateProposalRequest,
-    raw_request: Request,  # Add raw request to access body
+    name: str = Form(...),
+    description: Optional[str] = Form(None),
+    justification: Optional[str] = Form(None),
+    payback_roi: Optional[str] = Form(None),
+    notes_for_approval: Optional[str] = Form(None),
+    category: str = Form(...),
+    aop_project_id: Optional[str] = Form(None),
+    workspace_id: Optional[str] = Form(None),
+    amount: float = Form(...),
+    cost_breakdown: Optional[str] = Form(None),
+    priority: str = Form(...),
+    expected_completion_date: Optional[str] = Form(None),
+    files: List[UploadFile] = File(default=[]),
+    context: Optional[str] = Form(None),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
@@ -192,65 +205,116 @@ async def create_proposal(
         )
     
     try:
-        # Log the incoming request with detailed field information
-        logger.info("="*60)
-        logger.info("CREATE PROPOSAL REQUEST")
-        logger.info("="*60)
-        logger.info(f"User: {current_user.email} (ID: {current_user.id})")
-        logger.info(f"Account ID: {current_user.account_id}")
-        logger.info(f"Workspace ID: {current_user.workspace_id}")
+        # Validate required fields
+        if not name or not name.strip():
+            raise HTTPException(status_code=400, detail="Name is required")
+        if not category or not category.strip():
+            raise HTTPException(status_code=400, detail="Category is required")
+        if not priority or not priority.strip():
+            raise HTTPException(status_code=400, detail="Priority is required")
+        if amount <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than 0")
         
-        # Log raw request body to see all fields including ignored ones
-        try:
-            import json
-            raw_body = await raw_request.body()
-            if raw_body:
-                raw_data = json.loads(raw_body)
-                logger.info("\nRaw Request Body (including any ignored fields):")
-                for field, value in raw_data.items():
-                    logger.info(f"  {field}: {value}")
-                
-                # Check for commonly mistaken fields
-                ignored_fields = []
-                model_fields = CreateProposalRequest.model_fields  # Access from class, not instance
-                for field in raw_data.keys():
-                    if field not in model_fields:
-                        ignored_fields.append(field)
-                
-                if ignored_fields:
-                    logger.warning(f"\n⚠️  Ignored extra fields: {', '.join(ignored_fields)}")
-                    logger.warning("  These fields are not part of the contract and will be ignored")
-                    if 'status' in ignored_fields:
-                        logger.info("  Note: 'status' is automatically set to 'draft' for new proposals")
-        except Exception as e:
-            logger.debug(f"Could not parse raw body: {e}")
+        # Convert string UUIDs to UUID objects if provided
+        aop_project_uuid = None
+        if aop_project_id:
+            try:
+                aop_project_uuid = UUID(aop_project_id)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid aop_project_id format")
         
-        logger.info("\nProcessed Request Fields:")
-        request_data = request.model_dump()
-        for field, value in request_data.items():
-            logger.info(f"  {field}: {value}")
-        logger.info("="*60)
-
+        workspace_uuid = current_user.workspace_id
+        if workspace_id:
+            try:
+                workspace_uuid = UUID(workspace_id)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid workspace_id format")
+        
+        # Convert datetime string to datetime object if provided
+        completion_date = None
+        if expected_completion_date:
+            try:
+                completion_date = datetime.fromisoformat(expected_completion_date.replace('Z', '+00:00'))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid expected_completion_date format")
+        
         service = CapExProposalService(session)
 
-        # Direct call to service with request fields (note: entity uses 'name' not 'title')
+        # Direct call to service with form fields
         proposal = await service.create_proposal(
             session=session,
-            name=request.name,  # Entity field is 'name' not 'title'
-            description=request.description,
-            requested_amount=request.amount,
-            category=request.category,
-            priority=request.priority,
-            justification=request.justification,
-            workspace_id=current_user.workspace_id,
+            name=name,  # Entity field is 'name' not 'title'
+            description=description,
+            requested_amount=amount,
+            category=category,
+            priority=priority,
+            justification=justification,
+            workspace_id=workspace_uuid,
             created_by=current_user.id,
-            aop_project_id=request.aop_project_id,
-            department_id=request.department_id,
-            payback_roi=request.payback_roi,
-            notes_for_approval=request.notes_for_approval
+            aop_project_id=aop_project_uuid,
+            payback_roi=payback_roi,
+            notes_for_approval=notes_for_approval, 
+            expected_completion_date=completion_date
         )
-
-        # Direct conversion from entity to response
+        
+        # Commit the proposal to ensure it's saved and we have the ID
+        await session.commit()
+        logger.info(f"Proposal created and committed with ID: {proposal.id}")
+        
+        # Handle file uploads and context if provided
+        if files:
+            # Handle both single file and multiple files
+            file_list = [files] if not isinstance(files, list) else files
+            valid_files = [f for f in file_list if f and f.filename and f.size and f.size > 0]
+            
+            if valid_files:
+                logger.info(f"Processing {len(valid_files)} file uploads")
+                logger.info(f"Context provided: {context}")
+                
+                try:
+                    # Import attachment service
+                    from core_platform.services.finance.capex.attachment_service import AttachmentService
+                    attachment_service = AttachmentService(session)
+                    
+                    uploaded_attachments = []
+                    for file in valid_files:
+                        try:
+                            logger.info(f"Uploading file: {file.filename} ({file.size} bytes)")
+                            
+                            # Upload the file with context
+                            attachment = await attachment_service.upload_attachment(
+                                file=file,
+                                proposal_id=proposal.id,
+                                uploaded_by=current_user.id,
+                                account_id=current_user.account_id,
+                                workspace_id=current_user.workspace_id,
+                                description=context or f"Uploaded with proposal creation",
+                                attachment_type="proposal_document"
+                            )
+                            
+                            uploaded_attachments.append(attachment)
+                            logger.info(f"File uploaded successfully: {attachment.file_name}")
+                            logger.info(f"Attachment ID: {attachment.id}")
+                            
+                        except Exception as e:
+                            logger.error(f"Failed to upload file {file.filename}: {e}")
+                            # Continue with other files, don't fail the entire proposal creation
+                    
+                    # Commit all attachments
+                    if uploaded_attachments:
+                        await session.commit()
+                        logger.info(f"All {len(uploaded_attachments)} attachments committed successfully")
+                    
+                except Exception as e:
+                    logger.error(f"Failed to initialize attachment service: {e}")
+                    logger.warning("Proposal created but file uploads failed")
+                    # Don't fail the entire proposal creation if attachment service fails
+            else:
+                logger.info("No valid files to upload")
+        else:
+            logger.info("No files provided for upload")
+        
+        # Return the proposal response
         return ProposalResponse.from_entity(proposal)
     except Exception as e:
         logger.error(f"Error creating proposal: {str(e)}", exc_info=True)

@@ -15,7 +15,7 @@ from sqlalchemy.orm import relationship, validates
 from datetime import datetime, timezone
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import StandardEntityMixin
+from core_platform.entities.mixins import WorkspaceEntityMixin
 
 
 class AttachmentType(str, enum.Enum):
@@ -27,7 +27,7 @@ class AttachmentType(str, enum.Enum):
     OTHER = "other"
 
 
-class CapExAttachment(BaseEntity, StandardEntityMixin):
+class CapExAttachment(BaseEntity, WorkspaceEntityMixin):
     """
     CapEx Attachment Entity
     
@@ -109,7 +109,7 @@ class CapExAttachment(BaseEntity, StandardEntityMixin):
     )
     
     uploaded_at = Column(
-        DateTime,
+        DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
         comment="Timestamp when file was uploaded"
