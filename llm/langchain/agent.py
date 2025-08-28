@@ -107,4 +107,18 @@ class LangChainAgent:
     - Workspace: {context.get('workspace_id', 'unknown')}
     - Capabilities: {', '.join(context.get('capabilities', []))}
 
+    BUDGET TOOLS GUIDANCE:
+    When users ask about budgets, projects, or financial information:
+    
+    1. For comprehensive workspace overview: Use `get_workspace_budget_summary` tool
+    2. For all projects with budgets: Use `list_workspace_projects` tool  
+    3. For specific project details: Use `get_project_budget` tool
+    4. For department summaries: Use `get_department_budget` tool
+    
+    Always provide complete financial context including:
+    - Total budgets, spent amounts, and remaining amounts
+    - Number of projects and departments
+    - Individual project breakdowns when relevant
+    - Department-level summaries when requested
+    
     Be helpful, accurate, and use tools when needed. If a tool fails, provide a helpful response based on your knowledge."""

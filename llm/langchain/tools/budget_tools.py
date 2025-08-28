@@ -52,7 +52,7 @@ class GetProjectBudgetTool(BaseTool):
                 # Find project by name (case-insensitive search)
                 matching_projects = [
                     p for p in workspace_projects 
-                    if project_name.lower() in p.name.lower() or project_name.lower() in p.project_no.lower()
+                    if project_name.lower() in p.name.lower()
                 ]
                 
                 self.logger.info(f"Found {len(matching_projects)} matching projects")
@@ -61,8 +61,17 @@ class GetProjectBudgetTool(BaseTool):
                     project = matching_projects[0]  # Take first match
                     self.logger.info(f"Project ===============++>: {project}")
                     
+                    # Calculate budget metrics
+                    total_budget = getattr(project, 'total_budget', 0) or 0
+                    spent_budget = getattr(project, 'spent_budget', 0) or 0
+                    remaining_budget = total_budget - spent_budget
+                    
                     return f"""Project '{project.name}' (ID: {project.project_no}):
-- Total Budget: {project.total_budget}"""
+- Total Budget: ${total_budget:,.2f}
+- Spent Budget: ${spent_budget:,.2f}
+- Remaining Budget: ${remaining_budget:,.2f}
+- Status: {project.status}
+- Department: {project.department_entity.name if project.department_entity else 'Unknown'}"""
                     
                 else:
                     # Return all available projects so AI can see what's available
@@ -79,9 +88,6 @@ Available projects in this workspace:
 Total projects in workspace: {len(workspace_projects)}
 
 Please try searching with a different project name or check the list above."""
-            
-            # Fallback to mock response if service not available
-            return f"Project '{project_name}' budget: $500,000 allocated, $300,000 spent, $200,000 remaining"
             
         except Exception as e:
             error_msg = f"Error getting budget for project '{project_name}': {str(e)}"
@@ -135,9 +141,26 @@ class GetDepartmentBudgetTool(BaseTool):
                 ]
                 
                 if dept_projects:
+                    # Calculate department totals
+                    dept_total_budget = sum(getattr(p, 'total_budget', 0) or 0 for p in dept_projects)
+                    dept_spent_budget = sum(getattr(p, 'spent_budget', 0) or 0 for p in dept_projects)
+                    dept_remaining_budget = dept_total_budget - dept_spent_budget
+                    
+                    # Individual project details
+                    project_details = "\n".join([
+                        f"  • {p.name}: ${getattr(p, 'total_budget', 0) or 0:,.2f}"
+                        for p in dept_projects
+                    ])
                     
                     return f"""Department '{department_name}' Budget Summary:
-- Total Budget: {dept_projects.total_budget}"""
+- Total Department Budget: ${dept_total_budget:,.2f}
+- Total Spent: ${dept_spent_budget:,.2f}
+- Total Remaining: ${dept_remaining_budget:,.2f}
+- Number of Projects: {len(dept_projects)}
+
+Individual Project Budgets:
+{project_details}"""
+
                 else:
                     # Show all available departments if none match
                     all_departments = set()
@@ -155,10 +178,7 @@ Available departments in this workspace:
 Total projects in workspace: {len(workspace_projects)}
 
 Please try searching with a different department name or check the list above."""
-            
-            # Fallback to mock response if service not available
-            return f"Department '{department_name}' total budget: $2,500,000"
-            
+                        
         except Exception as e:
             error_msg = f"Error getting budget for department '{department_name}': {str(e)}"
             if self.logger:
@@ -171,7 +191,7 @@ class ListWorkspaceProjectsInput(BaseModel):
 
 class ListWorkspaceProjectsTool(BaseTool):
     name: str = "list_workspace_projects"
-    description: str = "List all projects in a specific workspace with their basic information"
+    description: str = "List all projects in a specific workspace with their basic information and budget details"
     args_schema: Type[BaseModel] = ListWorkspaceProjectsInput
     
     logger: Any = Field(default=None, exclude=True)
@@ -187,7 +207,7 @@ class ListWorkspaceProjectsTool(BaseTool):
         return "Use async version for actual data"
     
     async def _arun(self, workspace_id: str, account_id: str) -> str:
-        """List all projects in a workspace"""
+        """List all projects in a workspace with comprehensive budget information"""
         try:
             if self.logger:
                 self.logger.info(f"Listing projects for workspace: {workspace_id}")
@@ -200,15 +220,53 @@ class ListWorkspaceProjectsTool(BaseTool):
                 )
                 
                 if projects:
-                    project_list = "\n".join([
-                        f"- {p.name} (ID: {p.project_no}, Status: {p.status}, Department: {p.department_entity.name if p.department_entity else 'Unknown'})"
-                        for p in projects
-                    ])
+                    # Calculate workspace totals
+                    total_workspace_budget = sum(getattr(p, 'total_budget', 0) or 0 for p in projects)
+                    total_workspace_spent = sum(getattr(p, 'spent_budget', 0) or 0 for p in projects)
+                    total_workspace_remaining = total_workspace_budget - total_workspace_spent
                     
-                    return f"""Projects in Workspace {workspace_id}:
-{project_list}
+                    # Group projects by department
+                    dept_projects = {}
+                    for p in projects:
+                        dept_name = p.department_entity.name if p.department_entity else 'Unknown'
+                        if dept_name not in dept_projects:
+                            dept_projects[dept_name] = []
+                        dept_projects[dept_name].append(p)
+                    
+                    # Create detailed project list with budgets
+                    project_list = []
+                    for dept_name, dept_proj_list in sorted(dept_projects.items()):
+                        dept_total = sum(getattr(p, 'total_budget', 0) or 0 for p in dept_proj_list)
+                        project_list.append(f"\n📁 {dept_name} (Total: ${dept_total:,.2f}):")
+                        
+                        for p in sorted(dept_proj_list, key=lambda x: x.name):
+                            budget = getattr(p, 'total_budget', 0) or 0
+                            spent = getattr(p, 'spent_budget', 0) or 0
+                            remaining = budget - spent
+                            project_list.append(
+                                f"  • {p.name} (ID: {p.project_no})"
+                                f"\n    Budget: ${budget:,.2f} | Spent: ${spent:,.2f} | Remaining: ${remaining:,.2f}"
+                                f"\n    Status: {p.status}"
+                            )
+                    
+                    project_summary = "\n".join(project_list)
+                    
+                    return f"""📊 Workspace {workspace_id} - Complete Project Budget Summary
 
-Total Projects: {len(projects)}"""
+💰 Total Workspace Budget: ${total_workspace_budget:,.2f}
+💸 Total Spent: ${total_workspace_spent:,.2f}
+💵 Total Remaining: ${total_workspace_remaining:,.2f}
+📈 Number of Projects: {len(projects)}
+🏢 Number of Departments: {len(dept_projects)}
+
+{project_summary}
+
+---
+💡 You can ask me about:
+- Individual project budgets
+- Department budget summaries
+- Total workspace financial overview
+- Project status and details"""
                 else:
                     return f"No projects found in workspace {workspace_id}"
             
@@ -216,6 +274,110 @@ Total Projects: {len(projects)}"""
             
         except Exception as e:
             error_msg = f"Error listing workspace projects: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return error_msg
+
+class GetWorkspaceBudgetSummaryInput(BaseModel):
+    workspace_id: str = Field(description="Workspace ID to get budget summary for")
+    account_id: str = Field(description="Account ID for multi-tenant isolation")
+
+class GetWorkspaceBudgetSummaryTool(BaseTool):
+    name: str = "get_workspace_budget_summary"
+    description: str = "Get comprehensive budget summary for entire workspace including totals and department breakdowns"
+    args_schema: Type[BaseModel] = GetWorkspaceBudgetSummaryInput
+    
+    logger: Any = Field(default=None, exclude=True)
+    aop_service: Any = Field(default=None, exclude=True)
+    
+    def __init__(self, aop_service=None, **kwargs):
+        super().__init__(**kwargs)
+        self.aop_service = aop_service
+        self.logger = get_logger(__name__)
+    
+    def _run(self, workspace_id: str, account_id: str) -> str:
+        """Get workspace budget summary synchronously"""
+        return "Use async version for actual data"
+    
+    async def _arun(self, workspace_id: str, account_id: str) -> str:
+        """Get comprehensive workspace budget summary"""
+        try:
+            if self.logger:
+                self.logger.info(f"Getting budget summary for workspace: {workspace_id}")
+            
+            if self.aop_service:
+                projects = await self.aop_service.list_projects(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    limit=100
+                )
+                
+                if projects:
+                    # Calculate workspace totals
+                    total_budget = sum(getattr(p, 'total_budget', 0) or 0 for p in projects)
+                    total_spent = sum(getattr(p, 'spent_budget', 0) or 0 for p in projects)
+                    total_remaining = total_budget - total_spent
+                    
+                    # Group by department and calculate department totals
+                    dept_summary = {}
+                    for p in projects:
+                        dept_name = p.department_entity.name if p.department_entity else 'Unknown'
+                        if dept_name not in dept_summary:
+                            dept_summary[dept_name] = {
+                                'total_budget': 0,
+                                'total_spent': 0,
+                                'project_count': 0,
+                                'projects': []
+                            }
+                        
+                        budget = getattr(p, 'total_budget', 0) or 0
+                        spent = getattr(p, 'spent_budget', 0) or 0
+                        
+                        dept_summary[dept_name]['total_budget'] += budget
+                        dept_summary[dept_name]['total_spent'] += spent
+                        dept_summary[dept_name]['project_count'] += 1
+                        dept_summary[dept_name]['projects'].append({
+                            'name': p.name,
+                            'budget': budget,
+                            'spent': spent,
+                            'remaining': budget - spent,
+                            'status': p.status
+                        })
+                    
+                    # Create department breakdown
+                    dept_breakdown = []
+                    for dept_name, dept_data in sorted(dept_summary.items()):
+                        remaining = dept_data['total_budget'] - dept_data['total_spent']
+                        dept_breakdown.append(
+                            f"🏢 {dept_name}:"
+                            f"\n   Budget: ${dept_data['total_budget']:,.2f}"
+                            f"\n   Spent: ${dept_data['total_spent']:,.2f}"
+                            f"\n   Remaining: ${remaining:,.2f}"
+                            f"\n   Projects: {dept_data['project_count']}"
+                        )
+                    
+                    dept_summary_text = "\n\n".join(dept_breakdown)
+                    
+                    return f"""📊 Workspace {workspace_id} - Budget Summary
+
+💰 Total Workspace Budget: ${total_budget:,.2f}
+💸 Total Spent: ${total_spent:,.2f}
+💵 Total Remaining: ${total_remaining:,.2f}
+📈 Total Projects: {len(projects)}
+🏢 Total Departments: {len(dept_summary)}
+
+📋 Department Breakdown:
+{dept_summary_text}
+
+---
+💡 This gives you a complete overview of all financial data in the workspace."""
+                else:
+                    return f"No projects found in workspace {workspace_id}"
+            
+            return "Mock workspace budget summary: $5,000,000 total budget across 5 departments"
+            
+        except Exception as e:
+            error_msg = f"Error getting workspace budget summary: {str(e)}"
             if self.logger:
                 self.logger.error(error_msg)
             return error_msg
@@ -238,10 +400,15 @@ class BudgetTools:
         """Get the list workspace projects tool instance"""
         return ListWorkspaceProjectsTool(aop_service=self.aop_service)
     
+    def get_workspace_budget_summary_tool(self) -> GetWorkspaceBudgetSummaryTool:
+        """Get the workspace budget summary tool instance"""
+        return GetWorkspaceBudgetSummaryTool(aop_service=self.aop_service)
+    
     def get_all_tools(self) -> list:
         """Get all budget tools"""
         return [
             self.get_project_budget_tool(),
             self.get_department_budget_tool(),
-            self.get_list_workspace_projects_tool()
+            self.get_list_workspace_projects_tool(),
+            self.get_workspace_budget_summary_tool()
         ]
