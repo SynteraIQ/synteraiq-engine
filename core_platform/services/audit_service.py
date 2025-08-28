@@ -202,7 +202,7 @@ class AuditService:
         self,
         role_id: UUID,
         action: str,
-        user_id: Optional[UUID] = None,
+        performed_by: Optional[UUID] = None,
         details: Optional[Dict[str, Any]] = None,
         **kwargs
     ) -> None:
@@ -211,7 +211,7 @@ class AuditService:
             entity_type="role",
             entity_id=role_id,
             action=action,
-            user_id=user_id,
+            performed_by=performed_by,
             details=details,
             **kwargs
         )
