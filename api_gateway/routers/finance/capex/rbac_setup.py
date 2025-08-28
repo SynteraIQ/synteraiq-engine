@@ -325,7 +325,8 @@ async def _create_system_roles_internal(session: AsyncSession, account_id: UUID,
                     permission_keys=role_data.permissions,
                     current_user_id=user_id
                 )
-                await session.commit()
+                # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                 created_roles.append(role_data.code)
                 logger.info(f"Created role: {role_data.code} with {len(role_data.permissions)} permissions")
             else:
@@ -382,7 +383,8 @@ async def _create_demo_users_internal(users: List[UserCreateData], session: Asyn
                         current_user_id=user_id
                     )
                     
-                    await session.commit()
+                    # Don't commit here - let the caller handle it
+                    await session.flush()  # Flush to get IDs but don't commit
                     
                     created_users.append(f"{user_data.first_name} {user_data.last_name} ({user_data.email})")
                     logger.info(f"Created user: {user_data.email} with role: {user_data.role_code}")
@@ -407,7 +409,8 @@ async def _create_demo_users_internal(users: List[UserCreateData], session: Asyn
                         reason=f"RBAC setup - adding {user_data.role_code} role",
                         current_user_id=user_id
                     )
-                    await session.commit()
+                    # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                     skipped_users.append(f"{user_data.email} (role assigned)")
                 except Exception as role_error:
                     await session.rollback()
@@ -551,7 +554,8 @@ async def create_system_roles(
                     permission_keys=role_data.permissions,
                     current_user_id=user_id
                 )
-                await session.commit()  # Commit after each successful role creation
+                # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit  # Commit after each successful role creation
                 created_roles.append(role_data.code)
                 logger.info(f"Created role: {role_data.code} with {len(role_data.permissions)} permissions")
             else:
@@ -635,7 +639,8 @@ async def create_demo_users(
                     )
                     
                     # Commit after each successful user creation
-                    await session.commit()
+                    # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                     
                     # Role assignment is already handled in create_user when role_slug is provided
                     created_users.append(f"{user_data.first_name} {user_data.last_name} ({user_data.email})")
@@ -663,7 +668,8 @@ async def create_demo_users(
                         reason=f"RBAC setup - adding {user_data.role_code} role",
                         current_user_id=user_id
                     )
-                    await session.commit()
+                    # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                     skipped_users.append(f"{user_data.email} (role assigned)")
                 except Exception as role_error:
                     await session.rollback()
@@ -765,21 +771,24 @@ async def create_account_with_rbac(
             # Create permissions (internal helper)
             async for session in get_async_session():
                 perm_result = await _create_system_permissions_internal(session, account_id, admin_user_id)
-                await session.commit()
+                # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                 logger.info(f"Permissions: Created {len(perm_result.created)}, Skipped {len(perm_result.skipped)}")
                 break
             
             # Create roles (internal helper)
             async for session in get_async_session():
                 role_result = await _create_system_roles_internal(session, account_id, admin_user_id)
-                await session.commit()
+                # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                 logger.info(f"Roles: Created {len(role_result.created)}, Skipped {len(role_result.skipped)}")
                 break
             
             # Create users (internal helper)
             async for session in get_async_session():
                 user_result = await _create_demo_users_internal(DEFAULT_USERS, session, account_id, admin_user_id)
-                await session.commit()
+                # Service layer should handle commits, not routers
+                await session.flush()  # Flush to get IDs but don't commit
                 logger.info(f"Users: Created {len(user_result.created)}, Skipped {len(user_result.skipped)}")
                 break
             
@@ -850,7 +859,7 @@ async def complete_rbac_setup(
     logger.info("Step 1/3: Creating permissions...")
     async for session in get_async_session():
         perm_result = await _create_system_permissions_internal(session, account_id, user_id)
-        await session.commit()
+        # Service layer should handle commits, not routers
         logger.info(f"Permissions: Created {len(perm_result.created)}, Skipped {len(perm_result.skipped)}")
         break
     
@@ -858,7 +867,7 @@ async def complete_rbac_setup(
     logger.info("Step 2/3: Creating roles...")
     async for session in get_async_session():
         role_result = await _create_system_roles_internal(session, account_id, user_id)
-        await session.commit()
+        # Service layer should handle commits, not routers
         logger.info(f"Roles: Created {len(role_result.created)}, Skipped {len(role_result.skipped)}")
         break
     
@@ -866,7 +875,7 @@ async def complete_rbac_setup(
     logger.info("Step 3/3: Creating users...")
     async for session in get_async_session():
         user_result = await _create_demo_users_internal(DEFAULT_USERS, session, account_id, user_id)
-        await session.commit()
+        # Service layer should handle commits, not routers
         logger.info(f"Users: Created {len(user_result.created)}, Skipped {len(user_result.skipped)}")
         break
     
