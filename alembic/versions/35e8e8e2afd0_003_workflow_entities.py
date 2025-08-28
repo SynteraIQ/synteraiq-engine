@@ -223,7 +223,7 @@ def upgrade() -> None:
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
         sa.Column('account_id', sa.UUID(), nullable=False),
-        sa.CheckConstraint("status IN ('pending', 'running', 'completed', 'failed', 'skipped', 'cancelled')", name='ck_step_run_status_valid'),
+        sa.CheckConstraint("status IN ('pending', 'running', 'completed', 'failed', 'skipped', 'cancelled', 'paused')", name='ck_step_run_status_valid'),
         sa.CheckConstraint("step_type IN ('approval', 'notification', 'action', 'condition', 'parallel', 'sequential')", name='ck_step_type_valid'),
         sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name='fk_step_runs_account', ondelete='CASCADE'),
         sa.ForeignKeyConstraint(['actor_id'], ['users.id'], name='fk_step_runs_actor', ondelete='SET NULL'),
