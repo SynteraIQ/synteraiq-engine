@@ -849,7 +849,7 @@ async def complete_rbac_setup(
     # 1. Create permissions with its own session
     logger.info("Step 1/3: Creating permissions...")
     async for session in get_async_session():
-        perm_result = await create_system_permissions(session, account_id, user_id)
+        perm_result = await _create_system_permissions_internal(session, account_id, user_id)
         await session.commit()
         logger.info(f"Permissions: Created {len(perm_result.created)}, Skipped {len(perm_result.skipped)}")
         break
@@ -857,7 +857,7 @@ async def complete_rbac_setup(
     # 2. Create roles with permissions with its own session
     logger.info("Step 2/3: Creating roles...")
     async for session in get_async_session():
-        role_result = await create_system_roles(session, account_id, user_id)
+        role_result = await _create_system_roles_internal(session, account_id, user_id)
         await session.commit()
         logger.info(f"Roles: Created {len(role_result.created)}, Skipped {len(role_result.skipped)}")
         break
@@ -865,7 +865,7 @@ async def complete_rbac_setup(
     # 3. Create users and assign roles with its own session
     logger.info("Step 3/3: Creating users...")
     async for session in get_async_session():
-        user_result = await create_demo_users(DEFAULT_USERS, session, account_id, user_id)
+        user_result = await _create_demo_users_internal(DEFAULT_USERS, session, account_id, user_id)
         await session.commit()
         logger.info(f"Users: Created {len(user_result.created)}, Skipped {len(user_result.skipped)}")
         break
