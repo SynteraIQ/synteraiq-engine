@@ -874,6 +874,30 @@ class UserService:
                 user_repo = UserRepository(ctx.session)
                 return await user_repo.get_by_email(email)
     
+    @log_timing("get_user_by_id")
+    async def get_user_by_id(
+        self,
+        user_id: UUID,
+        *,
+        request_id: Optional[str] = None,
+    ) -> Optional[User]:
+        """
+        Get user by ID.
+        
+        Args:
+            user_id: User ID
+            request_id: Request ID for tracing
+            
+        Returns:
+            User or None
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Getting user by ID: {user_id}")
+            
+            async with DatabaseContext(async_session, "get_user_by_id") as ctx:
+                user_repo = UserRepository(ctx.session)
+                return await user_repo.get_by_id(user_id)
+    
     @log_timing("search_users")
     async def search_users(
         self,

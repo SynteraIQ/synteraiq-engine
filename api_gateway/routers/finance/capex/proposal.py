@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
-from api_gateway.dependencies import get_current_user, CurrentUser
-from core_platform.auth.rbac import RequireProposalCreator, require_any_role, RoleGroups
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from core_platform.services.core.rbac_service import RbacService
 
 # Import contracts
 from api_gateway.contracts.v1.finance.capex.proposal import (
@@ -38,8 +38,7 @@ router = APIRouter(prefix="/proposals", tags=["proposals"])
     "", 
     response_model=ProposalListResponse,
     summary="List Proposals",
-    description="List proposals. Shows department-specific data based on user role.",
-    dependencies=[Depends(require_any_role(RoleGroups.ADMIN_ROLES + RoleGroups.APPROVER_ROLES + RoleGroups.PROPOSAL_CREATORS))]
+    description="List proposals. Shows department-specific data based on user role."
 )
 async def list_proposals(
     page: int = Query(1, ge=1),
@@ -52,6 +51,19 @@ async def list_proposals(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """List proposals with filters and pagination."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.read"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     service = CapExProposalService(session)
 
     # Status and category are now string literals
@@ -127,6 +139,19 @@ async def get_dashboard_metrics(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Get dashboard metrics for proposals."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.read"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, workspace_id)
     # Direct conversion from metrics to response
@@ -139,6 +164,19 @@ async def get_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Get a specific proposal by ID."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.read"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     service = CapExProposalService(session)
     proposal = await service.get_proposal(proposal_id, current_user.workspace_id)
 
@@ -159,6 +197,19 @@ async def create_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Create a new proposal."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.create"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     try:
         # Log the incoming request with detailed field information
         logger.info("="*60)
@@ -231,6 +282,19 @@ async def update_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Update an existing proposal (only unlocked draft proposals can be updated)."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.update"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     service = CapExProposalService(session)
 
     # Check proposal exists and belongs to workspace
@@ -289,6 +353,19 @@ async def delete_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Delete a proposal."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.delete"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     service = CapExProposalService(session)
 
     # Check proposal exists and belongs to workspace
@@ -321,6 +398,19 @@ async def check_proposal_editable(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Check if a proposal can be edited."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.read"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     service = CapExProposalService(session)
     
     # Get the proposal
@@ -352,6 +442,19 @@ async def submit_proposal(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Submit a proposal for approval."""
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.submit"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     logger.info("="*80)
     logger.info(f"WORKFLOW SUBMISSION START - Proposal: {proposal_id}")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")

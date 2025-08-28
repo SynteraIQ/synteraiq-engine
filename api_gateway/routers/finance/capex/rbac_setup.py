@@ -16,7 +16,7 @@ from core_platform.db.async_session import get_async_session
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.rbac_service import RbacService
 from core_platform.repositories import PermissionRepository
-from api_gateway.routers.finance.capex.approval import get_account_id, get_user_id
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/rbac-setup", tags=["RBAC Setup"])
@@ -248,6 +248,188 @@ async def check_admin_permission(user_id: UUID, session: AsyncSession) -> bool:
     return True  # Allow initial setup
 
 
+# ==================== Internal Helper Functions ====================
+
+async def _create_system_permissions_internal(session: AsyncSession, account_id: UUID, user_id: UUID) -> RbacSetupResponse:
+    """Internal helper for creating system permissions"""
+    # List of expected permissions from seed data
+    expected_permissions = [
+        "account.create", "account.read", "account.update", "account.delete",
+        "user.create", "user.read", "user.update", "user.delete",
+        "workspace.create", "workspace.read", "workspace.update", "workspace.delete",
+        "capex.create", "capex.read", "capex.update", "capex.delete", "capex.approve",
+        "aop.create", "aop.read", "aop.update", "aop.delete", "aop.approve",
+        "proposal.create", "proposal.read", "proposal.update", "proposal.delete", 
+        "proposal.approve", "proposal.submit", "proposal.review",
+        "workflow.create", "workflow.read", "workflow.execute"
+    ]
+    
+    found_permissions = []
+    missing_permissions = []
+    errors = []
+    
+    perm_repo = PermissionRepository(session)
+    
+    for perm_key in expected_permissions:
+        try:
+            # Check if permission exists for this account
+            existing = await perm_repo.get_by_key(perm_key, account_id=account_id)
+            
+            if existing:
+                found_permissions.append(perm_key)
+            else:
+                missing_permissions.append(perm_key)
+                logger.warning(f"Expected permission not found: {perm_key}")
+                
+        except Exception as e:
+            logger.error(f"Error checking permission {perm_key}: {e}")
+            errors.append(f"{perm_key}: {str(e)}")
+    
+    return RbacSetupResponse(
+        success=len(missing_permissions) == 0 and len(errors) == 0,
+        message=f"Found {len(found_permissions)} permissions, missing {len(missing_permissions)}",
+        created=found_permissions,
+        skipped=missing_permissions,
+        errors=errors
+    )
+
+
+async def _create_system_roles_internal(session: AsyncSession, account_id: UUID, user_id: UUID) -> RbacSetupResponse:
+    """Internal helper for creating system roles"""
+    created_roles = []
+    skipped_roles = []
+    errors = []
+    
+    rbac_service = RbacService(
+        session=session,
+        current_user_id=user_id,
+        request_id=None
+    )
+    
+    from core_platform.repositories import RoleRepository
+    
+    for role_data in SYSTEM_ROLES:
+        try:
+            role_repo = RoleRepository(session)
+            
+            # Check if role already exists in this account
+            existing_role = await role_repo.get_by_slug(role_data.code, account_id)
+            
+            if not existing_role:
+                # Create role with permissions
+                role = await rbac_service.create_role(
+                    name=role_data.name,
+                    slug=role_data.code,
+                    account_id=account_id,
+                    description=role_data.description,
+                    permission_keys=role_data.permissions,
+                    current_user_id=user_id
+                )
+                await session.commit()
+                created_roles.append(role_data.code)
+                logger.info(f"Created role: {role_data.code} with {len(role_data.permissions)} permissions")
+            else:
+                skipped_roles.append(role_data.code)
+                logger.debug(f"Role already exists: {role_data.code}")
+                
+        except Exception as e:
+            await session.rollback()
+            logger.error(f"Error creating role {role_data.code}: {e}", exc_info=True)
+            error_msg = str(e)
+            if "Permission" in error_msg and "not found" in error_msg:
+                errors.append(f"{role_data.code}: Missing permissions - {error_msg}")
+            else:
+                errors.append(f"{role_data.code}: {error_msg[:200]}")
+    
+    return RbacSetupResponse(
+        success=len(errors) == 0,
+        message=f"Created {len(created_roles)} roles",
+        created=created_roles,
+        skipped=skipped_roles,
+        errors=errors
+    )
+
+
+async def _create_demo_users_internal(users: List[UserCreateData], session: AsyncSession, account_id: UUID, user_id: UUID) -> RbacSetupResponse:
+    """Internal helper for creating demo users"""
+    created_users = []
+    skipped_users = []
+    errors = []
+    
+    user_service = UserService(session)
+    rbac_service = RbacService(
+        session=session,
+        current_user_id=user_id,
+        request_id=None
+    )
+    
+    for user_data in users:
+        try:
+            # Check if user exists
+            existing_user = await user_service.get_user_by_email(email=user_data.email)
+            
+            if not existing_user:
+                try:
+                    # Create user with service
+                    new_user, temp_password = await user_service.create_user(
+                        session=session,
+                        email=user_data.email,
+                        first_name=user_data.first_name,
+                        last_name=user_data.last_name,
+                        password="Test@12345678",
+                        account_id=account_id,
+                        role_slug=user_data.role_code,
+                        current_user_id=user_id
+                    )
+                    
+                    await session.commit()
+                    
+                    created_users.append(f"{user_data.first_name} {user_data.last_name} ({user_data.email})")
+                    logger.info(f"Created user: {user_data.email} with role: {user_data.role_code}")
+                    
+                except Exception as create_error:
+                    await session.rollback()
+                    
+                    if "already exists" in str(create_error).lower():
+                        skipped_users.append(f"{user_data.email} (already exists)")
+                        logger.debug(f"User already exists: {user_data.email}")
+                    else:
+                        logger.error(f"Error creating user {user_data.email}: {create_error}")
+                        errors.append(f"{user_data.email}: Failed to create user")
+                        
+            else:
+                # User exists, just assign role if needed
+                try:
+                    await rbac_service.assign_role_to_user(
+                        user_id=existing_user.id,
+                        role_slug=user_data.role_code,
+                        account_id=account_id,
+                        reason=f"RBAC setup - adding {user_data.role_code} role",
+                        current_user_id=user_id
+                    )
+                    await session.commit()
+                    skipped_users.append(f"{user_data.email} (role assigned)")
+                except Exception as role_error:
+                    await session.rollback()
+                    if "already has role" in str(role_error) or "already assigned" in str(role_error).lower():
+                        skipped_users.append(f"{user_data.email} (already has role)")
+                    else:
+                        logger.warning(f"Could not assign role to {user_data.email}: {role_error}")
+                        skipped_users.append(f"{user_data.email} (role assignment skipped)")
+                
+        except Exception as e:
+            logger.error(f"Unexpected error processing user {user_data.email}: {e}")
+            errors.append(f"{user_data.email}: {str(e)[:100]}")
+    
+    return RbacSetupResponse(
+        success=len(errors) == 0,
+        message=f"Created {len(created_users)} users",
+        created=created_users,
+        skipped=skipped_users,
+        errors=errors
+    )
+
+
 # ==================== API Endpoints ====================
 
 @router.post(
@@ -258,9 +440,10 @@ async def check_admin_permission(user_id: UUID, session: AsyncSession) -> bool:
 )
 async def create_system_permissions(
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> RbacSetupResponse:
+    account_id = current_user.account_id
+    user_id = current_user.id
     """Check that system permissions exist (they should be created by seed data migration)"""
     
     if not await check_admin_permission(user_id, session):
@@ -322,9 +505,10 @@ async def create_system_permissions(
 )
 async def create_system_roles(
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> RbacSetupResponse:
+    account_id = current_user.account_id
+    user_id = current_user.id
     """Create system roles using RbacService"""
     
     if not await check_admin_permission(user_id, session):
@@ -403,9 +587,10 @@ async def create_system_roles(
 async def create_demo_users(
     users: List[UserCreateData] = Body(default=DEFAULT_USERS),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> RbacSetupResponse:
+    account_id = current_user.account_id
+    user_id = current_user.id
     """Create demo users using UserService and assign roles using RbacService"""
     
     if not await check_admin_permission(user_id, session):
@@ -577,23 +762,23 @@ async def create_account_with_rbac(
         if account_id and admin_user_id:
             logger.info(f"Setting up RBAC for account {account_id}")
             
-            # Create permissions
+            # Create permissions (internal helper)
             async for session in get_async_session():
-                perm_result = await create_system_permissions(session, account_id, admin_user_id)
+                perm_result = await _create_system_permissions_internal(session, account_id, admin_user_id)
                 await session.commit()
                 logger.info(f"Permissions: Created {len(perm_result.created)}, Skipped {len(perm_result.skipped)}")
                 break
             
-            # Create roles
+            # Create roles (internal helper)
             async for session in get_async_session():
-                role_result = await create_system_roles(session, account_id, admin_user_id)
+                role_result = await _create_system_roles_internal(session, account_id, admin_user_id)
                 await session.commit()
                 logger.info(f"Roles: Created {len(role_result.created)}, Skipped {len(role_result.skipped)}")
                 break
             
-            # Create users
+            # Create users (internal helper)
             async for session in get_async_session():
-                user_result = await create_demo_users(session, account_id, admin_user_id)
+                user_result = await _create_demo_users_internal(DEFAULT_USERS, session, account_id, admin_user_id)
                 await session.commit()
                 logger.info(f"Users: Created {len(user_result.created)}, Skipped {len(user_result.skipped)}")
                 break
@@ -635,9 +820,10 @@ async def create_account_with_rbac(
     description="Create permissions, roles, and users in one operation"
 )
 async def complete_rbac_setup(
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> CompleteSetupResponse:
+    account_id = current_user.account_id
+    user_id = current_user.id
     """
     Complete RBAC setup - permissions, roles, and users
     
@@ -712,8 +898,9 @@ async def complete_rbac_setup(
 )
 async def check_rbac_status(
     session: AsyncSession = Depends(get_async_session),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict:
+    user_id = current_user.id
     """Check RBAC setup status"""
     
     perm_repo = PermissionRepository(session)
@@ -811,8 +998,9 @@ async def get_rbac_summary() -> Dict:
 async def reset_rbac_demo(
     confirm: bool = False,
     session: AsyncSession = Depends(get_async_session),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict:
+    user_id = current_user.id
     """Reset RBAC demo - removes demo data for clean re-setup"""
     
     if not await check_admin_permission(user_id, session):

@@ -23,8 +23,8 @@ from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.aop_project_service import AOPProjectService
 from core_platform.services.core.user_service import UserService
 # from core_platform.services.core.role_service import RoleService  # TODO: Implement if needed
-from api_gateway.routers.finance.capex.approval import get_account_id, get_user_id, get_current_user
-from core_platform.auth.rbac import RequireAdmin, RequireProposalCreator, RoleGroups, require_any_role
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from core_platform.services.core.rbac_service import RbacService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/demo", tags=["Demo Data"])
@@ -136,20 +136,26 @@ async def check_user_permission(
 @router.post(
     "/setup/departments",
     summary="Create Demo Departments", 
-    description="Create departments for demo. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Create departments for demo. Requires admin permissions."
 )
 async def create_demo_departments(
     request: DemoDepartmentRequest = Body(...),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """Create demo departments - requires admin privileges"""
     
     # Check permissions
-    if not await check_user_permission(user_id, account_id, session, "manage_departments"):
-        # For demo, allow any authenticated user
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="department.create"
+    )
+    
+    if not has_permission:
+        # For demo, allow with warning
         logger.warning(f"User {user_id} creating demo departments without full admin rights")
     
     created_departments = []
@@ -198,13 +204,20 @@ async def create_demo_departments(
 async def create_demo_users(
     request: DemoUserRequest = Body(...),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """Create demo users with appropriate roles"""
     
-    # Check permissions - only SPG Admin and IT Admin can manage users
-    if not await check_user_permission(user_id, account_id, session, "manage_users"):
+    # Check permissions
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="user.create"
+    )
+    
+    if not has_permission:
         logger.warning(f"User {user_id} attempting to create users without permission")
         # For demo, we'll allow but log the warning
     
@@ -273,26 +286,28 @@ async def create_demo_users(
 @router.post(
     "/setup/aop-projects",
     summary="Create Demo AOP Projects",
-    description="Create AOP projects for demo. Requires AOP Management permission.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Create AOP projects for demo. Requires AOP Management permission."
 )
 async def create_demo_aop_projects(
     request: DemoAOPRequest = Body(...),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
-    """Create demo AOP projects - SPG Admin only"""
+    account_id = current_user.account_id
+    user_id = current_user.id
+    """Create demo AOP projects - requires AOP create permission"""
     
-    # Check permissions - only SPG Admin has full AOP access
-    user_roles = await get_user_roles(user_id, session)
-    if "spg_admin" not in user_roles and "system_admin" not in user_roles:
+    # Check permissions
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="aop.create"
+    )
+    
+    if not has_permission:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": "Only SPG Admin can create AOP projects",
-                "code": "INSUFFICIENT_PERMISSIONS"
-            }
+            detail=f"Access denied. {message}"
         )
     
     aop_service = AOPProjectService(session)
@@ -367,30 +382,28 @@ async def create_demo_aop_projects(
 @router.post(
     "/setup/proposals",
     summary="Create Demo Proposals",
-    description="Create CapEx proposals at various stages. Requires proposal creation or admin role.",
-    dependencies=[Depends(require_any_role(RoleGroups.PROPOSAL_CREATORS + RoleGroups.ADMIN_ROLES))]
+    description="Create CapEx proposals at various stages. Requires proposal creation permission."
 )
 async def create_demo_proposals(
     request: DemoProposalRequest = Body(...),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
-    """Create demo proposals - respects role permissions"""
+    account_id = current_user.account_id
+    user_id = current_user.id
+    """Create demo proposals - requires proposal create permission"""
     
-    # Check user's role
-    user_roles = await get_user_roles(user_id, session)
+    # Check permissions
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.create"
+    )
     
-    # Initiators and SPG Admin can create proposals
-    can_create = any(role in user_roles for role in ["initiator", "spg_admin", "system_admin"])
-    
-    if not can_create:
+    if not has_permission:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": "You don't have permission to create proposals. Only Initiators and SPG Admin can create proposals.",
-                "code": "INSUFFICIENT_PERMISSIONS"
-            }
+            detail=f"Access denied. {message}"
         )
     
     proposal_service = CapExProposalService(session)
@@ -580,26 +593,43 @@ async def get_user_roles(user_id: UUID, session: AsyncSession) -> List[str]:
 @router.post(
     "/setup/all",
     summary="Complete Demo Setup",
-    description="Create all demo data in correct sequence. Requires SPG Admin role.",
-    dependencies=[Depends(RequireAdmin())]
+    description="Create all demo data in correct sequence. Requires admin permissions."
 )
 async def setup_complete_demo(
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """One-click demo setup - creates everything in correct order"""
     
-    # Check if user is SPG Admin
-    user_roles = await get_user_roles(user_id, session)
-    if "spg_admin" not in user_roles and "system_admin" not in user_roles:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": "Only SPG Admin can run complete demo setup",
-                "code": "INSUFFICIENT_PERMISSIONS"
-            }
-        )
+    # Check permissions - need admin permissions for full setup
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    
+    # Check for admin permission
+    has_admin, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="system.admin"
+    )
+    
+    if not has_admin:
+        # Also check if user has all individual permissions
+        required_permissions = ["department.create", "user.create", "aop.create", "proposal.create"]
+        has_all = True
+        for perm in required_permissions:
+            has_perm, _, _ = await rbac_service.check_user_permission(
+                user_id=current_user.id,
+                permission_key=perm
+            )
+            if not has_perm:
+                has_all = False
+                break
+        
+        if not has_all:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied. Admin permissions required for complete demo setup."
+            )
     
     results = {
         "departments": None,
@@ -665,26 +695,28 @@ async def setup_complete_demo(
 @router.delete(
     "/cleanup",
     summary="Clean Up Demo Data",
-    description="Remove all demo data. Requires SPG Admin role. USE WITH CAUTION!",
-    dependencies=[Depends(RequireAdmin())]
+    description="Remove all demo data. Requires admin permissions. USE WITH CAUTION!"
 )
 async def cleanup_demo_data(
     confirm: bool = False,
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """Clean up demo data - requires confirmation"""
     
-    # Check if user is SPG Admin
-    user_roles = await get_user_roles(user_id, session)
-    if "spg_admin" not in user_roles and "system_admin" not in user_roles:
+    # Check permissions
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="system.admin"
+    )
+    
+    if not has_permission:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": "Only SPG Admin can clean up demo data",
-                "code": "INSUFFICIENT_PERMISSIONS"
-            }
+            detail=f"Access denied. {message}"
         )
     
     if not confirm:

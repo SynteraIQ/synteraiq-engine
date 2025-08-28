@@ -12,9 +12,10 @@ from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, s
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db import get_async_db as get_async_session
-from api_gateway.dependencies import get_current_user
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.entities.core import User
 from core_platform.services.finance.capex import CapExAutofillService
+from core_platform.services.core.rbac_service import RbacService
 
 # Import contracts
 from api_gateway.contracts.v1.finance.capex.autofill import (
@@ -24,7 +25,6 @@ from api_gateway.contracts.v1.finance.capex.autofill import (
 from api_gateway.contracts.v1.base import UserContext
 from api_gateway.contracts.v1.enums import ProposalType
 from api_gateway.contracts.v1.base import ErrorResponse
-from core_platform.auth.rbac import RequireProposalCreator, require_any_role, RoleGroups
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,6 @@ router = APIRouter(
     response_model=AutoFillResponse,
     summary="AI Document Autofill",
     description="Extract proposal data from documents using AI. Requires proposal creation permission.",
-    dependencies=[Depends(require_any_role(RoleGroups.PROPOSAL_CREATORS + RoleGroups.ADMIN_ROLES))],
     responses={
         400: {"model": ErrorResponse},
         413: {"model": ErrorResponse},
@@ -53,7 +52,7 @@ async def autofill(
     priority: Optional[str] = Form("medium"),
     additional_context: Optional[str] = Form(None),
     field: Optional[str] = Form(None),
-    current_user: User = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> AutoFillResponse:
     """
@@ -68,6 +67,19 @@ async def autofill(
         additional_context: Optional context or instructions
         field: Optional specific field to autofill (if provided, only this field will be extracted)
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="proposal.create"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
     start_time = time.time()
     
     # Validate number of files (max 10)

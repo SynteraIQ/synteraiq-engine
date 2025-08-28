@@ -85,6 +85,7 @@ class CapExProposalService(BaseService):
         )
         
         session.add(proposal)
+        await session.flush()  # Flush to get id and created_at
         return proposal
     
     async def get_proposal(

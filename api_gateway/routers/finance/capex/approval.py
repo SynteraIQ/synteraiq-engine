@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from core_platform.services.token_service import decode_token
 from core_platform.services.finance.capex import CapExProposalService
-from core_platform.auth.dependencies import get_current_user, get_user_id, get_account_id
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.services.finance.capex.aop_project_service import AOPProjectService
 from core_platform.services.workflow.approval_service import ApprovalService
 from core_platform.services.workflow.query_service import WorkflowQueryService
@@ -26,10 +26,7 @@ from core_platform.services.workflow.approval_matrix_service import ApprovalMatr
 from core_platform.services.workflow.execution_service import WorkflowExecutionService
 from core_platform.services.workflow.tat_service import TATCalculationService
 from core_platform.services.core.user_service import UserService
-from core_platform.auth.rbac import (
-    RequireApprover, RequireAuditViewer, check_proposal_access, 
-    RoleGroups, require_any_role, get_user_roles, get_user_permissions
-)
+from core_platform.services.core.rbac_service import RbacService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
@@ -49,12 +46,12 @@ async def should_user_see_approval(
     Only show approvals that are pending at the user's level.
     """
     try:
-        # Admin users (SPG Admin, IT Admin) can see all approvals for audit purposes
-        if any(role in RoleGroups.ADMIN_ROLES for role in user_roles):
+        # Admin users can see all approvals for audit purposes
+        if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
             return True
         
-        # If user has audit viewing permissions, they can see all
-        if "audit_view" in user_permissions:
+        # If user has capex approval permissions, they can see all
+        if "capex.approve" in user_permissions:
             return True
         
         # Get proposal amount to determine approval level required
@@ -90,7 +87,8 @@ async def should_user_see_approval(
                 return False
         
         # For proposals at stages we don't recognize, check general approval authority
-        if any(role in RoleGroups.APPROVER_ROLES for role in user_roles):
+        approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
+        if any(role in approver_roles for role in user_roles):
             # Show to approvers if it's in a pending state
             if proposal.status in ["submitted", "pending_approval"]:
                 logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} - general approver authority")
@@ -217,7 +215,6 @@ class ApprovalRequestResponse(BaseModel):
 @router.get(
     "",
     summary="Get All Approval Requests",
-    dependencies=[Depends(require_any_role(RoleGroups.APPROVER_ROLES + RoleGroups.AUDIT_VIEWERS))], 
     description="Get approval requests pending for the current user based on their role and approval authority",
     response_model=List[ApprovalRequestResponse]
 )
@@ -226,8 +223,7 @@ async def get_approval_requests(
     limit: int = Query(100, ge=1, le=1000, description="Maximum results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get all approval requests with real workflow information.
@@ -235,6 +231,22 @@ async def get_approval_requests(
     This endpoint fetches CapEx proposals that have active workflows
     and returns real workflow step information.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.read"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         capex_service = CapExProposalService(session)
         aop_project_service = AOPProjectService(session)
@@ -264,9 +276,24 @@ async def get_approval_requests(
             )
             all_proposals.extend(proposals)
         
-        # Get user's roles to filter approvals they can act on
-        user_roles = await get_user_roles(user_id, account_id, session)
-        user_permissions = await get_user_permissions(user_id, account_id, session)
+        # Get user's roles and permissions to filter approvals they can act on
+        from core_platform.repositories.core.user_role import UserRoleRepository
+        from core_platform.repositories.core.role import RoleRepository
+        
+        user_role_repo = UserRoleRepository(session)
+        
+        # Get user's roles directly
+        roles = await user_role_repo.get_user_roles(user_id, account_id=account_id)
+        user_roles = []
+        user_permissions = []
+        
+        for role in roles:
+            user_roles.append(role.slug)
+            # Get permissions for this role
+            if hasattr(role, 'role_permissions'):
+                for rp in role.role_permissions:
+                    if rp.permission and rp.permission.key not in user_permissions:
+                        user_permissions.append(rp.permission.key)
         
         # Transform to approval format with real workflow data
         approval_requests = []
@@ -506,7 +533,11 @@ async def get_approval_requests(
                 try:
                     user = await user_service.get_user_by_id(proposal.submitted_by)
                     if user:
-                        requester_name = user.name or user.email.split('@')[0]
+                        # Build name from first_name and last_name or use email
+                        if hasattr(user, 'first_name') and hasattr(user, 'last_name'):
+                            requester_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+                        if not requester_name or requester_name == "":
+                            requester_name = user.email.split('@')[0]
                         requester_email = user.email
                 except Exception as e:
                     logger.warning(f"Could not fetch user info for {proposal.submitted_by}: {e}")
@@ -573,21 +604,35 @@ async def get_approval_requests(
 @router.post(
     "/requests/{request_id}/approve",
     summary="Approve Request",
-    description="Approve a proposal by its ID. Requires approval authority.",
-    dependencies=[Depends(RequireApprover())]
+    description="Approve a proposal by its ID. Requires approval authority."
 )
 async def approve_request(
     request_id: str,
     body: ApprovalRequest = ApprovalRequest(),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Approve a proposal request.
     
     Finds the current workflow step and approves it.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         # Use the ApprovalService to handle the approval
         approval_service = ApprovalService(session)
@@ -623,21 +668,35 @@ async def approve_request(
 @router.post(
     "/requests/{request_id}/reject",
     summary="Reject Request", 
-    description="Reject a proposal by its ID. Requires approval authority.",
-    dependencies=[Depends(RequireApprover())]
+    description="Reject a proposal by its ID. Requires approval authority."
 )
 async def reject_request(
     request_id: str,
     body: RejectionRequest,
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Reject a proposal request.
     
     Finds the current workflow step and rejects it.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         # Use the ApprovalService to handle the rejection
         approval_service = ApprovalService(session)
@@ -679,14 +738,29 @@ async def approve_step(
     step_id: str,
     body: ApprovalRequest = ApprovalRequest(),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Approve a specific workflow step.
     
     Used when you have the exact step run ID.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         approval_service = ApprovalService(session)
         
@@ -714,14 +788,29 @@ async def reject_step(
     step_id: str,
     body: RejectionRequest,
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Reject a specific workflow step.
     
     Used when you have the exact step run ID.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         approval_service = ApprovalService(session)
         
@@ -743,21 +832,35 @@ async def reject_step(
 @router.post(
     "/requests/{request_id}/hold",
     summary="Put Request On Hold",
-    description="Put an approval request on hold. Requires approval authority.",
-    dependencies=[Depends(RequireApprover())]
+    description="Put an approval request on hold. Requires approval authority."
 )
 async def hold_request(
     request_id: str,
     body: HoldRequest,
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Put an approval request on hold.
     
     This pauses the approval workflow until released.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         # Get the proposal
         capex_service = CapExProposalService(session)
@@ -865,21 +968,35 @@ async def hold_request(
 @router.post(
     "/requests/{request_id}/release", 
     summary="Release Hold on Request",
-    description="Release a held approval request to resume workflow. Requires approval authority.",
-    dependencies=[Depends(RequireApprover())]
+    description="Release a held approval request to resume workflow. Requires approval authority."
 )
 async def release_request(
     request_id: str,
     comment: Optional[str] = None,
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Release a held approval request.
     
     This resumes the approval workflow.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         # Get the proposal
         capex_service = CapExProposalService(session)
@@ -989,21 +1106,35 @@ async def release_request(
 @router.get(
     "/pending",
     summary="Get My Pending Approvals",
-    description="Get approvals specifically pending for the current user's action based on workflow step",
-    dependencies=[Depends(RequireApprover())]
+    description="Get approvals specifically pending for the current user's action based on workflow step"
 )
 async def get_pending_approvals(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get approval requests pending for the current user.
     
     Returns only items the user can approve.
     """
+    # Check permission
+    rbac_service = RbacService(session=session, current_user_id=current_user.id)
+    has_permission, role_names, message = await rbac_service.check_user_permission(
+        user_id=current_user.id,
+        permission_key="capex.approve"
+    )
+    
+    if not has_permission:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied. {message}"
+        )
+    
+    account_id = current_user.account_id
+    user_id = current_user.id
+    
     try:
         workflow_query_service = WorkflowQueryService(session)
         
@@ -1047,9 +1178,10 @@ async def get_approval_history(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """
     Get approval history for the current user.
     
@@ -1079,9 +1211,10 @@ async def get_approval_history(
 async def get_tat_dashboard(
     workspace_id: Optional[str] = Query(None, description="Filter by workspace"),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """
     Get TAT (Total Approval Time) dashboard data.
     
@@ -1118,9 +1251,10 @@ async def get_tat_dashboard(
 async def get_stage_tat_metrics(
     days: int = Query(30, description="Number of days to analyze"),
     session: AsyncSession = Depends(get_async_session),
-    account_id: UUID = Depends(get_account_id),
-    user_id: UUID = Depends(get_user_id)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
+    account_id = current_user.account_id
+    user_id = current_user.id
     """
     Get stage-level TAT metrics showing performance per approval stage.
     
