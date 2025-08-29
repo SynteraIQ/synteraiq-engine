@@ -86,13 +86,22 @@ class AuditService:
             # Prepare the details JSON
             details_json = json.dumps(details) if details else None
             
+            # Different audit tables use different column names
+            # Some use 'performed_by' and others use 'changed_by'
+            if entity_type in ['role', 'permission', 'user_role']:
+                user_column = 'changed_by'
+                time_column = 'changed_at'
+            else:
+                user_column = 'performed_by'
+                time_column = 'performed_at'
+            
             # Build and execute the insert query
             query = text(f"""
                 INSERT INTO {table_name} (
                     entity_id,
                     action,
-                    performed_by,
-                    performed_at,
+                    {user_column},
+                    {time_column},
                     new_values,
                     ip_address,
                     user_agent

@@ -391,6 +391,15 @@ class AOPUploadService:
             logger.error(f"Failed to save upload history: {history_error}", exc_info=True)
             # Don't fail the upload if history save fails
 
+        # Format file size for display
+        file_size_bytes = len(file) if isinstance(file, bytes) else 0
+        if file_size_bytes > 1024 * 1024:
+            file_size_display = f"{file_size_bytes / (1024*1024):.2f} MB"
+        elif file_size_bytes > 1024:
+            file_size_display = f"{file_size_bytes / 1024:.1f} KB"
+        else:
+            file_size_display = f"{file_size_bytes} bytes"
+        
         return {
             'success': is_success,
             'status': status,  # Include explicit status for UI
@@ -406,7 +415,9 @@ class AOPUploadService:
             'processing_time': processing_time,
             'uploaded_by': str(user_id),
             'uploaded_at': datetime.utcnow().isoformat(),
-            'message': self._get_status_message(status, total_successful, len(errors))
+            'message': self._get_status_message(status, total_successful, len(errors)),
+            'file_size': file_size_bytes,  # Size in bytes
+            'file_size_display': file_size_display  # Formatted size
         }
     
     def _get_status_message(self, status: str, successful: int, failed: int) -> str:
@@ -896,6 +907,8 @@ class AOPUploadService:
             Dictionary with history records and metadata
         """
         from core_platform.repositories.finance.capex.aop_upload_history import AOPUploadHistoryRepository
+        from core_platform.entities.core import User
+        from sqlalchemy import select
         
         # Create repository instance
         history_repo = AOPUploadHistoryRepository(self.session)
@@ -907,6 +920,22 @@ class AOPUploadService:
             offset=offset,
             workspace_id=workspace_id
         )
+        
+        # Fetch user details for each history record
+        for record in history_records:
+            if hasattr(record, 'uploaded_by') and record.uploaded_by:
+                # Get user details
+                user_stmt = select(User).where(User.id == record.uploaded_by)
+                user_result = await self.session.execute(user_stmt)
+                user = user_result.scalar_one_or_none()
+                
+                # Add user details to record
+                if user:
+                    record.uploader_name = f"{user.first_name} {user.last_name}".strip() or user.email
+                    record.uploader_email = user.email
+                else:
+                    record.uploader_name = "Unknown User"
+                    record.uploader_email = None
         
         # Get total count for pagination
         total_count = await history_repo.get_total_count(

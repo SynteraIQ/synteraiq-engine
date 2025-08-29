@@ -270,12 +270,17 @@ class AOPMapper:
         else:
             size = "Unknown"
         
+        # Use uploader name if available, otherwise fall back to UUID
+        uploader_display = str(entity.uploaded_by)
+        if hasattr(entity, 'uploader_name') and entity.uploader_name:
+            uploader_display = entity.uploader_name
+        
         return AOPUploadHistoryResponse(
             id=str(entity.id),
             fileName=entity.filename,
             fiscalYear=fiscal_year,
             uploadDate=entity.uploaded_at.isoformat() if entity.uploaded_at else entity.created_at.isoformat(),
-            uploadedBy=str(entity.uploaded_by),
+            uploadedBy=uploader_display,
             size=size,
             status=status_map.get(entity.status, 'active'),
             version=1,  # Version tracking will be added later
