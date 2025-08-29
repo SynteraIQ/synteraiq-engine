@@ -212,12 +212,16 @@ async def get_proposal(
 
 @router.post("", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
-    data: str = Form(..., description="JSON string containing proposal data"),
-    files: List[UploadFile] = File(default=[], description="Optional file attachments"),
+    request_body: Request,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
-    """Create a new proposal."""
+    """Create a new proposal.
+    
+    This endpoint accepts either:
+    1. JSON body directly (Content-Type: application/json)
+    2. Multipart form data with 'data' field containing JSON and optional 'files' (Content-Type: multipart/form-data)
+    """
     # Check permission
     rbac_service = RbacService(session=session, current_user_id=current_user.id)
     has_permission, role_names, message = await rbac_service.check_user_permission(
@@ -232,15 +236,56 @@ async def create_proposal(
         )
     
     try:
-        # Parse the JSON string to get the proposal data
         import json
-        try:
-            proposal_data = json.loads(data)
-        except json.JSONDecodeError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid JSON data: {str(e)}"
-            )
+        from fastapi import Form, File
+        
+        # Check content type to determine how to parse the request
+        content_type = request_body.headers.get("content-type", "")
+        
+        files = []
+        
+        if "multipart/form-data" in content_type:
+            # Parse multipart form data
+            form_data = await request_body.form()
+            
+            # Get the JSON data from form field
+            data = form_data.get("data")
+            if not data:
+                # If no data field, try to construct from individual form fields
+                # This allows backward compatibility with form-based submissions
+                proposal_data = {}
+                for key, value in form_data.items():
+                    if key != "files" and not hasattr(value, "read"):  # Skip file fields
+                        proposal_data[key] = value
+                if not proposal_data:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="No proposal data provided"
+                    )
+            else:
+                # Parse JSON from data field
+                try:
+                    proposal_data = json.loads(data)
+                except json.JSONDecodeError as e:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid JSON data: {str(e)}"
+                    )
+            
+            # Get files if any
+            for key, value in form_data.items():
+                if hasattr(value, "read"):  # It's a file
+                    files.append(value)
+        else:
+            # Parse JSON body directly
+            try:
+                body = await request_body.body()
+                proposal_data = json.loads(body)
+            except json.JSONDecodeError as e:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid JSON data: {str(e)}"
+                )
         
         # Validate the data using Pydantic model
         try:
