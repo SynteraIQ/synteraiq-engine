@@ -114,6 +114,45 @@ async def list_proposals(
         has_prev=page > 1
     )
 
+@router.get("/validate-aop/{aop_project_id}")
+async def validate_aop_project(
+    aop_project_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """Validate if an AOP project exists and is accessible."""
+    from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+    
+    aop_repo = AOPProjectRepository(session)
+    aop_project = await aop_repo.get_by_id(aop_project_id)
+    
+    if not aop_project:
+        return {
+            "valid": False,
+            "message": "AOP Project not found",
+            "code": "NOT_FOUND"
+        }
+    
+    # Check if it belongs to the user's workspace
+    if aop_project.workspace_id != current_user.workspace_id:
+        return {
+            "valid": False,
+            "message": "AOP Project belongs to a different workspace",
+            "code": "WRONG_WORKSPACE"
+        }
+    
+    return {
+        "valid": True,
+        "message": "AOP Project is valid",
+        "project": {
+            "id": str(aop_project.id),
+            "name": aop_project.name,
+            "budget_allocated": float(aop_project.budget_allocated) if aop_project.budget_allocated else 0,
+            "budget_utilized": float(aop_project.budget_utilized) if aop_project.budget_utilized else 0,
+            "budget_available": float(aop_project.budget_allocated - aop_project.budget_utilized) if aop_project.budget_allocated and aop_project.budget_utilized else float(aop_project.budget_allocated) if aop_project.budget_allocated else 0
+        }
+    }
+
 @router.get("/dashboard", response_model=DashboardMetricsResponse)
 async def get_dashboard_metrics(
     workspace_id: Optional[UUID] = None,
@@ -237,6 +276,21 @@ async def create_proposal(
         completion_date = expected_completion_date
         
         service = CapExProposalService(session)
+        
+        # Validate AOP project exists if this is a budgeted proposal
+        if category == "budgeted" and aop_project_uuid:
+            from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+            aop_repo = AOPProjectRepository(session)
+            aop_project = await aop_repo.get_by_id(aop_project_uuid)
+            if not aop_project:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "message": f"AOP Project with ID {aop_project_uuid} not found",
+                        "code": "INVALID_AOP_PROJECT",
+                        "field": "aop_project_id"
+                    }
+                )
 
         # Direct call to service with validated fields
         proposal = await service.create_proposal(
@@ -317,9 +371,80 @@ async def create_proposal(
         
         # Return the proposal response
         return ProposalResponse.from_entity(proposal)
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
     except Exception as e:
         logger.error(f"Error creating proposal: {str(e)}", exc_info=True)
-        raise
+        
+        # Handle specific database errors
+        error_str = str(e).lower()
+        
+        # Foreign key violations
+        if "foreign key" in error_str:
+            if "aop_project" in error_str:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "message": "The specified AOP Project does not exist",
+                        "code": "INVALID_AOP_PROJECT",
+                        "field": "aop_project_id",
+                        "suggestion": "Please select a valid AOP project or change category to 'unbudgeted'"
+                    }
+                )
+            elif "workspace" in error_str:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "message": "The specified workspace does not exist",
+                        "code": "INVALID_WORKSPACE",
+                        "field": "workspace_id"
+                    }
+                )
+        
+        # Unique constraint violations
+        if "unique" in error_str or "duplicate" in error_str:
+            if "proposal_no" in error_str:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "message": f"Proposal number '{proposal_no}' already exists",
+                        "code": "DUPLICATE_PROPOSAL_NO",
+                        "field": "proposal_no",
+                        "suggestion": "Leave blank to auto-generate or use a different number"
+                    }
+                )
+        
+        # Data type errors
+        if "invalid input" in error_str or "data type" in error_str:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": "Invalid data format in one or more fields",
+                    "code": "INVALID_DATA_FORMAT",
+                    "details": str(e)
+                }
+            )
+        
+        # Generic database error
+        if "database" in error_str or "sql" in error_str:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "message": "Database operation failed. Please try again.",
+                    "code": "DATABASE_ERROR"
+                }
+            )
+        
+        # Fallback for unexpected errors
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to create proposal. Please check your input and try again.",
+                "code": "PROPOSAL_CREATION_FAILED",
+                "error": str(e) if logger.isEnabledFor(logging.DEBUG) else None
+            }
+        )
 
 @router.put("/{proposal_id}", response_model=ProposalResponse)
 async def update_proposal(
