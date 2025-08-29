@@ -18,6 +18,7 @@ from .autofill import router as autofill_router
 from .approval import router as approval_router
 from .demo import router as demo_router
 from .rbac_setup import router as rbac_router
+from .attachment import router as attachment_serve_router
 
 # Create main CapEx router
 capex_router = APIRouter(prefix="/capex", tags=["capex"])
@@ -29,5 +30,6 @@ capex_router.include_router(autofill_router)
 capex_router.include_router(approval_router)
 capex_router.include_router(demo_router)
 capex_router.include_router(rbac_router)
+capex_router.include_router(attachment_serve_router)
 
 __all__ = ["capex_router"]

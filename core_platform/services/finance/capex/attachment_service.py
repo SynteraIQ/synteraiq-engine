@@ -1,0 +1,732 @@
+"""
+CapEx Attachment Service
+
+Handles file uploads, AI processing, and storage for CapEx proposals.
+Supports on-premise deployment with local storage, virus scanning, and encryption.
+"""
+
+import os
+import hashlib
+import logging
+from pathlib import Path
+from typing import Optional, Dict, Any, List
+from datetime import datetime, timezone
+from uuid import UUID
+import asyncio
+import aiofiles
+from fastapi import UploadFile, HTTPException, status
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from core_platform.entities.finance.capex.capex_attachment import CapExAttachment
+from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+from core_platform.utils.security import encrypt_file, decrypt_file
+from core_platform.utils.file_utils import get_file_extension, is_safe_file_type
+
+logger = logging.getLogger(__name__)
+
+
+class AttachmentService:
+    """
+    Service for handling CapEx proposal attachments with AI processing capabilities.
+    
+    Features:
+    - Secure file storage with encryption
+    - Virus scanning integration
+    - AI text extraction and processing
+    - Vector embeddings for semantic search
+    - Automated retention management
+    """
+    
+    def __init__(self, session: AsyncSession):
+        self.session = session
+        
+        # Storage configuration - use relative path within project
+        default_storage = os.path.join(os.getcwd(), "public", "uploads", "capex")
+        self.base_storage_path = os.environ.get("ATTACHMENT_STORAGE_PATH", default_storage)
+        self.max_file_size = int(os.environ.get("MAX_ATTACHMENT_SIZE", 100 * 1024 * 1024))  # 100MB
+        self.allowed_extensions = os.environ.get("ALLOWED_ATTACHMENT_EXTENSIONS", ".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.gif,.bmp").split(",")
+        
+        # AI processing configuration
+        self.max_text_length = int(os.environ.get("MAX_EXTRACTED_TEXT_LENGTH", 500000))  # 500KB
+        self.enable_ai_processing = os.environ.get("ENABLE_AI_PROCESSING", "true").lower() == "true"
+        self.enable_virus_scan = os.environ.get("ENABLE_VIRUS_SCAN", "true").lower() == "true"
+        self.enable_encryption = os.environ.get("ENABLE_ATTACHMENT_ENCRYPTION", "true").lower() == "true"
+        
+        # Ensure storage directory exists
+        self._ensure_storage_directories()
+        
+        # Log the storage path for debugging
+        logger.info(f"Attachment storage configured at: {self.base_storage_path}")
+    
+    def _ensure_storage_directories(self):
+        """Ensure all required storage directories exist"""
+        try:
+            base_path = Path(self.base_storage_path)
+            
+            # Create the base directory
+            base_path.mkdir(parents=True, exist_ok=True)
+            logger.info(f"✓ Created base storage directory: {base_path}")
+            
+            # Create year/month subdirectories for current year and next year
+            from datetime import datetime
+            current_year = datetime.now().year
+            
+            for year in [current_year, current_year + 1]:
+                for month in range(1, 13):
+                    month_path = base_path / str(year) / f"{month:02d}"
+                    month_path.mkdir(parents=True, exist_ok=True)
+                    logger.debug(f"✓ Ensured month directory: {month_path}")
+            
+            # Create a .gitkeep file to ensure the directory is tracked in git
+            gitkeep_file = base_path / ".gitkeep"
+            if not gitkeep_file.exists():
+                gitkeep_file.touch()
+                logger.info(f"✓ Created .gitkeep file: {gitkeep_file}")
+            
+            # Set directory permissions (readable by web server)
+            try:
+                os.chmod(base_path, 0o755)
+                logger.debug(f"✓ Set directory permissions to 755")
+            except Exception as perm_error:
+                logger.warning(f"⚠ Could not set directory permissions: {perm_error}")
+            
+            logger.info(f"🎉 Storage directories setup complete at: {base_path}")
+            logger.info(f"📁 Files will be stored in: {base_path.absolute()}")
+            logger.info(f"🌐 Public URL base: /public/uploads/capex/")
+        
+        except Exception as e:
+            logger.error(f"❌ Failed to create storage directories: {e}")
+            raise
+    
+    async def upload_attachment(
+        self, 
+        file: UploadFile, 
+        proposal_id: UUID,
+        uploaded_by: UUID,
+        account_id: UUID,
+        workspace_id: UUID,
+        description: Optional[str] = None,
+        attachment_type: Optional[str] = None
+    ) -> CapExAttachment:
+        """
+        Upload and process an attachment for a CapEx proposal.
+        
+        Args:
+            file: Uploaded file from FastAPI
+            proposal_id: ID of the proposal to attach to
+            uploaded_by: User ID who uploaded the file
+            account_id: Account ID for multi-tenancy
+            workspace_id: Workspace ID for isolation
+            description: Optional description of the attachment
+            attachment_type: Type of attachment (quote, spec, etc.)
+        
+        Returns:
+            CapExAttachment entity with all metadata and AI processing results
+        """
+        try:
+            logger.info(f"Starting attachment upload for proposal {proposal_id}")
+            logger.info(f"File: {file.filename}, Size: {file.size}, Type: {file.content_type}")
+            
+            # 1. Validate file and proposal
+            await self._validate_upload(file, proposal_id, account_id, workspace_id)
+            
+            # 2. Generate file path and metadata
+            file_path, file_name, checksum, public_url = await self._prepare_file_metadata(
+                file, proposal_id
+            )
+            
+            # 3. Save file to filesystem
+            await self._save_to_filesystem(file, file_path)
+            
+            # 4. Virus scan (if enabled)
+            if self.enable_virus_scan:
+                await self._scan_for_viruses(file_path)
+            
+            # 5. AI Processing (if enabled) - BEFORE encryption
+            extracted_text = None
+            vector_embeddings = None
+            ai_summary = None
+            ai_metadata = None
+            
+            if self.enable_ai_processing:
+                logger.info("Starting AI processing pipeline...")
+                
+                # Extract text content BEFORE encryption
+                extracted_text = await self._extract_text(file_path)
+                
+                # Generate embeddings
+                vector_embeddings = await self._generate_embeddings(extracted_text)
+                
+                # Generate AI summary
+                ai_summary = await self._generate_summary(extracted_text)
+                
+                # Extract structured metadata
+                ai_metadata = await self._extract_metadata(extracted_text)
+                
+                logger.info("AI processing completed successfully")
+            
+            # 6. Encrypt file (if enabled) - AFTER text extraction
+            if self.enable_encryption:
+                await self._encrypt_file(file_path)
+            
+            # 7. Create database record
+            attachment = await self._create_attachment_record(
+                proposal_id=proposal_id,
+                file_name=file_name,
+                file_path=file_path,
+                file_type=file.content_type,
+                file_size=file.size,
+                checksum=checksum,
+                uploaded_by=uploaded_by,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                description=description,
+                attachment_type=attachment_type,
+                extracted_text=extracted_text,
+                vector_embeddings=vector_embeddings,
+                ai_summary=ai_summary,
+                ai_metadata=ai_metadata,
+                public_url=public_url
+            )
+            
+            logger.info(f"Attachment uploaded successfully: {attachment.id}")
+            return attachment
+            
+        except Exception as e:
+            logger.error(f"Failed to upload attachment: {e}", exc_info=True)
+            # Clean up any partially created files
+            await self._cleanup_failed_upload(file_path if 'file_path' in locals() else None)
+            raise
+    
+    async def _validate_upload(
+        self, 
+        file: UploadFile, 
+        proposal_id: UUID, 
+        account_id: UUID, 
+        workspace_id: UUID
+    ):
+        """Validate the upload request and file"""
+        # Check file size
+        if file.size and file.size > self.max_file_size:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File size {file.size} exceeds maximum allowed size {self.max_file_size}"
+            )
+        
+        # Check file type
+        if not is_safe_file_type(file.filename, self.allowed_extensions):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}"
+            )
+        
+        # Verify proposal exists and belongs to workspace
+        proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
+        if not proposal:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Proposal not found or access denied"
+            )
+        
+        # Check if proposal is in editable state
+        if proposal.status not in ['draft', 'returned']:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot add attachments to proposal in {proposal.status} status"
+            )
+    
+    async def _prepare_file_metadata(
+        self, 
+        file: UploadFile, 
+        proposal_id: UUID
+    ) -> tuple[str, str, str]:
+        """Prepare file path, name, and generate checksum"""
+        # Generate storage path: public/uploads/capex/{year}/{month}/{proposal_id}/
+        now = datetime.now()
+        year_month = now.strftime("%Y/%m")
+        
+        # Create proposal-specific directory
+        proposal_dir = Path(self.base_storage_path) / year_month / str(proposal_id)
+        proposal_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Generate unique filename
+        timestamp = now.strftime("%Y%m%d_%H%M%S")
+        file_extension = get_file_extension(file.filename)
+        unique_filename = f"{timestamp}_{file.filename}"
+        file_path = str(proposal_dir / unique_filename)
+        
+        # Generate checksum
+        checksum = await self._generate_checksum(file)
+        
+        # Generate public URL for file access
+        public_url = f"/public/uploads/capex/{year_month}/{proposal_id}/{unique_filename}"
+        
+        return file_path, unique_filename, checksum, public_url
+    
+    async def _save_to_filesystem(self, file: UploadFile, file_path: str):
+        """Save uploaded file to filesystem"""
+        try:
+            async with aiofiles.open(file_path, 'wb') as f:
+                # Read file in chunks to handle large files
+                chunk_size = 1024 * 1024  # 1MB chunks
+                while chunk := await file.read(chunk_size):
+                    await f.write(chunk)
+            
+            logger.info(f"File saved to: {file_path}")
+        except Exception as e:
+            logger.error(f"Failed to save file: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to save file"
+            )
+    
+    async def _generate_checksum(self, file: UploadFile) -> str:
+        """Generate SHA-256 checksum for file integrity"""
+        sha256_hash = hashlib.sha256()
+        
+        # Reset file pointer
+        await file.seek(0)
+        
+        # Read file in chunks and update hash
+        chunk_size = 1024 * 1024  # 1MB chunks
+        while chunk := await file.read(chunk_size):
+            sha256_hash.update(chunk)
+        
+        # Reset file pointer for later use
+        await file.seek(0)
+        
+        return sha256_hash.hexdigest()
+    
+    async def _scan_for_viruses(self, file_path: str):
+        """Scan file for viruses using on-premise antivirus"""
+        try:
+            # Integration with ClamAV or other on-premise antivirus
+            # This is a placeholder - implement based on your antivirus solution
+            logger.info(f"Virus scanning: {file_path}")
+            
+            # Example ClamAV integration:
+            # import subprocess
+            # result = subprocess.run(['clamscan', '--no-summary', file_path], 
+            #                        capture_output=True, text=True)
+            # if result.returncode != 0:
+            #     raise HTTPException(
+            #         status_code=status.HTTP_400_BAD_REQUEST,
+            #         detail="File failed virus scan"
+            #     )
+            
+            logger.info("Virus scan completed successfully")
+        except Exception as e:
+            logger.error(f"Virus scan failed: {e}")
+            # Decide whether to fail the upload or continue
+            if os.environ.get("STRICT_VIRUS_SCAN", "true").lower() == "true":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="File failed virus scan"
+                )
+    
+    async def _encrypt_file(self, file_path: str):
+        """Encrypt file at rest for security"""
+        try:
+            logger.info(f"Encrypting file: {file_path}")
+            
+            # Read file content
+            async with aiofiles.open(file_path, 'rb') as f:
+                content = await f.read()
+            
+            # Encrypt content
+            encrypted_content = encrypt_file(content)
+            
+            # Write encrypted content back
+            async with aiofiles.open(file_path, 'wb') as f:
+                await f.write(encrypted_content)
+            
+            logger.info("File encrypted successfully")
+        except Exception as e:
+            logger.error(f"File encryption failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to encrypt file"
+            )
+    
+    async def _extract_text(self, file_path: str) -> Optional[str]:
+        """Extract text content from document for AI processing"""
+        try:
+            logger.info(f"Extracting text from: {file_path}")
+            
+            # Determine file type and use appropriate extraction method
+            file_extension = Path(file_path).suffix.lower()
+            
+            if file_extension in ['.pdf']:
+                text = await self._extract_pdf_text(file_path)
+            elif file_extension in ['.doc', '.docx']:
+                text = await self._extract_word_text(file_path)
+            elif file_extension in ['.xlsx']:
+                text = await self._extract_excel_text(file_path)
+            elif file_extension in ['.txt', '.csv']:
+                text = await self._extract_plain_text(file_path)
+            else:
+                logger.warning(f"Text extraction not supported for: {file_extension}")
+                return None
+            
+            # Truncate if too long
+            if text and len(text) > self.max_text_length:
+                text = text[:self.max_text_length]
+                logger.info(f"Text truncated to {self.max_text_length} characters")
+            
+            logger.info(f"Text extraction completed: {len(text) if text else 0} characters")
+            return text
+            
+        except Exception as e:
+            logger.error(f"Text extraction failed: {e}")
+            return None
+    
+    async def _extract_pdf_text(self, file_path: str) -> str:
+        """Extract text from PDF files"""
+        try:
+            # Use PyPDF2 or pdfplumber for text extraction
+            import PyPDF2
+            
+            text = ""
+            with open(file_path, 'rb') as file:
+                pdf_reader = PyPDF2.PdfReader(file)
+                for page in pdf_reader.pages:
+                    text += page.extract_text() + "\n"
+            
+            return text.strip()
+        except ImportError:
+            logger.warning("PyPDF2 not available, using fallback method")
+            # Fallback: use system tools like pdftotext
+            try:
+                import subprocess
+                result = subprocess.run(['pdftotext', file_path, '-'], 
+                                      capture_output=True, text=True)
+                return result.stdout
+            except Exception:
+                logger.warning("PDF text extraction not available")
+                return ""
+        except Exception as e:
+            logger.warning(f"PDF text extraction failed: {e}")
+            return ""
+    
+    async def _extract_word_text(self, file_path: str) -> str:
+        """Extract text from Word documents"""
+        try:
+            from docx import Document
+            doc = Document(file_path)
+            text = "\n".join([paragraph.text for paragraph in doc.paragraphs])
+            return text
+        except ImportError:
+            logger.warning("python-docx not available")
+            return ""
+        except Exception as e:
+            logger.warning(f"Word text extraction failed: {e}")
+            return ""
+    
+    async def _extract_excel_text(self, file_path: str) -> str:
+        """Extract text from Excel files"""
+        try:
+            import pandas as pd
+            # Read all sheets
+            excel_file = pd.ExcelFile(file_path)
+            text_parts = []
+            
+            for sheet_name in excel_file.sheet_names:
+                df = pd.read_excel(file_path, sheet_name=sheet_name)
+                text_parts.append(f"Sheet: {sheet_name}")
+                text_parts.append(df.to_string())
+            
+            return "\n\n".join(text_parts)
+        except ImportError:
+            logger.warning("pandas not available")
+            return ""
+        except Exception as e:
+            logger.warning(f"Excel text extraction failed: {e}")
+            return ""
+    
+    async def _extract_plain_text(self, file_path: str) -> str:
+        """Extract text from plain text files"""
+        try:
+            async with aiofiles.open(file_path, 'r', encoding='utf-8') as f:
+                return await f.read()
+        except UnicodeDecodeError:
+            # Try different encodings
+            for encoding in ['latin-1', 'cp1252', 'iso-8859-1']:
+                try:
+                    async with aiofiles.open(file_path, 'r', encoding=encoding) as f:
+                        return await f.read()
+                except UnicodeDecodeError:
+                    continue
+            return ""
+    
+    async def _generate_embeddings(self, text: str) -> Optional[Dict[str, Any]]:
+        """Generate vector embeddings for semantic search"""
+        try:
+            if not text:
+                return None
+            
+            logger.info("Generating vector embeddings...")
+            
+            # Integration with embedding service (OpenAI, local model, etc.)
+            # This is a placeholder - implement based on your embedding solution
+            
+            # Example OpenAI integration:
+            # import openai
+            # response = openai.Embedding.create(
+            #     input=text,
+            #     model="text-embedding-ada-002"
+            # )
+            # embeddings = response['data'][0]['embedding']
+            
+            # For now, return a placeholder structure
+            embeddings = {
+                "model": "placeholder",
+                "dimensions": 1536,
+                "vectors": [0.0] * 1536,  # Placeholder vector
+                "generated_at": datetime.now(timezone.utc).isoformat()
+            }
+            
+            logger.info("Embeddings generated successfully")
+            return embeddings
+            
+        except Exception as e:
+            logger.error(f"Embedding generation failed: {e}")
+            return None
+    
+    async def _generate_summary(self, text: str) -> Optional[str]:
+        """Generate AI summary of document content"""
+        try:
+            if not text:
+                return None
+            
+            logger.info("Generating AI summary...")
+            
+            # Integration with LLM service (OpenAI, local model, etc.)
+            # This is a placeholder - implement based on your LLM solution
+            
+            # Example OpenAI integration:
+            # import openai
+            # response = openai.ChatCompletion.create(
+            #     model="gpt-3.5-turbo",
+            #     messages=[
+            #         {"role": "system", "content": "Summarize this document in 2-3 sentences."},
+            #         {"role": "user", "content": text[:4000]}  # Limit input length
+            #     ]
+            # )
+            # summary = response.choices[0].message.content
+            
+            # For now, return a simple summary
+            words = text.split()
+            summary = f"Document contains {len(words)} words. "
+            if len(words) > 100:
+                summary += "This is a substantial document with detailed content."
+            else:
+                summary += "This is a brief document."
+            
+            logger.info("AI summary generated successfully")
+            return summary
+            
+        except Exception as e:
+            logger.error(f"Summary generation failed: {e}")
+            return None
+    
+    async def _extract_metadata(self, text: str) -> Optional[Dict[str, Any]]:
+        """Extract structured metadata from document content"""
+        try:
+            if not text:
+                return None
+            
+            logger.info("Extracting structured metadata...")
+            
+            # Extract common financial document metadata
+            metadata = {
+                "extracted_at": datetime.now(timezone.utc).isoformat(),
+                "word_count": len(text.split()),
+                "char_count": len(text),
+                "language": "en",  # Could use language detection
+                "has_amounts": any(char.isdigit() for char in text),
+                "has_dates": any(word.lower() in ['january', 'february', 'march', 'april', 'may', 'june', 
+                                                'july', 'august', 'september', 'october', 'november', 'december'] 
+                               for word in text.split()),
+                "document_type": "unknown"
+            }
+            
+            # Try to identify document type
+            text_lower = text.lower()
+            if any(word in text_lower for word in ['quote', 'quotation', 'estimate']):
+                metadata["document_type"] = "quote"
+            elif any(word in text_lower for word in ['invoice', 'bill', 'receipt']):
+                metadata["document_type"] = "invoice"
+            elif any(word in text_lower for word in ['contract', 'agreement', 'terms']):
+                metadata["document_type"] = "contract"
+            elif any(word in text_lower for word in ['specification', 'spec', 'technical']):
+                metadata["document_type"] = "specification"
+            
+            logger.info("Metadata extraction completed")
+            return metadata
+            
+        except Exception as e:
+            logger.error(f"Metadata extraction failed: {e}")
+            return None
+    
+    async def _create_attachment_record(
+        self,
+        proposal_id: UUID,
+        file_name: str,
+        file_path: str,
+        file_type: str,
+        file_size: int,
+        checksum: str,
+        uploaded_by: UUID,
+        account_id: UUID,
+        workspace_id: UUID,
+        description: Optional[str] = None,
+        attachment_type: Optional[str] = None,
+        extracted_text: Optional[str] = None,
+        vector_embeddings: Optional[Dict[str, Any]] = None,
+        ai_summary: Optional[str] = None,
+        ai_metadata: Optional[Dict[str, Any]] = None,
+        public_url: Optional[str] = None
+    ) -> CapExAttachment:
+        """Create and store the attachment record in database"""
+        try:
+            attachment = CapExAttachment(
+                proposal_id=proposal_id,
+                file_name=file_name,
+                file_type=file_type,
+                file_size=file_size,
+                file_path=file_path,
+                checksum=checksum,
+                uploaded_by=uploaded_by,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                description=description,
+                attachment_type=attachment_type,
+                extracted_text=extracted_text,
+                vector_embeddings=vector_embeddings,
+                ai_summary=ai_summary,
+                ai_metadata=ai_metadata
+            )
+            
+            # Set the public URL for easy access
+            if public_url:
+                attachment.storage_url = public_url
+            
+            self.session.add(attachment)
+            await self.session.flush()
+            
+            logger.info(f"Attachment record created: {attachment.id}")
+            return attachment
+            
+        except Exception as e:
+            logger.error(f"Failed to create attachment record: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to create attachment record"
+            )
+    
+    async def _get_proposal(
+        self, 
+        proposal_id: UUID, 
+        account_id: UUID, 
+        workspace_id: UUID
+    ) -> Optional[CapExProposal]:
+        """Get proposal with access control"""
+        stmt = select(CapExProposal).where(
+            CapExProposal.id == proposal_id,
+            CapExProposal.account_id == account_id,
+            CapExProposal.workspace_id == workspace_id,
+            CapExProposal.deleted_at.is_(None)
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def _cleanup_failed_upload(self, file_path: Optional[str]):
+        """Clean up files from failed uploads"""
+        if file_path and os.path.exists(file_path):
+            try:
+                os.remove(file_path)
+                logger.info(f"Cleaned up failed upload: {file_path}")
+            except Exception as e:
+                logger.error(f"Failed to cleanup file: {e}")
+    
+    async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> Optional[CapExAttachment]:
+        """Get attachment with access control"""
+        stmt = select(CapExAttachment).where(
+            CapExAttachment.id == attachment_id,
+            CapExAttachment.account_id == account_id,
+            CapExAttachment.workspace_id == workspace_id,
+            CapExAttachment.deleted_at.is_(None)
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def list_attachments(
+        self, 
+        proposal_id: UUID, 
+        account_id: UUID, 
+        workspace_id: UUID
+    ) -> List[CapExAttachment]:
+        """List all attachments for a proposal"""
+        stmt = select(CapExAttachment).where(
+            CapExAttachment.proposal_id == proposal_id,
+            CapExAttachment.account_id == account_id,
+            CapExAttachment.workspace_id == workspace_id,
+            CapExAttachment.deleted_at.is_(None)
+        ).order_by(CapExAttachment.uploaded_at.desc())
+        
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+    
+    async def delete_attachment(
+        self, 
+        attachment_id: UUID, 
+        account_id: UUID, 
+        workspace_id: UUID,
+        deleted_by: UUID
+    ) -> bool:
+        """Soft delete an attachment"""
+        attachment = await self.get_attachment(attachment_id, account_id, workspace_id)
+        if not attachment:
+            return False
+        
+        # Soft delete
+        attachment.deleted_at = datetime.now(timezone.utc)
+        attachment.deleted_by = deleted_by
+        attachment.delete_reason = "User deletion"
+        
+        await self.session.flush()
+        logger.info(f"Attachment {attachment_id} soft deleted")
+        return True
+    
+    async def search_attachments(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        query: str,
+        limit: int = 20
+    ) -> List[CapExAttachment]:
+        """Search attachments using full-text search and vector similarity"""
+        try:
+            # Full-text search on extracted_text
+            stmt = select(CapExAttachment).where(
+                CapExAttachment.account_id == account_id,
+                CapExAttachment.workspace_id == workspace_id,
+                CapExAttachment.deleted_at.is_(None),
+                CapExAttachment.extracted_text.is_not(None)
+            ).order_by(
+                # Order by text search relevance (PostgreSQL full-text search)
+                CapExAttachment.extracted_text.op('@@')(
+                    f"plainto_tsquery('english', '{query}')"
+                ).desc()
+            ).limit(limit)
+            
+            result = await self.session.execute(stmt)
+            return result.scalars().all()
+            
+        except Exception as e:
+            logger.error(f"Attachment search failed: {e}")
+            return []

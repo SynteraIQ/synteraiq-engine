@@ -100,3 +100,265 @@ def create_reset_token(email: str) -> str:
         token_type="password_reset",
         expires_delta=timedelta(hours=1)
     )
+
+"""
+Security utilities for file encryption and other security operations.
+"""
+
+import os
+import base64
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from typing import Optional
+
+
+# Global encryption key (in production, this should come from environment/secure storage)
+_ENCRYPTION_KEY = None
+
+
+def get_encryption_key() -> bytes:
+    """Get or generate encryption key"""
+    global _ENCRYPTION_KEY
+    
+    if _ENCRYPTION_KEY is None:
+        # Try to get from environment first
+        env_key = os.environ.get('FILE_ENCRYPTION_KEY')
+        if env_key:
+            _ENCRYPTION_KEY = base64.urlsafe_b64decode(env_key)
+        else:
+            # Generate new key (not recommended for production)
+            _ENCRYPTION_KEY = Fernet.generate_key()
+            print(f"WARNING: Generated new encryption key. Set FILE_ENCRYPTION_KEY environment variable for production.")
+    
+    return _ENCRYPTION_KEY
+
+
+def derive_key_from_password(password: str, salt: Optional[bytes] = None) -> tuple[bytes, bytes]:
+    """
+    Derive encryption key from password using PBKDF2.
+    
+    Args:
+        password: Password string
+        salt: Optional salt bytes (generated if not provided)
+    
+    Returns:
+        Tuple of (key, salt)
+    """
+    if salt is None:
+        salt = os.urandom(16)
+    
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=100000,
+    )
+    
+    key = base64.urlsafe_b64encode(kdf.derive(password.encode()))
+    return key, salt
+
+
+def encrypt_file(file_content: bytes, key: Optional[bytes] = None) -> bytes:
+    """
+    Encrypt file content using Fernet symmetric encryption.
+    
+    Args:
+        file_content: Raw file content to encrypt
+        key: Encryption key (uses default if not provided)
+    
+    Returns:
+        Encrypted file content
+    """
+    if key is None:
+        key = get_encryption_key()
+    
+    fernet = Fernet(key)
+    return fernet.encrypt(file_content)
+
+
+def decrypt_file(encrypted_content: bytes, key: Optional[bytes] = None) -> bytes:
+    """
+    Decrypt file content using Fernet symmetric encryption.
+    
+    Args:
+        encrypted_content: Encrypted file content
+        key: Encryption key (uses default if not provided)
+    
+    Returns:
+        Decrypted file content
+    """
+    if key is None:
+        key = get_encryption_key()
+    
+    fernet = Fernet(key)
+    return fernet.decrypt(encrypted_content)
+
+
+def encrypt_file_with_password(file_content: bytes, password: str, salt: Optional[bytes] = None) -> tuple[bytes, bytes]:
+    """
+    Encrypt file content using password-derived key.
+    
+    Args:
+        file_content: Raw file content to encrypt
+        password: Password for encryption
+        salt: Optional salt (generated if not provided)
+    
+    Returns:
+        Tuple of (encrypted_content, salt)
+    """
+    key, salt = derive_key_from_password(password, salt)
+    encrypted_content = encrypt_file(file_content, key)
+    return encrypted_content, salt
+
+
+def decrypt_file_with_password(encrypted_content: bytes, password: str, salt: bytes) -> bytes:
+    """
+    Decrypt file content using password-derived key.
+    
+    Args:
+        encrypted_content: Encrypted file content
+        password: Password for decryption
+        salt: Salt used during encryption
+    
+    Returns:
+        Decrypted file content
+    """
+    key, _ = derive_key_from_password(password, salt)
+    return decrypt_file(encrypted_content, key)
+
+
+def generate_secure_filename(original_filename: str, max_length: int = 50) -> str:
+    """
+    Generate a secure, random filename.
+    
+    Args:
+        original_filename: Original filename to preserve extension
+        max_length: Maximum length of generated filename
+    
+    Returns:
+        Secure random filename
+    """
+    import secrets
+    import string
+    
+    # Get file extension
+    _, ext = os.path.splitext(original_filename)
+    
+    # Generate random string
+    alphabet = string.ascii_letters + string.digits
+    random_part = ''.join(secrets.choice(alphabet) for _ in range(max_length - len(ext)))
+    
+    return random_part + ext
+
+
+def hash_file_content(content: bytes, algorithm: str = 'sha256') -> str:
+    """
+    Generate hash of file content.
+    
+    Args:
+        content: File content to hash
+        algorithm: Hash algorithm ('md5', 'sha1', 'sha256', 'sha512')
+    
+    Returns:
+        Hexadecimal hash string
+    """
+    import hashlib
+    
+    hash_obj = hashlib.new(algorithm)
+    hash_obj.update(content)
+    return hash_obj.hexdigest()
+
+
+def verify_file_integrity(content: bytes, expected_hash: str, algorithm: str = 'sha256') -> bool:
+    """
+    Verify file integrity by comparing hash.
+    
+    Args:
+        content: File content to verify
+        expected_hash: Expected hash value
+        algorithm: Hash algorithm used
+    
+    Returns:
+        True if hash matches, False otherwise
+    """
+    actual_hash = hash_file_content(content, algorithm)
+    return actual_hash.lower() == expected_hash.lower()
+
+
+def secure_delete_file(file_path: str, passes: int = 3) -> bool:
+    """
+    Securely delete file by overwriting with random data before deletion.
+    
+    Args:
+        file_path: Path to file to delete
+        passes: Number of overwrite passes
+    
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        if not os.path.exists(file_path):
+            return True
+        
+        file_size = os.path.getsize(file_path)
+        
+        # Overwrite file multiple times with random data
+        for _ in range(passes):
+            with open(file_path, 'wb') as f:
+                # Write random data
+                f.write(os.urandom(file_size))
+                f.flush()
+                os.fsync(f.fileno())
+        
+        # Delete the file
+        os.remove(file_path)
+        return True
+        
+    except Exception:
+        return False
+
+
+def get_file_permissions(file_path: str) -> dict:
+    """
+    Get file permissions and security information.
+    
+    Args:
+        file_path: Path to file
+    
+    Returns:
+        Dictionary with permission information
+    """
+    try:
+        stat = os.stat(file_path)
+        
+        return {
+            "mode": oct(stat.st_mode),
+            "uid": stat.st_uid,
+            "gid": stat.st_gid,
+            "readable": os.access(file_path, os.R_OK),
+            "writable": os.access(file_path, os.W_OK),
+            "executable": os.access(file_path, os.X_OK),
+            "size": stat.st_size,
+            "modified": stat.st_mtime
+        }
+    except Exception:
+        return {}
+
+
+def set_secure_file_permissions(file_path: str, mode: int = 0o600) -> bool:
+    """
+    Set secure file permissions (owner read/write only by default).
+    
+    Args:
+        file_path: Path to file
+        mode: Permission mode (default: 0o600 = owner read/write only)
+    
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        os.chmod(file_path, mode)
+        return True
+    except Exception:
+        return False

@@ -107,8 +107,10 @@ yarl==1.20.1
 zstandard==0.23.0
 asyncpg
 psutil==6.1.1
-langchain==0.3.25
-langchain-community==0.3.24
-langchain-core==0.3.74
 langchain-openai==0.3.19
 langchain_anthropic==0.3.19
+aiofiles>=23.0.0
+PyPDF2>=3.0.0
+python-docx>=0.8.11
+pandas>=1.5.0
+cryptography>=41.0.0
