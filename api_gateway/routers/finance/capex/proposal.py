@@ -173,20 +173,8 @@ async def get_proposal(
 
 @router.post("", response_model=ProposalResponse, status_code=status.HTTP_201_CREATED)
 async def create_proposal(
-    name: str = Form(...),
-    description: Optional[str] = Form(None),
-    justification: Optional[str] = Form(None),
-    payback_roi: Optional[str] = Form(None),
-    notes_for_approval: Optional[str] = Form(None),
-    category: str = Form(...),
-    aop_project_id: Optional[str] = Form(None),
-    workspace_id: Optional[str] = Form(None),
-    amount: float = Form(...),
-    cost_breakdown: Optional[str] = Form(None),
-    priority: str = Form(...),
-    expected_completion_date: Optional[str] = Form(None),
-    files: List[UploadFile] = File(default=[]),
-    context: Optional[str] = Form(None),
+    data: str = Form(..., description="JSON string containing proposal data"),
+    files: List[UploadFile] = File(default=[], description="Optional file attachments"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
@@ -205,44 +193,55 @@ async def create_proposal(
         )
     
     try:
-        # Validate required fields
-        if not name or not name.strip():
-            raise HTTPException(status_code=400, detail="Name is required")
-        if not category or not category.strip():
-            raise HTTPException(status_code=400, detail="Category is required")
-        if not priority or not priority.strip():
-            raise HTTPException(status_code=400, detail="Priority is required")
-        if amount <= 0:
-            raise HTTPException(status_code=400, detail="Amount must be greater than 0")
+        # Parse the JSON string to get the proposal data
+        import json
+        try:
+            proposal_data = json.loads(data)
+        except json.JSONDecodeError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid JSON data: {str(e)}"
+            )
         
-        # Convert string UUIDs to UUID objects if provided
-        aop_project_uuid = None
-        if aop_project_id:
-            try:
-                aop_project_uuid = UUID(aop_project_id)
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid aop_project_id format")
+        # Validate the data using Pydantic model
+        try:
+            request = CreateProposalRequest(**proposal_data)
+        except Exception as e:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Validation error: {str(e)}"
+            )
         
-        workspace_uuid = current_user.workspace_id
-        if workspace_id:
-            try:
-                workspace_uuid = UUID(workspace_id)
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid workspace_id format")
+        # Extract values from request object (now validated)
+        name = request.name
+        description = request.description
+        justification = request.justification
+        payback_roi = request.payback_roi
+        notes_for_approval = request.notes_for_approval
+        category = request.category
+        aop_project_id = request.aop_project_id
+        workspace_id = request.workspace_id
+        amount = request.amount
+        cost_breakdown = getattr(request, 'cost_breakdown', None)
+        priority = request.priority
+        expected_completion_date = request.expected_completion_date
+        proposal_no = request.proposal_no  # Include proposal_no if provided
         
-        # Convert datetime string to datetime object if provided
-        completion_date = None
-        if expected_completion_date:
-            try:
-                completion_date = datetime.fromisoformat(expected_completion_date.replace('Z', '+00:00'))
-            except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid expected_completion_date format")
+        # aop_project_id should already be a UUID or None from the contract
+        aop_project_uuid = aop_project_id
+        
+        # workspace_id should already be a UUID or None from the contract
+        workspace_uuid = workspace_id if workspace_id else current_user.workspace_id
+        
+        # expected_completion_date should already be a datetime or None from the contract
+        completion_date = expected_completion_date
         
         service = CapExProposalService(session)
 
-        # Direct call to service with form fields
+        # Direct call to service with validated fields
         proposal = await service.create_proposal(
             session=session,
+            proposal_no=proposal_no,  # Include proposal_no if provided
             name=name,  # Entity field is 'name' not 'title'
             description=description,
             requested_amount=amount,
@@ -254,22 +253,24 @@ async def create_proposal(
             aop_project_id=aop_project_uuid,
             payback_roi=payback_roi,
             notes_for_approval=notes_for_approval, 
-            expected_completion_date=completion_date
+            expected_completion_date=completion_date,
+            cost_breakdown=cost_breakdown  # Include cost_breakdown
         )
         
         # Commit the proposal to ensure it's saved and we have the ID
         await session.commit()
         logger.info(f"Proposal created and committed with ID: {proposal.id}")
         
-        # Handle file uploads and context if provided
-        if files:
+        # Handle file uploads if provided
+        if files and len(files) > 0:
             # Handle both single file and multiple files
             file_list = [files] if not isinstance(files, list) else files
             valid_files = [f for f in file_list if f and f.filename and f.size and f.size > 0]
             
             if valid_files:
                 logger.info(f"Processing {len(valid_files)} file uploads")
-                logger.info(f"Context provided: {context}")
+                # Extract context from the request data if available
+                context = proposal_data.get('context', 'Uploaded with proposal creation')
                 
                 try:
                     # Import attachment service
