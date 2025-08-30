@@ -180,9 +180,9 @@ class ApprovalService:
                     "submitted_at": proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
                     "description": proposal.description if hasattr(proposal, 'description') else None,
                     "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                    "current_step": workflow_info.get("current_step", 1),
-                    "total_steps": workflow_info.get("total_steps", 1),
-                    "current_step_name": workflow_info.get("current_step_name", "Pending Approval"),
+                    "current_step": workflow_info.get("current_step", 0),
+                    "total_steps": workflow_info.get("total_steps", 0),
+                    "current_step_name": workflow_info.get("current_step_name"),
                     "step_run_id": workflow_info.get("step_run_id"),
                     "next_approver": workflow_info.get("next_approver"),
                     "proposal_entity": proposal,  # Pass the entity for mapper to use ProposalMapper
@@ -488,14 +488,33 @@ class ApprovalService:
     async def _get_workflow_info(self, proposal) -> Dict[str, Any]:
         """Get workflow information for a proposal."""
         try:
+            # Handle different proposal statuses
             if not proposal.workflow_run_id:
-                return {
-                    "current_step": 1,
-                    "total_steps": 1,
-                    "current_step_name": "Pending Approval",
-                    "step_run_id": None,
-                    "next_approver": None
-                }
+                # No workflow yet - check proposal status
+                if proposal.status == "draft":
+                    return {
+                        "current_step": 0,
+                        "total_steps": 0,
+                        "current_step_name": "Draft",
+                        "step_run_id": None,
+                        "next_approver": None
+                    }
+                elif proposal.status == "submitted":
+                    return {
+                        "current_step": 0,
+                        "total_steps": 0,
+                        "current_step_name": "Awaiting Workflow",
+                        "step_run_id": None,
+                        "next_approver": None
+                    }
+                else:
+                    return {
+                        "current_step": 0,
+                        "total_steps": 0,
+                        "current_step_name": self._get_status_display(proposal.status),
+                        "step_run_id": None,
+                        "next_approver": None
+                    }
             
             # Get workflow run information
             from core_platform.entities.workflow import WorkflowRun, StepRun
@@ -555,10 +574,11 @@ class ApprovalService:
             
         except Exception as e:
             logger.error(f"Error getting workflow info: {e}")
+            # Return empty workflow info on error
             return {
-                "current_step": 1,
-                "total_steps": 1,
-                "current_step_name": "Pending Approval",
+                "current_step": 0,
+                "total_steps": 0,
+                "current_step_name": "Unknown",
                 "step_run_id": None,
                 "next_approver": None
             }
