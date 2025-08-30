@@ -455,7 +455,7 @@ async def create_proposal(
             request_id=request_id,
             details={
                 "name": proposal.name,
-                "amount": float(proposal.total_amount) if proposal.total_amount else 0,
+                "amount": float(proposal.amount) if proposal.amount else 0,
                 "category": proposal.category,
                 "workspace_id": str(workspace_uuid)
             }
