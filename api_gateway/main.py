@@ -14,8 +14,11 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 # Configure logging
 logging.basicConfig(
@@ -274,8 +277,7 @@ async def limit_request_size(request: Request, call_next):
 # 3. REQUEST PIPELINE - Logging, tracing, and context
 from api_gateway.middleware.request_pipeline import (
     RequestPipelineMiddleware, 
-    PerformanceMiddleware,
-    RateLimitMiddleware
+    PerformanceMiddleware
 )
 
 app.add_middleware(
@@ -289,21 +291,36 @@ app.add_middleware(
     slow_request_threshold_ms=int(os.getenv("SLOW_REQUEST_THRESHOLD_MS", 1000))
 )
 
-# 5. RATE LIMITING (Optional - for small deployments without proxy rate limiting)
-enable_rate_limit = os.getenv("ENABLE_RATE_LIMIT", "false").lower() == "true"
+# 5. COMPRESSION - Reduce payload size
+app.add_middleware(
+    GZipMiddleware,
+    minimum_size=1000  # Only compress responses larger than 1KB
+)
 
+# 6. RATE LIMITING - Using slowapi
+from api_gateway.middleware.rate_limit import limiter
+
+# Configure rate limiting
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# 7. HTTP CACHING - Smart cache headers
+from api_gateway.middleware.cache import CacheMiddleware
+
+app.add_middleware(
+    CacheMiddleware,
+    cache_public_paths=["/api/v1/public/", "/api/v1/health"],
+    cache_private_paths=["/api/v1/core/", "/api/v1/finance/"],
+    no_cache_paths=["/api/v1/auth/", "/api/v1/workflow/"]
+)
+
+enable_rate_limit = os.getenv("ENABLE_RATE_LIMIT", "true").lower() == "true"
 if enable_rate_limit:
-    app.add_middleware(
-        RateLimitMiddleware,
-        requests_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", 60)),
-        burst_size=int(os.getenv("RATE_LIMIT_BURST", 10)),
-        exclude_paths=["/docs", "/openapi.json", "/health", "/"]
-    )
-    logger.info("✅ Rate limiting enabled (in-memory)")
+    logger.info("✅ Rate limiting enabled via slowapi")
 else:
-    logger.info("Rate limiting disabled - should be handled by proxy/CDN in production")
+    logger.info("⚠️  Rate limiting disabled - ensure proxy/CDN handles it")
 
-# 6. CORS - Only for development (should be handled by proxy in production)
+# 8. CORS - Only for development (should be handled by proxy in production)
 enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
 
 if enable_cors:
@@ -347,6 +364,7 @@ async def root():
 
 # Backward compatibility health endpoint (without API prefix)
 @app.get("/health", tags=["health"])
+@limiter.limit("100 per minute")  # Higher limit for health checks
 async def health_check_legacy(request: Request):
     """
     Legacy health check endpoint for backward compatibility.

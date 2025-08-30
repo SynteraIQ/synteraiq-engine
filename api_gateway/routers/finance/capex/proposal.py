@@ -15,15 +15,19 @@ import logging
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, File, UploadFile, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, Response, File, UploadFile, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.common import PaginationParams, SortParams, FilterParams, get_request_id
+from api_gateway.dependencies.common import PaginationParams, SortParams, FilterParams, get_request_id, get_client_ip
 from api_gateway.utils.security import validate_text_input, validate_file_upload, sanitize_html
+from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.utils.background import run_in_background
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.constants import MAX_NAME_LENGTH, MAX_DESCRIPTION_LENGTH, MAX_PROPOSAL_AMOUNT
+from api_gateway.middleware.rate_limit import limiter, create_limit
+from api_gateway.middleware.cache import add_cache_headers, CacheControl
 
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
@@ -142,9 +146,14 @@ async def list_proposals(
 # Get Dashboard Metrics
 # ============================================================================
 
-@router.get("/dashboard")
+@router.get(
+    "/dashboard",
+    summary="Dashboard metrics",
+    description="Get CapEx proposal dashboard metrics"
+)
 async def get_dashboard_metrics(
     workspace_id: Optional[str] = None,
+    response: Response = None,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -167,6 +176,13 @@ async def get_dashboard_metrics(
     
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, ws_id)
+    
+    # Add cache headers for dashboard (short cache)
+    if response:
+        add_cache_headers(
+            response,
+            cache_control=CacheControl.private(60)  # Cache for 1 minute
+        )
     
     return CapExProposalMapper.to_dashboard_metrics_dict(metrics)
 
@@ -191,9 +207,14 @@ async def validate_aop_project(
 # Get Single Proposal
 # ============================================================================
 
-@router.get("/{proposal_id}")
+@router.get(
+    "/{proposal_id}",
+    summary="Get proposal",
+    description="Get detailed information about a specific proposal"
+)
 async def get_proposal(
     proposal_id: UUID,
+    response: Response = None,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -221,6 +242,15 @@ async def get_proposal(
             detail={"message": "Proposal not found", "code": "NOT_FOUND"}
         )
     
+    # Add cache headers with ETag
+    if response:
+        from api_gateway.middleware.cache import generate_etag
+        add_cache_headers(
+            response,
+            cache_control=CacheControl.private(300),  # Cache for 5 minutes
+            etag=generate_etag(proposal.id)
+        )
+    
     return CapExProposalMapper.to_response_dict(proposal)
 
 
@@ -234,9 +264,11 @@ async def get_proposal(
     summary="Create proposal",
     description="Create a new CapEx proposal with optional file attachments"
 )
+@limiter.limit("30 per minute")  # Rate limit for resource creation
 async def create_proposal(
     request: Request,
     request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -406,11 +438,41 @@ async def create_proposal(
         )
         
         await session.commit()
-        logger.info(f"Proposal created with ID: {proposal.id}")
+        logger.info(
+            f"Proposal created with ID: {proposal.id}",
+            extra={"request_id": request_id, "user_id": str(current_user.id)}
+        )
         
-        # Handle file uploads if provided
+        # Audit log the proposal creation
+        audit_logger.log(
+            action=AuditAction.PROPOSAL_CREATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="proposal",
+            entity_id=proposal.id,
+            ip_address=client_ip,
+            request_id=request_id,
+            details={
+                "name": proposal.name,
+                "amount": float(proposal.total_amount) if proposal.total_amount else 0,
+                "category": proposal.category,
+                "workspace_id": str(workspace_uuid)
+            }
+        )
+        
+        # Handle file uploads in background if provided
         if files:
-            await _handle_file_uploads(files, proposal.id, current_user, session, proposal_data)
+            # Process files asynchronously to avoid timeout
+            task_id = await run_in_background(
+                _handle_file_uploads,
+                files, proposal.id, current_user, session, proposal_data,
+                task_name="proposal_file_upload",
+                user_id=current_user.id
+            )
+            logger.info(
+                f"File upload task started: {task_id}",
+                extra={"request_id": request_id, "proposal_id": str(proposal.id)}
+            )
         
         return CapExProposalMapper.to_response_dict(proposal)
         

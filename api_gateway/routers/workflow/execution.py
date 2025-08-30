@@ -1,33 +1,26 @@
 """
-FastAPI router for workflow run execution endpoints.
+Clean Architecture Workflow Execution Router
 
-Provides API endpoints for starting, monitoring, and managing
-workflow runs with proper snapshot creation and Temporal integration.
+Follows clean architecture principles:
+- No Pydantic models in router signatures 
+- Uses validators for input validation
+- Uses services for business logic
+- Uses mappers for response transformation
+- Returns plain dictionaries
 """
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from datetime import datetime, timezone
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.contracts.v1.workflow.execution import (
-    StartWorkflowRunRequest,
-    ResubmitWorkflowRunRequest,
-    StartWorkflowRunResponse,
-    WorkflowRunResponse,
-    WorkflowRunDetailResponse,
-    WorkflowRunListResponse,
-    StepRunResponse,
-    WorkflowRunStatus,
-    WorkflowRunError
-)
-from core_platform.services.workflow import WorkflowExecutionService, WorkflowAuthoringService
-from core_platform.entities.workflow import WorkflowRun, StepRun
-# WorkflowStatus enum removed - using is_active boolean instead
+from api_gateway.validators.workflow.execution import WorkflowExecutionValidator
+from api_gateway.mappers.workflow.workflow import WorkflowMapper
+from core_platform.services.workflow import WorkflowExecutionService
+from core_platform.services.finance.capex import CapExProposalService
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session as get_db_session
-from core_platform.services.finance.capex import CapExProposalService
 
 router = APIRouter(
     prefix="/workflows/runs",
@@ -39,111 +32,18 @@ router = APIRouter(
     }
 )
 
-def _convert_run_to_response(
-    run: WorkflowRun,
-    steps: list = None
-) -> WorkflowRunResponse:
-    """Convert WorkflowRun entity to response model."""
-    # Calculate elapsed time
-    elapsed_hours = None
-    if run.started_at:
-        # Make sure we have timezone-aware datetime for comparison
-        now_utc = datetime.now(timezone.utc)
-        started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=timezone.utc)
-        elapsed = now_utc - started
-        elapsed_hours = round(elapsed.total_seconds() / 3600, 2)
-    
-    # Check if overdue (WorkflowRun doesn't have timeout_at yet)
-    is_overdue = False
-    # TODO: Add timeout support when needed
-    # if hasattr(run, 'timeout_at') and run.timeout_at:
-    #     now_utc = datetime.now(timezone.utc)
-    #     timeout = run.timeout_at if run.timeout_at.tzinfo else run.timeout_at.replace(tzinfo=timezone.utc)
-    #     is_overdue = now_utc > timeout
-    
-    # Get current step info if available
-    current_step_name = None
-    current_step = 0
-    total_steps = 0
-    
-    if steps:
-        total_steps = len(steps)
-        # Find the first pending/running step as current
-        for idx, step in enumerate(steps):
-            if step.status in ["pending", "in_progress", "running"]:
-                current_step = idx + 1
-                current_step_name = step.step_name
-                break
-        # If no pending/running, we're at the end
-        if current_step == 0 and total_steps > 0:
-            current_step = total_steps
-    
-    return WorkflowRunResponse(
-        id=run.id,
-        workflow_definition_id=run.workflow_definition_id,
-        entity_type=run.entity_type,
-        entity_id=run.entity_id,
-        status=run.status,
-        current_step=current_step,
-        total_steps=total_steps,
-        current_step_name=current_step_name,
-        started_at=run.started_at,
-        completed_at=run.completed_at,
-        error_message=run.error_message if hasattr(run, 'error_message') else None,
-        context=run.context or {},
-        output_data=run.output_data if hasattr(run, 'output_data') else None
-    )
-
-def _convert_step_to_response(
-    step: StepRun,
-    current_user_id: UUID
-) -> StepRunResponse:
-    """Convert StepRun entity to response model."""
-    # Check if step is active
-    is_active = step.status in ["pending", "in_progress"]
-    
-    # Check if current user can approve (get from context)
-    assigned_to = step.context.get('assigned_to', []) if step.context else []
-    approvals_received = step.context.get('approvals_received', []) if step.context else []
-    
-    can_approve = (
-        is_active and 
-        str(current_user_id) in assigned_to and
-        str(current_user_id) not in approvals_received
-    )
-    
-    return StepRunResponse(
-        id=step.id,
-        step_id=step.step_id,
-        step_name=step.step_name,  # Add step_name from entity
-        status=step.status,
-        started_at=step.started_at,
-        completed_at=step.completed_at,
-        error_message=step.error_message if hasattr(step, 'error_message') else None,
-        input_data=step.context.get('input_data', {}) if step.context else {},
-        output_data=step.result or {},
-        metadata={
-            "assigned_to": assigned_to,
-            "approvals_received": approvals_received,
-            "created_at": step.created_at.isoformat() if step.created_at else None,
-            "updated_at": step.updated_at.isoformat() if step.updated_at else None,
-            "is_active": is_active,
-            "can_approve": can_approve
-        }
-    )
 
 @router.post(
     "",
-    response_model=StartWorkflowRunResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Start workflow run",
     description="Start a new workflow run from a published definition"
 )
 async def start_workflow_run(
-    request: StartWorkflowRunRequest,
+    request_data: Dict[str, Any],
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> StartWorkflowRunResponse:
+) -> Dict[str, Any]:
     """
     Start a new workflow run.
     
@@ -153,6 +53,14 @@ async def start_workflow_run(
     - Seeds initial step runs
     - Starts Temporal workflow
     """
+    # Validate input
+    is_valid, validated_data, error_msg = WorkflowExecutionValidator.validate_start_workflow_run(request_data)
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+        )
+    
     try:
         # Build final runtime context
         runtime_context = {
@@ -160,16 +68,15 @@ async def start_workflow_run(
             "account_id": str(current_user.account_id),
             "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
             "initiated_by": current_user.email,
-            "initiated_at": datetime.now(timezone.utc).isoformat(),
-            **request.context_extra  # Merge additional context
+            "initiated_at": datetime.now().isoformat(),
+            **validated_data.get("context_extra", {})
         }
         
         # Add proposal details if this is a CapEx proposal
-        if request.target_entity_type == "CapExProposal":
-            # Get proposal details for context
+        if validated_data["target_entity_type"] == "CapExProposal":
             capex_service = CapExProposalService(session)
             proposal = await capex_service.get_proposal(
-                proposal_id=request.target_entity_id,
+                proposal_id=validated_data["target_entity_id"],
                 account_id=current_user.account_id
             )
             
@@ -185,40 +92,41 @@ async def start_workflow_run(
                     "requester_email": proposal.requester_email or current_user.email
                 })
         
-        # Start workflow execution
+        # Start workflow execution using service
         execution_service = WorkflowExecutionService(session)
         
         workflow_run, temporal_id = await execution_service.start_workflow_run(
             account_id=current_user.account_id,
             workspace_id=current_user.workspace_id,
-            slug=request.slug,
-            version=request.version,
-            target_entity_type=request.target_entity_type,
-            target_entity_id=request.target_entity_id,
+            slug=validated_data["slug"],
+            version=validated_data.get("version"),
+            target_entity_type=validated_data["target_entity_type"],
+            target_entity_id=validated_data["target_entity_id"],
             context=runtime_context
         )
         
-        return StartWorkflowRunResponse(
-            workflow_run_id=workflow_run.id,
-            status=workflow_run.status,
-            temporal_workflow_id=temporal_id,
-            message="Workflow run started successfully"
-        )
+        # Transform to response using mapper
+        return WorkflowMapper.to_start_execution_response_dict({
+            "workflow_run_id": workflow_run.id,
+            "status": workflow_run.status,
+            "temporal_workflow_id": temporal_id,
+            "message": "Workflow run started successfully"
+        })
         
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
+            detail={"message": str(e), "code": "INVALID_REQUEST"}
         )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to start workflow run: {str(e)}"
+            detail={"message": f"Failed to start workflow run: {str(e)}", "code": "INTERNAL_ERROR"}
         )
+
 
 @router.get(
     "/{run_id}",
-    response_model=WorkflowRunDetailResponse,
     summary="Get workflow run details",
     description="Get detailed information about a workflow run including steps"
 )
@@ -227,7 +135,7 @@ async def get_workflow_run(
     include_snapshot: bool = Query(False, description="Include definition snapshot"),
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> WorkflowRunDetailResponse:
+) -> Dict[str, Any]:
     """
     Get workflow run details.
     
@@ -244,7 +152,7 @@ async def get_workflow_run(
     if not workflow_run:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Workflow run {run_id} not found"
+            detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
         )
     
     # Get steps using service method
@@ -255,57 +163,27 @@ async def get_workflow_run(
     if run_account and str(run_account) != str(current_user.account_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied to this workflow run"
+            detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
         )
     
-    # Convert to response (pass steps explicitly)
-    run_response = _convert_run_to_response(workflow_run, steps)
-    
-    # Convert steps
-    step_responses = [
-        _convert_step_to_response(step, current_user.id)
-        for step in (steps or [])
-    ]
-    
-    # Sort steps by creation time
-    step_responses.sort(key=lambda x: x.metadata.get("created_at") or "")
-    
-    # Build the detailed response matching the contract
-    response = WorkflowRunDetailResponse(
-        # Base WorkflowRunResponse fields
-        id=run_response.id,
-        workflow_definition_id=run_response.workflow_definition_id,
-        entity_type=run_response.entity_type,
-        entity_id=run_response.entity_id,
-        status=run_response.status,
-        current_step=run_response.current_step,
-        total_steps=run_response.total_steps,
-        current_step_name=run_response.current_step_name,
-        started_at=run_response.started_at,
-        completed_at=run_response.completed_at,
-        error_message=run_response.error_message,
-        context=run_response.context,
-        output_data=run_response.output_data,
-        # Additional detail fields
-        steps=step_responses,
-        input_data=workflow_run.input_data if hasattr(workflow_run, 'input_data') else {},
-        entity_data=workflow_run.context.get("entity_data", {}) if workflow_run.context else {}
-    )
-    
-    return response
+    # Transform to response using mapper
+    return WorkflowMapper.to_execution_detail_dict({
+        "workflow_run": workflow_run,
+        "steps": steps or []
+    }, current_user.id)
+
 
 @router.post(
     "/{run_id}/resubmit",
-    response_model=StartWorkflowRunResponse,
     summary="Resubmit workflow run",
     description="Resubmit a rejected or cancelled workflow run with updates"
 )
 async def resubmit_workflow_run(
     run_id: UUID,
-    request: ResubmitWorkflowRunRequest,
+    request_data: Dict[str, Any],
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> StartWorkflowRunResponse:
+) -> Dict[str, Any]:
     """
     Resubmit a workflow run.
     
@@ -314,6 +192,14 @@ async def resubmit_workflow_run(
     - Uses same definition snapshot
     - Restarts from beginning
     """
+    # Validate input
+    is_valid, validated_data, error_msg = WorkflowExecutionValidator.validate_resubmit_workflow_run(request_data)
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+        )
+    
     try:
         execution_service = WorkflowExecutionService(session)
         
@@ -322,7 +208,7 @@ async def resubmit_workflow_run(
         if not original_run:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Workflow run {run_id} not found"
+                detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
             )
         
         # Verify access
@@ -330,65 +216,69 @@ async def resubmit_workflow_run(
         if run_account and str(run_account) != str(current_user.account_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this workflow run"
+                detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
             )
         
         # Verify run can be resubmitted
         if original_run.status not in ["rejected", "cancelled", "failed"]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot resubmit run with status: {original_run.status}"
+                detail={
+                    "message": f"Cannot resubmit run with status: {original_run.status}",
+                    "code": "INVALID_STATUS"
+                }
             )
         
         # Build updated context
         updated_context = {
             **original_run.context,
-            **request.context_updates,
+            **validated_data.get("context_updates", {}),
             "resubmitted_by": current_user.email,
-            "resubmitted_at": datetime.now(timezone.utc).isoformat(),
+            "resubmitted_at": datetime.now().isoformat(),
             "revision_number": original_run.context.get("revision_number", 0) + 1
         }
         
-        # Create resubmission
+        # Create resubmission using service
         new_run, temporal_id = await execution_service.resubmit_workflow(
             original_run_id=run_id,
-            revision_comment=request.revision_comment,
+            revision_comment=validated_data.get("revision_comment"),
             updated_context=updated_context
         )
         
-        return StartWorkflowRunResponse(
-            workflow_run_id=new_run.id,
-            status=new_run.status,
-            temporal_workflow_id=temporal_id,
-            message="Workflow run resubmitted successfully"
-        )
+        # Transform to response using mapper
+        return WorkflowMapper.to_start_execution_response_dict({
+            "workflow_run_id": new_run.id,
+            "status": new_run.status,
+            "temporal_workflow_id": temporal_id,
+            "message": "Workflow run resubmitted successfully"
+        })
         
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to resubmit workflow run: {str(e)}"
+            detail={"message": f"Failed to resubmit workflow run: {str(e)}", "code": "INTERNAL_ERROR"}
         )
+
 
 @router.get(
     "",
-    response_model=WorkflowRunListResponse,
     summary="List workflow runs",
     description="List workflow runs with filtering and pagination"
 )
 async def list_workflow_runs(
-    status: Optional[WorkflowRunStatus] = Query(None, description="Filter by status"),
+    status: Optional[str] = Query(None, description="Filter by status"),
     target_entity_type: Optional[str] = Query(None, description="Filter by entity type"),
-    target_entity_id: Optional[UUID] = Query(None, description="Filter by entity ID"),
-    definition_id: Optional[UUID] = Query(None, description="Filter by definition"),
+    target_entity_id: Optional[str] = Query(None, description="Filter by entity ID"),
+    definition_id: Optional[str] = Query(None, description="Filter by definition"),
     created_after: Optional[datetime] = Query(None, description="Filter by creation date"),
     created_before: Optional[datetime] = Query(None, description="Filter by creation date"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(10, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> WorkflowRunListResponse:
+) -> Dict[str, Any]:
     """
     List workflow runs.
     
@@ -396,71 +286,79 @@ async def list_workflow_runs(
     - Supports filtering by status, entity, definition
     - Paginated results
     """
+    # Validate filters
+    is_valid, filters, error_msg = WorkflowExecutionValidator.validate_list_filters(
+        status=status,
+        target_entity_type=target_entity_type,
+        target_entity_id=target_entity_id,
+        definition_id=definition_id,
+        created_after=created_after,
+        created_before=created_before,
+        page=page,
+        page_size=page_size
+    )
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+        )
+    
     execution_service = WorkflowExecutionService(session)
     
-    # Build filters based on parameters
+    # Build service call parameters
     skip = (page - 1) * page_size
     
-    # If filtering by specific entity
-    if target_entity_type and target_entity_id:
+    # Use service methods based on filters
+    if filters["target_entity_type"] and filters["target_entity_id"]:
         runs, total = await execution_service.list_runs_by_entity(
-            target_entity_type=target_entity_type,
-            target_entity_id=target_entity_id,
+            target_entity_type=filters["target_entity_type"],
+            target_entity_id=filters["target_entity_id"],
             skip=skip,
             limit=page_size
         )
-    elif definition_id:
-        # Filter by definition
+    elif filters["definition_id"]:
         runs, total = await execution_service.list_runs_by_workflow(
-            workflow_id=definition_id,
+            workflow_id=filters["definition_id"],
             skip=skip,
             limit=page_size
         )
-    elif status:
-        # Filter by status
+    elif filters["status"]:
         runs, total = await execution_service.list_runs_by_status(
-            status=status,
+            status=filters["status"],
             skip=skip,
             limit=page_size
         )
     else:
-        # General listing
         runs, total = await execution_service.list_all_runs(
             skip=skip,
             limit=page_size
         )
     
-    # Filter runs by account (from context)
+    # Filter runs by account and apply date filters
     account_filtered_runs = []
     for run in runs:
         run_account = run.context.get("account_id") if run.context else None
         if run_account and str(run_account) == str(current_user.account_id):
-            # Additional status filter
-            if status and run.status != status:
+            # Additional filters
+            if filters["status"] and run.status != filters["status"]:
                 continue
-            # Date filters
-            if created_after and run.created_at < created_after:
+            if filters["created_after"] and run.created_at < filters["created_after"]:
                 continue
-            if created_before and run.created_at > created_before:
+            if filters["created_before"] and run.created_at > filters["created_before"]:
                 continue
             account_filtered_runs.append(run)
     
-    # Convert to responses
-    items = [_convert_run_to_response(run, None) for run in account_filtered_runs]
-    
-    has_more = (skip + len(items)) < total
-    
-    return WorkflowRunListResponse(
-        items=items,
+    # Transform to response using mapper
+    return WorkflowMapper.to_execution_list_response_dict(
+        runs=account_filtered_runs,
         total=len(account_filtered_runs),
         page=page,
-        page_size=page_size,
-        has_more=has_more
+        page_size=page_size
     )
+
 
 @router.post(
     "/{run_id}/cancel",
-    response_model=WorkflowRunResponse,
     summary="Cancel workflow run",
     description="Cancel an active workflow run"
 )
@@ -469,7 +367,7 @@ async def cancel_workflow_run(
     reason: str = Query(..., description="Cancellation reason"),
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> WorkflowRunResponse:
+) -> Dict[str, Any]:
     """
     Cancel a workflow run.
     
@@ -484,7 +382,7 @@ async def cancel_workflow_run(
     if not workflow_run:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Workflow run {run_id} not found"
+            detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
         )
     
     # Verify access
@@ -492,14 +390,17 @@ async def cancel_workflow_run(
     if run_account and str(run_account) != str(current_user.account_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied to this workflow run"
+            detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
         )
     
     # Verify run can be cancelled
     if workflow_run.status not in ["pending", "running", "paused"]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot cancel run with status: {workflow_run.status}"
+            detail={
+                "message": f"Cannot cancel run with status: {workflow_run.status}",
+                "code": "INVALID_STATUS"
+            }
         )
     
     # Update status using service method
@@ -517,22 +418,18 @@ async def cancel_workflow_run(
         updated_run.context = {}
     updated_run.context["cancellation"] = {
         "cancelled_by": current_user.email,
-        "cancelled_at": datetime.now(timezone.utc).isoformat(),
+        "cancelled_at": datetime.now().isoformat(),
         "reason": reason
     }
     
     await session.commit()
     
-    # TODO: Cancel Temporal workflow if running
-    # if execution_service.temporal_client:
-    #     temporal_id = f"workflow-run-{run_id}"
-    #     await execution_service.temporal_client.cancel_workflow(temporal_id)
-    
-    return _convert_run_to_response(updated_run, None)
+    # Transform to response using mapper
+    return WorkflowMapper.to_execution_response_dict(updated_run)
+
 
 @router.get(
     "/by-entity/{entity_type}/{entity_id}",
-    response_model=WorkflowRunListResponse,
     summary="Get runs for entity",
     description="Get all workflow runs for a specific entity"
 )
@@ -544,7 +441,7 @@ async def get_runs_for_entity(
     page_size: int = Query(10, ge=1, le=100),
     session: AsyncSession = Depends(get_db_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> WorkflowRunListResponse:
+) -> Dict[str, Any]:
     """
     Get workflow runs for a specific entity.
     
@@ -569,16 +466,10 @@ async def get_runs_for_entity(
         if run_account and str(run_account) == str(current_user.account_id):
             account_filtered_runs.append(run)
     
-    items = [_convert_run_to_response(run, None) for run in account_filtered_runs]
-    has_more = (skip + len(items)) < total
-    
-    return WorkflowRunListResponse(
-        items=items,
+    # Transform to response using mapper
+    return WorkflowMapper.to_execution_list_response_dict(
+        runs=account_filtered_runs,
         total=len(account_filtered_runs),
         page=page,
-        page_size=page_size,
-        has_more=has_more
+        page_size=page_size
     )
-
-# Note: Exception handlers should be registered at the app level, not router level
-# These are included for documentation purposes only

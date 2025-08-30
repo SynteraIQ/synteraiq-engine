@@ -1,17 +1,32 @@
 """
-User Router for API Gateway - Simplified
+User Router - Clean Architecture Implementation
+
+Clean architecture pattern:
+- No Pydantic models in router signatures
+- All business logic in service layer
+- Uses Dict[str, Any] for request/response
+- Validator handles input validation
+- Mapper transforms service results
 """
 
 import logging
-from typing import List, Optional
+from typing import Dict, Any, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Body, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.auth import get_current_user
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.middleware.cache import add_cache_headers, CacheControl
+from api_gateway.middleware.rate_limit import limiter
+from core_platform.db.async_session import get_async_session
+from api_gateway.validators.core.user import UserValidator
+from api_gateway.mappers.core.user import UserMapper
 from core_platform.services.core.user_service import UserService
-from core_platform.exceptions import (
+from core_platform.services.core.rbac_service import RbacService
+from core_platform.exceptions.business import (
     ResourceNotFoundException,
     DuplicateResourceException,
     ValidationException
@@ -20,287 +35,524 @@ from core_platform.exceptions import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/users", tags=["Users"])
 
-# ============================================================================
-# Request/Response Models
-# ============================================================================
-
-class UserCreate(BaseModel):
-    email: EmailStr
-    first_name: str
-    last_name: str
-    password: str
-    is_active: bool = True
-
-class UserUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    is_active: Optional[bool] = None
-
-class UserResponse(BaseModel):
-    id: UUID
-    email: str
-    first_name: str
-    last_name: str
-    account_id: UUID
-    is_active: bool
-    is_email_verified: bool
-    created_at: str
-    updated_at: str
-
-class PasswordChange(BaseModel):
-    current_password: str
-    new_password: str
 
 # ============================================================================
-# Endpoints
+# Get Current User Profile
 # ============================================================================
 
-@router.get("/me", response_model=UserResponse)
+@router.get("/me")
+@limiter.limit("60 per minute")  # Profile access
 async def get_current_user_profile(
-    current_user: dict = Depends(get_current_user)
-):
-    """Get current user's profile."""
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    response: Response = None,
+) -> Dict[str, Any]:
+    """Get current user's profile with complete information."""
     try:
-        user_id = UUID(current_user["user_id"])
+        logger.info(f"Getting profile for user: {current_user.email}")
         
-        # Use service to get user
-        service = UserService()
-        user = await service.get_user_by_id(user_id)
+        # Create service with session
+        user_service = UserService(session)
         
-        if not user:
+        # Get user details
+        user_data = await user_service.get_user_with_details(current_user.id)
+        
+        if not user_data:
             raise HTTPException(
-                status_code=404,
-                detail="User not found"
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "message": "User profile not found",
+                    "code": "USER_NOT_FOUND"
+                }
             )
         
-        return UserResponse(
-            id=user.id,
-            email=user.email,
-            first_name=user.first_name,
-            last_name=user.last_name,
-            account_id=user.account_id,
-            is_active=user.is_active,
-            is_email_verified=user.is_email_verified,
-            created_at=user.created_at.isoformat(),
-            updated_at=user.updated_at.isoformat()
-        )
+        # Add cache headers for user profile
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(120),  # Cache for 2 minutes
+                etag=f"profile-{current_user.id}-{user_data.get('updated_at', 'unknown')}"
+            )
+        
+        # Transform to response using mapper
+        return UserMapper.to_profile_dict(user_data)
+        
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting current user: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error getting user profile: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to get user profile",
+                "code": "PROFILE_ERROR"
+            }
+        )
 
-@router.get("/", response_model=List[UserResponse])
+
+# ============================================================================
+# List Users
+# ============================================================================
+
+@router.get("")
+@limiter.limit("60 per minute")  # List operations
 async def list_users(
-    current_user: dict = Depends(get_current_user)
-):
-    """List all users for the current account."""
+    request: Request,
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    account_id: Optional[str] = Query(None, description="Filter by account"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    response: Response = None,
+) -> Dict[str, Any]:
+    """List users with pagination and filters."""
     try:
-        account_id = UUID(current_user["account_id"])
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("user.read")
         
-        # Use service to list users
-        service = UserService()
-        users = await service.list_users(account_id)
-        
-        return [
-            UserResponse(
-                id=user.id,
-                email=user.email,
-                first_name=user.first_name,
-                last_name=user.last_name,
-                account_id=user.account_id,
-                is_active=user.is_active,
-                is_email_verified=user.is_email_verified,
-                created_at=user.created_at.isoformat(),
-                updated_at=user.updated_at.isoformat()
-            )
-            for user in users
-        ]
-    except Exception as e:
-        logger.error(f"Error listing users: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/{user_id}", response_model=UserResponse)
-async def get_user(
-    user_id: UUID,
-    current_user: dict = Depends(get_current_user)
-):
-    """Get a specific user by ID."""
-    try:
-        # Use service to get user
-        service = UserService()
-        user = await service.get_user_by_id(user_id)
-        
-        if not user:
+        if not has_permission:
             raise HTTPException(
-                status_code=404,
-                detail=f"User {user_id} not found"
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to list users",
+                    "code": "PERMISSION_DENIED"
+                }
             )
         
-        # Check if user has access (same account)
-        if str(user.account_id) != current_user["account_id"]:
-            raise HTTPException(
-                status_code=403,
-                detail="Access denied to this user"
-            )
-        
-        return UserResponse(
-            id=user.id,
-            email=user.email,
-            first_name=user.first_name,
-            last_name=user.last_name,
-            account_id=user.account_id,
-            is_active=user.is_active,
-            is_email_verified=user.is_email_verified,
-            created_at=user.created_at.isoformat(),
-            updated_at=user.updated_at.isoformat()
+        # Validate filters
+        is_valid, validated_filters, error_msg = UserValidator.validate_list_filters(
+            page=page,
+            page_size=page_size,
+            is_active=is_active,
+            account_id=account_id
         )
+        
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": error_msg,
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        # Use current user's account if not specified
+        account_uuid = UUID(account_id) if account_id else current_user.account_id
+        
+        # Get users from service
+        user_service = UserService(session)
+        result = await user_service.list_users(
+            account_id=account_uuid,
+            is_active=validated_filters["is_active"],
+            limit=validated_filters["page_size"],
+            offset=(validated_filters["page"] - 1) * validated_filters["page_size"]
+        )
+        
+        # Transform to response using mapper
+        response = UserMapper.to_list_response_dict(
+            users=result.get("users", []),
+            total=result.get("total", 0)
+        )
+        
+        # Add pagination metadata
+        response["page"] = page
+        response["page_size"] = page_size
+        response["total_pages"] = (response["total"] + page_size - 1) // page_size if response["total"] > 0 else 1
+        response["has_next"] = page < response["total_pages"]
+        response["has_prev"] = page > 1
+        
+        # Add cache headers for user listing
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(60),  # Cache for 1 minute
+                etag=None  # Dynamic lists don't cache well with etags
+            )
+        
+        return response
+        
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error getting user: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error listing users: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to list users",
+                "code": "LIST_ERROR"
+            }
+        )
 
-@router.post("/", response_model=UserResponse, status_code=201)
-async def create_user(
-    user_data: UserCreate,
-    current_user: dict = Depends(get_current_user)
-):
-    """Create a new user in the current account."""
+
+# ============================================================================
+# Get User by ID
+# ============================================================================
+
+@router.get("/{user_id}")
+@limiter.limit("60 per minute")  # Read operations
+async def get_user(
+    request: Request,
+    user_id: UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+    response: Response = None,
+) -> Dict[str, Any]:
+    """Get user by ID."""
     try:
-        service = UserService()
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("user.read")
         
-        # Use the service's create_user_simple method
-        user = await service.create_user_simple(
-            email=user_data.email,
-            password=user_data.password,
-            first_name=user_data.first_name,
-            last_name=user_data.last_name,
-            account_id=UUID(current_user["account_id"]),
-            created_by=UUID(current_user["user_id"]),
-            is_active=user_data.is_active
-        )
+        # Allow users to view their own profile even without permission
+        if not has_permission and user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to view user",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
         
-        return UserResponse(
-            id=user.id,
-            email=user.email,
-            first_name=user.first_name,
-            last_name=user.last_name,
-            account_id=user.account_id,
-            is_active=user.is_active,
-            is_email_verified=user.is_email_verified,
-            created_at=user.created_at.isoformat(),
-            updated_at=user.updated_at.isoformat()
+        # Get user from service
+        user_service = UserService(session)
+        user_data = await user_service.get_user_by_id(user_id)
+        
+        if not user_data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "message": f"User with ID {user_id} not found",
+                    "code": "USER_NOT_FOUND"
+                }
+            )
+        
+        # Add cache headers for user data
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(180),  # Cache for 3 minutes
+                etag=f"user-{user_id}-{user_data.get('updated_at', 'unknown')}"
+            )
+        
+        # Transform to response using mapper
+        return UserMapper.to_response_dict(user_data)
+        
+    except HTTPException:
+        raise
+    except ResourceNotFoundException as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(e),
+                "code": "USER_NOT_FOUND"
+            }
         )
-    except DuplicateResourceException as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except ValidationException as e:
-        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
-        logger.error(f"Error creating user: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error getting user: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to get user",
+                "code": "GET_ERROR"
+            }
+        )
 
-@router.put("/me", response_model=UserResponse)
+
+# ============================================================================
+# Create User
+# ============================================================================
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+@limiter.limit("20 per minute")  # User creation
+async def create_user(
+    request: Request,
+    request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Create a new user."""
+    try:
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("user.create")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to create users",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Validate request
+        is_valid, validated_data, error_msg = UserValidator.validate_create_user(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        logger.info(f"Creating user: {validated_data['email']}")
+        
+        # Set account from current user if not provided
+        validated_data["account_id"] = current_user.account_id
+        
+        # Create user through service
+        user_service = UserService(session)
+        user = await user_service.create_user(
+            email=validated_data["email"],
+            first_name=validated_data["first_name"],
+            last_name=validated_data["last_name"],
+            password=validated_data["password"],
+            account_id=validated_data["account_id"],
+            workspace_id=validated_data.get("workspace_id"),
+            is_active=validated_data.get("is_active", True),
+            created_by=current_user.id
+        )
+        
+        logger.info(f"User created successfully: {user.email}")
+        
+        # Audit log user creation
+        audit_logger.log(
+            action=AuditAction.USER_CREATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="user",
+            entity_id=user.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "new_user_email": validated_data["email"],
+                "new_user_name": f"{validated_data['first_name']} {validated_data['last_name']}",
+                "workspace_id": str(validated_data.get("workspace_id")) if validated_data.get("workspace_id") else None,
+                "created_by": current_user.email
+            }
+        )
+        
+        # Transform to response using mapper
+        return UserMapper.to_response_dict(user)
+        
+    except HTTPException:
+        raise
+    except DuplicateResourceException as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": str(e),
+                "code": "DUPLICATE_USER",
+                "field": "email"
+            }
+        )
+    except ValidationException as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": str(e),
+                "code": "VALIDATION_ERROR"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Error creating user: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to create user",
+                "code": "CREATE_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Update Current User
+# ============================================================================
+
+@router.put("/me")
+@limiter.limit("30 per minute")  # Profile updates
 async def update_current_user(
-    user_data: UserUpdate,
-    current_user: dict = Depends(get_current_user)
-):
+    request: Request,
+    request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
     """Update current user's profile."""
     try:
-        service = UserService()
+        # Validate request
+        is_valid, validated_data, error_msg = UserValidator.validate_update_user(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
         
-        updated_user = await service.update_user_simple(
-            user_id=UUID(current_user["user_id"]),
-            first_name=user_data.first_name,
-            last_name=user_data.last_name,
-            is_active=user_data.is_active,
-            updated_by=UUID(current_user["user_id"])
+        logger.info(f"Updating profile for user: {current_user.email}")
+        
+        # Update user through service
+        user_service = UserService(session)
+        updated_user = await user_service.update_user(
+            user_id=current_user.id,
+            update_data=validated_data,
+            updated_by=current_user.id
         )
         
-        return UserResponse(
-            id=updated_user.id,
-            email=updated_user.email,
-            first_name=updated_user.first_name,
-            last_name=updated_user.last_name,
-            account_id=updated_user.account_id,
-            is_active=updated_user.is_active,
-            is_email_verified=updated_user.is_email_verified,
-            created_at=updated_user.created_at.isoformat(),
-            updated_at=updated_user.updated_at.isoformat()
+        logger.info(f"User profile updated successfully: {current_user.email}")
+        
+        # Audit log profile update
+        audit_logger.log(
+            action=AuditAction.USER_UPDATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="user",
+            entity_id=current_user.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "updated_fields": list(validated_data.keys()),
+                "user_email": current_user.email,
+                "update_type": "self_update"
+            }
         )
+        
+        # Transform to response using mapper
+        return UserMapper.to_response_dict(updated_user)
+        
+    except HTTPException:
+        raise
     except ResourceNotFoundException as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(e),
+                "code": "USER_NOT_FOUND"
+            }
+        )
+    except ValidationException as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": str(e),
+                "code": "VALIDATION_ERROR"
+            }
+        )
     except Exception as e:
-        logger.error(f"Error updating user: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error updating user: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to update user",
+                "code": "UPDATE_ERROR"
+            }
+        )
 
-@router.post("/me/change-password", status_code=204)
+
+# ============================================================================
+# Change Password
+# ============================================================================
+
+@router.post("/me/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("10 per minute")  # Strict limit for password changes
 async def change_password(
-    password_data: PasswordChange,
-    current_user: dict = Depends(get_current_user)
-):
+    request: Request,
+    request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> None:
     """Change current user's password."""
     try:
-        service = UserService()
+        # Validate request
+        is_valid, validated_data, error_msg = UserValidator.validate_password_change(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
         
-        # Use the service's change_password_simple method
-        success = await service.change_password_simple(
-            user_id=UUID(current_user["user_id"]),
-            current_password=password_data.current_password,
-            new_password=password_data.new_password
+        logger.info(f"Changing password for user: {current_user.email}")
+        
+        # Change password through service
+        user_service = UserService(session)
+        success = await user_service.change_password(
+            user_id=current_user.id,
+            current_password=validated_data["current_password"],
+            new_password=validated_data["new_password"]
         )
         
         if not success:
-            raise HTTPException(
-                status_code=401,
-                detail="Current password is incorrect"
+            # Audit log failed password change
+            audit_logger.log(
+                action=AuditAction.PASSWORD_CHANGE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="user",
+                entity_id=current_user.id,
+                success=False,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "user_email": current_user.email,
+                    "security_event": "password_change_failed",
+                    "error": "invalid_current_password"
+                }
             )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error changing password: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.delete("/{user_id}", status_code=204)
-async def delete_user(
-    user_id: UUID,
-    current_user: dict = Depends(get_current_user)
-):
-    """Soft delete a user (admin only)."""
-    try:
-        # First check if user exists and has access
-        service = UserService()
-        user = await service.get_user_by_id(user_id)
-        
-        if not user:
+            
             raise HTTPException(
-                status_code=404,
-                detail=f"User {user_id} not found"
-            )
-        
-        if str(user.account_id) != current_user["account_id"]:
-            raise HTTPException(
-                status_code=403,
-                detail="Access denied to this user"
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "message": "Current password is incorrect",
+                    "code": "INVALID_PASSWORD"
+                }
             )
         
-        # Prevent self-deletion
-        if str(user_id) == current_user["user_id"]:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot delete your own account"
-            )
+        logger.info(f"Password changed successfully for user: {current_user.email}")
         
-        # Use service to soft delete
-        await service.soft_delete_user(
-            user_id,
-            deleted_by=UUID(current_user["user_id"])
+        # Audit log password change (security event)
+        audit_logger.log(
+            action=AuditAction.PASSWORD_CHANGE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="user",
+            entity_id=current_user.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "user_email": current_user.email,
+                "security_event": "password_change_success"
+            }
         )
         
     except HTTPException:
         raise
-    except ResourceNotFoundException as e:
-        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.error(f"Error deleting user: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Error changing password: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to change password",
+                "code": "PASSWORD_CHANGE_ERROR"
+            }
+        )

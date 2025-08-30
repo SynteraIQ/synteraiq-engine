@@ -10,9 +10,13 @@ import logging
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Response
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.middleware.cache import add_cache_headers, CacheControl
+from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.core.role_service import RoleService
 from api_gateway.mappers.core.role import RoleMapper
 from api_gateway.validators.core import RoleValidator
@@ -31,9 +35,12 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 # ============================================================================
 
 @router.get("/")
+@limiter.limit("60 per minute")  # Read operations
 async def list_roles(
+    request: Request,
     include_system: bool = True,
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """List all roles available to the current account."""
     try:
@@ -44,6 +51,14 @@ async def list_roles(
             include_system=include_system
         )
         
+        # Add cache headers for role listing
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(180),  # Cache for 3 minutes
+                etag=f"roles-{current_user.account_id}-{include_system}"
+            )
+        
         # Transform to response format
         return RoleMapper.to_list_response(roles)
         
@@ -53,9 +68,12 @@ async def list_roles(
 
 
 @router.get("/{role_id}")
+@limiter.limit("60 per minute")  # Read operations
 async def get_role(
+    request: Request,
     role_id: UUID,
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """Get a specific role by ID."""
     try:
@@ -76,6 +94,14 @@ async def get_role(
                     detail="Access denied to this role"
                 )
         
+        # Add cache headers for role data
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(300),  # Cache for 5 minutes
+                etag=f"role-{role_id}-{role.updated_at if hasattr(role, 'updated_at') else 'static'}"
+            )
+        
         # Transform to response format
         return RoleMapper.to_response_dict(role)
         
@@ -87,8 +113,13 @@ async def get_role(
 
 
 @router.post("/", status_code=201)
+@limiter.limit("20 per minute")  # Role creation
 async def create_role(
+    request: Request,
     request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new custom role for the account."""
@@ -117,6 +148,24 @@ async def create_role(
             created_by=current_user.id
         )
         
+        # Audit log role creation
+        audit_logger.log(
+            action=AuditAction.ROLE_CREATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="role",
+            entity_id=role.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "role_name": validated_data["name"],
+                "permissions_count": len(validated_data.get("permissions", [])),
+                "description": validated_data.get("description"),
+                "created_by": current_user.email
+            }
+        )
+        
         # Transform to response format
         return RoleMapper.to_response_dict(role)
         
@@ -132,8 +181,13 @@ async def create_role(
 
 
 @router.post("/assign")
+@limiter.limit("30 per minute")  # Role assignment operations
 async def assign_role_to_user(
+    request: Request,
     request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Assign a role to a user."""
@@ -159,6 +213,26 @@ async def assign_role_to_user(
             assigned_by=current_user.id
         )
         
+        # Audit log role assignment
+        audit_logger.log(
+            action=AuditAction.ROLE_ASSIGN,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="user_role",
+            entity_id=UUID(validated_data["user_id"]),
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "target_user_id": validated_data["user_id"],
+                "role_id": validated_data["role_id"],
+                "role_name": role.name if role else "Unknown",
+                "scope": validated_data.get("scope", "account"),
+                "workspace_id": validated_data.get("workspace_id"),
+                "assigned_by": current_user.email
+            }
+        )
+        
         return {
             "success": True,
             "message": "Role assigned successfully",
@@ -177,18 +251,45 @@ async def assign_role_to_user(
 
 
 @router.delete("/assign")
+@limiter.limit("30 per minute")  # Role removal operations
 async def remove_role_from_user(
+    request: Request,
     user_id: UUID,
     role_id: UUID,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Remove a role from a user."""
     try:
         service = RoleService()
         
+        # Get role info before removal for audit
+        role = await service.get_role(role_id)
+        
         success = await service.remove_role_from_user(
             user_id=user_id,
             role_id=role_id
+        )
+        
+        # Audit log role removal
+        audit_logger.log(
+            action=AuditAction.ROLE_REMOVE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="user_role",
+            entity_id=user_id,
+            success=success,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "target_user_id": str(user_id),
+                "role_id": str(role_id),
+                "role_name": role.name if role else "Unknown",
+                "removed_by": current_user.email
+            }
         )
         
         return {
@@ -204,14 +305,25 @@ async def remove_role_from_user(
 
 
 @router.get("/user/{user_id}")
+@limiter.limit("60 per minute")  # Read operations
 async def get_user_roles(
+    request: Request,
     user_id: UUID,
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """Get all roles assigned to a user."""
     try:
         service = RoleService()
         roles = await service.get_user_roles(user_id)
+        
+        # Add cache headers for user roles
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(120),  # Cache for 2 minutes
+                etag=f"user-roles-{user_id}-{len(roles)}"
+            )
         
         return {
             "user_id": str(user_id),
@@ -229,7 +341,9 @@ async def get_user_roles(
 # ============================================================================
 
 @router.post("/permission-check")
+@limiter.limit("100 per minute")  # High frequency for UI permission checks
 async def check_permission(
+    request: Request,
     request_body: Dict[str, Any] = Body(...),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

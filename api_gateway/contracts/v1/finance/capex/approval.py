@@ -1,0 +1,139 @@
+"""
+Approval Contracts - API request/response models
+
+Defines Pydantic models for approval-related API operations.
+"""
+
+from typing import Optional, Dict, Any, List
+from uuid import UUID
+from datetime import datetime
+from decimal import Decimal
+from pydantic import BaseModel, Field, validator
+from enum import Enum
+
+
+class ApprovalDecision(str, Enum):
+    """Approval decision types"""
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    RETURNED = "returned"
+    HOLD = "hold"
+
+
+class ApprovalStatus(str, Enum):
+    """Approval status types"""
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class ApprovalType(str, Enum):
+    """Approval workflow types"""
+    SEQUENTIAL = "sequential"
+    PARALLEL = "parallel"
+    CONDITIONAL = "conditional"
+
+
+class ApproveProposalRequest(BaseModel):
+    """Request model for approving a proposal"""
+    comments: Optional[str] = Field(None, max_length=1000, description="Approval comments")
+    conditions: Optional[List[str]] = Field(default_factory=list, description="Approval conditions")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+
+
+class RejectProposalRequest(BaseModel):
+    """Request model for rejecting a proposal"""
+    reason: str = Field(..., min_length=1, max_length=1000, description="Rejection reason")
+    return_to_step: Optional[str] = Field(None, description="Step to return to for revision")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+    
+    @validator('reason')
+    def validate_reason(cls, v):
+        """Ensure reason is not empty after stripping"""
+        if not v.strip():
+            raise ValueError("Rejection reason cannot be empty")
+        return v.strip()
+
+
+class ReturnProposalRequest(BaseModel):
+    """Request model for returning a proposal for revision"""
+    reason: str = Field(..., min_length=1, max_length=1000, description="Return reason")
+    return_to_user_id: Optional[UUID] = Field(None, description="User to return to")
+    required_changes: List[str] = Field(default_factory=list, description="Required changes")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+    
+    @validator('reason')
+    def validate_reason(cls, v):
+        """Ensure reason is not empty after stripping"""
+        if not v.strip():
+            raise ValueError("Return reason cannot be empty")
+        return v.strip()
+
+
+class DelegateApprovalRequest(BaseModel):
+    """Request model for delegating approval"""
+    delegate_to_user_id: UUID = Field(..., description="User to delegate to")
+    reason: Optional[str] = Field(None, max_length=500, description="Delegation reason")
+    expires_at: Optional[datetime] = Field(None, description="Delegation expiry")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+
+
+class EscalateApprovalRequest(BaseModel):
+    """Request model for escalating approval"""
+    escalate_to_role: str = Field(..., description="Role to escalate to")
+    reason: str = Field(..., min_length=1, max_length=1000, description="Escalation reason")
+    urgent: bool = Field(default=False, description="Mark as urgent")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+    
+    @validator('escalate_to_role')
+    def validate_role(cls, v):
+        """Validate escalation role"""
+        valid_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'cfo', 'board']
+        if v.lower() not in valid_roles:
+            raise ValueError(f"Invalid role. Must be one of: {', '.join(valid_roles)}")
+        return v.lower()
+
+
+class CreateApprovalRuleRequest(BaseModel):
+    """Request model for creating approval rule"""
+    name: str = Field(..., min_length=1, max_length=100, description="Rule name")
+    description: Optional[str] = Field(None, max_length=500, description="Rule description")
+    category: str = Field(..., description="Category (budgeted/unbudgeted)")
+    min_amount: Decimal = Field(..., ge=0, description="Minimum amount in Lacs")
+    max_amount: Optional[Decimal] = Field(None, ge=0, description="Maximum amount in Lacs")
+    approver_role: str = Field(..., description="Approver role")
+    approver_level: int = Field(..., ge=1, le=10, description="Approval level")
+    approval_type: ApprovalType = Field(default=ApprovalType.SEQUENTIAL, description="Approval type")
+    conditions: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Rule conditions")
+    priority: int = Field(default=0, description="Rule priority")
+    is_active: bool = Field(default=True, description="Is rule active")
+    
+    @validator('category')
+    def validate_category(cls, v):
+        """Validate category"""
+        if v.lower() not in ['budgeted', 'unbudgeted']:
+            raise ValueError("Category must be 'budgeted' or 'unbudgeted'")
+        return v.lower()
+    
+    @validator('max_amount')
+    def validate_amounts(cls, v, values):
+        """Ensure max_amount is greater than min_amount"""
+        if v is not None and 'min_amount' in values and v <= values['min_amount']:
+            raise ValueError("Maximum amount must be greater than minimum amount")
+        return v
+
+
+class UpdateApprovalRuleRequest(BaseModel):
+    """Request model for updating approval rule"""
+    name: Optional[str] = Field(None, min_length=1, max_length=100, description="Rule name")
+    description: Optional[str] = Field(None, max_length=500, description="Rule description")
+    min_amount: Optional[Decimal] = Field(None, ge=0, description="Minimum amount in Lacs")
+    max_amount: Optional[Decimal] = Field(None, ge=0, description="Maximum amount in Lacs")
+    approver_role: Optional[str] = Field(None, description="Approver role")
+    approver_level: Optional[int] = Field(None, ge=1, le=10, description="Approval level")
+    approval_type: Optional[ApprovalType] = Field(None, description="Approval type")
+    conditions: Optional[Dict[str, Any]] = Field(None, description="Rule conditions")
+    priority: Optional[int] = Field(None, description="Rule priority")
+    is_active: Optional[bool] = Field(None, description="Is rule active")

@@ -17,7 +17,7 @@ import psutil
 import time
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
@@ -27,6 +27,10 @@ from ..contracts.v1.health import (
     ComponentStatus,
     DetailedHealthResponse,
 )
+from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.middleware.cache import add_cache_headers, CacheControl
+from api_gateway.middleware.rate_limit import limiter
 from core_platform.repositories import AccountRepository
 from core_platform.repositories import UserRepository
 from core_platform.repositories import WorkspaceRepository
@@ -50,6 +54,7 @@ SERVICE_START_TIME = datetime.now()
     response_model=HealthCheckResponse,
     summary="Basic health check",
     description="Quick health status check for load balancers and monitoring",
+    tags=["monitoring"],
     responses={
         200: {
             "description": "Service is healthy",
@@ -84,9 +89,12 @@ SERVICE_START_TIME = datetime.now()
         }
     }
 )
+@limiter.limit("500 per minute")  # Very high limit for health checks
 async def health_check(
+    request: Request,
     check_db: bool = Query(False, description="Include database check"),
-    session: AsyncSession = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session),
+    response: Response = None,
 ) -> HealthCheckResponse:
     """
     Basic health check endpoint.
@@ -121,6 +129,14 @@ async def health_check(
                 message = "Service degraded: database connectivity issues"
                 database_healthy = False
         
+        # Add cache headers for health check
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.public(15),  # Very short cache for health
+                etag=None  # Dynamic health status
+            )
+        
         return HealthCheckResponse(
             success=status_val != "unhealthy",
             message=message,
@@ -153,6 +169,7 @@ async def health_check(
     response_model=HealthCheckResponse,
     summary="Kubernetes liveness probe",
     description="Simple liveness check for container orchestration",
+    tags=["monitoring", "kubernetes"],
     responses={
         200: {
             "description": "Service is alive",
@@ -173,7 +190,11 @@ async def health_check(
         }
     }
 )
-async def liveness_probe() -> HealthCheckResponse:
+@limiter.limit("1000 per minute")  # Extremely high limit for k8s probes
+async def liveness_probe(
+    request: Request,
+    response: Response = None,
+) -> HealthCheckResponse:
     """
     Kubernetes liveness probe endpoint.
     
@@ -183,6 +204,14 @@ async def liveness_probe() -> HealthCheckResponse:
     Kubernetes will restart the container if this fails.
     """
     uptime = (datetime.now() - SERVICE_START_TIME).total_seconds()
+    
+    # Add cache headers for liveness probe
+    if response:
+        add_cache_headers(
+            response,
+            cache_control=CacheControl.public(5),  # Very short cache
+            etag=None  # Always fresh for k8s
+        )
     
     return HealthCheckResponse(
         success=True,
@@ -203,6 +232,7 @@ async def liveness_probe() -> HealthCheckResponse:
     response_model=HealthCheckResponse,
     summary="Kubernetes readiness probe",
     description="Check if service is ready to handle requests",
+    tags=["monitoring", "kubernetes"],
     responses={
         200: {
             "description": "Service is ready",
@@ -248,8 +278,11 @@ async def liveness_probe() -> HealthCheckResponse:
         }
     }
 )
+@limiter.limit("1000 per minute")  # Extremely high limit for k8s probes
 async def readiness_probe(
-    session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    session: AsyncSession = Depends(get_async_session),
+    response: Response = None,
 ) -> HealthCheckResponse:
     """
     Kubernetes readiness probe endpoint.
@@ -327,6 +360,14 @@ async def readiness_probe(
             ).model_dump()
         )
     
+    # Add cache headers for readiness probe
+    if response:
+        add_cache_headers(
+            response,
+            cache_control=CacheControl.public(10),  # Short cache for readiness
+            etag=None  # Dynamic readiness status
+        )
+    
     return HealthCheckResponse(
         ready=is_ready,
         components=components,
@@ -343,6 +384,7 @@ async def readiness_probe(
     response_model=Dict[str, Any],
     summary="Get detailed metrics",
     description="Comprehensive metrics for monitoring and alerting",
+    tags=["monitoring", "metrics"],
     responses={
         200: {
             "description": "Metrics retrieved successfully",
@@ -380,10 +422,15 @@ async def readiness_probe(
         }
     }
 )
+@limiter.limit("100 per minute")  # Moderate limit for metrics
 async def get_metrics(
+    request: Request,
     include_slow_queries: bool = Query(False, description="Include slow query details"),
     include_errors: bool = Query(False, description="Include error details"),
-    session: AsyncSession = Depends(get_async_session)
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    session: AsyncSession = Depends(get_async_session),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Get comprehensive application metrics.
@@ -485,6 +532,28 @@ async def get_metrics(
         if errors.error_rate > 10 or system["cpu_percent"] > 90 or system["memory"]["percent"] > 90:
             overall_status = "unhealthy"
         
+        # Audit log metrics access
+        audit_logger.log(
+            action=AuditAction.SYSTEM_METRICS,
+            entity_type="system",
+            ip_address=client_ip,
+            request_id=request_id,
+            details={
+                "include_slow_queries": include_slow_queries,
+                "include_errors": include_errors,
+                "overall_status": overall_status,
+                "uptime_seconds": int(uptime)
+            }
+        )
+        
+        # Add cache headers for metrics
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(30),  # Short cache for metrics
+                etag=f"metrics-{int(uptime)}"
+            )
+        
         return dict(
             success=True,
             message="Metrics retrieved successfully",
@@ -518,6 +587,7 @@ async def get_metrics(
     response_model=Dict[str, Any],
     summary="Clear all caches",
     description="Clear repository caches and reset metrics (admin operation)",
+    tags=["monitoring", "admin"],
     responses={
         200: {
             "description": "Caches cleared successfully",
@@ -548,12 +618,16 @@ async def get_metrics(
         }
     }
 )
+@limiter.limit("10 per minute")  # Strict limit for cache operations
 async def clear_cache(
+    request: Request,
     repositories: Optional[List[str]] = Query(
         None,
         description="Specific repositories to clear (all if not specified)"
     ),
     reset_metrics: bool = Query(False, description="Also reset performance metrics"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -604,6 +678,20 @@ async def clear_cache(
             monitor.clear_metrics()
             logger.info("Reset performance metrics")
         
+        # Audit log cache clearing (administrative action)
+        audit_logger.log(
+            action=AuditAction.SYSTEM_CACHE_CLEAR,
+            entity_type="system",
+            ip_address=client_ip,
+            request_id=request_id,
+            details={
+                "cleared_repositories": cleared_repos,
+                "cleared_entries": cleared_entries,
+                "reset_metrics": reset_metrics,
+                "admin_operation": True
+            }
+        )
+        
         return dict(
             success=True,
             message=f"Cleared {len(cleared_repos)} repository caches" + 
@@ -634,6 +722,7 @@ async def clear_cache(
     response_model=Dict[str, Any],
     summary="Get service information",
     description="Get service version, features, and configuration",
+    tags=["monitoring", "info"],
     responses={
         200: {
             "description": "Service information",
@@ -666,7 +755,11 @@ async def clear_cache(
         }
     }
 )
-async def get_service_info() -> Dict[str, Any]:
+@limiter.limit("200 per minute")  # High limit for info endpoint
+async def get_service_info(
+    request: Request,
+    response: Response = None,
+) -> Dict[str, Any]:
     """
     Get service information and configuration.
     
@@ -682,6 +775,14 @@ async def get_service_info() -> Dict[str, Any]:
     - API discovery
     - Version compatibility checks
     """
+    # Add cache headers for service info (semi-static data)
+    if response:
+        add_cache_headers(
+            response,
+            cache_control=CacheControl.public(300),  # Cache for 5 minutes
+            etag="service-info-v1"
+        )
+    
     return dict(
         success=True,
         message="Service information",
@@ -724,9 +825,14 @@ async def get_service_info() -> Dict[str, Any]:
     "/dependencies",
     summary="Check external dependencies",
     description="Check connectivity to external services",
-    include_in_schema=False  # Hide from public docs
+    include_in_schema=False,  # Hide from public docs
+    tags=["monitoring", "internal"]
 )
+@limiter.limit("50 per minute")  # Moderate limit for dependency checks
 async def check_dependencies(
+    request: Request,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -761,6 +867,18 @@ async def check_dependencies(
     # - External APIs
     # - Message queues
     # - Storage services
+    
+    # Audit log dependency check (internal monitoring)
+    audit_logger.log(
+        action=AuditAction.SYSTEM_DEPENDENCY_CHECK,
+        entity_type="system",
+        ip_address=client_ip,
+        request_id=request_id,
+        details={
+            "dependencies_checked": list(dependencies.keys()),
+            "internal_monitoring": True
+        }
+    )
     
     return {
         "timestamp": datetime.now().isoformat(),

@@ -9,14 +9,17 @@ All database operations through service layer.
 import logging
 from typing import Dict, Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.core import AuthValidator
 from api_gateway.mappers.core.auth import AuthMapper
+from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.auth_service import AuthService
 from core_platform.exceptions.business import (
     ResourceNotFoundException,
@@ -33,9 +36,24 @@ security = HTTPBearer()
 # Auth Endpoints
 # ============================================================================
 
-@router.post("/login")
+@router.post(
+    "/login",
+    summary="User login",
+    description="Authenticate user and get JWT token",
+    responses={
+        200: {"description": "Login successful"},
+        401: {"description": "Invalid credentials"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too many login attempts"}
+    }
+)
+@limiter.limit("5 per minute")  # Strict rate limit for login
 async def login(
+    request: Request,
     request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -55,7 +73,10 @@ async def login(
                 }
             )
         
-        logger.info(f"Login attempt for: {validated_data['email']}")
+        logger.info(
+            f"Login attempt for: {validated_data['email']}",
+            extra={"request_id": request_id, "ip": client_ip}
+        )
         
         # Create service with session
         auth_service = AuthService(session)
@@ -69,6 +90,16 @@ async def login(
         
         if not auth_result["success"]:
             logger.warning(f"Login failed for: {validated_data['email']}")
+            
+            # Audit failed login attempt
+            audit_logger.log_authentication(
+                success=False,
+                email=validated_data['email'],
+                ip_address=client_ip,
+                user_agent=user_agent,
+                error=auth_result.get("message", "Invalid credentials")
+            )
+            
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
@@ -78,6 +109,20 @@ async def login(
             )
         
         logger.info(f"Login successful for: {validated_data['email']}")
+        
+        # Audit successful login
+        audit_logger.log(
+            action=AuditAction.AUTH_LOGIN,
+            user_id=auth_result["user"]["id"],
+            account_id=auth_result["account"]["id"],
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "email": validated_data['email'],
+                "account_slug": auth_result["account"].get("slug")
+            }
+        )
         
         # Transform to response using mapper
         return AuthMapper.to_login_response(

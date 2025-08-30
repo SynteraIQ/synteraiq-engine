@@ -1,0 +1,86 @@
+"""
+Workspace Contracts - API request/response models
+
+Defines Pydantic models for workspace-related API operations.
+"""
+
+from typing import Optional, Dict, Any
+from uuid import UUID
+from pydantic import BaseModel, Field, validator
+import re
+
+
+class WorkspaceCreateRequest(BaseModel):
+    """Request model for creating a workspace"""
+    name: str = Field(..., min_length=1, max_length=100, description="Workspace name")
+    slug: str = Field(..., min_length=1, max_length=100, description="URL-friendly identifier")
+    description: Optional[str] = Field(None, max_length=500, description="Workspace description")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
+    is_default: bool = Field(default=False, description="Set as default workspace")
+    settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Workspace settings")
+    
+    @validator('slug')
+    def validate_slug(cls, v):
+        """Ensure slug is URL-friendly"""
+        if not re.match(r'^[a-z0-9-]+$', v):
+            raise ValueError("Slug must contain only lowercase letters, numbers, and hyphens")
+        if v.startswith('-') or v.endswith('-'):
+            raise ValueError("Slug cannot start or end with a hyphen")
+        if '--' in v:
+            raise ValueError("Slug cannot contain consecutive hyphens")
+        return v
+    
+    @validator('name')
+    def validate_name(cls, v):
+        """Ensure name is not empty after stripping"""
+        if not v.strip():
+            raise ValueError("Workspace name cannot be empty")
+        return v.strip()
+
+
+class WorkspaceUpdateRequest(BaseModel):
+    """Request model for updating a workspace"""
+    name: Optional[str] = Field(None, min_length=1, max_length=100, description="Workspace name")
+    description: Optional[str] = Field(None, max_length=500, description="Workspace description")
+    is_active: Optional[bool] = Field(None, description="Whether workspace is active")
+    metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
+    settings: Optional[Dict[str, Any]] = Field(None, description="Workspace settings")
+    
+    @validator('name')
+    def validate_name(cls, v):
+        """Ensure name is not empty after stripping"""
+        if v is not None and not v.strip():
+            raise ValueError("Workspace name cannot be empty")
+        return v.strip() if v else v
+
+
+class WorkspaceMemberAddRequest(BaseModel):
+    """Request model for adding a member to workspace"""
+    user_id: UUID = Field(..., description="User ID to add")
+    role: str = Field(..., description="Role in workspace")
+    permissions: Optional[list[str]] = Field(default_factory=list, description="Additional permissions")
+    
+    @validator('role')
+    def validate_role(cls, v):
+        """Validate role value"""
+        valid_roles = ['owner', 'admin', 'member', 'viewer']
+        if v.lower() not in valid_roles:
+            raise ValueError(f"Role must be one of: {', '.join(valid_roles)}")
+        return v.lower()
+
+
+class WorkspaceMemberUpdateRequest(BaseModel):
+    """Request model for updating a workspace member"""
+    role: Optional[str] = Field(None, description="New role")
+    permissions: Optional[list[str]] = Field(None, description="Updated permissions")
+    is_active: Optional[bool] = Field(None, description="Member active status")
+    
+    @validator('role')
+    def validate_role(cls, v):
+        """Validate role value"""
+        if v is not None:
+            valid_roles = ['owner', 'admin', 'member', 'viewer']
+            if v.lower() not in valid_roles:
+                raise ValueError(f"Role must be one of: {', '.join(valid_roles)}")
+            return v.lower()
+        return v

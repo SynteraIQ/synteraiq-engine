@@ -1,1283 +1,741 @@
 """
-Approval Router for API Gateway
+Approval Router - Clean Architecture Implementation
 
-Handles approval workflow endpoints.
-Follows layered architecture: Router → Service → Repository → Entity
+Clean architecture pattern:
+- No Pydantic models in router signatures
+- All business logic in service layer
+- Uses Dict[str, Any] for request/response
+- Validator handles input validation
+- Mapper transforms service results
 """
 
 import logging
-from typing import List, Optional, Dict, Any
-from uuid import UUID, uuid4
+from typing import Dict, Any, List, Optional
+from uuid import UUID
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.db.async_session import get_async_session
-from core_platform.services.token_service import decode_token
-from core_platform.services.finance.capex import CapExProposalService
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from core_platform.services.finance.capex.aop_project_service import AOPProjectService
+from core_platform.db.async_session import get_async_session
+from api_gateway.validators.finance.capex.approval import ApprovalValidator
+from api_gateway.mappers.finance.capex.approval import ApprovalMapper
+
 from core_platform.services.workflow.approval_service import ApprovalService
-from core_platform.services.workflow.query_service import WorkflowQueryService
 from core_platform.services.workflow.approval_matrix_service import ApprovalMatrixService
-from core_platform.services.workflow.execution_service import WorkflowExecutionService
-from core_platform.services.workflow.tat_service import TATCalculationService
-from core_platform.services.core.user_service import UserService
+from core_platform.services.workflow.query_service import WorkflowQueryService
+from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.core.rbac_service import RbacService
+from core_platform.exceptions.business import (
+    ResourceNotFoundException,
+    ValidationException,
+    UnauthorizedException
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
-security = HTTPBearer()
+
 
 # ============================================================================
-# DEPRECATED: Business logic moved to ApprovalService
-# This function should eventually be removed
+# List Pending Approvals
 # ============================================================================
 
-async def should_user_see_approval(
-    proposal, 
-    user_roles: List[str], 
-    user_permissions: List[str],
-    current_step_name: str,
-    user_id: UUID,
-    session: AsyncSession
-) -> bool:
+@router.get("/pending")
+async def list_pending_approvals(
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
+    amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
     """
-    Determine if user should see this approval based on their role and the current workflow step.
-    Only show approvals that are pending at the user's level.
+    List pending approvals for the current user.
+    
+    Returns proposals that are waiting for the user's approval based on their role.
     """
     try:
-        # Admin users can see all approvals for audit purposes
-        if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
-            return True
+        logger.info(f"Listing pending approvals for user: {current_user.email}")
         
-        # If user has capex approval permissions, they can see all
-        if "capex.approve" in user_permissions:
-            return True
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.read")
         
-        # Get proposal amount to determine approval level required
-        proposal_amount = float(proposal.amount) * 100000  # Convert from Lacs to actual amount
-        
-        # Map current step name to required role
-        step_to_role_mapping = {
-            "GM Approval": "gm",
-            "General Manager Approval": "gm", 
-            "VP Approval": "vp",
-            "Vice President Approval": "vp",
-            "EVP Approval": "evp", 
-            "Executive Vice President Approval": "evp",
-            "Deputy CEO Approval": "deputy_ceo",
-            "CEO Approval": "ceo",
-            "Final Approval": "ceo" if proposal_amount > 2000000 else "deputy_ceo"  # >20L goes to CEO
-        }
-        
-        # Check if the current step matches any of the user's roles
-        required_role = None
-        for step_pattern, role in step_to_role_mapping.items():
-            if step_pattern.lower() in current_step_name.lower():
-                required_role = role
-                break
-        
-        # If we found a matching role requirement
-        if required_role:
-            if required_role in user_roles:
-                logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
-                return True
-            else:
-                logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
-                return False
-        
-        # For proposals at stages we don't recognize, check general approval authority
-        approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
-        if any(role in approver_roles for role in user_roles):
-            # Show to approvers if it's in a pending state
-            if proposal.status in ["submitted", "pending_approval"]:
-                logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} - general approver authority")
-                return True
-        
-        # For initiators, only show if they created the proposal (for tracking purposes)
-        if "initiator" in user_roles and proposal.created_by == user_id:
-            logger.info(f"User {user_id} can see own proposal {proposal.id}")
-            return True
-        
-        # Default: don't show
-        logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} at step '{current_step_name}'")
-        return False
-        
-    except Exception as e:
-        logger.error(f"Error checking approval visibility for user {user_id}, proposal {proposal.id}: {e}")
-        # On error, err on the side of caution and don't show
-        return False
-
-# ============================================================================
-# Request/Response Models
-# ============================================================================
-
-class ApprovalRequest(BaseModel):
-    """Request body for approval"""
-    comment: Optional[str] = Field(None, description="Approval comment")
-    approved_amount: Optional[float] = Field(None, description="Approved amount if different from requested")
-
-class RejectionRequest(BaseModel):
-    """Request body for rejection"""
-    reason: str = Field(..., description="Rejection reason")
-    comment: Optional[str] = Field(None, description="Additional comments")
-
-class HoldRequest(BaseModel):
-    """Request body for putting approval on hold"""
-    reason: str = Field(..., description="Reason for holding")
-    expected_resume_date: Optional[datetime] = Field(None, description="Expected date to resume")
-
-class ProposalDetails(BaseModel):
-    """Detailed proposal information for approvals"""
-    proposal_id: str
-    proposal_no: str
-    category: str  # budgeted/unbudgeted
-    category_display: str
-    
-    # Budget information
-    budget_available: float  # From AOP project if budgeted, 0 if unbudgeted
-    budget_available_display: str
-    budget_requested: float  # Amount requested
-    budget_requested_display: str
-    
-    # AOP Project info (if budgeted)
-    aop_project_id: Optional[str] = None
-    aop_project_name: Optional[str] = None
-    aop_project_no: Optional[str] = None
-    wbs_number: Optional[str] = None
-    
-    # Department info
-    department_id: Optional[str] = None
-    department_name: Optional[str] = None
-    
-    # Financial details
-    fiscal_year: int
-    cost_breakdown: Optional[Dict[str, Any]] = None  # CAPEX/OPEX breakdown
-    total_capex: float
-    total_opex: float
-    total_cost: float
-    
-    # Additional proposal fields
-    justification: Optional[str] = None
-    payback_roi: Optional[str] = None
-    notes_for_approval: Optional[str] = None
-    
-    # Attachment count
-    attachment_count: int = 0
-
-class TATMetrics(BaseModel):
-    """TAT (Total Approval Time) metrics"""
-    total_elapsed_days: float = Field(..., description="Total days since submission")
-    business_days: int = Field(..., description="Business days elapsed")
-    days_at_current_stage: float = Field(..., description="Days pending at current stage")
-    sla_status: str = Field(..., description="SLA compliance status: on_track, at_risk, breached")
-    sla_percentage: float = Field(..., description="Percentage of SLA consumed")
-    target_days: int = Field(..., description="SLA target days based on priority")
-
-class ApprovalRequestResponse(BaseModel):
-    """Response model for approval request"""
-    id: str  # This is the approval request ID (same as proposal ID for now)
-    proposal_name: str
-    requester_name: str
-    requester_email: str
-    amount: float
-    amount_display: str
-    status: str
-    status_display: str
-    priority: str
-    priority_display: str
-    department: str
-    created_at: str
-    submitted_at: Optional[str]
-    description: str
-    
-    # Workflow information
-    workflow_run_id: Optional[str]
-    current_step: int
-    total_steps: int
-    current_step_name: str
-    step_run_id: Optional[str]
-    next_approver: Optional[str]
-    
-    # Approval workflow details
-    approval_workflow: Optional[Dict[str, Any]]
-    
-    # Proposal details (NEW)
-    proposal_details: Optional[ProposalDetails] = None
-    
-    # TAT metrics (NEW)
-    tat_metrics: Optional[TATMetrics] = None
-
-# ============================================================================
-# Approval Endpoints  
-# ============================================================================
-
-@router.get(
-    "",
-    summary="Get All Approval Requests",
-    description="Get approval requests pending for the current user based on their role and approval authority",
-    response_model=List[ApprovalRequestResponse]
-)
-async def get_approval_requests(
-    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
-    limit: int = Query(100, ge=1, le=1000, description="Maximum results"),
-    offset: int = Query(0, ge=0, description="Pagination offset"),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Get all approval requests with real workflow information.
-    
-    This endpoint fetches CapEx proposals that have active workflows
-    and returns real workflow step information.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.read"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
-    try:
-        capex_service = CapExProposalService(session)
-        aop_project_service = AOPProjectService(session)
-        workflow_query_service = WorkflowQueryService(session)
-        approval_matrix_service = ApprovalMatrixService(session)
-        tat_service = TATCalculationService(session)
-        user_service = UserService(session)
-        
-        # Get proposals that need approval
-        approval_statuses = ['submitted', 'pending_approval', 'on_hold']
-        
-        # Include completed ones for historical view if no filter
-        if not status_filter:
-            approval_statuses.extend(['approved', 'rejected'])
-        
-        # Get proposals
-        all_proposals = []
-        for proposal_status in approval_statuses:
-            if status_filter and proposal_status != status_filter:
-                continue
-                
-            proposals = await capex_service.list_proposals_by_account(
-                account_id=account_id,
-                status=proposal_status,
-                limit=limit,
-                offset=offset
-            )
-            all_proposals.extend(proposals)
-        
-        # Use service to get user's roles and permissions
-        approval_service = ApprovalService(session)
-        user_roles, user_permissions = await approval_service.get_user_roles_and_permissions(user_id, account_id)
-        
-        # Transform to approval format with real workflow data
-        approval_requests = []
-        
-        for proposal in all_proposals:
-            # Initialize default values
-            current_step = 1
-            total_steps = 1
-            current_step_name = "Pending Submission"
-            current_step_run_id = None
-            next_approver = None
-            approval_workflow = None
-            
-            # Get real workflow information if available
-            if proposal.workflow_run_id:
-                workflow_run = await workflow_query_service.get_workflow_run(
-                    proposal.workflow_run_id,
-                    account_id
-                )
-                
-                if workflow_run:
-                    # Get current approval step
-                    current_approval_step = await workflow_query_service.get_current_approval_step(
-                        proposal.workflow_run_id,
-                        account_id
-                    )
-                    
-                    if current_approval_step:
-                        current_step_run_id = str(current_approval_step.id)
-                        current_step_name = current_approval_step.step_name
-                    
-                    # Get workflow steps for display
-                    steps_display = await workflow_query_service.get_workflow_steps_display(
-                        proposal.workflow_run_id,
-                        account_id
-                    )
-                    
-                    if steps_display:
-                        total_steps = len(steps_display)
-                        
-                        # Find current step number
-                        for idx, step in enumerate(steps_display, 1):
-                            if step['status'] in ['pending', 'running']:
-                                current_step = idx
-                                # Get next approver from step
-                                if 'approvers' in step and step['approvers']:
-                                    next_approver = step['approvers'][0].get('name')
-                                break
-                            elif step['status'] == 'completed':
-                                current_step = min(idx + 1, total_steps)
-                        
-                        approval_workflow = {
-                            "workflow_id": str(proposal.workflow_run_id),
-                            "total_steps": total_steps,
-                            "current_step": current_step,
-                            "status": workflow_run.status,
-                            "started_at": workflow_run.started_at.isoformat() if workflow_run.started_at else None,
-                            "completed_at": workflow_run.completed_at.isoformat() if workflow_run.completed_at else None,
-                            "steps": steps_display
-                        }
-            else:
-                # No workflow yet - generate what it would be
-                steps = await approval_matrix_service.generate_approval_steps(
-                    amount=proposal.amount,
-                    currency="INR",
-                    account_id=account_id,
-                    workspace_id=proposal.workspace_id,
-                    department_id=None,  # Could get from proposal
-                    proposal_type="capex",
-                    is_budgeted=bool(proposal.aop_project_id),  # Has AOP project = budgeted
-                    allocated_budget=None  # Could fetch from AOP project
-                )
-                
-                if steps:
-                    total_steps = len(steps)
-                    current_step_name = steps[0]['name'] if steps else "Pending"
-                    
-                    # Create display format for potential workflow
-                    approval_workflow = {
-                        "workflow_id": None,
-                        "total_steps": total_steps,
-                        "current_step": 0,  # Not started
-                        "status": "pending",
-                        "started_at": None,
-                        "completed_at": None,
-                        "steps": [
-                            {
-                                "step_number": step["step_number"],
-                                "name": step["name"],
-                                "approval_level": step["approval_level"],
-                                "status": "pending",
-                                "required_approvers": step["required_approvers"],
-                                "approvers": step["approvers"],
-                                "timeout_hours": step["timeout_hours"],
-                                "threshold_display": step["threshold_display"]
-                            }
-                            for step in steps
-                        ]
-                    }
-            
-            # Format amount display
-            # Amount is already stored in Lacs in the database
-            amount_in_lacs = float(proposal.amount)
-            amount_display = f"₹{amount_in_lacs:.1f}L"
-            
-            # Get status display
-            status_display = {
-                'draft': 'Draft',
-                'submitted': 'Submitted',
-                'pending_approval': 'Pending Approval',
-                'approved': 'Approved',
-                'rejected': 'Rejected',
-                'on_hold': 'On Hold',
-                'cancelled': 'Cancelled'
-            }.get(proposal.status, proposal.status.title())
-            
-            # Get priority display
-            priority_display = {
-                'low': 'Low',
-                'medium': 'Medium',
-                'high': 'High',
-                'critical': 'Critical'
-            }.get(str(proposal.priority).lower(), str(proposal.priority).title())
-            
-            # Build proposal details
-            proposal_details = None
-            try:
-                # Initialize budget information
-                budget_available = 0.0
-                aop_project_name = None
-                aop_project_no = None
-                wbs_number = None
-                department_name = None
-                
-                # If budgeted, fetch AOP project details
-                if proposal.aop_project_id:
-                    aop_project = await aop_project_service.get_project(
-                        proposal.aop_project_id,
-                        account_id
-                    )
-                    if aop_project:
-                        aop_project_name = aop_project.name
-                        aop_project_no = aop_project.project_no
-                        wbs_number = aop_project.wbs_number
-                        
-                        # Get budget for the fiscal year
-                        year_allocation = aop_project.get_year_allocation(proposal.fiscal_year)
-                        if year_allocation:
-                            # Budget available = planned - actuals - estimate
-                            budget_available = float(year_allocation.balance)
-                        
-                        # Get department name if available
-                        if aop_project.department_entity:
-                            department_name = aop_project.department_entity.name
-                
-                # If not from AOP, try to get department from proposal
-                if not department_name and proposal.department:
-                    department_name = proposal.department.name if hasattr(proposal.department, 'name') else "Finance"
-                
-                # Calculate totals from cost breakdown
-                total_capex = float(proposal.total_capex) if hasattr(proposal, 'total_capex') else float(proposal.amount)
-                total_opex = float(proposal.total_opex) if hasattr(proposal, 'total_opex') else 0.0
-                total_cost = float(proposal.total_cost) if hasattr(proposal, 'total_cost') else float(proposal.amount)
-                
-                # Count attachments
-                attachment_count = len(proposal.attachments) if hasattr(proposal, 'attachments') and proposal.attachments else 0
-                
-                proposal_details = ProposalDetails(
-                    proposal_id=str(proposal.id),
-                    proposal_no=proposal.proposal_no,
-                    category=proposal.category,
-                    category_display="Budgeted" if proposal.category == "budgeted" else "Unbudgeted",
-                    
-                    # Budget information (values already in Lacs)
-                    budget_available=budget_available,
-                    budget_available_display=f"₹{budget_available:.1f}L",
-                    budget_requested=float(proposal.amount),
-                    budget_requested_display=f"₹{float(proposal.amount):.1f}L",
-                    
-                    # AOP Project info
-                    aop_project_id=str(proposal.aop_project_id) if proposal.aop_project_id else None,
-                    aop_project_name=aop_project_name,
-                    aop_project_no=aop_project_no,
-                    wbs_number=wbs_number,
-                    
-                    # Department info
-                    department_id=str(proposal.department_id) if proposal.department_id else None,
-                    department_name=department_name or "Finance",
-                    
-                    # Financial details
-                    fiscal_year=proposal.fiscal_year,
-                    cost_breakdown=proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None,
-                    total_capex=total_capex,
-                    total_opex=total_opex,
-                    total_cost=total_cost,
-                    
-                    # Additional fields
-                    justification=proposal.justification if hasattr(proposal, 'justification') else None,
-                    payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
-                    # Combine notes_for_approval with additional_context if both exist
-                    notes_for_approval=(
-                        proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') and proposal.notes_for_approval
-                        else proposal.additional_context if hasattr(proposal, 'additional_context') and proposal.additional_context
-                        else None
-                    ),
-                    
-                    attachment_count=attachment_count
-                )
-            except Exception as e:
-                logger.warning(f"Could not build proposal details for {proposal.id}: {e}")
-                # Continue without proposal details if there's an error
-            
-            # Calculate TAT metrics
-            tat_metrics = None
-            try:
-                if proposal.submitted_at:
-                    tat_data = await tat_service.calculate_proposal_tat(
-                        proposal.id,
-                        account_id
-                    )
-                    if tat_data and tat_data.get("sla_status"):
-                        tat_metrics = TATMetrics(
-                            total_elapsed_days=tat_data.get("total_elapsed_days", 0),
-                            business_days=tat_data.get("business_days", 0),
-                            days_at_current_stage=tat_data.get("days_at_current_stage", 0),
-                            sla_status=tat_data["sla_status"]["status"],
-                            sla_percentage=tat_data["sla_status"]["percentage"],
-                            target_days=tat_data["sla_status"]["target_days"]
-                        )
-            except Exception as e:
-                logger.warning(f"Could not calculate TAT for {proposal.id}: {e}")
-            
-            # Get user information if available
-            requester_name = "Unknown User"
-            requester_email = "noemail@company.com"
-            if proposal.submitted_by:
-                try:
-                    user = await user_service.get_user_by_id(proposal.submitted_by)
-                    if user:
-                        # Build name from first_name and last_name or use email
-                        if hasattr(user, 'first_name') and hasattr(user, 'last_name'):
-                            requester_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
-                        if not requester_name or requester_name == "":
-                            requester_name = user.email.split('@')[0]
-                        requester_email = user.email
-                except Exception as e:
-                    logger.warning(f"Could not fetch user info for {proposal.submitted_by}: {e}")
-            
-            # Get department name if available
-            department_name = "Unknown Department"
-            if hasattr(proposal, 'department') and proposal.department:
-                department_name = proposal.department.name
-            elif hasattr(proposal, 'department_id') and proposal.department_id:
-                # If department relationship not loaded, just use a default
-                department_name = "Operations"  # Default department
-            
-            # Build approval request response
-            approval_request = ApprovalRequestResponse(
-                id=str(proposal.id),
-                proposal_name=proposal.name or "Untitled Proposal",
-                requester_name=requester_name,
-                requester_email=requester_email,
-                amount=amount_in_lacs,
-                amount_display=amount_display,
-                status=proposal.status,
-                status_display=status_display,
-                priority=proposal.priority or "medium",
-                priority_display=priority_display,
-                department=department_name,
-                created_at=proposal.created_at.isoformat(),
-                submitted_at=proposal.submitted_at.isoformat() if proposal.submitted_at else None,
-                description=proposal.description or "No description provided",
-                workflow_run_id=str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                current_step=current_step,
-                total_steps=total_steps,
-                current_step_name=current_step_name,
-                step_run_id=current_step_run_id,
-                next_approver=next_approver,
-                approval_workflow=approval_workflow,
-                proposal_details=proposal_details,  # Include proposal details
-                tat_metrics=tat_metrics  # Include TAT metrics
-            )
-            
-            # Filter: Only show approvals that this user can act on
-            should_include = await approval_service.should_user_see_approval(
-                proposal, user_roles, user_permissions, current_step_name, user_id
-            )
-            
-            if should_include:
-                approval_requests.append(approval_request)
-        
-        # Sort by created date descending
-        approval_requests.sort(key=lambda x: x.created_at, reverse=True)
-        
-        return approval_requests[:limit]
-        
-    except Exception as e:
-        logger.error(f"Error getting approval requests: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Unable to load approval requests. Please try again or contact support if the issue persists.",
-                "code": "APPROVAL_LOAD_ERROR",
-                "support_id": str(uuid4())[:8]  # Short ID for support reference
-            }
-        )
-
-@router.post(
-    "/requests/{request_id}/approve",
-    summary="Approve Request",
-    description="Approve a proposal by its ID. Requires approval authority."
-)
-async def approve_request(
-    request_id: str,
-    body: ApprovalRequest = ApprovalRequest(),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Approve a proposal request.
-    
-    Finds the current workflow step and approves it.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
-    try:
-        # Use the ApprovalService to handle the approval
-        approval_service = ApprovalService(session)
-        
-        # The approval service handles finding the right step
-        result = await approval_service.approve_step(
-            step_id=f"STEP-{request_id}",  # Legacy format for now
-            user_id=user_id,
-            comment=body.comment
-        )
-        
-        return result
-        
-    except Exception as e:
-        logger.error(f"Error approving request {request_id}: {e}", exc_info=True)
-        if "not found" in str(e).lower():
+        if not has_permission:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
+                status_code=status.HTTP_403_FORBIDDEN,
                 detail={
-                    "message": "Approval request not found or already processed.",
-                    "code": "REQUEST_NOT_FOUND"
+                    "message": "Permission denied to view approvals",
+                    "code": "PERMISSION_DENIED"
                 }
             )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Unable to approve the request. Please refresh and try again.",
-                "code": "APPROVAL_FAILED",
-                "request_id": request_id
-            }
-        )
-
-@router.post(
-    "/requests/{request_id}/reject",
-    summary="Reject Request", 
-    description="Reject a proposal by its ID. Requires approval authority."
-)
-async def reject_request(
-    request_id: str,
-    body: RejectionRequest,
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Reject a proposal request.
-    
-    Finds the current workflow step and rejects it.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
-    try:
-        # Use the ApprovalService to handle the rejection
-        approval_service = ApprovalService(session)
         
-        # The approval service handles finding the right step
-        result = await approval_service.reject_step(
-            step_id=f"STEP-{request_id}",  # Legacy format for now
-            user_id=user_id,
-            reason=body.reason
+        # Validate filters
+        is_valid, validated_filters, error_msg = ApprovalValidator.validate_list_filters(
+            status=status,
+            category=category,
+            amount_min=amount_min,
+            amount_max=amount_max,
+            page=page,
+            page_size=page_size
         )
         
-        return result
-        
-    except Exception as e:
-        logger.error(f"Error rejecting request {request_id}: {e}", exc_info=True)
-        if "not found" in str(e).lower():
+        if not is_valid:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={
-                    "message": "Approval request not found or already processed.",
-                    "code": "REQUEST_NOT_FOUND"
+                    "message": error_msg,
+                    "code": "VALIDATION_ERROR"
                 }
             )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Unable to reject the request. Please refresh and try again.",
-                "code": "REJECTION_FAILED",
-                "request_id": request_id
-            }
-        )
-
-@router.post(
-    "/step/{step_id}/approve",
-    summary="Approve Step Directly",
-    description="Approve a specific workflow step"
-)
-async def approve_step(
-    step_id: str,
-    body: ApprovalRequest = ApprovalRequest(),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Approve a specific workflow step.
-    
-    Used when you have the exact step run ID.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
-    try:
+        
+        # Get pending approvals through service
         approval_service = ApprovalService(session)
-        
-        result = await approval_service.approve_step(
-            step_id=step_id,
-            user_id=user_id,
-            comment=body.comment
+        result = await approval_service.get_pending_approvals(
+            user_id=current_user.id,
+            workspace_id=current_user.workspace_id,
+            filters=validated_filters,
+            limit=validated_filters["page_size"],
+            offset=(validated_filters["page"] - 1) * validated_filters["page_size"]
         )
         
-        return result
-        
-    except Exception as e:
-        logger.error(f"Error approving step {step_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to approve step: {str(e)}"
-        )
-
-@router.post(
-    "/step/{step_id}/reject",
-    summary="Reject Step Directly",
-    description="Reject a specific workflow step"
-)
-async def reject_step(
-    step_id: str,
-    body: RejectionRequest,
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Reject a specific workflow step.
-    
-    Used when you have the exact step run ID.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
-    try:
-        approval_service = ApprovalService(session)
-        
-        result = await approval_service.reject_step(
-            step_id=step_id,
-            user_id=user_id,
-            reason=body.reason
-        )
-        
-        return result
-        
-    except Exception as e:
-        logger.error(f"Error rejecting step {step_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to reject step: {str(e)}"
-        )
-
-@router.post(
-    "/requests/{request_id}/hold",
-    summary="Put Request On Hold",
-    description="Put an approval request on hold. Requires approval authority."
-)
-async def hold_request(
-    request_id: str,
-    body: HoldRequest,
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Put an approval request on hold.
-    
-    This pauses the approval workflow until released.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
-    try:
-        # Get the proposal
-        capex_service = CapExProposalService(session)
-        proposal = await capex_service.get_proposal(UUID(request_id))
-        
-        if not proposal:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Request {request_id} not found"
-            )
-        
-        # Check if proposal can be put on hold
-        if proposal.status not in ['submitted', 'pending_approval']:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot put request on hold in {proposal.status} status"
-            )
-        
-        # Update proposal status to on_hold
-        updated_proposal = await capex_service.update_proposal(
-            session=session,
-            proposal_id=UUID(request_id),
-            updated_by=user_id,
-            status='on_hold',
-            workflow_state={
-                **proposal.workflow_state,
-                'previous_status': proposal.status,  # Store the previous status
-                'hold_reason': body.reason,
-                'held_by': str(user_id),
-                'held_at': datetime.utcnow().isoformat(),
-                'expected_resume_date': body.expected_resume_date.isoformat() if body.expected_resume_date else None
-            }
-        )
-        
-        if not updated_proposal:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to put request on hold"
-            )
-        
-        # If there's an active workflow, pause it and record in step
-        if proposal.workflow_run_id:
-            workflow_service = WorkflowExecutionService(session)
-            
-            # Find the current step run to record the hold action
-            from core_platform.repositories.workflow.step_run import StepRunRepository
-            step_repo = StepRunRepository(session)
-            
-            logger.info(f"Looking for current step in workflow run {proposal.workflow_run_id}")
-            current_step = await step_repo.get_current_step(proposal.workflow_run_id)
-            
-            if current_step:
-                logger.info(f"Found current step: {current_step.step_name} (status: {current_step.status})")
-                
-                # Record hold action in step result
-                hold_result = {
-                    "action": "hold",
-                    "reason": body.reason,
-                    "timestamp": datetime.utcnow().isoformat(),
-                    "user_id": str(user_id),
-                    "previous_status": current_step.status,
-                    "metadata": {
-                        "expected_resume_date": body.expected_resume_date.isoformat() if body.expected_resume_date else None
-                    }
-                }
-                
-                # Merge with existing result data
-                existing_result = current_step.result or {}
-                existing_result.update(hold_result)
-                current_step.result = existing_result
-                current_step.status = "paused"
-                
-                logger.info(f"Updated step {current_step.id} with hold action")
-                await session.flush()
-            else:
-                logger.warning(f"No active step found for workflow run {proposal.workflow_run_id}")
-            
-            await workflow_service.pause_workflow(
-                workflow_run_id=proposal.workflow_run_id,
-                user_id=user_id,
-                reason=body.reason
-            )
+        # Transform to response using mapper
+        items = []
+        for approval_data in result.get("approvals", []):
+            items.append(ApprovalMapper.to_approval_request_dict(approval_data))
         
         return {
-            "success": True,
-            "message": f"Request {request_id} has been put on hold",
-            "status": "on_hold",
-            "held_by": str(user_id),
-            "reason": body.reason
+            "items": items,
+            "total": result.get("total", 0),
+            "page": page,
+            "page_size": page_size,
+            "total_pages": (result.get("total", 0) + page_size - 1) // page_size if result.get("total", 0) > 0 else 1,
+            "has_next": page < ((result.get("total", 0) + page_size - 1) // page_size),
+            "has_prev": page > 1
         }
         
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error putting request {request_id} on hold: {e}", exc_info=True)
+        logger.error(f"Error listing pending approvals: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
-                "message": "Unable to put the request on hold. Please ensure you have the required permissions.",
-                "code": "HOLD_FAILED",
-                "request_id": request_id
+                "message": "Failed to list pending approvals",
+                "code": "LIST_ERROR"
             }
         )
 
-@router.post(
-    "/requests/{request_id}/release", 
-    summary="Release Hold on Request",
-    description="Release a held approval request to resume workflow. Requires approval authority."
-)
-async def release_request(
-    request_id: str,
-    comment: Optional[str] = None,
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Release a held approval request.
-    
-    This resumes the approval workflow.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
+
+# ============================================================================
+# Get Approval Details
+# ============================================================================
+
+@router.get("/{proposal_id}")
+async def get_approval_details(
+    proposal_id: UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Get approval details for a specific proposal."""
     try:
-        # Get the proposal
-        capex_service = CapExProposalService(session)
-        proposal = await capex_service.get_proposal(UUID(request_id))
+        logger.info(f"Getting approval details for proposal: {proposal_id}")
         
-        if not proposal:
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.read")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to view approval details",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Get approval details through service
+        approval_service = ApprovalService(session)
+        approval_data = await approval_service.get_approval_details(
+            proposal_id=proposal_id,
+            user_id=current_user.id
+        )
+        
+        if not approval_data:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Request {request_id} not found"
+                detail={
+                    "message": f"Approval not found for proposal {proposal_id}",
+                    "code": "APPROVAL_NOT_FOUND"
+                }
             )
         
-        # Check if proposal is on hold
-        if proposal.status != 'on_hold':
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Request is not on hold (current status: {proposal.status})"
-            )
+        # Transform to response using mapper
+        return ApprovalMapper.to_approval_request_dict(approval_data)
         
-        # Determine the status to return to
-        previous_status = proposal.workflow_state.get('previous_status', 'pending_approval')
-        
-        # Update proposal status
-        updated_proposal = await capex_service.update_proposal(
-            session=session,
-            proposal_id=UUID(request_id),
-            updated_by=user_id,
-            status=previous_status,
-            workflow_state={
-                **proposal.workflow_state,
-                'released_by': str(user_id),
-                'released_at': datetime.utcnow().isoformat(),
-                'release_comment': comment
+    except HTTPException:
+        raise
+    except ResourceNotFoundException as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(e),
+                "code": "NOT_FOUND"
             }
         )
+    except Exception as e:
+        logger.error(f"Error getting approval details: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to get approval details",
+                "code": "GET_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Approve Proposal
+# ============================================================================
+
+@router.post("/{proposal_id}/approve")
+async def approve_proposal(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(default={}),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Approve a proposal."""
+    try:
+        logger.info(f"Approving proposal {proposal_id} by user {current_user.email}")
         
-        if not updated_proposal:
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.approve")
+        
+        if not has_permission:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to release request from hold"
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to approve proposals",
+                    "code": "PERMISSION_DENIED"
+                }
             )
         
-        # If there's a paused workflow, resume it and record in step
-        if proposal.workflow_run_id:
-            workflow_service = WorkflowExecutionService(session)
-            
-            # Find the current step run to record the release action
-            from core_platform.repositories.workflow.step_run import StepRunRepository
-            step_repo = StepRunRepository(session)
-            
-            logger.info(f"Looking for current step in workflow run {proposal.workflow_run_id}")
-            current_step = await step_repo.get_current_step(proposal.workflow_run_id)
-            
-            if current_step:
-                logger.info(f"Found current step: {current_step.step_name} (status: {current_step.status})")
-                
-                # Get the previous status from the hold action if available
-                existing_result = current_step.result or {}
-                previous_status = existing_result.get("previous_status", "pending")
-                
-                # Record release action in step result
-                release_result = {
-                    "action": "release",
-                    "reason": comment or "Released from hold",
-                    "timestamp": datetime.utcnow().isoformat(), 
-                    "user_id": str(user_id),
-                    "restored_status": previous_status,
-                    "metadata": {}
+        # Validate request
+        is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
                 }
-                
-                # Merge with existing result data
-                existing_result.update(release_result)
-                current_step.result = existing_result
-                
-                # Restore step to its previous status
-                current_step.status = previous_status
-                
-                logger.info(f"Updated step {current_step.id} with release action, restored to status: {previous_status}")
-                await session.flush()
-            else:
-                logger.warning(f"No active step found for workflow run {proposal.workflow_run_id}")
-            
-            await workflow_service.resume_workflow(
-                workflow_run_id=proposal.workflow_run_id,
-                user_id=user_id
             )
+        
+        # Approve through service
+        approval_service = ApprovalService(session)
+        result = await approval_service.approve_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            comments=validated_data.get("comments"),
+            conditions=validated_data.get("conditions", []),
+            metadata=validated_data.get("metadata", {})
+        )
+        
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.get("message", "Failed to approve proposal"),
+                    "code": "APPROVAL_FAILED"
+                }
+            )
+        
+        logger.info(f"Proposal {proposal_id} approved successfully")
         
         return {
             "success": True,
-            "message": f"Request {request_id} has been released from hold",
-            "status": previous_status,
-            "released_by": str(user_id)
+            "message": "Proposal approved successfully",
+            "workflow_status": result.get("workflow_status"),
+            "next_step": result.get("next_step"),
+            "metadata": result.get("metadata", {})
+        }
+        
+    except HTTPException:
+        raise
+    except UnauthorizedException as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "message": str(e),
+                "code": "UNAUTHORIZED"
+            }
+        )
+    except ResourceNotFoundException as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(e),
+                "code": "NOT_FOUND"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Error approving proposal: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to approve proposal",
+                "code": "APPROVE_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Reject Proposal
+# ============================================================================
+
+@router.post("/{proposal_id}/reject")
+async def reject_proposal(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Reject a proposal."""
+    try:
+        logger.info(f"Rejecting proposal {proposal_id} by user {current_user.email}")
+        
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.reject")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to reject proposals",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Validate request
+        is_valid, validated_data, error_msg = ApprovalValidator.validate_reject_proposal(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        # Reject through service
+        approval_service = ApprovalService(session)
+        result = await approval_service.reject_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data["reason"],
+            return_to_step=validated_data.get("return_to_step"),
+            metadata=validated_data.get("metadata", {})
+        )
+        
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.get("message", "Failed to reject proposal"),
+                    "code": "REJECTION_FAILED"
+                }
+            )
+        
+        logger.info(f"Proposal {proposal_id} rejected successfully")
+        
+        return {
+            "success": True,
+            "message": "Proposal rejected successfully",
+            "workflow_status": result.get("workflow_status"),
+            "metadata": result.get("metadata", {})
+        }
+        
+    except HTTPException:
+        raise
+    except UnauthorizedException as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "message": str(e),
+                "code": "UNAUTHORIZED"
+            }
+        )
+    except ResourceNotFoundException as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(e),
+                "code": "NOT_FOUND"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Error rejecting proposal: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to reject proposal",
+                "code": "REJECT_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Return Proposal for Revision
+# ============================================================================
+
+@router.post("/{proposal_id}/return")
+async def return_proposal(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Return a proposal for revision."""
+    try:
+        logger.info(f"Returning proposal {proposal_id} by user {current_user.email}")
+        
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.return")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to return proposals",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Validate request
+        is_valid, validated_data, error_msg = ApprovalValidator.validate_return_proposal(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        # Return through service
+        approval_service = ApprovalService(session)
+        result = await approval_service.return_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data["reason"],
+            return_to_user_id=validated_data.get("return_to_user_id"),
+            required_changes=validated_data.get("required_changes", []),
+            metadata=validated_data.get("metadata", {})
+        )
+        
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.get("message", "Failed to return proposal"),
+                    "code": "RETURN_FAILED"
+                }
+            )
+        
+        logger.info(f"Proposal {proposal_id} returned for revision")
+        
+        return {
+            "success": True,
+            "message": "Proposal returned for revision",
+            "returned_to": result.get("returned_to"),
+            "workflow_status": result.get("workflow_status"),
+            "metadata": result.get("metadata", {})
         }
         
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error releasing request {request_id} from hold: {e}", exc_info=True)
+        logger.error(f"Error returning proposal: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
-                "message": "Unable to release the request from hold. Please refresh and try again.",
-                "code": "RELEASE_FAILED",
-                "request_id": request_id
+                "message": "Failed to return proposal",
+                "code": "RETURN_ERROR"
             }
         )
 
-@router.get(
-    "/pending",
-    summary="Get My Pending Approvals",
-    description="Get approvals specifically pending for the current user's action based on workflow step"
-)
-async def get_pending_approvals(
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    """
-    Get approval requests pending for the current user.
-    
-    Returns only items the user can approve.
-    """
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="capex.approve"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
-        )
-    
-    account_id = current_user.account_id
-    user_id = current_user.id
-    
+
+# ============================================================================
+# Delegate Approval
+# ============================================================================
+
+@router.post("/{proposal_id}/delegate")
+async def delegate_approval(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Delegate approval to another user."""
     try:
-        workflow_query_service = WorkflowQueryService(session)
+        logger.info(f"Delegating approval for proposal {proposal_id} by user {current_user.email}")
         
-        # Get pending approval steps for this user
-        pending_steps = await workflow_query_service.get_pending_approval_steps(
-            account_id=account_id,
-            user_id=user_id
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.delegate")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to delegate approvals",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Validate request
+        is_valid, validated_data, error_msg = ApprovalValidator.validate_delegate_approval(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        # Delegate through service
+        approval_service = ApprovalService(session)
+        result = await approval_service.delegate_approval(
+            proposal_id=proposal_id,
+            from_user_id=current_user.id,
+            to_user_id=validated_data["delegate_to_user_id"],
+            reason=validated_data.get("reason"),
+            expires_at=validated_data.get("expires_at"),
+            metadata=validated_data.get("metadata", {})
         )
         
-        # Convert to response format
-        pending_approvals = []
-        for step in pending_steps[:limit]:
-            if step.workflow_run:
-                # Get the target entity (proposal) details
-                # This would be enhanced to fetch actual proposal data
-                pending_approvals.append({
-                    "step_id": str(step.id),
-                    "workflow_run_id": str(step.workflow_run_id),
-                    "step_name": step.step_name,
-                    "status": step.status,
-                    "created_at": step.created_at.isoformat(),
-                    "target_type": step.workflow_run.entity_type,
-                    "target_id": str(step.workflow_run.entity_id)
-                })
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.get("message", "Failed to delegate approval"),
+                    "code": "DELEGATION_FAILED"
+                }
+            )
         
-        return pending_approvals
+        logger.info(f"Approval delegated successfully for proposal {proposal_id}")
         
+        return {
+            "success": True,
+            "message": "Approval delegated successfully",
+            "delegated_to": result.get("delegated_to"),
+            "expires_at": result.get("expires_at"),
+            "metadata": result.get("metadata", {})
+        }
+        
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error getting pending approvals: {e}", exc_info=True)
+        logger.error(f"Error delegating approval: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get pending approvals: {str(e)}"
+            detail={
+                "message": "Failed to delegate approval",
+                "code": "DELEGATE_ERROR"
+            }
         )
 
-@router.get(
-    "/history",
-    summary="Get Approval History",
-    description="Get approval history for the current user"
-)
+
+# ============================================================================
+# Get Approval History
+# ============================================================================
+
+@router.get("/{proposal_id}/history")
 async def get_approval_history(
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    account_id = current_user.account_id
-    user_id = current_user.id
-    """
-    Get approval history for the current user.
-    
-    Returns completed approval actions by this user.
-    """
+    proposal_id: UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Get approval history for a proposal."""
     try:
-        # This would query completed step runs where user made a decision
-        # For now, return empty list as placeholder
-        return []
+        logger.info(f"Getting approval history for proposal: {proposal_id}")
         
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.read")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to view approval history",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Get history through service
+        approval_service = ApprovalService(session)
+        history = await approval_service.get_approval_history(proposal_id)
+        
+        # Transform to response using mapper
+        return ApprovalMapper.to_approval_history_dict(history)
+        
+    except HTTPException:
+        raise
+    except ResourceNotFoundException as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": str(e),
+                "code": "NOT_FOUND"
+            }
+        )
     except Exception as e:
-        logger.error(f"Error getting approval history: {e}", exc_info=True)
+        logger.error(f"Error getting approval history: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get approval history: {str(e)}"
+            detail={
+                "message": "Failed to get approval history",
+                "code": "HISTORY_ERROR"
+            }
         )
+
 
 # ============================================================================
-# TAT Dashboard Endpoints
+# Get Approval Matrix
 # ============================================================================
 
-@router.get(
-    "/tat/dashboard",
-    summary="Get TAT Dashboard Data",
-    description="Get comprehensive TAT metrics and analytics for approvals"
-)
-async def get_tat_dashboard(
-    workspace_id: Optional[str] = Query(None, description="Filter by workspace"),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    account_id = current_user.account_id
-    user_id = current_user.id
-    """
-    Get TAT (Total Approval Time) dashboard data.
-    
-    Returns:
-    - Summary metrics (avg approval time, total proposals)
-    - Stage-level performance metrics
-    - Currently pending proposals with days waiting
-    - SLA compliance statistics
-    """
+@router.get("/matrix/{workspace_id}")
+async def get_approval_matrix(
+    workspace_id: UUID,
+    category: Optional[str] = Query(None, description="Filter by category"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Get approval matrix for a workspace."""
     try:
-        tat_service = TATCalculationService(session)
+        logger.info(f"Getting approval matrix for workspace: {workspace_id}")
         
-        workspace_uuid = UUID(workspace_id) if workspace_id else None
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.matrix.read")
         
-        dashboard_data = await tat_service.get_tat_dashboard_data(
-            account_id=account_id,
-            workspace_id=workspace_uuid
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to view approval matrix",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        # Get matrix through service
+        matrix_service = ApprovalMatrixService(session)
+        matrix_data = await matrix_service.get_approval_matrix(
+            workspace_id=workspace_id,
+            category=category
         )
         
-        return dashboard_data
+        if not matrix_data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "message": "Approval matrix not found",
+                    "code": "MATRIX_NOT_FOUND"
+                }
+            )
         
+        # Transform to response using mapper
+        return ApprovalMapper.to_approval_matrix_dict(matrix_data)
+        
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error getting TAT dashboard: {e}", exc_info=True)
+        logger.error(f"Error getting approval matrix: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get TAT dashboard: {str(e)}"
+            detail={
+                "message": "Failed to get approval matrix",
+                "code": "MATRIX_ERROR"
+            }
         )
 
-@router.get(
-    "/tat/stage-metrics",
-    summary="Get Stage-Level TAT Metrics",
-    description="Get detailed TAT metrics broken down by approval stage"
-)
-async def get_stage_tat_metrics(
-    days: int = Query(30, description="Number of days to analyze"),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-):
-    account_id = current_user.account_id
-    user_id = current_user.id
-    """
-    Get stage-level TAT metrics showing performance per approval stage.
-    
-    Returns metrics like:
-    - Average approval time per stage
-    - Min/Max approval times
-    - Bottleneck identification
-    """
+
+# ============================================================================
+# Create Approval Rule
+# ============================================================================
+
+@router.post("/rules", status_code=status.HTTP_201_CREATED)
+async def create_approval_rule(
+    request_body: Dict[str, Any] = Body(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Create a new approval rule."""
     try:
-        tat_service = TATCalculationService(session)
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.matrix.create")
         
-        from datetime import datetime, timedelta
-        date_from = datetime.utcnow() - timedelta(days=days)
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to create approval rules",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
         
-        stage_metrics = await tat_service.get_stage_performance_metrics(
-            account_id=account_id,
-            date_from=date_from
+        # Validate request
+        is_valid, validated_data, error_msg = ApprovalValidator.validate_create_rule(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        logger.info(f"Creating approval rule: {validated_data['name']}")
+        
+        # Create rule through service
+        matrix_service = ApprovalMatrixService(session)
+        rule = await matrix_service.create_approval_rule(
+            workspace_id=current_user.workspace_id,
+            rule_data=validated_data,
+            created_by=current_user.id
         )
         
-        # Identify bottleneck (stage with highest average time)
-        bottleneck_stage = None
-        if stage_metrics:
-            bottleneck_stage = max(stage_metrics, key=lambda x: x.get("avg_days", 0))
+        logger.info(f"Approval rule created successfully: {rule.name}")
         
-        return {
-            "period_days": days,
-            "stage_metrics": stage_metrics,
-            "bottleneck_stage": bottleneck_stage.get("stage_name") if bottleneck_stage else None,
-            "bottleneck_avg_days": bottleneck_stage.get("avg_days") if bottleneck_stage else 0
-        }
+        # Transform to response using mapper
+        return ApprovalMapper.to_approval_rule_dict(rule)
         
+    except HTTPException:
+        raise
+    except ValidationException as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": str(e),
+                "code": "VALIDATION_ERROR"
+            }
+        )
     except Exception as e:
-        logger.error(f"Error getting stage TAT metrics: {e}", exc_info=True)
+        logger.error(f"Error creating approval rule: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get stage TAT metrics: {str(e)}"
+            detail={
+                "message": "Failed to create approval rule",
+                "code": "CREATE_ERROR"
+            }
         )

@@ -10,12 +10,15 @@ import logging
 from typing import Optional, Dict, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Response, Query, Body, Request
 from fastapi.responses import JSONResponse
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.common import PaginationParams, get_request_id, get_client_ip
+from api_gateway.dependencies.common import PaginationParams, get_request_id, get_client_ip, get_user_agent
 from api_gateway.utils.security import validate_email, validate_text_input, sanitize_html
+from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.middleware.cache import add_cache_headers, CacheControl
+from api_gateway.middleware.rate_limit import limiter
 from api_gateway.validators.core import AccountValidator
 from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.constants import MAX_NAME_LENGTH
@@ -43,10 +46,13 @@ service = AccountService()
     summary="Public signup for on-premise",
     description="Create account with admin user - no authentication required"
 )
+@limiter.limit("5 per minute")  # Strict limit for account creation
 async def public_signup(
+    request: Request,
     request_body: Dict[str, Any] = Body(...),
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     response: Response = None,
 ) -> Dict[str, Any]:
     """
@@ -123,6 +129,24 @@ async def public_signup(
             f"(ID: {account.id}, Admin: {validated_data['admin_email']})"
         )
         
+        # Audit log account creation
+        audit_logger.log(
+            action=AuditAction.ACCOUNT_CREATE,
+            user_id=admin_user_id,
+            account_id=account.id,
+            entity_type="account",
+            entity_id=account.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "company_name": validated_data["company_name"],
+                "admin_email": validated_data["admin_email"],
+                "account_slug": account.slug,
+                "signup_method": "public_signup"
+            }
+        )
+        
         # For now, create minimal response objects
         # In production, these would be fetched from repositories
         workspace_name = validated_data.get("workspace_name") or "Main Workspace"
@@ -169,6 +193,21 @@ async def public_signup(
     except DuplicateResourceException as e:
         # Handle duplicate resources with specific error messages
         logger.warning(f"Duplicate resource during signup: {str(e)}")
+        
+        # Audit failed signup attempt
+        audit_logger.log(
+            action=AuditAction.ACCOUNT_CREATE,
+            success=False,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "error": "duplicate_resource",
+                "company_name": request_body.get("company_name"),
+                "admin_email": request_body.get("admin_email"),
+                "error_message": str(e)
+            }
+        )
         
         error_detail = {
             "message": str(e),
@@ -231,9 +270,12 @@ async def public_signup(
     summary="Check slug/email availability",
     description="Check if organization name or email is available for signup"
 )
+@limiter.limit("20 per minute")  # Allow frequent availability checks
 async def check_availability(
+    request: Request,
     organization_name: Optional[str] = Query(None, description="Organization name to check"),
     email: Optional[str] = Query(None, description="Email address to check"),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Check availability before signup.
@@ -273,6 +315,14 @@ async def check_availability(
         if not organization_name and not email:
             raise ValidationException("Provide either organization_name or email to check")
         
+        # Add cache headers for availability checks
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.public(60),  # Cache for 1 minute
+                etag=None  # Don't cache unique checks
+            )
+        
         return result
         
     except ValidationException as e:
@@ -293,14 +343,18 @@ async def check_availability(
     summary="Get signup configuration",
     description="Get configuration options for signup form"
 )
-async def get_signup_config() -> Dict[str, Any]:
+@limiter.limit("100 per minute")  # High limit for config endpoint
+async def get_signup_config(
+    request: Request,
+    response: Response = None,
+) -> Dict[str, Any]:
     """
     Get signup configuration for frontend.
     Includes available options, defaults, and validation rules.
     
     This helps build dynamic forms that adapt to backend configuration.
     """
-    return {
+    config_response = {
         "success": True,
         "config": {
             "defaults": {
@@ -351,6 +405,16 @@ async def get_signup_config() -> Dict[str, Any]:
             }
         }
     }
+    
+    # Add cache headers for config endpoint
+    if response:
+        add_cache_headers(
+            response,
+            cache_control=CacheControl.public(300),  # Cache for 5 minutes
+            etag="config-v1"  # Version-based caching
+        )
+    
+    return config_response
 
 
 # ============================================================================
@@ -358,8 +422,13 @@ async def get_signup_config() -> Dict[str, Any]:
 # ============================================================================
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10 per minute")  # Admin account creation
 async def create_account(
+    request: Request,
     request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -397,6 +466,23 @@ async def create_account(
             admin_password=validated_data.get("admin_password"),
         )
         
+        # Audit log admin account creation
+        audit_logger.log(
+            action=AuditAction.ACCOUNT_CREATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="account",
+            entity_id=account.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "account_name": validated_data["account_name"],
+                "admin_email": validated_data["admin_email"],
+                "created_by": "platform_admin"
+            }
+        )
+        
         return {
             "account": AccountMapper.to_response_dict(account),
             "workspace_id": str(workspace_id),
@@ -416,9 +502,12 @@ async def create_account(
 
 
 @router.get("/{account_id}")
+@limiter.limit("60 per minute")  # Read operations
 async def get_account(
+    request: Request,
     account_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """Get account details by ID."""
     try:
@@ -430,6 +519,15 @@ async def get_account(
             )
         
         account = await service.get_account(account_id)
+        
+        # Add cache headers for account data
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(120),  # Cache for 2 minutes
+                etag=f"account-{account_id}-{account.updated_at}"
+            )
+        
         return AccountMapper.to_response_dict(account)
         
     except ResourceNotFoundException:
@@ -445,9 +543,14 @@ async def get_account(
 
 
 @router.patch("/{account_id}")
+@limiter.limit("30 per minute")  # Update operations
 async def update_account(
+    request: Request,
     account_id: UUID,
     request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Update account details."""
@@ -470,6 +573,22 @@ async def update_account(
         # Update account
         updated_account = await service.update_account(account_id, validated_data)
         
+        # Audit log account update
+        audit_logger.log(
+            action=AuditAction.ACCOUNT_UPDATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="account",
+            entity_id=account_id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "updated_fields": list(validated_data.keys()),
+                "updated_by_role": "platform_admin" if "platform_admin" in current_user.roles else "account_admin"
+            }
+        )
+        
         return AccountMapper.to_response_dict(updated_account)
         
     except ResourceNotFoundException:
@@ -487,11 +606,16 @@ async def update_account(
 
 
 @router.delete("/{account_id}")
+@limiter.limit("10 per minute")  # Strict limit for deletion
 async def delete_account(
+    request: Request,
     account_id: UUID,
     reason: str = Query("Deleted by admin", description="Reason for deletion"),
     cascade_workspaces: bool = Query(True, description="Also delete workspaces"),
     cascade_memberships: bool = Query(True, description="Also deactivate memberships"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -520,6 +644,24 @@ async def delete_account(
             cascade_memberships=cascade_memberships
         )
         
+        # Audit log account deletion (critical operation)
+        audit_logger.log(
+            action=AuditAction.ACCOUNT_DELETE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="account",
+            entity_id=account_id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "reason": reason,
+                "cascade_workspaces": cascade_workspaces,
+                "cascade_memberships": cascade_memberships,
+                "deleted_by": current_user.email
+            }
+        )
+        
         if deleted_account:
             return {
                 "success": True,
@@ -544,11 +686,16 @@ async def delete_account(
 
 
 @router.post("/{account_id}/restore")
+@limiter.limit("10 per minute")  # Strict limit for restoration
 async def restore_account(
+    request: Request,
     account_id: UUID,
     reason: str = Query("Restored by admin", description="Reason for restoration"),
     restore_workspaces: bool = Query(True, description="Also restore workspaces"),
     restore_memberships: bool = Query(True, description="Also restore memberships"),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """
@@ -577,6 +724,25 @@ async def restore_account(
             restore_memberships=restore_memberships
         )
         
+        # Audit log account restoration (critical operation)
+        audit_logger.log(
+            action=AuditAction.ACCOUNT_UPDATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="account",
+            entity_id=account_id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "operation": "restore",
+                "reason": reason,
+                "restore_workspaces": restore_workspaces,
+                "restore_memberships": restore_memberships,
+                "restored_by": current_user.email
+            }
+        )
+        
         if restored_account:
             return {
                 "success": True,
@@ -602,13 +768,16 @@ async def restore_account(
 
 
 @router.get("")
+@limiter.limit("60 per minute")  # List operations
 async def list_accounts(
+    request: Request,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     search: Optional[str] = Query(None, description="Search in name, slug, email"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     account_type: Optional[str] = Query(None, alias="type", description="Filter by type"),
     current_user: CurrentUser = Depends(get_current_user),
+    response: Response = None,
 ) -> Dict[str, Any]:
     """List accounts with pagination and search."""
     try:
@@ -628,6 +797,14 @@ async def list_accounts(
             order_by="created_at",
             order_desc=True,
         )
+        
+        # Add cache headers for list operations
+        if response:
+            add_cache_headers(
+                response,
+                cache_control=CacheControl.private(60),  # Cache for 1 minute
+                etag=None  # Dynamic lists don't cache well
+            )
         
         return {
             "items": [AccountMapper.to_response_dict(account) for account in items],

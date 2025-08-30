@@ -1,0 +1,111 @@
+"""
+Chat Mapper - Transforms chat service results to response dictionaries
+
+Clean architecture implementation:
+- Converts chat service responses to plain dictionaries
+- No Pydantic models exposed to routers
+- Handles field formatting and transformations
+"""
+
+from typing import Dict, Any, List
+from datetime import datetime, timezone
+
+
+class ChatMapper:
+    """Maps chat service results to response dictionaries"""
+    
+    @staticmethod
+    def to_message_response_dict(
+        response_data: Dict[str, Any], 
+        agent_type: str = "general", 
+        session_id: str = None
+    ) -> Dict[str, Any]:
+        """
+        Transform chat service response to message response dictionary.
+        
+        Args:
+            response_data: Response data from chat service
+            agent_type: Type of agent used
+            session_id: Session ID if provided
+            
+        Returns:
+            Dictionary formatted for API response
+        """
+        return {
+            "success": True,
+            "response": {
+                "id": f"msg-{datetime.now(timezone.utc).timestamp()}",
+                "text": response_data.get("content", ""),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "agent": agent_type,
+                "metadata": response_data.get("metadata", {})
+            },
+            "session_id": session_id
+        }
+    
+    @staticmethod
+    def to_agents_response_dict() -> Dict[str, Any]:
+        """
+        Transform available agents to response dictionary.
+        
+        Returns:
+            Dictionary with available agents
+        """
+        return {
+            "agents": [
+                {
+                    "id": "general",
+                    "name": "General Assistant",
+                    "description": "General purpose chat assistant",
+                    "capabilities": ["general_qa", "help", "guidance"]
+                },
+                {
+                    "id": "capex",
+                    "name": "CapEx Assistant",
+                    "description": "Capital expenditure proposal assistant",
+                    "capabilities": ["capex_creation", "capex_validation", "capex_guidance"]
+                },
+                {
+                    "id": "aop",
+                    "name": "AOP Assistant",
+                    "description": "Annual operating plan assistant",
+                    "capabilities": ["aop_upload", "aop_validation", "budget_analysis"]
+                }
+            ]
+        }
+    
+    @staticmethod
+    def to_health_response_dict() -> Dict[str, Any]:
+        """
+        Transform health check to response dictionary.
+        
+        Returns:
+            Dictionary with health status
+        """
+        return {
+            "status": "healthy",
+            "service": "chat",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }
+    
+    @staticmethod
+    def to_error_response_dict(error_message: str, error_code: str = "PROCESSING_ERROR") -> Dict[str, Any]:
+        """
+        Transform error to response dictionary.
+        
+        Args:
+            error_message: Error message
+            error_code: Error code
+            
+        Returns:
+            Dictionary with error information
+        """
+        return {
+            "success": False,
+            "response": {
+                "error": error_message,
+                "code": error_code,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            },
+            "session_id": None
+        }

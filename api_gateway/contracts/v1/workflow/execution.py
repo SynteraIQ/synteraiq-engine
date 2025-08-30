@@ -24,17 +24,17 @@ class WorkflowRunStatus(str, Enum):
 
 class StartWorkflowRunRequest(BaseRequest):
     """Request to start a workflow run"""
-    workflow_definition_id: UUID
-    entity_type: str
-    entity_id: UUID
-    input_data: Dict[str, Any] = Field(default_factory=dict)
-    context: Dict[str, Any] = Field(default_factory=dict)
+    slug: str = Field(..., description="Workflow definition slug")
+    version: Optional[str] = Field(None, description="Specific version to run")
+    target_entity_type: str = Field(..., description="Type of entity to run workflow on")
+    target_entity_id: UUID = Field(..., description="ID of entity to run workflow on")
+    context_extra: Dict[str, Any] = Field(default_factory=dict, description="Additional context data")
 
 
 class ResubmitWorkflowRunRequest(BaseRequest):
     """Request to resubmit a workflow run"""
-    reason: Optional[str] = None
-    updated_data: Optional[Dict[str, Any]] = None
+    revision_comment: Optional[str] = Field(None, description="Comment explaining the revision")
+    context_updates: Dict[str, Any] = Field(default_factory=dict, description="Context updates for resubmission")
 
 
 class StepRunResponse(BaseModel):
@@ -73,6 +73,7 @@ class StartWorkflowRunResponse(BaseResponse):
     """Response after starting a workflow run"""
     workflow_run_id: UUID
     status: WorkflowRunStatus
+    temporal_workflow_id: Optional[str] = Field(None, description="Temporal workflow ID")
     message: str
 
 
@@ -85,10 +86,11 @@ class WorkflowRunDetailResponse(WorkflowRunResponse):
 
 class WorkflowRunListResponse(BaseResponse):
     """Response for listing workflow runs"""
-    runs: List[WorkflowRunResponse]
+    items: List[WorkflowRunResponse]
     total: int
     page: int
     page_size: int
+    has_more: bool
 
 
 class WorkflowRunError(BaseModel):

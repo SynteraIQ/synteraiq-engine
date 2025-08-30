@@ -1,14 +1,24 @@
 """
 AOP Entity to Response Mapper
 
-Handles conversion between SQLAlchemy entities and Pydantic response models.
+Clean architecture implementation:
+- Converts AOP entities to plain dictionaries
+- No Pydantic models exposed to routers
+- Handles field formatting and transformations
 """
 
-from typing import List
+from typing import List, Dict, Any, Optional
 from decimal import Decimal
+from datetime import datetime
+from uuid import UUID
 
-from core_platform.entities.finance import AOPProject, AOPProjectYear, AOPUploadHistory
-from api_gateway.contracts.v1.finance.capex.aop import AOPProjectResponse, AOPUploadHistoryResponse
+# Import AOP entities
+try:
+    from core_platform.entities.finance.aop import AOPProject, AOPProjectYear
+except ImportError:
+    # Fallback for when entities don't exist yet
+    AOPProject = None
+    AOPProjectYear = None
 
 
 class AOPMapper:
@@ -41,6 +51,299 @@ class AOPMapper:
         return f"{currency} {formatted}"
     
     @staticmethod
+    def to_project_dict(project: Any) -> Dict[str, Any]:
+        """
+        Transform AOP project to response dictionary.
+        
+        Args:
+            project: AOPProject entity or dict
+            
+        Returns:
+            Dictionary formatted for API response
+        """
+        if isinstance(project, dict):
+            return {
+                "id": str(project.get("id")) if project.get("id") else None,
+                "project_no": project.get("project_no"),
+                "name": project.get("name"),
+                "description": project.get("description"),
+                "category": project.get("category"),
+                "dept_code": project.get("dept_code"),
+                "dept_name": project.get("dept_name"),
+                "status": project.get("status"),
+                "priority": project.get("priority"),
+                "start_date": AOPMapper._format_date(project.get("start_date")),
+                "end_date": AOPMapper._format_date(project.get("end_date")),
+                "total_budget": float(project.get("total_budget", 0)),
+                "total_spent": float(project.get("total_spent", 0)),
+                "currency": project.get("currency", "INR"),
+                "created_at": AOPMapper._format_datetime(project.get("created_at")),
+                "updated_at": AOPMapper._format_datetime(project.get("updated_at")),
+                "created_by": str(project.get("created_by")) if project.get("created_by") else None,
+                "updated_by": str(project.get("updated_by")) if project.get("updated_by") else None,
+                "workspace_id": str(project.get("workspace_id")) if project.get("workspace_id") else None,
+                "account_id": str(project.get("account_id")) if project.get("account_id") else None,
+                "year_allocations": project.get("year_allocations", [])
+            }
+        else:
+            return {
+                "id": str(project.id) if hasattr(project, 'id') else None,
+                "project_no": project.project_no if hasattr(project, 'project_no') else None,
+                "name": project.name if hasattr(project, 'name') else None,
+                "description": project.description if hasattr(project, 'description') else None,
+                "category": project.category if hasattr(project, 'category') else None,
+                "dept_code": project.dept_code if hasattr(project, 'dept_code') else None,
+                "dept_name": project.dept_name if hasattr(project, 'dept_name') else None,
+                "status": project.status if hasattr(project, 'status') else None,
+                "priority": project.priority if hasattr(project, 'priority') else None,
+                "start_date": AOPMapper._format_date(project.start_date if hasattr(project, 'start_date') else None),
+                "end_date": AOPMapper._format_date(project.end_date if hasattr(project, 'end_date') else None),
+                "total_budget": float(project.total_budget) if hasattr(project, 'total_budget') and project.total_budget else 0,
+                "total_spent": float(project.total_spent) if hasattr(project, 'total_spent') and project.total_spent else 0,
+                "currency": project.currency if hasattr(project, 'currency') else "INR",
+                "created_at": AOPMapper._format_datetime(project.created_at if hasattr(project, 'created_at') else None),
+                "updated_at": AOPMapper._format_datetime(project.updated_at if hasattr(project, 'updated_at') else None),
+                "created_by": str(project.created_by) if hasattr(project, 'created_by') and project.created_by else None,
+                "updated_by": str(project.updated_by) if hasattr(project, 'updated_by') and project.updated_by else None,
+                "workspace_id": str(project.workspace_id) if hasattr(project, 'workspace_id') and project.workspace_id else None,
+                "account_id": str(project.account_id) if hasattr(project, 'account_id') and project.account_id else None,
+                "year_allocations": []
+            }
+    
+    @staticmethod
+    def to_project_year_dict(year: Any) -> Dict[str, Any]:
+        """
+        Transform AOP project year to response dictionary.
+        
+        Args:
+            year: AOPProjectYear entity or dict
+            
+        Returns:
+            Dictionary formatted for API response
+        """
+        if isinstance(year, dict):
+            return {
+                "id": str(year.get("id")) if year.get("id") else None,
+                "project_id": str(year.get("project_id")) if year.get("project_id") else None,
+                "fiscal_year": year.get("fiscal_year"),
+                "currency": year.get("currency", "INR"),
+                "exchange_rate": float(year.get("exchange_rate", 1.0)),
+                "amount_in_currency": float(year.get("amount_in_currency", 0)),
+                "planned": float(year.get("planned", 0)),
+                "actuals_till_date": float(year.get("actuals_till_date", 0)),
+                "estimate": float(year.get("estimate", 0)),
+                "likely": float(year.get("likely", 0)),
+                "approved": float(year.get("approved", 0)),
+                "created_at": AOPMapper._format_datetime(year.get("created_at")),
+                "updated_at": AOPMapper._format_datetime(year.get("updated_at"))
+            }
+        else:
+            return {
+                "id": str(year.id) if hasattr(year, 'id') else None,
+                "project_id": str(year.project_id) if hasattr(year, 'project_id') and year.project_id else None,
+                "fiscal_year": year.fiscal_year if hasattr(year, 'fiscal_year') else None,
+                "currency": year.currency if hasattr(year, 'currency') else "INR",
+                "exchange_rate": float(year.exchange_rate) if hasattr(year, 'exchange_rate') and year.exchange_rate else 1.0,
+                "amount_in_currency": float(year.amount_in_currency) if hasattr(year, 'amount_in_currency') and year.amount_in_currency else 0,
+                "planned": float(year.planned) if hasattr(year, 'planned') and year.planned else 0,
+                "actuals_till_date": float(year.actuals_till_date) if hasattr(year, 'actuals_till_date') and year.actuals_till_date else 0,
+                "estimate": float(year.estimate) if hasattr(year, 'estimate') and year.estimate else 0,
+                "likely": float(year.likely) if hasattr(year, 'likely') and year.likely else 0,
+                "approved": float(year.approved) if hasattr(year, 'approved') and year.approved else 0,
+                "created_at": AOPMapper._format_datetime(year.created_at if hasattr(year, 'created_at') else None),
+                "updated_at": AOPMapper._format_datetime(year.updated_at if hasattr(year, 'updated_at') else None)
+            }
+    
+    @staticmethod
+    def to_project_response_dict(project_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform project with years to complete response dictionary.
+        
+        Args:
+            project_data: Dictionary with project and optional year allocations
+            
+        Returns:
+            Dictionary formatted for complete project response
+        """
+        project = project_data.get("project", project_data)
+        years = project_data.get("year_allocations", project_data.get("years", []))
+        
+        # Get base project dict
+        project_dict = AOPMapper.to_project_dict(project)
+        
+        # Add year allocations
+        if years:
+            project_dict["year_allocations"] = [AOPMapper.to_project_year_dict(year) for year in years]
+        
+        # Add computed fields if available
+        if "computed_fields" in project_data:
+            computed = project_data["computed_fields"]
+            project_dict.update({
+                "balance": float(computed.get("balance", 0)),
+                "total_current_plan": float(computed.get("total_current_plan", 0)),
+                "fy25_actual_likely": float(computed.get("fy25_actual_likely", 0)),
+                "utilization_percentage": float(computed.get("utilization_percentage", 0))
+            })
+        
+        return project_dict
+    
+    @staticmethod
+    def to_upload_history_dict(upload: Any) -> Dict[str, Any]:
+        """
+        Transform upload history to response dictionary.
+        
+        Args:
+            upload: AOPUploadHistory entity or dict
+            
+        Returns:
+            Dictionary formatted for upload history response
+        """
+        if isinstance(upload, dict):
+            return {
+                "id": str(upload.get("id")) if upload.get("id") else None,
+                "file_name": upload.get("file_name"),
+                "file_type": upload.get("file_type"),
+                "file_size": upload.get("file_size"),
+                "upload_status": upload.get("upload_status"),
+                "records_processed": upload.get("records_processed", 0),
+                "records_successful": upload.get("records_successful", 0),
+                "records_failed": upload.get("records_failed", 0),
+                "error_details": upload.get("error_details", {}),
+                "uploaded_by": str(upload.get("uploaded_by")) if upload.get("uploaded_by") else None,
+                "uploaded_at": AOPMapper._format_datetime(upload.get("uploaded_at")),
+                "processed_at": AOPMapper._format_datetime(upload.get("processed_at")),
+                "account_id": str(upload.get("account_id")) if upload.get("account_id") else None,
+                "workspace_id": str(upload.get("workspace_id")) if upload.get("workspace_id") else None
+            }
+        else:
+            return {
+                "id": str(upload.id) if hasattr(upload, 'id') else None,
+                "file_name": upload.file_name if hasattr(upload, 'file_name') else None,
+                "file_type": upload.file_type if hasattr(upload, 'file_type') else None,
+                "file_size": upload.file_size if hasattr(upload, 'file_size') else None,
+                "upload_status": upload.upload_status if hasattr(upload, 'upload_status') else None,
+                "records_processed": upload.records_processed if hasattr(upload, 'records_processed') else 0,
+                "records_successful": upload.records_successful if hasattr(upload, 'records_successful') else 0,
+                "records_failed": upload.records_failed if hasattr(upload, 'records_failed') else 0,
+                "error_details": upload.error_details if hasattr(upload, 'error_details') else {},
+                "uploaded_by": str(upload.uploaded_by) if hasattr(upload, 'uploaded_by') and upload.uploaded_by else None,
+                "uploaded_at": AOPMapper._format_datetime(upload.uploaded_at if hasattr(upload, 'uploaded_at') else None),
+                "processed_at": AOPMapper._format_datetime(upload.processed_at if hasattr(upload, 'processed_at') else None),
+                "account_id": str(upload.account_id) if hasattr(upload, 'account_id') and upload.account_id else None,
+                "workspace_id": str(upload.workspace_id) if hasattr(upload, 'workspace_id') and upload.workspace_id else None
+            }
+    
+    @staticmethod
+    def to_project_list_response_dict(
+        projects: List[Any], 
+        total: int, 
+        page: int = 1, 
+        page_size: int = 20
+    ) -> Dict[str, Any]:
+        """
+        Transform list of projects to list response dictionary.
+        
+        Args:
+            projects: List of project entities
+            total: Total count for pagination
+            page: Current page number
+            page_size: Items per page
+            
+        Returns:
+            Dictionary with projects list and pagination metadata
+        """
+        items = [AOPMapper.to_project_dict(project) for project in projects]
+        has_more = (page * page_size) < total
+        
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "has_more": has_more
+        }
+    
+    @staticmethod
+    def to_upload_list_response_dict(
+        uploads: List[Any], 
+        total: int, 
+        page: int = 1, 
+        page_size: int = 20
+    ) -> Dict[str, Any]:
+        """
+        Transform list of uploads to list response dictionary.
+        
+        Args:
+            uploads: List of upload history entities
+            total: Total count for pagination
+            page: Current page number
+            page_size: Items per page
+            
+        Returns:
+            Dictionary with uploads list and pagination metadata
+        """
+        items = [AOPMapper.to_upload_history_dict(upload) for upload in uploads]
+        has_more = (page * page_size) < total
+        
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "has_more": has_more
+        }
+    
+    @staticmethod
+    def to_dashboard_metrics_dict(metrics: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform dashboard metrics to response dictionary.
+        
+        Args:
+            metrics: Dictionary with dashboard metrics
+            
+        Returns:
+            Dictionary formatted for dashboard response
+        """
+        return {
+            "total_projects": metrics.get("total_projects", 0),
+            "active_projects": metrics.get("active_projects", 0),
+            "completed_projects": metrics.get("completed_projects", 0),
+            "total_budget_allocated": float(metrics.get("total_budget_allocated", 0)),
+            "total_budget_spent": float(metrics.get("total_budget_spent", 0)),
+            "budget_utilization_percentage": float(metrics.get("budget_utilization_percentage", 0)),
+            "projects_by_category": metrics.get("projects_by_category", {}),
+            "projects_by_status": metrics.get("projects_by_status", {}),
+            "monthly_spend_trend": metrics.get("monthly_spend_trend", []),
+            "top_spending_departments": metrics.get("top_spending_departments", []),
+            "budget_variance_analysis": metrics.get("budget_variance_analysis", {}),
+            "generated_at": AOPMapper._format_datetime(metrics.get("generated_at"))
+        }
+    
+    @staticmethod
+    def _format_date(dt: Any) -> Optional[str]:
+        """Format date to ISO string (date only)"""
+        if dt is None:
+            return None
+        if isinstance(dt, str):
+            return dt
+        if hasattr(dt, 'date'):
+            return dt.date().isoformat()
+        if hasattr(dt, 'isoformat'):
+            return dt.isoformat()[:10]  # Extract date part only
+        return str(dt)
+    
+    @staticmethod
+    def _format_datetime(dt: Any) -> Optional[str]:
+        """Format datetime to ISO string"""
+        if dt is None:
+            return None
+        if isinstance(dt, str):
+            return dt
+        if isinstance(dt, datetime):
+            return dt.isoformat()
+        return str(dt)
+    
+    @staticmethod
     def determine_unit(amount: float) -> str:
         """
         Determine appropriate unit based on amount size.
@@ -58,7 +361,7 @@ class AOPMapper:
             return "crores"
     
     @staticmethod
-    def to_year_response(year: AOPProjectYear) -> dict:
+    def to_year_response(year: Any) -> dict:
         """
         Convert AOPProjectYear entity to response dictionary.
         
@@ -86,7 +389,7 @@ class AOPMapper:
         }
     
     @staticmethod
-    def to_project_response(project: AOPProject) -> AOPProjectResponse:
+    def to_project_response(project: Any) -> dict:
         """
         Convert AOPProject entity to AOPProjectResponse.
         
@@ -208,10 +511,10 @@ class AOPMapper:
         project_dict['total_budget_display'] = AOPMapper.format_amount(raw_total_budget, unit, currency)
         project_dict['total_actuals_display'] = AOPMapper.format_amount(raw_total_actuals, unit, currency)
         
-        return AOPProjectResponse.model_validate(project_dict)
+        return project_dict
     
     @staticmethod
-    def to_project_list_response(projects: List[AOPProject]) -> List[AOPProjectResponse]:
+    def to_project_list_response(projects: List[Any]) -> List[dict]:
         """
         Convert list of AOPProject entities to response models.
         
@@ -224,7 +527,7 @@ class AOPMapper:
         return [AOPMapper.to_project_response(project) for project in projects]
     
     @staticmethod
-    def to_upload_history_response(entity: AOPUploadHistory) -> AOPUploadHistoryResponse:
+    def to_upload_history_response(entity: Any) -> dict:
         """
         Convert AOPUploadHistory entity to response model.
         
