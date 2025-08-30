@@ -368,6 +368,8 @@ class CapExProposalMapper(BaseMapper):
             'submitted_at': proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
             
             # Workflow
+            'workflow_run_id': str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
+            'workflow_definition_id': str(proposal.workflow_definition_id) if proposal.workflow_definition_id else None,
             'current_step': workflow_progress.get('current_step'),
             'total_steps': workflow_progress.get('total_steps'),
             
