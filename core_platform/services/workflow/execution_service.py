@@ -509,6 +509,144 @@ class WorkflowExecutionService:
         """
         return await self.step_repo.find_by_workflow_run(run_id)
     
+    async def get_enhanced_workflow_run(self, run_id: UUID) -> Dict[str, Any]:
+        """
+        Get enhanced workflow run with user details and calculated fields.
+        
+        Args:
+            run_id: The workflow run ID
+            
+        Returns:
+            Dictionary with enhanced workflow run data
+        """
+        from sqlalchemy import select
+        from core_platform.entities.core.user import User
+        
+        # Get the workflow run
+        workflow_run = await self.get_workflow_run_by_id(run_id)
+        if not workflow_run:
+            return None
+        
+        # Get steps
+        steps = await self.get_steps_for_run(run_id)
+        
+        # Enhance context with user information
+        enhanced_context = workflow_run.context.copy() if workflow_run.context else {}
+        
+        # Get submitter details
+        if enhanced_context.get('submitter_id'):
+            try:
+                submitter_id = enhanced_context.get('submitter_id')
+                # Handle both string and UUID types
+                if isinstance(submitter_id, str):
+                    submitter_id = UUID(submitter_id)
+                
+                stmt = select(User).where(User.id == submitter_id)
+                result = await self.session.execute(stmt)
+                submitter = result.scalar_one_or_none()
+                
+                if submitter:
+                    enhanced_context['submitter_name'] = f"{submitter.first_name or ''} {submitter.last_name or ''}".strip() or "Unknown"
+                    enhanced_context['submitter_email'] = submitter.email
+            except Exception as e:
+                # If we can't get user details, just continue without them
+                pass
+        
+        # Calculate SLA and progress
+        workflow_progress = self._calculate_workflow_progress(workflow_run, steps)
+        
+        # Enhance steps with assignee details and due dates
+        enhanced_steps = await self._enhance_steps(steps)
+        
+        return {
+            'workflow_run': workflow_run,
+            'enhanced_context': enhanced_context,
+            'steps': enhanced_steps,
+            'workflow_progress': workflow_progress
+        }
+    
+    def _calculate_workflow_progress(self, workflow_run: WorkflowRun, steps: List[Any]) -> Dict[str, Any]:
+        """Calculate workflow progress metrics."""
+        from datetime import datetime, timezone, timedelta
+        
+        total_steps = len(steps) if steps else 0
+        completed_steps = sum(1 for s in steps if s.status == 'completed') if steps else 0
+        
+        # Calculate estimated completion
+        avg_step_duration = timedelta(hours=48)  # Default 48 hours per step
+        remaining_steps = total_steps - completed_steps
+        estimated_completion = None
+        
+        if workflow_run.started_at and remaining_steps > 0:
+            now = datetime.now(timezone.utc)
+            estimated_completion = now + (avg_step_duration * remaining_steps)
+        
+        return {
+            'total_steps': total_steps,
+            'completed_steps': completed_steps,
+            'progress_percentage': int((completed_steps / total_steps * 100) if total_steps > 0 else 0),
+            'approval_progress': f"{completed_steps} of {total_steps}",
+            'estimated_completion_date': estimated_completion.isoformat() if estimated_completion else None,
+            'is_on_track': True,  # TODO: Calculate based on SLA
+            'is_escalated': False  # TODO: Check escalation status
+        }
+    
+    async def _enhance_steps(self, steps: List[Any]) -> List[Any]:
+        """Enhance steps with user details and calculated fields."""
+        from datetime import datetime, timezone, timedelta
+        
+        enhanced_steps = []
+        
+        for step in steps:
+            # Calculate due date based on timeout
+            due_date = None
+            if step.status in ['pending', 'in_progress'] and hasattr(step, 'context') and step.context:
+                timeout_hours = step.context.get('step_config', {}).get('timeout_hours', 48)
+                if step.created_at:
+                    due_date = step.created_at + timedelta(hours=timeout_hours)
+            
+            # Get eligible approvers based on role
+            eligible_approvers = []
+            if hasattr(step, 'context') and step.context:
+                required_role = step.context.get('step_config', {}).get('role')
+                if required_role:
+                    # For now, just include the role name in the context
+                    # TODO: Implement proper role-based user lookup
+                    # This would require joining UserRole with Role table to match by role name
+                    eligible_approvers = []  # Will be populated later when role system is ready
+            
+            # Add enhanced data to step context
+            if not hasattr(step, 'context') or not step.context:
+                step.context = {}
+            
+            step.context.update({
+                'due_date': due_date.isoformat() if due_date else None,
+                'eligible_approvers': eligible_approvers,
+                'sla_status': self._calculate_sla_status(step, due_date)
+            })
+            
+            enhanced_steps.append(step)
+        
+        return enhanced_steps
+    
+    def _calculate_sla_status(self, step: Any, due_date: datetime) -> str:
+        """Calculate SLA status for a step."""
+        from datetime import datetime, timezone
+        
+        if step.status == 'completed':
+            return 'completed'
+        
+        if not due_date:
+            return 'unknown'
+        
+        now = datetime.now(timezone.utc)
+        if now > due_date:
+            return 'overdue'
+        elif (due_date - now).total_seconds() < 86400:  # Less than 24 hours
+            return 'at_risk'
+        else:
+            return 'on_track'
+    
     async def list_runs_by_entity(
         self,
         target_entity_type: str,

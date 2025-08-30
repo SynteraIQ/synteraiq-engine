@@ -146,17 +146,16 @@ async def get_workflow_run(
     """
     execution_service = WorkflowExecutionService(session)
     
-    # Get run and steps using service methods
-    workflow_run = await execution_service.get_workflow_run_by_id(run_id)
+    # Get enhanced workflow run data
+    enhanced_data = await execution_service.get_enhanced_workflow_run(run_id)
     
-    if not workflow_run:
+    if not enhanced_data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
         )
     
-    # Get steps using service method
-    steps = await execution_service.get_steps_for_run(run_id)
+    workflow_run = enhanced_data['workflow_run']
     
     # Verify access (check context for account/workspace)
     run_account = workflow_run.context.get("account_id") if workflow_run.context else None
@@ -166,11 +165,19 @@ async def get_workflow_run(
             detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
         )
     
-    # Transform to response using mapper
-    return WorkflowMapper.to_execution_detail_dict({
+    # Update workflow run context with enhanced data
+    workflow_run.context = enhanced_data['enhanced_context']
+    
+    # Transform to response using mapper with enhanced data
+    response = WorkflowMapper.to_execution_detail_dict({
         "workflow_run": workflow_run,
-        "steps": steps or []
+        "steps": enhanced_data['steps'] or []
     }, current_user.id)
+    
+    # Add workflow progress to response
+    response.update(enhanced_data['workflow_progress'])
+    
+    return response
 
 
 @router.post(

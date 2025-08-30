@@ -103,8 +103,7 @@ class WorkflowMapper:
                 "started_by": str(run.started_by) if hasattr(run, 'started_by') and run.started_by else None,
                 "workspace_id": str(run.workspace_id) if hasattr(run, 'workspace_id') and run.workspace_id else None,
                 "account_id": str(run.account_id) if hasattr(run, 'account_id') and run.account_id else None,
-                "error_message": run.error_message if hasattr(run, 'error_message') else None,
-                "metadata": {}
+                "error_message": run.error_message if hasattr(run, 'error_message') else None
             }
     
     @staticmethod
@@ -299,17 +298,25 @@ class WorkflowMapper:
         )
         
         base_dict = WorkflowMapper.to_step_dict(step)
+        
+        # Merge additional data into context instead of separate metadata
+        if 'context' not in base_dict:
+            base_dict['context'] = {}
+        
+        # Add step-specific data to context
+        base_dict['context'].update({
+            "assigned_to": assigned_to,
+            "approvals_received": approvals_received,
+            "is_active": is_active,
+            "can_approve": can_approve
+        })
+        
+        # Add timestamps at root level
         base_dict.update({
             "input_data": step.context.get('input_data', {}) if hasattr(step, 'context') and step.context else {},
             "output_data": step.result or {} if hasattr(step, 'result') else {},
-            "metadata": {
-                "assigned_to": assigned_to,
-                "approvals_received": approvals_received,
-                "created_at": WorkflowMapper._format_datetime(step.created_at if hasattr(step, 'created_at') else None),
-                "updated_at": WorkflowMapper._format_datetime(step.updated_at if hasattr(step, 'updated_at') else None),
-                "is_active": is_active,
-                "can_approve": can_approve
-            }
+            "created_at": WorkflowMapper._format_datetime(step.created_at if hasattr(step, 'created_at') else None),
+            "updated_at": WorkflowMapper._format_datetime(step.updated_at if hasattr(step, 'updated_at') else None)
         })
         
         return base_dict
@@ -339,7 +346,7 @@ class WorkflowMapper:
                 for step in steps
             ]
             # Sort steps by creation time
-            run_dict["steps"].sort(key=lambda x: x.get("metadata", {}).get("created_at") or "")
+            run_dict["steps"].sort(key=lambda x: x.get("created_at") or "")
         else:
             run_dict["steps"] = []
         

@@ -79,21 +79,13 @@ async def list_all_approvals(
             offset=(page - 1) * page_size
         )
         
-        # Transform to response format
+        # Transform to response format using ApprovalMapper
+        # The service already returns enhanced approval data with all fields
         items = []
         for approval in result.get("approvals", []):
-            items.append({
-                "proposal_id": approval.get("proposal_id", approval.get("id")),
-                "proposal_name": approval.get("name", "Untitled Proposal"),
-                "title": approval.get("name", "Untitled Proposal"),  # Backward compatibility
-                "amount": approval.get("amount", 0),
-                "category": approval.get("category", ""),
-                "status": approval.get("status", ""),
-                "priority": approval.get("priority", "medium"),
-                "submitted_at": approval.get("submitted_at") or approval.get("created_at", ""),
-                "approver": approval.get("requester_name", "Unknown"),
-                "current_level": approval.get("current_step", "Pending")
-            })
+            # Use the ApprovalMapper to ensure consistent formatting
+            mapped_approval = ApprovalMapper.to_approval_request_dict(approval)
+            items.append(mapped_approval)
         
         return {
             "items": items,

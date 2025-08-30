@@ -5,12 +5,15 @@ Clean architecture implementation:
 - Converts approval rules and matrices to plain dictionaries
 - No Pydantic models exposed to routers
 - Handles field formatting and transformations
+- Reuses ProposalMapper for proposal details
 """
 
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
+
+from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 
 
 class ApprovalMapper:
@@ -116,50 +119,151 @@ class ApprovalMapper:
     @staticmethod
     def to_approval_request_dict(request_data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Transform approval request to response dictionary.
+        Transform approval request to response dictionary with enhanced fields and proposal details.
         
         Args:
-            request_data: Dictionary with approval request data
+            request_data: Dictionary with approval request data including proposal entity or proposal_details
             
         Returns:
-            Dictionary formatted for approval request response
+            Dictionary formatted for approval request response with nested proposal details
         """
+        # Handle proposal_details - can be either a proposal entity or already formatted dict
+        proposal_details = None
+        proposal_entity = request_data.get("proposal_entity")
+        
+        if proposal_entity:
+            # If we have the actual proposal entity, use ProposalMapper to format it
+            proposal_dict = CapExProposalMapper.to_response_dict(proposal_entity)
+            
+            # Extract the fields we need for proposal_details
+            proposal_details = {
+                "proposal_id": proposal_dict.get("id"),
+                "proposal_no": proposal_dict.get("proposal_no"),
+                "category": proposal_dict.get("category", "unbudgeted"),
+                "category_display": (proposal_dict.get("category", "unbudgeted")).title(),
+                "budget_available": 0.0,  # TODO: Calculate from AOP if budgeted
+                "budget_available_display": "₹0.0L",
+                "budget_requested": proposal_dict.get("amount", 0.0),
+                "budget_requested_display": f"₹{proposal_dict.get('amount', 0.0)}L",
+                "aop_project_id": proposal_dict.get("aop_project_id"),
+                "aop_project_name": None,  # TODO: Fetch from AOP service
+                "aop_project_no": proposal_dict.get("aop_project_no"),
+                "wbs_number": None,  # TODO: Add WBS support
+                "department_id": proposal_dict.get("department_id"),
+                "department_name": request_data.get("department"),  # No default - let it be null if missing
+                "fiscal_year": proposal_dict.get("fiscal_year"),  # No default year assumption
+                "cost_breakdown": proposal_dict.get("cost_breakdown", {}),
+                "total_capex": proposal_dict.get("amount", 0.0),
+                "total_opex": 0.0,  # TODO: Add OPEX support
+                "total_cost": proposal_dict.get("amount", 0.0),
+                "justification": proposal_dict.get("justification"),
+                "payback_roi": proposal_dict.get("payback_roi"),
+                "notes_for_approval": proposal_dict.get("notes_for_approval"),
+                "attachment_count": 0  # TODO: Get attachment count
+            }
+        elif request_data.get("proposal_details"):
+            # If proposal_details already provided (backward compatibility)
+            pd = request_data.get("proposal_details")
+            proposal_details = {
+                "proposal_id": str(pd.get("proposal_id")) if pd.get("proposal_id") else None,
+                "proposal_no": pd.get("proposal_no"),
+                "category": pd.get("category", "unbudgeted"),
+                "category_display": pd.get("category_display", "Unbudgeted"),
+                "budget_available": ApprovalMapper._format_decimal(pd.get("budget_available", 0.0)),
+                "budget_available_display": pd.get("budget_available_display", "₹0.0L"),
+                "budget_requested": ApprovalMapper._format_decimal(pd.get("budget_requested", 0.0)),
+                "budget_requested_display": pd.get("budget_requested_display", "₹0.0L"),
+                "aop_project_id": str(pd.get("aop_project_id")) if pd.get("aop_project_id") else None,
+                "aop_project_name": pd.get("aop_project_name"),
+                "aop_project_no": pd.get("aop_project_no"),
+                "wbs_number": pd.get("wbs_number"),
+                "department_id": str(pd.get("department_id")) if pd.get("department_id") else None,
+                "department_name": pd.get("department_name"),  # No default - let it be null if missing
+                "fiscal_year": pd.get("fiscal_year"),  # No default year assumption
+                "cost_breakdown": pd.get("cost_breakdown", {}),
+                "total_capex": ApprovalMapper._format_decimal(pd.get("total_capex", 0.0)),
+                "total_opex": ApprovalMapper._format_decimal(pd.get("total_opex", 0.0)),
+                "total_cost": ApprovalMapper._format_decimal(pd.get("total_cost", 0.0)),
+                "justification": pd.get("justification"),
+                "payback_roi": pd.get("payback_roi"),
+                "notes_for_approval": pd.get("notes_for_approval"),
+                "attachment_count": pd.get("attachment_count", 0)
+            }
+        
         return {
+            # Core identification
             "id": str(request_data.get("id")) if request_data.get("id") else None,
-            "proposal_id": str(request_data.get("proposal_id")) if request_data.get("proposal_id") else None,
-            "proposal_name": request_data.get("name", "Untitled Proposal"),
+            "proposal_name": request_data.get("proposal_name", "Untitled Proposal"),
+            
+            # Requester information
+            "requester_name": request_data.get("requester_name"),  # Let it be None if missing
+            "requester_email": request_data.get("requester_email"),  # Let it be None if missing
+            
+            # Financial information
+            "amount": ApprovalMapper._format_decimal(request_data.get("amount")),
+            "amount_display": request_data.get("amount_display", "₹0.0L"),
+            
+            # Status and priority
+            "status": request_data.get("status"),
+            "status_display": request_data.get("status_display"),  # Let it be None if missing
+            "priority": request_data.get("priority"),
+            "priority_display": request_data.get("priority_display"),  # Let it be None if missing
+            
+            # Department and description
+            "department": request_data.get("department"),  # Let it be None if missing
+            "description": request_data.get("description"),
+            
+            # Timestamps
+            "created_at": ApprovalMapper._format_datetime(request_data.get("created_at")),
+            "submitted_at": ApprovalMapper._format_datetime(request_data.get("submitted_at")),
+            "requested_at": ApprovalMapper._format_datetime(request_data.get("requested_at")),
+            "decided_at": ApprovalMapper._format_datetime(request_data.get("decided_at")),
+            "due_by": ApprovalMapper._format_datetime(request_data.get("due_by")),
+            
+            # Workflow information
             "workflow_run_id": str(request_data.get("workflow_run_id")) if request_data.get("workflow_run_id") else None,
+            "current_step": request_data.get("current_step", 1),
+            "total_steps": request_data.get("total_steps", 1),
+            "current_step_name": request_data.get("current_step_name", "Pending Approval"),
+            "step_run_id": str(request_data.get("step_run_id")) if request_data.get("step_run_id") else None,
+            "next_approver": request_data.get("next_approver"),
+            
+            # Nested proposal details
+            "proposal_details": proposal_details,
+            "tat_metrics": request_data.get("tat_metrics"),
+            
+            # Legacy fields for backward compatibility
             "step_id": str(request_data.get("step_id")) if request_data.get("step_id") else None,
             "approver_id": str(request_data.get("approver_id")) if request_data.get("approver_id") else None,
             "approver_name": request_data.get("approver_name"),
             "approver_role": request_data.get("approver_role"),
-            "status": request_data.get("status"),
             "decision": request_data.get("decision"),
             "comments": request_data.get("comments"),
-            "amount": ApprovalMapper._format_decimal(request_data.get("amount")),
-            "requested_at": ApprovalMapper._format_datetime(request_data.get("requested_at")),
-            "decided_at": ApprovalMapper._format_datetime(request_data.get("decided_at")),
-            "due_by": ApprovalMapper._format_datetime(request_data.get("due_by")),
             "metadata": request_data.get("metadata", {})
         }
     
     @staticmethod
     def to_approval_history_dict(history: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        Transform approval history to response dictionary.
+        Transform approval history to response dictionary with enhanced fields.
         
         Args:
             history: List of approval history entries
             
         Returns:
-            Dictionary formatted for history response
+            Dictionary formatted for history response with enhanced data
         """
+        # Transform each history entry with enhanced mapping
+        enhanced_entries = [ApprovalMapper.to_approval_request_dict(entry) for entry in history]
+        
         return {
-            "entries": [ApprovalMapper.to_approval_request_dict(entry) for entry in history],
+            "entries": enhanced_entries,
             "total": len(history),
-            "pending_count": sum(1 for h in history if h.get("status") == "pending"),
-            "approved_count": sum(1 for h in history if h.get("decision") == "approved"),
-            "rejected_count": sum(1 for h in history if h.get("decision") == "rejected")
+            "pending_count": sum(1 for h in history if h.get("status") in ["pending", "pending_approval", "submitted"]),
+            "approved_count": sum(1 for h in history if h.get("status") == "approved"),
+            "rejected_count": sum(1 for h in history if h.get("status") == "rejected"),
+            "in_progress_count": sum(1 for h in history if h.get("status") == "in_progress"),
+            "draft_count": sum(1 for h in history if h.get("status") == "draft")
         }
     
     @staticmethod

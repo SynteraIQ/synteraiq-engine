@@ -152,25 +152,41 @@ class ApprovalService:
             total_count = len(visible_proposals)
             paginated_proposals = visible_proposals[offset:offset + limit]
             
-            # Format response
+            # Format response with enhanced fields
             formatted_approvals = []
             for proposal in paginated_proposals:
+                # Get workflow progress information
+                workflow_info = await self._get_workflow_info(proposal)
+                
+                # Get user information
+                user_info = await self._get_user_info(proposal.created_by if hasattr(proposal, 'created_by') else None)
+                
+                # Get department information  
+                department_info = await self._get_department_info(proposal.department_id if hasattr(proposal, 'department_id') else None)
+                
                 approval_data = {
                     "id": str(proposal.id),
-                    "proposal_id": str(proposal.id),
-                    "proposal_no": proposal.proposal_no,
-                    "name": proposal.name,
-                    "description": proposal.description,
+                    "proposal_name": proposal.name,
+                    "requester_name": user_info.get("name"),  # Let it be None if missing
+                    "requester_email": user_info.get("email"),  # Let it be None if missing
                     "amount": float(proposal.amount) if proposal.amount else 0.0,
-                    "category": proposal.category,
+                    "amount_display": f"₹{float(proposal.amount) if proposal.amount else 0.0}L",
                     "status": proposal.status,
+                    "status_display": self._get_status_display(proposal.status),
                     "priority": proposal.priority,
+                    "priority_display": self._get_priority_display(proposal.priority),
+                    "department": department_info.get("name"),  # Let it be None if no department
                     "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
-                    "submitted_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
+                    "submitted_at": proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
+                    "description": proposal.description if hasattr(proposal, 'description') else None,
                     "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                    "current_step": "Pending Approval" if proposal.status in ["submitted", "pending_approval"] else proposal.status.title(),
-                    "requester_name": "Unknown",  # TODO: Get from user lookup
-                    "department": "Unknown"  # TODO: Get from department lookup
+                    "current_step": workflow_info.get("current_step", 1),
+                    "total_steps": workflow_info.get("total_steps", 1),
+                    "current_step_name": workflow_info.get("current_step_name", "Pending Approval"),
+                    "step_run_id": workflow_info.get("step_run_id"),
+                    "next_approver": workflow_info.get("next_approver"),
+                    "proposal_entity": proposal,  # Pass the entity for mapper to use ProposalMapper
+                    "tat_metrics": None  # TODO: Calculate TAT metrics
                 }
                 formatted_approvals.append(approval_data)
             
@@ -468,6 +484,151 @@ class ApprovalService:
         except Exception as e:
             logger.error(f"Error checking approval visibility: {e}")
             return False
+    
+    async def _get_workflow_info(self, proposal) -> Dict[str, Any]:
+        """Get workflow information for a proposal."""
+        try:
+            if not proposal.workflow_run_id:
+                return {
+                    "current_step": 1,
+                    "total_steps": 1,
+                    "current_step_name": "Pending Approval",
+                    "step_run_id": None,
+                    "next_approver": None
+                }
+            
+            # Get workflow run information
+            from core_platform.entities.workflow import WorkflowRun, StepRun
+            
+            workflow_stmt = select(WorkflowRun).where(WorkflowRun.id == proposal.workflow_run_id)
+            workflow_result = await self.session.execute(workflow_stmt)
+            workflow_run = workflow_result.scalar_one_or_none()
+            
+            if not workflow_run:
+                return {
+                    "current_step": 1,
+                    "total_steps": 1,
+                    "current_step_name": "Pending Approval",
+                    "step_run_id": None,
+                    "next_approver": None
+                }
+            
+            # Get step runs for this workflow
+            steps_stmt = select(StepRun).where(
+                StepRun.workflow_run_id == proposal.workflow_run_id
+            ).order_by(StepRun.step_number)
+            steps_result = await self.session.execute(steps_stmt)
+            steps = steps_result.scalars().all()
+            
+            total_steps = len(steps)
+            current_step = 1
+            current_step_name = "Pending Approval"
+            current_step_run_id = None
+            next_approver = None
+            
+            # Find current step
+            for i, step in enumerate(steps):
+                if step.status == "pending" or step.status == "in_progress":
+                    current_step = i + 1
+                    current_step_name = step.step_name or f"Step {current_step}"
+                    current_step_run_id = str(step.id)
+                    
+                    # Get next approver information from step metadata
+                    if step.step_data and isinstance(step.step_data, dict):
+                        next_approver = step.step_data.get('assigned_to')
+                    break
+                elif step.status == "completed":
+                    current_step = i + 2  # Next step
+                    
+            # Handle case where all steps are completed
+            if current_step > total_steps:
+                current_step = total_steps
+                current_step_name = "Completed"
+            
+            return {
+                "current_step": current_step,
+                "total_steps": total_steps,
+                "current_step_name": current_step_name,
+                "step_run_id": current_step_run_id,
+                "next_approver": next_approver
+            }
+            
+        except Exception as e:
+            logger.error(f"Error getting workflow info: {e}")
+            return {
+                "current_step": 1,
+                "total_steps": 1,
+                "current_step_name": "Pending Approval",
+                "step_run_id": None,
+                "next_approver": None
+            }
+    
+    async def _get_user_info(self, user_id: Optional[UUID]) -> Dict[str, str]:
+        """Get user information."""
+        if not user_id:
+            return {"name": None, "email": None}  # Return None instead of placeholder values
+        
+        try:
+            from core_platform.entities.core.user import User
+            
+            user_stmt = select(User).where(User.id == user_id)
+            user_result = await self.session.execute(user_stmt)
+            user = user_result.scalar_one_or_none()
+            
+            if user:
+                full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+                return {
+                    "name": full_name if full_name else None,  # Return None if no name
+                    "email": user.email  # Return actual email or None
+                }
+            
+        except Exception as e:
+            logger.error(f"Error getting user info for {user_id}: {e}")
+        
+        return {"name": None, "email": None}  # Return None instead of placeholder values
+    
+    async def _get_department_info(self, department_id: Optional[UUID]) -> Dict[str, str]:
+        """Get department information."""
+        if not department_id:
+            return {"name": None}  # Return None instead of "Unknown Department"
+        
+        try:
+            from core_platform.entities.core.department import Department
+            
+            dept_stmt = select(Department).where(Department.id == department_id)
+            dept_result = await self.session.execute(dept_stmt)
+            department = dept_result.scalar_one_or_none()
+            
+            if department:
+                return {"name": department.name}
+            
+        except Exception as e:
+            logger.error(f"Error getting department info for {department_id}: {e}")
+        
+        return {"name": None}  # Return None instead of "Unknown Department"
+    
+    def _get_status_display(self, status: str) -> str:
+        """Get display name for status."""
+        status_map = {
+            "draft": "Draft",
+            "submitted": "Submitted",
+            "pending_approval": "Pending Approval",
+            "approved": "Approved",
+            "rejected": "Rejected",
+            "on_hold": "On Hold",
+            "cancelled": "Cancelled"
+        }
+        return status_map.get(status, status.title())
+    
+    def _get_priority_display(self, priority: str) -> str:
+        """Get display name for priority."""
+        priority_map = {
+            "low": "Low",
+            "medium": "Medium",
+            "high": "High",
+            "critical": "Critical"
+        }
+        return priority_map.get(priority, priority.title())
     
     async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> tuple[List[str], List[str]]:
         """
