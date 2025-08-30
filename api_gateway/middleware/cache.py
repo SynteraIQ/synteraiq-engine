@@ -136,6 +136,12 @@ class CacheMiddleware:
     - Content type
     """
     
+    def __init__(self, app, cache_public_paths=None, cache_private_paths=None, no_cache_paths=None):
+        self.app = app
+        self.cache_public_paths = cache_public_paths or []
+        self.cache_private_paths = cache_private_paths or []
+        self.no_cache_paths = no_cache_paths or []
+    
     # Cache rules by path pattern
     CACHE_RULES = {
         # Static assets - long cache
@@ -158,64 +164,96 @@ class CacheMiddleware:
         r"/api/v1/.*/[a-f0-9-]{36}$": (CacheControl.private, CACHE_TTL_MEDIUM),
     }
     
-    async def __call__(self, request: Request, call_next):
+    async def __call__(self, scope, receive, send):
         """
-        Process request and add cache headers.
+        ASGI middleware implementation for cache headers.
+        """
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
         
-        Args:
-            request: FastAPI request
-            call_next: Next middleware/handler
-            
-        Returns:
-            Response with cache headers
-        """
+        from starlette.requests import Request
+        from starlette.responses import Response
+        
+        request = Request(scope, receive)
+        
         # Only cache GET requests
         if request.method != "GET":
-            response = await call_next(request)
-            add_cache_headers(response, cache_control=CacheControl.no_cache())
-            return response
+            await self.app(scope, receive, send)
+            return
         
-        # Check for no-cache request
+        # Check for no-cache request  
         if request.headers.get("Cache-Control") == "no-cache":
-            response = await call_next(request)
-            add_cache_headers(response, cache_control=CacheControl.no_cache())
-            return response
+            await self.app(scope, receive, send)
+            return
         
-        # Process request
-        response = await call_next(request)
+        # Create response capture
+        response_started = False
+        status_code = 200
+        headers = []
         
-        # Only cache successful responses
-        if response.status_code != 200:
-            add_cache_headers(response, cache_control=CacheControl.no_cache())
-            return response
+        async def send_wrapper(message):
+            nonlocal response_started, status_code, headers
+            
+            if message["type"] == "http.response.start":
+                response_started = True
+                status_code = message["status"]
+                headers = message.get("headers", [])
+                
+                # Only cache successful responses
+                if status_code == 200:
+                    # Determine cache strategy based on path
+                    path = request.url.path
+                    cache_control = None
+                    
+                    # Check no-cache paths first
+                    for no_cache_path in self.no_cache_paths:
+                        if path.startswith(no_cache_path):
+                            cache_control = CacheControl.no_cache()
+                            break
+                    
+                    if not cache_control:
+                        # Check public cache paths
+                        for public_path in self.cache_public_paths:
+                            if path.startswith(public_path):
+                                cache_control = CacheControl.public(CACHE_TTL_SHORT)
+                                break
+                    
+                    if not cache_control:
+                        # Check private cache paths
+                        for private_path in self.cache_private_paths:
+                            if path.startswith(private_path):
+                                cache_control = CacheControl.private(CACHE_TTL_SHORT)
+                                break
+                    
+                    if not cache_control:
+                        # Check static cache rules
+                        for pattern, (cache_func, ttl) in self.CACHE_RULES.items():
+                            if pattern in path:
+                                cache_control = cache_func(ttl)
+                                break
+                    
+                    # Default cache strategy
+                    if not cache_control:
+                        # Authenticated endpoints - private cache
+                        if "authorization" in [h[0].decode().lower() for h in headers]:
+                            cache_control = CacheControl.private(CACHE_TTL_SHORT)
+                        else:
+                            # Public endpoints - public cache  
+                            cache_control = CacheControl.public(CACHE_TTL_SHORT)
+                    
+                    # Add cache headers
+                    if cache_control:
+                        headers.append((b"cache-control", cache_control.encode()))
+                        headers.append((b"vary", b"Accept, Authorization, Accept-Encoding"))
+                        headers.append((b"x-content-type-options", b"nosniff"))
+                
+                # Update message with new headers
+                message["headers"] = headers
+            
+            await send(message)
         
-        # Determine cache strategy based on path
-        path = str(request.url.path)
-        cache_control = None
-        
-        # Check cache rules
-        for pattern, (cache_func, ttl) in self.CACHE_RULES.items():
-            if pattern in path:
-                cache_control = cache_func(ttl)
-                break
-        
-        # Default cache strategy
-        if not cache_control:
-            # Authenticated endpoints - private cache
-            if "Authorization" in request.headers:
-                cache_control = CacheControl.private(CACHE_TTL_SHORT)
-            else:
-                # Public endpoints - public cache
-                cache_control = CacheControl.public(CACHE_TTL_SHORT)
-        
-        # Add cache headers
-        add_cache_headers(
-            response,
-            cache_control=cache_control,
-            vary="Accept, Authorization, Accept-Encoding"
-        )
-        
-        return response
+        await self.app(scope, receive, send_wrapper)
 
 
 def cache_key_builder(
