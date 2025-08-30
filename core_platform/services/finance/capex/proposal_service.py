@@ -809,3 +809,70 @@ class CapExProposalService(BaseService):
                 else f"Proposal is in {proposal.status} status and cannot be edited"
             )
         }
+    
+    async def get_proposal_by_id(self, proposal_id: UUID) -> Optional[CapExProposal]:
+        """
+        Get a proposal by ID.
+        
+        Args:
+            proposal_id: Proposal ID
+            
+        Returns:
+            CapExProposal entity or None
+        """
+        stmt = select(CapExProposal).where(
+            CapExProposal.id == proposal_id,
+            CapExProposal.deleted_at.is_(None)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    @transactional()
+    async def update_proposal_status(
+        self,
+        proposal_id: UUID,
+        status: str,
+        approved_by: Optional[UUID] = None,
+        approved_at: Optional[Any] = None,
+        approval_notes: Optional[str] = None,
+        rejection_reason: Optional[str] = None,
+        workflow_state: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """
+        Update proposal status and related fields.
+        
+        Args:
+            proposal_id: Proposal ID
+            status: New status
+            approved_by: User who approved (for approved status)
+            approved_at: Approval timestamp
+            approval_notes: Approval notes
+            rejection_reason: Rejection reason (for rejected status)
+            workflow_state: Workflow state updates
+            
+        Returns:
+            True if updated successfully
+        """
+        proposal = await self.get_proposal_by_id(proposal_id)
+        
+        if not proposal:
+            return False
+        
+        # Update status
+        proposal.status = status
+        
+        # Update approval fields if approved
+        if status == "approved" and approved_by:
+            proposal.approved_by = approved_by
+            proposal.approved_at = approved_at
+            proposal.approval_notes = approval_notes
+        
+        # Update rejection fields if rejected
+        if status == "rejected" and rejection_reason:
+            proposal.rejection_reason = rejection_reason
+            if workflow_state:
+                proposal.workflow_state = proposal.workflow_state or {}
+                proposal.workflow_state.update(workflow_state)
+        
+        await self.session.commit()
+        return True

@@ -509,6 +509,18 @@ class WorkflowExecutionService:
         """
         return await self.step_repo.find_by_workflow_run(run_id)
     
+    async def get_step_run_by_id(self, step_run_id: UUID) -> Optional[Any]:
+        """
+        Get a step run by ID.
+        
+        Args:
+            step_run_id: The step run ID
+            
+        Returns:
+            Step run entity or None
+        """
+        return await self.step_repo.get_by_id(step_run_id)
+    
     async def get_enhanced_workflow_run(self, run_id: UUID) -> Dict[str, Any]:
         """
         Get enhanced workflow run with user details and calculated fields.

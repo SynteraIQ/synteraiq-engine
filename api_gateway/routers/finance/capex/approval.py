@@ -22,8 +22,8 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.approval import ApprovalValidator
 from api_gateway.mappers.finance.capex.approval import ApprovalMapper
 
-from core_platform.services.workflow.approval_service import ApprovalService
-from core_platform.services.workflow.approval_matrix_service import ApprovalMatrixService
+from core_platform.services.finance.capex.approval_service import ApprovalService
+from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
 from core_platform.services.workflow.query_service import WorkflowQueryService
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.core.rbac_service import RbacService

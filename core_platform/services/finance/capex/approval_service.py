@@ -10,13 +10,13 @@ from datetime import datetime
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from core_platform.entities.workflow import StepRun
-from core_platform.entities.finance import CapExProposal
-from core_platform.constants import PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_REJECTED
-from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRepository
 from core_platform.services.workflow.query_service import WorkflowQueryService
+from core_platform.services.workflow.execution_service import WorkflowExecutionService
+from core_platform.services.finance.capex.proposal_service import CapExProposalService
+from core_platform.services.core.user_service import UserService
+from core_platform.services.core.department_service import DepartmentService
+from core_platform.services.core.workspace_service import WorkspaceService
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +33,12 @@ class ApprovalService:
 
     def __init__(self, session: AsyncSession):
         self.session = session
-        self.workflow_run_repo = WorkflowRunRepository(session)
-        self.step_run_repo = StepRunRepository(session)
         self.workflow_query = WorkflowQueryService(session)
+        self.workflow_execution = WorkflowExecutionService(session)
+        self.proposal_service = CapExProposalService(session)
+        self.user_service = UserService(session)
+        self.department_service = DepartmentService(session)
+        self.workspace_service = WorkspaceService(session)
 
     async def get_approval_requests(
         self,
@@ -85,11 +88,9 @@ class ApprovalService:
             Dictionary with approvals list and metadata
         """
         try:
-            # Get user's account_id from workspace  
-            from core_platform.entities.core.workspace import Workspace
-            stmt = select(Workspace.account_id).where(Workspace.id == workspace_id)
-            result = await self.session.execute(stmt)
-            account_id = result.scalar_one_or_none()
+            # Get user's account_id from workspace using service
+            workspace = await self.workspace_service.get_workspace_by_id(workspace_id)
+            account_id = workspace.account_id if workspace else None
             
             if not account_id:
                 return {
@@ -102,33 +103,22 @@ class ApprovalService:
             # Get user roles and permissions
             user_roles, user_permissions = await self.get_user_roles_and_permissions(user_id, account_id)
             
-            # Query for CapEx proposals that need approval
-            from core_platform.entities.finance.capex.capex_proposal import CapExProposal
-            
-            # Base query for proposals in this workspace
-            base_query = select(CapExProposal).where(
-                CapExProposal.workspace_id == workspace_id,
-                CapExProposal.deleted_at.is_(None)
-            )
+            # Get proposals using proposal service
+            filters = {
+                'workspace_id': workspace_id,
+                'category': category
+            }
             
             # Apply status filter
-            if status:
-                if status == "pending":
-                    base_query = base_query.where(
-                        CapExProposal.status.in_(["submitted", "pending_approval"])
-                    )
-                elif status == "approved":
-                    base_query = base_query.where(CapExProposal.status == "approved")
-                elif status == "rejected":
-                    base_query = base_query.where(CapExProposal.status == "rejected")
+            if status == "pending":
+                filters['status'] = ["submitted", "pending_approval"]
+            elif status == "approved":
+                filters['status'] = "approved"
+            elif status == "rejected":
+                filters['status'] = "rejected"
             
-            # Apply category filter
-            if category:
-                base_query = base_query.where(CapExProposal.category == category)
-            
-            # Get total count for pagination
-            total_result = await self.session.execute(base_query)
-            all_proposals = total_result.scalars().all()
+            # Get all proposals from service
+            all_proposals = await self.proposal_service.list_proposals(**filters)
             
             # Filter proposals based on user permissions
             visible_proposals = []
@@ -229,10 +219,8 @@ class ApprovalService:
                 # Legacy format, extract proposal ID
                 proposal_id = UUID(step_id.replace("STEP-", ""))
 
-                # Get proposal to find workflow run
-                stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
-                result = await self.session.execute(stmt)
-                proposal = result.scalar_one_or_none()
+                # Get proposal using service
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
 
                 if not proposal or not proposal.workflow_run_id:
                     return {"success": False, "message": "No active workflow found"}
@@ -252,10 +240,8 @@ class ApprovalService:
                 # Real step run ID
                 step_run_id = UUID(step_id)
 
-                # Get step run to get account ID
-                stmt = select(StepRun).where(StepRun.id == step_run_id)
-                result = await self.session.execute(stmt)
-                step_run = result.scalar_one_or_none()
+                # Get step run using workflow service
+                step_run = await self.workflow_execution.get_step_run_by_id(step_run_id)
 
                 if not step_run:
                     return {"success": False, "message": "Step not found"}
@@ -288,19 +274,14 @@ class ApprovalService:
                     )
 
                     if all_approvals_complete:
-                        # Update proposal status to approved
-                        stmt = select(CapExProposal).where(
-                            CapExProposal.id == workflow_run.entity_id
+                        # Update proposal status using service
+                        await self.proposal_service.update_proposal_status(
+                            proposal_id=workflow_run.entity_id,
+                            status="approved",
+                            approved_by=user_id,
+                            approved_at=datetime.utcnow(),
+                            approval_notes=comment
                         )
-                        result = await self.session.execute(stmt)
-                        proposal = result.scalar_one_or_none()
-
-                        if proposal:
-                            proposal.status = PROPOSAL_STATUS_APPROVED
-                            proposal.approved_by = user_id
-                            proposal.approved_at = datetime.utcnow()
-                            proposal.approval_notes = comment
-                            await self.session.commit()
 
                 return {
                     "success": True,
@@ -338,10 +319,8 @@ class ApprovalService:
                 # Legacy format, extract proposal ID
                 proposal_id = UUID(step_id.replace("STEP-", ""))
 
-                # Get proposal to find workflow run
-                stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
-                result = await self.session.execute(stmt)
-                proposal = result.scalar_one_or_none()
+                # Get proposal using service
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
 
                 if not proposal or not proposal.workflow_run_id:
                     return {"success": False, "message": "No active workflow found"}
@@ -361,10 +340,8 @@ class ApprovalService:
                 # Real step run ID
                 step_run_id = UUID(step_id)
 
-                # Get step run to get account ID
-                stmt = select(StepRun).where(StepRun.id == step_run_id)
-                result = await self.session.execute(stmt)
-                step_run = result.scalar_one_or_none()
+                # Get step run using workflow service
+                step_run = await self.workflow_execution.get_step_run_by_id(step_run_id)
 
                 if not step_run:
                     return {"success": False, "message": "Step not found"}
@@ -384,19 +361,16 @@ class ApprovalService:
                 # Update proposal status to rejected
                 workflow_run = updated_step.workflow_run
                 if workflow_run and workflow_run.entity_type == "capex_proposal":
-                    stmt = select(CapExProposal).where(
-                        CapExProposal.id == workflow_run.entity_id
+                    # Update proposal status using service
+                    await self.proposal_service.update_proposal_status(
+                        proposal_id=workflow_run.entity_id,
+                        status="rejected",
+                        rejection_reason=reason,
+                        workflow_state={
+                            'rejected_by': str(user_id),
+                            'rejected_at': datetime.utcnow().isoformat()
+                        }
                     )
-                    result = await self.session.execute(stmt)
-                    proposal = result.scalar_one_or_none()
-
-                    if proposal:
-                        proposal.status = PROPOSAL_STATUS_REJECTED
-                        proposal.rejection_reason = reason
-                        proposal.workflow_state = proposal.workflow_state or {}
-                        proposal.workflow_state['rejected_by'] = str(user_id)
-                        proposal.workflow_state['rejected_at'] = datetime.utcnow().isoformat()
-                        await self.session.commit()
 
                 return {
                     "success": True,
@@ -574,40 +548,32 @@ class ApprovalService:
             }
     
     async def _get_user_info(self, user_id: Optional[UUID]) -> Dict[str, str]:
-        """Get user information."""
+        """Get user information using service."""
         if not user_id:
-            return {"name": None, "email": None}  # Return None instead of placeholder values
+            return {"name": None, "email": None}
         
         try:
-            from core_platform.entities.core.user import User
-            
-            user_stmt = select(User).where(User.id == user_id)
-            user_result = await self.session.execute(user_stmt)
-            user = user_result.scalar_one_or_none()
+            user = await self.user_service.get_user_by_id(user_id)
             
             if user:
                 full_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
                 return {
-                    "name": full_name if full_name else None,  # Return None if no name
-                    "email": user.email  # Return actual email or None
+                    "name": full_name if full_name else None,
+                    "email": user.email
                 }
             
         except Exception as e:
             logger.error(f"Error getting user info for {user_id}: {e}")
         
-        return {"name": None, "email": None}  # Return None instead of placeholder values
+        return {"name": None, "email": None}
     
     async def _get_department_info(self, department_id: Optional[UUID]) -> Dict[str, str]:
-        """Get department information."""
+        """Get department information using service."""
         if not department_id:
-            return {"name": None}  # Return None instead of "Unknown Department"
+            return {"name": None}
         
         try:
-            from core_platform.entities.core.department import Department
-            
-            dept_stmt = select(Department).where(Department.id == department_id)
-            dept_result = await self.session.execute(dept_stmt)
-            department = dept_result.scalar_one_or_none()
+            department = await self.department_service.get_department_by_id(department_id)
             
             if department:
                 return {"name": department.name}
@@ -615,7 +581,7 @@ class ApprovalService:
         except Exception as e:
             logger.error(f"Error getting department info for {department_id}: {e}")
         
-        return {"name": None}  # Return None instead of "Unknown Department"
+        return {"name": None}
     
     def _get_status_display(self, status: str) -> str:
         """Get display name for status."""
