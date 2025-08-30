@@ -158,7 +158,7 @@ async def autofill(
         logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
         
         # Process documents through service
-        service = CapExAutofillService(session=session)
+        service = CapExAutofillService()
         
         # Convert files to service format
         documents = await _prepare_documents_for_service(files, additional_context)

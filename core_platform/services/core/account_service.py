@@ -314,7 +314,7 @@ class AccountService(BaseService):
                 data={"account": account_data},
                 metadata={
                     "fields_updated": list(update_data.keys()),
-                    "request_id": input_dto.request_id
+                    "request_id": data.get('request_id')
                 }
             )
 
