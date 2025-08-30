@@ -139,7 +139,10 @@ async def list_pending_approvals(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.read")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.read"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -222,7 +225,10 @@ async def get_approval_metadata(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.read")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.read"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -292,7 +298,10 @@ async def get_approval_details(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.read")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.read"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -360,7 +369,10 @@ async def approve_proposal(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.approve")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.approve"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -457,7 +469,10 @@ async def reject_proposal(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.reject")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.reject"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -553,7 +568,10 @@ async def return_proposal(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.return")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.return"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -635,7 +653,10 @@ async def delegate_approval(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.delegate")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.delegate"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -716,7 +737,10 @@ async def get_approval_history(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.read")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.read"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -772,7 +796,10 @@ async def get_approval_matrix(
         
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.matrix.read")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.matrix.read"
+        )
         
         if not has_permission:
             raise HTTPException(
@@ -829,7 +856,10 @@ async def create_approval_rule(
     try:
         # Check permission
         rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("approval.matrix.create")
+        has_permission = await rbac_service.check_permission(
+            user_id=current_user.id,
+            permission_key="approval.matrix.create"
+        )
         
         if not has_permission:
             raise HTTPException(
