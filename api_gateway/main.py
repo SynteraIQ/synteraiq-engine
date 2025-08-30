@@ -217,77 +217,111 @@ app = FastAPI(
 )
 
 # ----------------------------------------------------------------------------
-# Middleware
+# Middleware Configuration
+# IMPORTANT: Order matters! Middleware is processed in reverse order of addition
 # ----------------------------------------------------------------------------
-# CORS middleware - disabled by default (nginx/proxy handles in production)
-# Only enable for local development by setting ENABLE_CORS=true
-enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
 
-if enable_cors:
-    # Add CORS middleware for local development only
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://localhost:3001", "http://localhost:8000","*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-    logger.info("⚠️  CORS middleware enabled - should only be used for local development")
-else:
-    logger.info("✅ CORS handling delegated to nginx/proxy layer (production mode)")
+# 1. SECURITY HEADERS - Applied first (outermost layer) to ensure all responses have them
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Add security headers to all responses."""
+    response = await call_next(request)
+    
+    # Prevent MIME type sniffing
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    
+    # Prevent clickjacking
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    
+    # XSS Protection (for older browsers)
+    response.headers.setdefault("X-XSS-Protection", "1; mode=block")
+    
+    # Referrer Policy
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    
+    # Permissions Policy (formerly Feature Policy)
+    response.headers.setdefault("Permissions-Policy", 
+                               "geolocation=(), microphone=(), camera=(), payment=()")
+    
+    # HSTS (only if HTTPS is enabled)
+    if request.url.scheme == "https":
+        response.headers.setdefault("Strict-Transport-Security", 
+                                   "max-age=31536000; includeSubDomains")
+    
+    # Cache Control for sensitive endpoints
+    if "/api/" in str(request.url.path):
+        response.headers.setdefault("Cache-Control", "no-store, no-cache, must-revalidate, private")
+    
+    return response
 
-# Trusted hosts - optional security layer
-# In production, nginx/proxy typically handles this
-# Set TRUSTED_HOSTS=["*"] to disable host checking
-# trusted_hosts_str = os.getenv("TRUSTED_HOSTS", '["*"]')
-# if trusted_hosts_str != '["*"]':
-#     try:
-#         import json
-#         trusted_hosts = json.loads(trusted_hosts_str)
-#         app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
-#         logger.info(f"TrustedHostMiddleware enabled with hosts: {trusted_hosts}")
-#     except Exception as e:
-#         logger.warning(f"Failed to parse TRUSTED_HOSTS, skipping middleware: {e}")
-# else:
-#     logger.info("TrustedHostMiddleware disabled - accepting all hosts")
+# 2. REQUEST SIZE LIMITING
+@app.middleware("http")
+async def limit_request_size(request: Request, call_next):
+    """Limit request body size to prevent abuse."""
+    # Max request size: 10MB (configurable via env)
+    max_size = int(os.getenv("MAX_REQUEST_SIZE", 10 * 1024 * 1024))  # 10MB default
+    
+    content_length = request.headers.get("content-length")
+    if content_length:
+        content_length = int(content_length)
+        if content_length > max_size:
+            return JSONResponse(
+                status_code=413,
+                content={"error": "Request too large", "max_size": max_size}
+            )
+    
+    return await call_next(request)
 
-# # HTTPS redirect - read directly from environment
-# enable_https = os.getenv("ENABLE_HTTPS_REDIRECT", "false").lower() == "true"
-# if enable_https:
-#     app.add_middleware(HTTPSRedirectMiddleware)
-#     logger.info("HTTPS redirect middleware enabled")
-# else:
-#     logger.info("HTTPS redirect middleware disabled")
+# 3. REQUEST PIPELINE - Logging, tracing, and context
+from api_gateway.middleware.request_pipeline import (
+    RequestPipelineMiddleware, 
+    PerformanceMiddleware,
+    RateLimitMiddleware
+)
 
-
-# ----------------------------------------------------------------------------
-# Request Pipeline Middleware
-# ----------------------------------------------------------------------------
-from api_gateway.middleware.request_pipeline import RequestPipelineMiddleware, PerformanceMiddleware
-
-# Add request pipeline for logging and tracing
 app.add_middleware(
     RequestPipelineMiddleware,
     exclude_paths=["/docs", "/openapi.json", "/redoc", "/", "/health"]
 )
 
-# Add performance monitoring
+# 4. PERFORMANCE MONITORING
 app.add_middleware(
     PerformanceMiddleware,
-    slow_request_threshold_ms=1000
+    slow_request_threshold_ms=int(os.getenv("SLOW_REQUEST_THRESHOLD_MS", 1000))
 )
 
-# ----------------------------------------------------------------------------
-# Security headers (lightweight)
-# ----------------------------------------------------------------------------
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=()")
-    return response
+# 5. RATE LIMITING (Optional - for small deployments without proxy rate limiting)
+enable_rate_limit = os.getenv("ENABLE_RATE_LIMIT", "false").lower() == "true"
+
+if enable_rate_limit:
+    app.add_middleware(
+        RateLimitMiddleware,
+        requests_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", 60)),
+        burst_size=int(os.getenv("RATE_LIMIT_BURST", 10)),
+        exclude_paths=["/docs", "/openapi.json", "/health", "/"]
+    )
+    logger.info("✅ Rate limiting enabled (in-memory)")
+else:
+    logger.info("Rate limiting disabled - should be handled by proxy/CDN in production")
+
+# 6. CORS - Only for development (should be handled by proxy in production)
+enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
+
+if enable_cors:
+    # Development CORS settings
+    allowed_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")
+    
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins if "*" not in allowed_origins else ["*"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+        allow_headers=["*"],
+        max_age=3600  # Cache preflight requests for 1 hour
+    )
+    logger.warning("⚠️  CORS middleware enabled - should only be used for local development")
+else:
+    logger.info("✅ CORS handling delegated to nginx/proxy layer (production mode)")
 
 
 # ----------------------------------------------------------------------------

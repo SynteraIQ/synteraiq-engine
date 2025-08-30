@@ -227,3 +227,133 @@ class PerformanceMiddleware(BaseHTTPMiddleware):
         response.headers["X-Response-Time"] = f"{duration_ms:.2f}ms"
         
         return response
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """
+    Simple in-memory rate limiting middleware.
+    
+    For production, use Redis-backed rate limiting or delegate to proxy/CDN.
+    This is a basic implementation for development/small deployments.
+    """
+    
+    def __init__(
+        self, 
+        app,
+        requests_per_minute: int = 60,
+        burst_size: int = 10,
+        exclude_paths: list = None
+    ):
+        super().__init__(app)
+        self.requests_per_minute = requests_per_minute
+        self.burst_size = burst_size
+        self.exclude_paths = exclude_paths or ["/docs", "/openapi.json", "/health"]
+        self.request_counts = {}  # IP -> list of timestamps
+        self.cleanup_interval = 60  # Cleanup old entries every minute
+        self.last_cleanup = time.time()
+    
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        """Apply rate limiting based on client IP."""
+        
+        # Skip for excluded paths
+        if any(request.url.path.startswith(path) for path in self.exclude_paths):
+            return await call_next(request)
+        
+        # Get client identifier (IP address)
+        client_ip = request.client.host if request.client else "unknown"
+        if client_ip == "unknown":
+            return await call_next(request)
+        
+        # Cleanup old entries periodically
+        current_time = time.time()
+        if current_time - self.last_cleanup > self.cleanup_interval:
+            self._cleanup_old_entries()
+            self.last_cleanup = current_time
+        
+        # Check rate limit
+        if not self._check_rate_limit(client_ip):
+            logger.warning(
+                f"Rate limit exceeded for client",
+                extra={
+                    'client_ip': client_ip,
+                    'path': request.url.path,
+                    'method': request.method
+                }
+            )
+            
+            from fastapi.responses import JSONResponse
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "error": "Too many requests",
+                    "message": f"Rate limit exceeded. Max {self.requests_per_minute} requests per minute."
+                },
+                headers={
+                    "Retry-After": "60",
+                    "X-RateLimit-Limit": str(self.requests_per_minute),
+                    "X-RateLimit-Remaining": "0"
+                }
+            )
+        
+        # Process request
+        response = await call_next(request)
+        
+        # Add rate limit headers
+        remaining = self._get_remaining_requests(client_ip)
+        response.headers["X-RateLimit-Limit"] = str(self.requests_per_minute)
+        response.headers["X-RateLimit-Remaining"] = str(remaining)
+        
+        return response
+    
+    def _check_rate_limit(self, client_ip: str) -> bool:
+        """Check if client is within rate limit."""
+        current_time = time.time()
+        
+        # Initialize or get request timestamps for this IP
+        if client_ip not in self.request_counts:
+            self.request_counts[client_ip] = []
+        
+        timestamps = self.request_counts[client_ip]
+        
+        # Remove timestamps older than 1 minute
+        timestamps = [t for t in timestamps if current_time - t < 60]
+        
+        # Check if within limit
+        if len(timestamps) >= self.requests_per_minute:
+            # Check burst allowance (allow burst if recent requests are spread out)
+            recent_timestamps = [t for t in timestamps if current_time - t < 10]
+            if len(recent_timestamps) >= self.burst_size:
+                return False
+        
+        # Add current request
+        timestamps.append(current_time)
+        self.request_counts[client_ip] = timestamps
+        
+        return True
+    
+    def _get_remaining_requests(self, client_ip: str) -> int:
+        """Get remaining requests for this minute."""
+        if client_ip not in self.request_counts:
+            return self.requests_per_minute
+        
+        current_time = time.time()
+        timestamps = self.request_counts[client_ip]
+        recent_count = sum(1 for t in timestamps if current_time - t < 60)
+        
+        return max(0, self.requests_per_minute - recent_count)
+    
+    def _cleanup_old_entries(self):
+        """Remove old entries to prevent memory growth."""
+        current_time = time.time()
+        
+        # Remove IPs that haven't made requests in the last 5 minutes
+        ips_to_remove = []
+        for ip, timestamps in self.request_counts.items():
+            if not timestamps or (current_time - max(timestamps) > 300):
+                ips_to_remove.append(ip)
+        
+        for ip in ips_to_remove:
+            del self.request_counts[ip]
+        
+        if ips_to_remove:
+            logger.debug(f"Cleaned up rate limit entries for {len(ips_to_remove)} IPs")
