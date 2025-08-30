@@ -46,12 +46,14 @@ from core_platform.utils.audit_decorator import audit_action, audit_security
 # Validation methods are now part of BaseService and local methods
 from core_platform.auth.password import hash_password, verify_password
 from core_platform.services.audit_service import AuditService, AuditSeverity
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 import asyncio
 
 logger = get_logger(__name__)
 
 
-class UserService:
+class UserService(BaseService):
     """
     Enterprise-grade user management service with comprehensive audit trail.
     
@@ -93,6 +95,7 @@ class UserService:
             request_id: Request ID for tracing
             session_id: Session ID for audit
         """
+        super().__init__(session, current_user_id, request_id, session_id)
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
@@ -103,8 +106,399 @@ class UserService:
             user_id=str(current_user_id) if current_user_id else None
         )
         
-        # Track rate limiting
+        # Track rate limiting (already in BaseService)
         self._rate_limit_cache: Dict[str, List[datetime]] = {}
+    
+    def get_service_name(self) -> str:
+        """Return service name for logging and identification."""
+        return "UserService"
+    
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+    
+    @log_timing("create_user_clean")
+    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create a new user using clean architecture patterns.
+        
+        Args:
+            data: Validated input data from router/contract
+            
+        Returns:
+            ServiceResult with created user data
+        """
+        logger.info(
+            "Creating user",
+            extra={
+                'email': data.get('email'),
+                'account_id': data.get('account_id'),
+                'operation': 'create_user'
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('email'):
+                raise ValidationException("Email is required")
+            if not data.get('first_name'):
+                raise ValidationException("First name is required")
+            if not data.get('last_name'):
+                raise ValidationException("Last name is required")
+            
+            # Use session if provided in data, otherwise use service session
+            session = data.get('session') or self.session
+            if not session:
+                async with DatabaseContext(async_session, "create_user_clean") as ctx:
+                    session = ctx.session
+                    user, temp_password = await self.create_user(
+                        session=session,
+                        email=data['email'],
+                        first_name=data['first_name'],
+                        last_name=data['last_name'],
+                        password=data.get('password'),
+                        account_id=data.get('account_id'),
+                        workspace_ids=data.get('workspace_ids'),
+                        role_slug=data.get('role_slug'),
+                        send_welcome_email=data.get('send_welcome_email', True),
+                        current_user_id=data.get('current_user_id') or self.current_user_id,
+                        request_id=data.get('request_id') or self.request_id
+                    )
+                    await ctx.commit()
+            else:
+                user, temp_password = await self.create_user(
+                    session=session,
+                    email=data['email'],
+                    first_name=data['first_name'],
+                    last_name=data['last_name'],
+                    password=data.get('password'),
+                    account_id=data.get('account_id'),
+                    workspace_ids=data.get('workspace_ids'),
+                    role_slug=data.get('role_slug'),
+                    send_welcome_email=data.get('send_welcome_email', True),
+                    current_user_id=data.get('current_user_id') or self.current_user_id,
+                    request_id=data.get('request_id') or self.request_id
+                )
+            
+            user_data = {
+                "id": str(user.id),
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "display_name": user.display_name,
+                "status": user.status,
+                "email_verified": user.email_verified,
+                "created_at": user.created_at.isoformat() if user.created_at else None
+            }
+            
+            if temp_password:
+                user_data["temp_password"] = temp_password
+            
+            return ServiceResult.success_result(
+                message="User created successfully",
+                data={"user": user_data},
+                metadata={"user_id": str(user.id), "temp_password_generated": temp_password is not None}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except DuplicateResourceException as e:
+            logger.warning(f"Duplicate resource error: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["DUPLICATE_USER"],
+                metadata={"duplicate_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Unexpected error creating user: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create user",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_user_clean")
+    async def get_by_id(self, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get user by ID using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            
+        Returns:
+            ServiceResult with user data
+        """
+        logger.info(
+            f"Retrieving user: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'operation': 'get_user_by_id'
+            }
+        )
+        
+        try:
+            user = await self.get_user_by_id(user_id, request_id=self.request_id)
+            
+            if not user:
+                return ServiceResult.error_result(
+                    message="User not found",
+                    errors=["USER_NOT_FOUND"],
+                    metadata={"user_id": str(user_id)}
+                )
+            
+            user_data = {
+                "id": str(user.id),
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "display_name": user.display_name,
+                "status": user.status,
+                "email_verified": user.email_verified,
+                "avatar_url": user.avatar_url,
+                "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                "created_at": user.created_at.isoformat() if user.created_at else None,
+                "updated_at": user.updated_at.isoformat() if user.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="User retrieved successfully",
+                data={"user": user_data},
+                metadata={"user_id": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving user {user_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve user",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("update_user_clean")
+    async def update(self, user_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update user using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            data: Validated update data from router/contract
+            
+        Returns:
+            ServiceResult with updated user data
+        """
+        logger.info(
+            f"Updating user: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'operation': 'update_user'
+            }
+        )
+        
+        try:
+            updated_user = await self.update_user(
+                user_id=user_id,
+                first_name=data.get('first_name'),
+                last_name=data.get('last_name'),
+                display_name=data.get('display_name'),
+                avatar_url=data.get('avatar_url'),
+                current_user_id=data.get('current_user_id') or self.current_user_id,
+                request_id=data.get('request_id') or self.request_id
+            )
+            
+            user_data = {
+                "id": str(updated_user.id),
+                "email": updated_user.email,
+                "first_name": updated_user.first_name,
+                "last_name": updated_user.last_name,
+                "display_name": updated_user.display_name,
+                "avatar_url": updated_user.avatar_url,
+                "updated_at": updated_user.updated_at.isoformat() if updated_user.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="User updated successfully",
+                data={"user": user_data},
+                metadata={
+                    "user_id": str(user_id),
+                    "fields_updated": [k for k in data.keys() if k not in ['current_user_id', 'request_id']]
+                }
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["USER_NOT_FOUND"],
+                metadata={"user_id": str(user_id)}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error updating user {user_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update user",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("authenticate_clean")
+    async def authenticate(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Authenticate user using clean architecture patterns.
+        
+        Args:
+            data: Login credentials (email, password, optional account_slug)
+            
+        Returns:
+            ServiceResult with user data and account context
+        """
+        logger.info(
+            "Authenticating user",
+            extra={
+                'email': data.get('email'),
+                'account_slug': data.get('account_slug'),
+                'operation': 'authenticate_user'
+            }
+        )
+        
+        try:
+            if not data.get('email'):
+                raise ValidationException("Email is required")
+            if not data.get('password'):
+                raise ValidationException("Password is required")
+            
+            user, account_id = await self.authenticate_user(
+                email=data['email'],
+                password=data['password'],
+                account_slug=data.get('account_slug'),
+                request_id=data.get('request_id') or self.request_id
+            )
+            
+            user_data = {
+                "id": str(user.id),
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "display_name": user.display_name,
+                "status": user.status,
+                "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None
+            }
+            
+            result_data = {
+                "user": user_data,
+                "account_id": str(account_id) if account_id else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Authentication successful",
+                data=result_data,
+                metadata={"user_id": str(user.id), "authenticated": True}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except AuthenticationException as e:
+            logger.warning(f"Authentication failed: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["AUTHENTICATION_FAILED"],
+                metadata={"authentication_error": True}
+            )
+        
+        except RateLimitException as e:
+            logger.warning(f"Rate limit exceeded: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["RATE_LIMIT_EXCEEDED"],
+                metadata={"rate_limit_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Unexpected error during authentication: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Authentication failed",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("search_users_clean")
+    async def search(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Search users using clean architecture patterns.
+        
+        Args:
+            filters: Search filters (search term, account_id, status, etc.)
+            
+        Returns:
+            ServiceResult with list of users
+        """
+        logger.info(
+            "Searching users",
+            extra={
+                'filters': filters,
+                'operation': 'search_users'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            users, total_count, total_pages = await self.search_users(
+                search=filters.get('search'),
+                account_id=filters.get('account_id'),
+                workspace_id=filters.get('workspace_id'),
+                status=filters.get('status'),
+                page=filters.get('page', 1),
+                page_size=filters.get('page_size', 20),
+                request_id=self.request_id
+            )
+            
+            users_data = []
+            for user in users:
+                users_data.append({
+                    "id": str(user.id),
+                    "email": user.email,
+                    "first_name": user.first_name,
+                    "last_name": user.last_name,
+                    "display_name": user.display_name,
+                    "status": user.status,
+                    "created_at": user.created_at.isoformat() if user.created_at else None
+                })
+            
+            return ServiceResult.success_result(
+                message="Users retrieved successfully",
+                data={
+                    "users": users_data,
+                    "total_count": total_count,
+                    "total_pages": total_pages,
+                    "current_page": filters.get('page', 1)
+                },
+                metadata={
+                    "filters_applied": list(filters.keys())
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error searching users: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to search users",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    # ========================================================================
+    # Original Methods (kept for backward compatibility)
+    # ========================================================================
     
     async def _async_audit_log(self, audit_service: AuditService, method_name: str, *args, **kwargs):
         """
@@ -126,7 +520,7 @@ class UserService:
                 exc_info=True
             )
     
-    def _check_rate_limit(self, key: str) -> bool:
+    def _check_rate_limit_internal(self, key: str) -> bool:
         """
         Check if an operation is rate limited.
         
@@ -567,7 +961,7 @@ class UserService:
             
             # Check rate limiting
             rate_limit_key = f"auth:{email}"
-            if not self._check_rate_limit(rate_limit_key):
+            if not self._check_rate_limit_internal(rate_limit_key):
                 logger.warning(
                     f"Rate limit exceeded for authentication",
                     extra={'email': email, 'key': rate_limit_key}

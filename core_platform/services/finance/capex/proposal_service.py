@@ -39,13 +39,9 @@ class CapExProposalService(BaseService):
         """Get service name for logging and identification."""
         return "CapExProposalService"
     
-    # ========================================================================
-    # Clean Architecture Methods with ServiceResult
-    # ========================================================================
-    
     @log_timing("create_proposal_clean")
     @transactional()
-    async def create_proposal_v2(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+    async def create_proposal_data(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new CapEx proposal using clean architecture patterns.
         
@@ -135,126 +131,6 @@ class CapExProposalService(BaseService):
             logger.error(f"Error creating proposal: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to create proposal",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
-    
-    @log_timing("get_proposal_clean")
-    async def get_proposal_v2(self, proposal_id: UUID, workspace_id: Optional[UUID] = None) -> ServiceResult[Dict[str, Any]]:
-        """
-        Get a proposal by ID using clean architecture patterns.
-        
-        Args:
-            proposal_id: Proposal UUID
-            workspace_id: Optional workspace ID for validation
-            
-        Returns:
-            ServiceResult with proposal data
-        """
-        logger.info(f"Retrieving proposal: {proposal_id}")
-        
-        try:
-            proposal = await self.get_proposal(proposal_id, workspace_id)
-            
-            if not proposal:
-                raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
-            
-            # Prepare response data
-            result_data = {
-                "proposal": {
-                    "id": str(proposal.id),
-                    "proposal_no": proposal.proposal_no,
-                    "name": proposal.name,
-                    "description": proposal.description,
-                    "amount": float(proposal.amount),
-                    "category": proposal.category,
-                    "priority": proposal.priority,
-                    "status": proposal.status,
-                    "justification": proposal.justification,
-                    "department_id": str(proposal.department_id) if proposal.department_id else None,
-                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
-                    "workspace_id": str(proposal.workspace_id),
-                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-                    "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
-                    "created_by": str(proposal.created_by),
-                    "updated_at": proposal.updated_at.isoformat() if proposal.updated_at else None
-                }
-            }
-            
-            return ServiceResult.success_result(
-                message="Proposal retrieved successfully",
-                data=result_data,
-                metadata={"proposal_id": str(proposal_id)}
-            )
-            
-        except ResourceNotFoundException as e:
-            logger.info(f"Proposal not found: {proposal_id}")
-            return ServiceResult.error_result(
-                message=str(e),
-                errors=["PROPOSAL_NOT_FOUND"],
-                metadata={"proposal_id": str(proposal_id)}
-            )
-            
-        except Exception as e:
-            logger.error(f"Error retrieving proposal {proposal_id}: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to retrieve proposal",
-                errors=["SYSTEM_ERROR"],
-                metadata={"proposal_id": str(proposal_id), "error_type": type(e).__name__}
-            )
-    
-    @log_timing("list_proposals_clean")
-    async def list_proposals_v2(self, filters: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
-        """
-        List proposals with filters using clean architecture patterns.
-        
-        Args:
-            filters: Filter criteria (workspace_id, status, category, etc.)
-            
-        Returns:
-            ServiceResult with proposals list
-        """
-        logger.info(
-            "Listing proposals",
-            extra={'filters': filters}
-        )
-        
-        try:
-            # Validate required filters
-            if not filters.get('workspace_id'):
-                raise ValidationException("Workspace ID is required")
-            
-            # Call existing list_proposals method
-            result = await self.list_proposals(
-                workspace_id=filters['workspace_id'],
-                status=filters.get('status'),
-                category=filters.get('category'),
-                created_by=filters.get('created_by'),
-                limit=filters.get('limit', 50),
-                offset=filters.get('offset', 0)
-            )
-            
-            return ServiceResult.success_result(
-                message="Proposals retrieved successfully",
-                data=result,
-                metadata={
-                    "total_count": result.get('total_count', 0),
-                    "filters_applied": list(filters.keys())
-                }
-            )
-            
-        except ValidationException as e:
-            logger.warning(f"Validation error listing proposals: {e}")
-            return ServiceResult.error_result(
-                message=str(e),
-                errors=[str(e)],
-                metadata={"validation_error": True}
-            )
-            
-        except Exception as e:
-            logger.error(f"Error listing proposals: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to list proposals",
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
@@ -517,6 +393,7 @@ class CapExProposalService(BaseService):
         result = await self.session.execute(stmt)
         return result.scalars().unique().all()  # Use unique() due to joinedload
     
+    @log_timing("list_proposals")
     async def list_proposals(
         self,
         workspace_id: UUID,
@@ -525,42 +402,43 @@ class CapExProposalService(BaseService):
         created_by: Optional[UUID] = None,
         limit: int = 50,
         offset: int = 0
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """List CapEx proposals with complete data including workflow progress"""
-        from sqlalchemy import select, func
-        from sqlalchemy.orm import selectinload, joinedload
-        from core_platform.entities.workflow.step_run import StepRun
-        from core_platform.entities.workflow.workflow_run import WorkflowRun
-        from core_platform.entities.core.user import User
-        from core_platform.entities.core.workspace import Workspace
-        from datetime import datetime, timezone
-        
-        # Get proposals with eager loading
-        proposals = await self._get_proposals_base(
-            workspace_id=workspace_id,
-            status=status,
-            category=category,
-            created_by=created_by,
-            limit=limit,
-            offset=offset
-        )
-        
-        # Get workspace info
-        ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
-        ws_result = await self.session.execute(ws_stmt)
-        workspace = ws_result.scalar_one_or_none()
-        
-        # Enrich each proposal with additional data
-        enriched_proposals = []
-        for proposal in proposals:
-            # Get department name - from proposal directly or from AOP project
-            department_name = None
-            if proposal.department:
-                department_name = proposal.department.name
-            elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
-                department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
+        try:
+            from sqlalchemy import select, func
+            from sqlalchemy.orm import selectinload, joinedload
+            from core_platform.entities.workflow.step_run import StepRun
+            from core_platform.entities.workflow.workflow_run import WorkflowRun
+            from core_platform.entities.core.user import User
+            from core_platform.entities.core.workspace import Workspace
+            from datetime import datetime, timezone
             
-            enriched = {
+            # Get proposals with eager loading
+            proposals = await self._get_proposals_base(
+                workspace_id=workspace_id,
+                status=status,
+                category=category,
+                created_by=created_by,
+                limit=limit,
+                offset=offset
+            )
+            
+            # Get workspace info
+            ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
+            ws_result = await self.session.execute(ws_stmt)
+            workspace = ws_result.scalar_one_or_none()
+            
+            # Enrich each proposal with additional data
+            enriched_proposals = []
+            for proposal in proposals:
+                # Get department name - from proposal directly or from AOP project
+                department_name = None
+                if proposal.department:
+                    department_name = proposal.department.name
+                elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
+                    department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
+                
+                enriched = {
                 'proposal': proposal,
                 'workspace_name': workspace.name if workspace else None,
                 'department_name': department_name,
@@ -656,38 +534,54 @@ class CapExProposalService(BaseService):
                             if isinstance(v, (int, float))
                         )
             
-            # Check attachments
-            if hasattr(proposal, 'attachments') and proposal.attachments:
-                enriched['attachment_count'] = len(proposal.attachments)
-                # Check for SOW
-                for attachment in proposal.attachments:
-                    if hasattr(attachment, 'attachment_type'):
-                        attachment_type = attachment.attachment_type.lower()
-                        if 'sow' in attachment_type or 'statement' in attachment_type:
-                            enriched['has_sow'] = True
-                            break
+                # Check attachments
+                if hasattr(proposal, 'attachments') and proposal.attachments:
+                    enriched['attachment_count'] = len(proposal.attachments)
+                    # Check for SOW
+                    for attachment in proposal.attachments:
+                        if hasattr(attachment, 'attachment_type'):
+                            attachment_type = attachment.attachment_type.lower()
+                            if 'sow' in attachment_type or 'statement' in attachment_type:
+                                enriched['has_sow'] = True
+                                break
+                
+                enriched_proposals.append(enriched)
             
-            enriched_proposals.append(enriched)
-        
-        # Get total count for pagination
-        count_stmt = select(func.count()).select_from(CapExProposal).where(
-            CapExProposal.workspace_id == workspace_id
-        )
-        if status:
-            count_stmt = count_stmt.where(CapExProposal.status == status)
-        if category:
-            count_stmt = count_stmt.where(CapExProposal.category == category)
-        if created_by:
-            count_stmt = count_stmt.where(CapExProposal.created_by == created_by)
-        
-        count_result = await self.session.execute(count_stmt)
-        total_count = count_result.scalar() or 0
-        
-        return {
-            'proposals': enriched_proposals,
-            'total_count': total_count,
-            'workspace': workspace
-        }
+            # Get total count for pagination
+            count_stmt = select(func.count()).select_from(CapExProposal).where(
+                CapExProposal.workspace_id == workspace_id
+            )
+            if status:
+                count_stmt = count_stmt.where(CapExProposal.status == status)
+            if category:
+                count_stmt = count_stmt.where(CapExProposal.category == category)
+            if created_by:
+                count_stmt = count_stmt.where(CapExProposal.created_by == created_by)
+            
+            count_result = await self.session.execute(count_stmt)
+            total_count = count_result.scalar() or 0
+            
+            result_data = {
+                'proposals': enriched_proposals,
+                'total_count': total_count,
+                'workspace': workspace
+            }
+            
+            return ServiceResult.success_result(
+                message="Proposals retrieved successfully",
+                data=result_data,
+                metadata={
+                    "total_count": total_count,
+                    "workspace_id": str(workspace_id)
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error listing proposals: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list proposals",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
     
     @transactional()
     async def update_proposal(
