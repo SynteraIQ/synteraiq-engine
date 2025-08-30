@@ -27,6 +27,11 @@ from api_gateway.contracts.v1.finance.capex.aop import (
 )
 from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
 from core_platform.services.core.rbac_service import RbacService
+from core_platform.exceptions import (
+    ValidationException,
+    ResourceNotFoundException,
+    BusinessException
+)
 
 
 logger = logging.getLogger(__name__)
@@ -122,6 +127,16 @@ async def create_project(
 
         return AOPMapper.to_project_response(project)
 
+    except ValidationException as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e)
+        )
+    except BusinessException as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

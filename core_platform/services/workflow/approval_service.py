@@ -265,6 +265,115 @@ class ApprovalService:
         except Exception as e:
             logger.error(f"Error rejecting step {step_id}: {e}")
             return {"success": False, "message": str(e)}
+    
+    async def should_user_see_approval(
+        self,
+        proposal,
+        user_roles: List[str],
+        user_permissions: List[str],
+        current_step_name: str,
+        user_id: UUID
+    ) -> bool:
+        """
+        Determine if user should see this approval based on their role and the current workflow step.
+        Only show approvals that are pending at the user's level.
+        """
+        try:
+            # Admin users can see all approvals for audit purposes
+            if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
+                return True
+            
+            # If user has capex approval permissions, they can see all
+            if "capex.approve" in user_permissions:
+                return True
+            
+            # Get proposal amount to determine approval level required
+            proposal_amount = float(proposal.amount) * 100000  # Convert from Lacs to actual amount
+            
+            # Map current step name to required role
+            step_to_role_mapping = {
+                "GM Approval": "gm",
+                "General Manager Approval": "gm", 
+                "VP Approval": "vp",
+                "Vice President Approval": "vp",
+                "EVP Approval": "evp", 
+                "Executive Vice President Approval": "evp",
+                "Deputy CEO Approval": "deputy_ceo",
+                "CEO Approval": "ceo",
+                "Final Approval": "ceo" if proposal_amount > 2000000 else "deputy_ceo"  # >20L goes to CEO
+            }
+            
+            # Check if the current step matches any of the user's roles
+            required_role = None
+            for step_pattern, role in step_to_role_mapping.items():
+                if step_pattern.lower() in current_step_name.lower():
+                    required_role = role
+                    break
+            
+            # If we found a matching role requirement
+            if required_role:
+                if required_role in user_roles:
+                    logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
+                    return True
+                else:
+                    logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
+                    return False
+            
+            # For proposals at stages we don't recognize, check general approval authority
+            approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
+            if any(role in approver_roles for role in user_roles):
+                # Show to approvers if it's in a pending state
+                if proposal.status in ["submitted", "pending_approval"]:
+                    logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} - general approver authority")
+                    return True
+            
+            # For initiators, only show if they created the proposal (for tracking purposes)
+            if "initiator" in user_roles and proposal.created_by == user_id:
+                logger.info(f"User {user_id} can see own proposal {proposal.id}")
+                return True
+            
+            # Default deny
+            logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} - no matching authority")
+            return False
+            
+        except Exception as e:
+            logger.error(f"Error checking approval visibility: {e}")
+            return False
+    
+    async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> tuple[List[str], List[str]]:
+        """
+        Get user roles and permissions.
+        
+        Args:
+            user_id: User UUID
+            account_id: Account UUID
+            
+        Returns:
+            Tuple of (user_roles, user_permissions)
+        """
+        try:
+            from core_platform.repositories.core.user_role import UserRoleRepository
+            
+            user_role_repo = UserRoleRepository(self.session)
+            
+            # Get user's roles directly
+            roles = await user_role_repo.get_user_roles(user_id, account_id=account_id)
+            user_roles = []
+            user_permissions = []
+            
+            for role in roles:
+                user_roles.append(role.slug)
+                # Get permissions for this role
+                if hasattr(role, 'role_permissions'):
+                    for rp in role.role_permissions:
+                        if rp.permission and rp.permission.key not in user_permissions:
+                            user_permissions.append(rp.permission.key)
+            
+            return user_roles, user_permissions
+            
+        except Exception as e:
+            logger.error(f"Error getting user roles and permissions: {e}")
+            return [], []
 
     def _get_mock_approvals_with_workflows(self) -> List[Dict[str, Any]]:
         """

@@ -36,6 +36,7 @@ Usage:
 
 # Core service imports
 from .base_service import BaseService
+from .auth_service import AuthService
 from .core.account_service import AccountService
 from .core.rbac_service import RbacService
 from .core.user_service import UserService
@@ -69,6 +70,7 @@ __all__ = [
     "BaseService",
     
     # Core services
+    "AuthService",
     "AccountService",
     "UserService",
     "WorkspaceService",

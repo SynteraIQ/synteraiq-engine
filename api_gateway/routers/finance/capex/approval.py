@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
 security = HTTPBearer()
 
+# ============================================================================
+# DEPRECATED: Business logic moved to ApprovalService
+# This function should eventually be removed
+# ============================================================================
 
 async def should_user_see_approval(
     proposal, 
@@ -276,24 +280,9 @@ async def get_approval_requests(
             )
             all_proposals.extend(proposals)
         
-        # Get user's roles and permissions to filter approvals they can act on
-        from core_platform.repositories.core.user_role import UserRoleRepository
-        from core_platform.repositories.core.role import RoleRepository
-        
-        user_role_repo = UserRoleRepository(session)
-        
-        # Get user's roles directly
-        roles = await user_role_repo.get_user_roles(user_id, account_id=account_id)
-        user_roles = []
-        user_permissions = []
-        
-        for role in roles:
-            user_roles.append(role.slug)
-            # Get permissions for this role
-            if hasattr(role, 'role_permissions'):
-                for rp in role.role_permissions:
-                    if rp.permission and rp.permission.key not in user_permissions:
-                        user_permissions.append(rp.permission.key)
+        # Use service to get user's roles and permissions
+        approval_service = ApprovalService(session)
+        user_roles, user_permissions = await approval_service.get_user_roles_and_permissions(user_id, account_id)
         
         # Transform to approval format with real workflow data
         approval_requests = []
@@ -578,8 +567,8 @@ async def get_approval_requests(
             )
             
             # Filter: Only show approvals that this user can act on
-            should_include = await should_user_see_approval(
-                proposal, user_roles, user_permissions, current_step_name, user_id, session
+            should_include = await approval_service.should_user_see_approval(
+                proposal, user_roles, user_permissions, current_step_name, user_id
             )
             
             if should_include:
