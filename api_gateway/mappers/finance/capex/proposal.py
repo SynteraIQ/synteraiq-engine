@@ -180,7 +180,7 @@ class CapExProposalMapper(BaseMapper):
             ProposalListItemResponse instance with complete entity data
         """
         proposal = enriched_data['proposal']
-        workflow_progress = enriched_data.get('workflow_progress', {})
+        workflow_progress = enriched_data.get('workflow_progress') or {}
         
         return ProposalListItemResponse(
             # Core Identification
@@ -339,7 +339,7 @@ class CapExProposalMapper(BaseMapper):
             Dictionary with list item fields
         """
         proposal = enriched_data['proposal']
-        workflow_progress = enriched_data.get('workflow_progress', {})
+        workflow_progress = enriched_data.get('workflow_progress') or {}
         
         return {
             # Core Identification
