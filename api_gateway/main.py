@@ -27,6 +27,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Suppress noisy ASGI errors from anyio
+logging.getLogger("anyio").setLevel(logging.WARNING)
+logging.getLogger("uvicorn.error").setLevel(logging.INFO)
+
 # Routers
 from api_gateway.routers.core.account import router as account_router
 # from api_gateway.routers.core.account_enhanced import router as account_enhanced_router  # Consolidated into account.py
@@ -222,6 +226,26 @@ app = FastAPI(
 # Middleware Configuration
 # IMPORTANT: Order matters! Middleware is processed in reverse order of addition
 # ----------------------------------------------------------------------------
+
+# 0. ASGI ERROR HANDLING - Catch client disconnection errors
+@app.middleware("http")
+async def handle_asgi_errors(request: Request, call_next):
+    """Handle ASGI protocol errors gracefully."""
+    try:
+        response = await call_next(request)
+        return response
+    except Exception as e:
+        # Check for common client disconnect errors
+        error_name = type(e).__name__
+        if error_name in ['EndOfStream', 'ConnectionClosed', 'ClientDisconnect']:
+            # Client disconnected - log and return early
+            logger.debug(f"Client disconnected during request to {request.url.path}: {error_name}")
+            return JSONResponse(
+                status_code=499,  # Nginx convention for client disconnect
+                content={"error": "Client disconnected"}
+            )
+        # Re-raise other exceptions
+        raise
 
 # 1. SECURITY HEADERS - Applied first (outermost layer) to ensure all responses have them
 @app.middleware("http")
