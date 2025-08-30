@@ -207,6 +207,75 @@ async def list_pending_approvals(
 
 
 # ============================================================================
+# Get Approval Metadata
+# ============================================================================
+
+@router.get("/metadata")
+async def get_approval_metadata(
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Get approval metadata and configuration."""
+    try:
+        logger.info(f"Getting approval metadata for user: {current_user.email}")
+        
+        # Check permission
+        rbac_service = RbacService(session, current_user.id)
+        has_permission = await rbac_service.check_permission("approval.read")
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "Permission denied to view approval metadata",
+                    "code": "PERMISSION_DENIED"
+                }
+            )
+        
+        return {
+            "status_options": [
+                {"value": "pending", "label": "Pending Approval", "description": "Waiting for approval"},
+                {"value": "approved", "label": "Approved", "description": "Approved by all required approvers"},
+                {"value": "rejected", "label": "Rejected", "description": "Rejected by an approver"}
+            ],
+            "category_options": [
+                {"value": "budgeted", "label": "Budgeted", "description": "Part of approved budget/AOP"},
+                {"value": "unbudgeted", "label": "Unbudgeted", "description": "Additional request outside budget"}
+            ],
+            "priority_levels": [
+                {"value": "low", "label": "Low", "description": "Standard processing"},
+                {"value": "medium", "label": "Medium", "description": "Normal priority"},
+                {"value": "high", "label": "High", "description": "Expedited processing"},
+                {"value": "critical", "label": "Critical", "description": "Urgent approval required"}
+            ],
+            "approval_actions": [
+                {"value": "approve", "label": "Approve", "description": "Approve this proposal"},
+                {"value": "reject", "label": "Reject", "description": "Reject this proposal"},
+                {"value": "return", "label": "Return for Revision", "description": "Return to submitter for changes"},
+                {"value": "delegate", "label": "Delegate", "description": "Delegate to another approver"}
+            ],
+            "user_context": {
+                "user_id": str(current_user.id),
+                "email": current_user.email,
+                "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+                "permissions": current_user.permissions
+            }
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting approval metadata: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to get approval metadata",
+                "code": "METADATA_ERROR"
+            }
+        )
+
+
+# ============================================================================
 # Get Approval Details
 # ============================================================================
 
