@@ -11,10 +11,8 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Body
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from core_platform.db.async_session import get_async_session
 from core_platform.services.core.role_service import RoleService
 from api_gateway.mappers.core.role_mapper import RoleMapper
 from api_gateway.validators.role_validator import RoleValidator
@@ -35,12 +33,11 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @router.get("/")
 async def list_roles(
     include_system: bool = True,
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List all roles available to the current account."""
     try:
-        service = RoleService(session)
+        service = RoleService()
         
         roles = await service.list_roles(
             account_id=current_user.account_id,
@@ -58,12 +55,11 @@ async def list_roles(
 @router.get("/{role_id}")
 async def get_role(
     role_id: UUID,
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get a specific role by ID."""
     try:
-        service = RoleService(session)
+        service = RoleService()
         role = await service.get_role(role_id)
         
         if not role:
@@ -93,7 +89,6 @@ async def get_role(
 @router.post("/", status_code=201)
 async def create_role(
     request_body: Dict[str, Any] = Body(...),
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new custom role for the account."""
@@ -112,7 +107,7 @@ async def create_role(
                 detail=f"Validation error: {error_msg}"
             )
         
-        service = RoleService(session)
+        service = RoleService()
         
         role = await service.create_role(
             name=validated_data["name"],
@@ -139,7 +134,6 @@ async def create_role(
 @router.post("/assign")
 async def assign_role_to_user(
     request_body: Dict[str, Any] = Body(...),
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Assign a role to a user."""
@@ -152,7 +146,7 @@ async def assign_role_to_user(
                 detail=f"Validation error: {error_msg}"
             )
         
-        service = RoleService(session)
+        service = RoleService()
         
         # Get role name for response
         role = await service.get_role(UUID(validated_data["role_id"]))
@@ -186,12 +180,11 @@ async def assign_role_to_user(
 async def remove_role_from_user(
     user_id: UUID,
     role_id: UUID,
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Remove a role from a user."""
     try:
-        service = RoleService(session)
+        service = RoleService()
         
         success = await service.remove_role_from_user(
             user_id=user_id,
@@ -213,12 +206,11 @@ async def remove_role_from_user(
 @router.get("/user/{user_id}")
 async def get_user_roles(
     user_id: UUID,
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get all roles assigned to a user."""
     try:
-        service = RoleService(session)
+        service = RoleService()
         roles = await service.get_user_roles(user_id)
         
         return {
@@ -239,7 +231,6 @@ async def get_user_roles(
 @router.post("/permission-check")
 async def check_permission(
     request_body: Dict[str, Any] = Body(...),
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
@@ -260,7 +251,7 @@ async def check_permission(
         user_id = UUID(validated_data["user_id"]) if validated_data.get("user_id") else current_user.id
         
         # Initialize Role service
-        service = RoleService(session)
+        service = RoleService()
         
         # Check permission
         has_permission, role_names, message = await service.check_user_permission(

@@ -1,0 +1,106 @@
+"""
+Auth Mapper - Transforms authentication data to response dictionaries
+
+Following the architecture pattern:
+- Service returns auth data or tokens
+- Mapper transforms to response format
+- No business logic, only transformation
+"""
+
+from typing import Dict, Any, Optional
+from uuid import UUID
+from datetime import datetime
+
+
+class AuthMapper:
+    """Mapper for transforming auth data to response dictionaries"""
+    
+    @staticmethod
+    def to_login_response(
+        access_token: str,
+        user_data: Dict[str, Any],
+        account_data: Dict[str, Any],
+        workspace_data: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """
+        Transform login result to response dictionary
+        
+        Args:
+            access_token: JWT access token
+            user_data: User information
+            account_data: Account information
+            workspace_data: Workspace information
+            
+        Returns:
+            Dictionary with login response data
+        """
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "user_id": str(user_data.get("id", "")),
+            "email": user_data.get("email", ""),
+            "first_name": user_data.get("first_name"),
+            "last_name": user_data.get("last_name"),
+            "account_id": str(account_data.get("id", "")),
+            "account_slug": account_data.get("slug", ""),
+            "account_name": account_data.get("name"),
+            "workspace_id": str(workspace_data.get("id", "")),
+            "workspace_slug": workspace_data.get("slug", ""),
+            "workspace_name": workspace_data.get("name")
+        }
+    
+    @staticmethod
+    def to_refresh_response(
+        access_token: str,
+        expires_in: int = 3600
+    ) -> Dict[str, Any]:
+        """
+        Transform refresh token result to response dictionary
+        
+        Args:
+            access_token: New JWT access token
+            expires_in: Token expiration time in seconds
+            
+        Returns:
+            Dictionary with refresh response data
+        """
+        return {
+            "access_token": access_token,
+            "expires_in": expires_in
+        }
+    
+    @staticmethod
+    def to_logout_response(logged_out: bool = True) -> Dict[str, Any]:
+        """
+        Transform logout result to response dictionary
+        
+        Args:
+            logged_out: Whether logout was successful
+            
+        Returns:
+            Dictionary with logout response data
+        """
+        return {
+            "logged_out": logged_out,
+            "message": "Successfully logged out" if logged_out else "Logout failed"
+        }
+    
+    @staticmethod
+    def to_token_response(
+        access_token: str,
+        token_type: str = "bearer"
+    ) -> Dict[str, Any]:
+        """
+        Transform token to response dictionary
+        
+        Args:
+            access_token: JWT access token
+            token_type: Type of token (default: bearer)
+            
+        Returns:
+            Dictionary with token response data
+        """
+        return {
+            "access_token": access_token,
+            "token_type": token_type
+        }

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Union
 from sqlalchemy import MetaData, DateTime, text, Column
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, declared_attr, Mapped, mapped_column
@@ -45,13 +46,13 @@ class BaseEntity(MinimalEntity):
     __abstract__ = True
 
     # Soft audit columns (no FK to users to avoid cycles)
-    created_by: Mapped[uuid.UUID | None] = mapped_column(
+    created_by: Mapped[Union[uuid.UUID, None]] = mapped_column(
         UUID(as_uuid=True),
         nullable=True,  # NULL for system-created
         index=True,
         comment="User ID who created this record (no FK constraint)",
     )
-    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+    updated_by: Mapped[Union[uuid.UUID, None]] = mapped_column(
         UUID(as_uuid=True),
         nullable=True,
         index=True,

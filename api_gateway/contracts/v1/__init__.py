@@ -46,36 +46,36 @@ from .core.account import (
     UpdateAccountRequest,
 )
 
-# Workspace contracts
-from .core.workspace import (
-    WorkspaceResponse,
-    CreateWorkspaceRequest,
-    CreateWorkspaceResponse,
-    UpdateWorkspaceRequest,
-    UpdateWorkspaceResponse,
-    GetWorkspaceResponse,
-    ListWorkspacesRequest,
-    ListWorkspacesResponse,
-    WorkspaceMemberResponse,
-    AddWorkspaceMemberRequest,
-    AddWorkspaceMemberResponse,
-    RemoveWorkspaceMemberResponse,
-    ListWorkspaceMembersRequest,
-    ListWorkspaceMembersResponse,
-)
+# Workspace contracts - COMMENTED OUT: missing workspace module
+# from .core.workspace import (
+#     WorkspaceResponse,
+#     CreateWorkspaceRequest,
+#     CreateWorkspaceResponse,
+#     UpdateWorkspaceRequest,
+#     UpdateWorkspaceResponse,
+#     GetWorkspaceResponse,
+#     ListWorkspacesRequest,
+#     ListWorkspacesResponse,
+#     WorkspaceMemberResponse,
+#     AddWorkspaceMemberRequest,
+#     AddWorkspaceMemberResponse,
+#     RemoveWorkspaceMemberResponse,
+#     ListWorkspaceMembersRequest,
+#     ListWorkspaceMembersResponse,
+# )
 
-# User contracts
-from .core.user import (
-    UserResponse,
-    CreateUserRequest,
-    CreateUserResponse,
-    UpdateUserRequest,
-    UpdateUserResponse,
-    GetUserResponse,
-    DeleteUserResponse,
-    ListUsersRequest,
-    ListUsersResponse,
-)
+# User contracts - COMMENTED OUT: missing user module  
+# from .core.user import (
+#     UserResponse,
+#     CreateUserRequest,
+#     CreateUserResponse,
+#     UpdateUserRequest,
+#     UpdateUserResponse,
+#     GetUserResponse,
+#     DeleteUserResponse,
+#     ListUsersRequest,
+#     ListUsersResponse,
+# )
 
 # Auth contracts
 from .core.auth import (
@@ -87,34 +87,34 @@ from .core.auth import (
     LogoutResponse,
 )
 
-# RBAC contracts
-from .core.rbac import (
-    RoleResponse,
-    AssignRoleRequest,
-    AssignRoleResponse,
-    RevokeRoleRequest,
-    RevokeRoleResponse,
-    CheckPermissionRequest,
-    CheckPermissionResponse,
-    ListUserRolesRequest,
-    ListUserRolesResponse,
-)
+# RBAC contracts - COMMENTED OUT: using role.py instead
+# from .core.rbac import (
+#     RoleResponse,
+#     AssignRoleRequest,
+#     AssignRoleResponse,
+#     RevokeRoleRequest,
+#     RevokeRoleResponse,
+#     CheckPermissionRequest,
+#     CheckPermissionResponse,
+#     ListUserRolesRequest,
+#     ListUserRolesResponse,
+# )
 
-# Health contracts
-from .health import (
-    HealthCheckResponse,
-    ComponentStatus,
-    DetailedHealthResponse,
-)
+# Health contracts - COMMENTED OUT: missing health module
+# from .health import (
+#     HealthCheckResponse,
+#     ComponentStatus,
+#     DetailedHealthResponse,
+# )
 
-# Audit contracts
-from .core.audit import (
-    AuditLogEntry,
-    ListAuditLogsRequest,
-    ListAuditLogsResponse,
-    CreateAuditLogRequest,
-    CreateAuditLogResponse,
-)
+# Audit contracts - COMMENTED OUT: missing audit module  
+# from .core.audit import (
+#     AuditLogEntry,
+#     ListAuditLogsRequest,
+#     ListAuditLogsResponse,
+#     CreateAuditLogRequest,
+#     CreateAuditLogResponse,
+# )
 
 __all__ = [
     # Base
@@ -147,56 +147,12 @@ __all__ = [
     "CreateAccountResponse",
     "GetAccountResponse",
     "UpdateAccountRequest",
-    # Workspace
-    "WorkspaceResponse",
-    "CreateWorkspaceRequest",
-    "CreateWorkspaceResponse",
-    "UpdateWorkspaceRequest",
-    "UpdateWorkspaceResponse",
-    "GetWorkspaceResponse",
-    "ListWorkspacesRequest",
-    "ListWorkspacesResponse",
-    "WorkspaceMemberResponse",
-    "AddWorkspaceMemberRequest",
-    "AddWorkspaceMemberResponse",
-    "RemoveWorkspaceMemberResponse",
-    "ListWorkspaceMembersRequest",
-    "ListWorkspaceMembersResponse",
-    # User
-    "UserResponse",
-    "CreateUserRequest",
-    "CreateUserResponse",
-    "UpdateUserRequest",
-    "UpdateUserResponse",
-    "GetUserResponse",
-    "DeleteUserResponse",
-    "ListUsersRequest",
-    "ListUsersResponse",
-    # Auth
+    # Auth - only available contracts
     "LoginRequest",
     "LoginResponse",
     "RefreshTokenRequest",
     "RefreshTokenResponse",
     "LogoutRequest",
     "LogoutResponse",
-    # RBAC
-    "RoleResponse",
-    "AssignRoleRequest",
-    "AssignRoleResponse",
-    "RevokeRoleRequest",
-    "RevokeRoleResponse",
-    "CheckPermissionRequest",
-    "CheckPermissionResponse",
-    "ListUserRolesRequest",
-    "ListUserRolesResponse",
-    # Health
-    "HealthCheckResponse",
-    "ComponentStatus",
-    "DetailedHealthResponse",
-    # Audit
-    "AuditLogEntry",
-    "ListAuditLogsRequest",
-    "ListAuditLogsResponse",
-    "CreateAuditLogRequest",
-    "CreateAuditLogResponse",
+    # NOTE: Other modules commented out due to missing files
 ]

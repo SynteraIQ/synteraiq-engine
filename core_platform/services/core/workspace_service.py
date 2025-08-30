@@ -798,6 +798,114 @@ class WorkspaceService(BaseService):
                 logger.info(f"User {user_id} is member of {len(workspaces)} workspaces")
                 return workspaces
     
+    # ---------- Simple Methods for Router ----------
+    
+    @log_timing("list_workspaces")
+    async def list_workspaces(
+        self,
+        account_id: UUID,
+        *,
+        request_id: Optional[str] = None,
+    ) -> List[Workspace]:
+        """
+        List all workspaces for an account.
+        
+        Args:
+            account_id: Account ID
+            request_id: Request ID for tracing
+            
+        Returns:
+            List of workspaces
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Listing workspaces for account: {account_id}")
+            
+            async with DatabaseContext(async_session, "list_workspaces") as ctx:
+                workspace_repo = WorkspaceRepository(ctx.session)
+                return await workspace_repo.find_by_account(account_id)
+    
+    @log_timing("get_workspace")
+    async def get_workspace(
+        self,
+        workspace_id: UUID,
+        *,
+        request_id: Optional[str] = None,
+    ) -> Optional[Workspace]:
+        """
+        Get a workspace by ID.
+        
+        Args:
+            workspace_id: Workspace ID
+            request_id: Request ID for tracing
+            
+        Returns:
+            Workspace or None
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Getting workspace: {workspace_id}")
+            
+            async with DatabaseContext(async_session, "get_workspace") as ctx:
+                workspace_repo = WorkspaceRepository(ctx.session)
+                return await workspace_repo.get_by_id(workspace_id)
+    
+    @log_timing("create_workspace_simple")
+    async def create_workspace_simple(
+        self,
+        *,
+        account_id: UUID,
+        name: str,
+        slug: str,
+        description: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        created_by: UUID,
+        request_id: Optional[str] = None,
+    ) -> Workspace:
+        """
+        Simple workspace creation that manages its own session.
+        
+        Args:
+            account_id: Account ID
+            name: Workspace name
+            slug: Workspace slug
+            description: Optional description
+            metadata: Optional metadata
+            created_by: User creating workspace
+            request_id: Request ID for tracing
+            
+        Returns:
+            Created workspace
+        """
+        with LogContext(request_id=request_id):
+            logger.info(f"Creating workspace: {name}")
+            
+            async with DatabaseContext(async_session, "create_workspace_simple") as ctx:
+                workspace_repo = WorkspaceRepository(ctx.session)
+                
+                async with ctx.transaction("create_workspace"):
+                    # Check for duplicate slug
+                    existing = await workspace_repo.get_by_slug(slug, account_id)
+                    if existing:
+                        raise DuplicateResourceException(f"Workspace with slug '{slug}' already exists")
+                    
+                    # Create workspace
+                    workspace = Workspace(
+                        account_id=account_id,
+                        name=name,
+                        slug=slug,
+                        description=description,
+                        metadata=metadata or {},
+                        is_active=True,
+                        created_by=created_by,
+                        updated_by=created_by
+                    )
+                    
+                    ctx.session.add(workspace)
+                    await ctx.commit()
+                    await ctx.session.refresh(workspace)
+                    
+                    logger.info(f"Workspace created: {workspace.id}")
+                    return workspace
+    
     @log_timing("clone_workspace")
     async def clone_workspace(
         self,

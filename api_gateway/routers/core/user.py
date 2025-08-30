@@ -8,12 +8,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
 from api_gateway.dependencies.auth import get_current_user
-from core_platform.db.async_session import get_async_session
-from core_platform.entities.core.user import User
 from core_platform.services.core.user_service import UserService
 from core_platform.exceptions import (
     ResourceNotFoundException,
@@ -61,17 +57,15 @@ class PasswordChange(BaseModel):
 
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_profile(
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """Get current user's profile."""
     try:
         user_id = UUID(current_user["user_id"])
         
-        # Query user directly
-        stmt = select(User).where(User.id == user_id)
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
+        # Use service to get user
+        service = UserService()
+        user = await service.get_user_by_id(user_id)
         
         if not user:
             raise HTTPException(
@@ -98,20 +92,15 @@ async def get_current_user_profile(
 
 @router.get("/", response_model=List[UserResponse])
 async def list_users(
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """List all users for the current account."""
     try:
         account_id = UUID(current_user["account_id"])
         
-        # Query users directly
-        stmt = select(User).where(
-            User.account_id == account_id,
-            User.deleted_at.is_(None)
-        )
-        result = await session.execute(stmt)
-        users = result.scalars().all()
+        # Use service to list users
+        service = UserService()
+        users = await service.list_users(account_id)
         
         return [
             UserResponse(
@@ -134,18 +123,13 @@ async def list_users(
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user(
     user_id: UUID,
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """Get a specific user by ID."""
     try:
-        # Query user directly
-        stmt = select(User).where(
-            User.id == user_id,
-            User.deleted_at.is_(None)
-        )
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
+        # Use service to get user
+        service = UserService()
+        user = await service.get_user_by_id(user_id)
         
         if not user:
             raise HTTPException(
@@ -180,15 +164,14 @@ async def get_user(
 @router.post("/", response_model=UserResponse, status_code=201)
 async def create_user(
     user_data: UserCreate,
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """Create a new user in the current account."""
     try:
-        service = UserService(session)
+        service = UserService()
         
-        # Use the service's create_user method
-        user = await service.create_user(
+        # Use the service's create_user_simple method
+        user = await service.create_user_simple(
             email=user_data.email,
             password=user_data.password,
             first_name=user_data.first_name,
@@ -220,14 +203,13 @@ async def create_user(
 @router.put("/me", response_model=UserResponse)
 async def update_current_user(
     user_data: UserUpdate,
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """Update current user's profile."""
     try:
-        service = UserService(session)
+        service = UserService()
         
-        updated_user = await service.update_user(
+        updated_user = await service.update_user_simple(
             user_id=UUID(current_user["user_id"]),
             first_name=user_data.first_name,
             last_name=user_data.last_name,
@@ -255,15 +237,14 @@ async def update_current_user(
 @router.post("/me/change-password", status_code=204)
 async def change_password(
     password_data: PasswordChange,
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """Change current user's password."""
     try:
-        service = UserService(session)
+        service = UserService()
         
-        # Use the service's change_password method
-        success = await service.change_password(
+        # Use the service's change_password_simple method
+        success = await service.change_password_simple(
             user_id=UUID(current_user["user_id"]),
             current_password=password_data.current_password,
             new_password=password_data.new_password
@@ -283,15 +264,13 @@ async def change_password(
 @router.delete("/{user_id}", status_code=204)
 async def delete_user(
     user_id: UUID,
-    session: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
     """Soft delete a user (admin only)."""
     try:
-        # Query user directly
-        stmt = select(User).where(User.id == user_id)
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
+        # First check if user exists and has access
+        service = UserService()
+        user = await service.get_user_by_id(user_id)
         
         if not user:
             raise HTTPException(
@@ -312,17 +291,16 @@ async def delete_user(
                 detail="Cannot delete your own account"
             )
         
-        # Soft delete
-        from datetime import datetime
-        user.deleted_at = datetime.utcnow()
-        user.deleted_by = UUID(current_user["user_id"])
-        user.is_active = False
-        
-        await session.commit()
+        # Use service to soft delete
+        await service.soft_delete_user(
+            user_id,
+            deleted_by=UUID(current_user["user_id"])
+        )
         
     except HTTPException:
         raise
+    except ResourceNotFoundException as e:
+        raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        await session.rollback()
         logger.error(f"Error deleting user: {e}")
         raise HTTPException(status_code=500, detail=str(e))

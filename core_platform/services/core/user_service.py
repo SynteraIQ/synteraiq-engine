@@ -201,6 +201,50 @@ class UserService:
     
     # ---------- User Creation ----------
     
+    @log_timing("create_user_simple")
+    async def create_user_simple(
+        self,
+        *,
+        email: str,
+        first_name: str,
+        last_name: str,
+        password: str,
+        account_id: UUID,
+        created_by: UUID,
+        is_active: bool = True,
+        request_id: Optional[str] = None,
+    ) -> User:
+        """
+        Simple user creation that manages its own session.
+        
+        Args:
+            email: User email
+            first_name: First name
+            last_name: Last name
+            password: Password
+            account_id: Account ID
+            created_by: User creating this user
+            is_active: Whether user is active
+            request_id: Request ID for tracing
+            
+        Returns:
+            Created user
+        """
+        async with DatabaseContext(async_session, "create_user_simple") as ctx:
+            user, _ = await self.create_user(
+                ctx.session,
+                email=email,
+                first_name=first_name,
+                last_name=last_name,
+                password=password,
+                account_id=account_id,
+                current_user_id=created_by,
+                send_welcome_email=False,
+                request_id=request_id
+            )
+            await ctx.commit()
+            return user
+    
     @log_timing("create_user")
     async def create_user(
         self,
@@ -1061,6 +1105,170 @@ class UserService:
                     )
                     
                     return user
+    
+    # ---------- User Management Methods ----------
+    
+    @log_timing("list_users")
+    async def list_users(
+        self,
+        account_id: UUID,
+        *,
+        request_id: Optional[str] = None,
+    ) -> List[User]:
+        """
+        List all users for an account.
+        
+        Args:
+            account_id: Account ID
+            request_id: Request ID for tracing
+            
+        Returns:
+            List of users
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Listing users for account: {account_id}")
+            
+            async with DatabaseContext(async_session, "list_users") as ctx:
+                user_repo = UserRepository(ctx.session)
+                return await user_repo.find_by_account(account_id)
+    
+    @log_timing("soft_delete_user")
+    @with_retry(max_attempts=3)
+    async def soft_delete_user(
+        self,
+        user_id: UUID,
+        *,
+        deleted_by: UUID,
+        request_id: Optional[str] = None,
+    ) -> bool:
+        """
+        Soft delete a user.
+        
+        Args:
+            user_id: User to delete
+            deleted_by: User performing deletion
+            request_id: Request ID for tracing
+            
+        Returns:
+            True if deleted
+        """
+        with LogContext(request_id=request_id):
+            logger.info(f"Soft deleting user: {user_id}")
+            
+            async with DatabaseContext(async_session, "soft_delete_user") as ctx:
+                user_repo = UserRepository(ctx.session)
+                
+                async with ctx.transaction("soft_delete"):
+                    user = await user_repo.get_by_id(user_id)
+                    if not user:
+                        raise ResourceNotFoundException(f"User {user_id} not found")
+                    
+                    # Update user fields for soft delete
+                    user.deleted_at = datetime.now(timezone.utc)
+                    user.deleted_by = deleted_by
+                    user.is_active = False
+                    
+                    await ctx.commit()
+                    
+                    logger.info(f"User soft deleted: {user_id}")
+                    return True
+    
+    @log_timing("update_user_simple")
+    async def update_user_simple(
+        self,
+        user_id: UUID,
+        *,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        updated_by: UUID,
+        request_id: Optional[str] = None,
+    ) -> User:
+        """
+        Simple user update that manages its own session.
+        
+        Args:
+            user_id: User ID to update
+            first_name: New first name
+            last_name: New last name
+            is_active: New active status
+            updated_by: User performing update
+            request_id: Request ID for tracing
+            
+        Returns:
+            Updated user
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Updating user: {user_id}")
+            
+            async with DatabaseContext(async_session, "update_user_simple") as ctx:
+                user_repo = UserRepository(ctx.session)
+                
+                async with ctx.transaction("update_user"):
+                    user = await user_repo.get_by_id(user_id)
+                    if not user:
+                        raise ResourceNotFoundException(f"User {user_id} not found")
+                    
+                    # Update fields if provided
+                    if first_name is not None:
+                        user.first_name = first_name
+                    if last_name is not None:
+                        user.last_name = last_name
+                    if is_active is not None:
+                        user.is_active = is_active
+                    
+                    user.updated_by = updated_by
+                    user.updated_at = datetime.now(timezone.utc)
+                    
+                    await ctx.commit()
+                    
+                    logger.info(f"User updated: {user_id}")
+                    return user
+    
+    @log_timing("change_password_simple")
+    async def change_password_simple(
+        self,
+        user_id: UUID,
+        *,
+        current_password: str,
+        new_password: str,
+        request_id: Optional[str] = None,
+    ) -> bool:
+        """
+        Simple password change that manages its own session.
+        
+        Args:
+            user_id: User ID
+            current_password: Current password
+            new_password: New password
+            request_id: Request ID for tracing
+            
+        Returns:
+            True if successful
+        """
+        with LogContext(request_id=request_id):
+            logger.debug(f"Changing password for user: {user_id}")
+            
+            async with DatabaseContext(async_session, "change_password_simple") as ctx:
+                user_repo = UserRepository(ctx.session)
+                
+                async with ctx.transaction("change_password"):
+                    user = await user_repo.get_by_id(user_id)
+                    if not user:
+                        raise ResourceNotFoundException(f"User {user_id} not found")
+                    
+                    # Verify current password
+                    if not verify_password(current_password, user.password_hash):
+                        return False
+                    
+                    # Hash new password
+                    user.password_hash = hash_password(new_password)
+                    user.updated_at = datetime.now(timezone.utc)
+                    
+                    await ctx.commit()
+                    
+                    logger.info(f"Password changed for user: {user_id}")
+                    return True
     
     # ---------- Helper Methods ----------
     

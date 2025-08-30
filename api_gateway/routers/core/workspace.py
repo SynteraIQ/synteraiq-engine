@@ -8,12 +8,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from core_platform.db.async_session import get_async_session
-from core_platform.entities.core.workspace import Workspace
+from core_platform.services.core.workspace_service import WorkspaceService
+from core_platform.exceptions import (
+    ResourceNotFoundException,
+    DuplicateResourceException,
+    ValidationException
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
@@ -44,20 +46,15 @@ class WorkspaceResponse(BaseModel):
 
 @router.get("", response_model=List[WorkspaceResponse])
 async def list_workspaces(
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """List all workspaces for the current account."""
     try:
         account_id = current_user.account_id
 
-        # Query workspaces directly
-        stmt = select(Workspace).where(
-            Workspace.account_id == account_id,
-            Workspace.deleted_at.is_(None)
-        )
-        result = await session.execute(stmt)
-        workspaces = result.scalars().all()
+        # Use service to list workspaces
+        service = WorkspaceService()
+        workspaces = await service.list_workspaces(account_id)
 
         return [
             WorkspaceResponse(
@@ -79,18 +76,13 @@ async def list_workspaces(
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 async def get_workspace(
     workspace_id: UUID,
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Get a specific workspace by ID."""
     try:
-        # Query workspace directly
-        stmt = select(Workspace).where(
-            Workspace.id == workspace_id,
-            Workspace.deleted_at.is_(None)
-        )
-        result = await session.execute(stmt)
-        workspace = result.scalar_one_or_none()
+        # Use service to get workspace
+        service = WorkspaceService()
+        workspace = await service.get_workspace(workspace_id)
 
         if not workspace:
             raise HTTPException(
@@ -124,26 +116,20 @@ async def get_workspace(
 @router.post("/", response_model=WorkspaceResponse, status_code=201)
 async def create_workspace(
     workspace_data: WorkspaceCreate,
-    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Create a new workspace."""
     try:
-        # Create workspace directly
-        workspace = Workspace(
+        # Use service to create workspace
+        service = WorkspaceService()
+        workspace = await service.create_workspace_simple(
             account_id=current_user.account_id,
             name=workspace_data.name,
             slug=workspace_data.slug,
             description=workspace_data.description,
-            metadata=workspace_data.metadata or {},
-            is_active=True,
-            created_by=current_user.id,
-            updated_by=current_user.id
+            metadata=workspace_data.metadata,
+            created_by=current_user.id
         )
-
-        session.add(workspace)
-        await session.commit()
-        await session.refresh(workspace)
 
         return WorkspaceResponse(
             id=workspace.id,
@@ -155,9 +141,10 @@ async def create_workspace(
             created_at=workspace.created_at.isoformat(),
             updated_at=workspace.updated_at.isoformat()
         )
+    except DuplicateResourceException as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValidationException as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
-        await session.rollback()
         logger.error(f"Error creating workspace: {e}")
-        if "duplicate key" in str(e).lower():
-            raise HTTPException(status_code=409, detail="Workspace with this slug already exists")
         raise HTTPException(status_code=500, detail=str(e))

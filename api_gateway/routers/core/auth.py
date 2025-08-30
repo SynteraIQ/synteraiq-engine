@@ -1,279 +1,248 @@
 """
-MVP Authentication Router
+Auth Router - Clean Architecture
 
-Simple authentication endpoints for login and token management.
+No Pydantic models in router signatures.
+Uses plain dictionaries for request/response.
+All database operations through service layer.
 """
 
 import logging
-from datetime import datetime, timedelta
-from typing import Optional
+from typing import Dict, Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Body
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, EmailStr
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from api_gateway.contracts.v1.core.auth import LoginRequest, LoginResponse, TokenResponse
-from core_platform.services.token_service import create_access_token, decode_token
-from core_platform.db.async_session import get_async_session
-from core_platform.entities.core.user import User
-from core_platform.entities.core.account import Account
-from core_platform.entities.core.memberships import AccountMembership
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.validators.auth_validator import AuthValidator
+from api_gateway.mappers.core.auth_mapper import AuthMapper
+from core_platform.services.auth_service import AuthService
+from core_platform.exceptions.business import (
+    ResourceNotFoundException,
+    ValidationException,
+    AuthenticationException
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 security = HTTPBearer()
 
-
-# ============================================================================
-# Helper Functions
-# ============================================================================
-
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    session: AsyncSession = Depends(get_async_session)
-) -> User:
-    """Get current user from JWT token."""
-    token = credentials.credentials
-    
-    try:
-        payload = decode_token(token)
-        user_id = payload.get("sub")
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token"
-            )
-        
-        # Get user from database
-        stmt = select(User).where(User.id == user_id)
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
-        
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found"
-            )
-        
-        return user
-        
-    except Exception as e:
-        logger.error(f"Token validation error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token"
-        )
+# Create service instance
+auth_service = AuthService()
 
 
 # ============================================================================
 # Auth Endpoints
 # ============================================================================
 
-@router.post("/login", response_model=LoginResponse)
+@router.post("/login")
 async def login(
-    request: LoginRequest,
-    session: AsyncSession = Depends(get_async_session)
-):
-    """User login endpoint."""
-    logger.info(f"Login attempt for: {request.email}")
+    request_body: Dict[str, Any] = Body(...)
+) -> Dict[str, Any]:
+    """
+    User login endpoint.
     
-    # Find user by email
-    stmt = select(User).where(User.email == request.email.lower())
-    result = await session.execute(stmt)
-    user = result.scalar_one_or_none()
-    
-    if not user:
-        logger.warning(f"Login failed - user not found: {request.email}")
+    Authenticates user and returns JWT token with account/workspace info.
+    """
+    try:
+        # Validate request
+        is_valid, validated_data, error_msg = AuthValidator.validate_login(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        logger.info(f"Login attempt for: {validated_data['email']}")
+        
+        # Authenticate through service
+        auth_result = await auth_service.authenticate(
+            email=validated_data["email"],
+            password=validated_data["password"],
+            account_slug=validated_data.get("account_slug")
+        )
+        
+        if not auth_result["success"]:
+            logger.warning(f"Login failed for: {validated_data['email']}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "message": auth_result.get("message", "Invalid email or password"),
+                    "code": "AUTH_FAILED"
+                }
+            )
+        
+        logger.info(f"Login successful for: {validated_data['email']}")
+        
+        # Transform to response using mapper
+        return AuthMapper.to_login_response(
+            access_token=auth_result["access_token"],
+            user_data=auth_result["user"],
+            account_data=auth_result["account"],
+            workspace_data=auth_result["workspace"]
+        )
+        
+    except HTTPException:
+        raise
+    except AuthenticationException as e:
+        logger.warning(f"Authentication error: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
+            detail={
+                "message": str(e),
+                "code": "AUTH_FAILED"
+            }
         )
-    
-    # Check password
-    if not user.check_password(request.password):
-        logger.warning(f"Login failed - invalid password for: {request.email}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password"
-        )
-    
-    # Check if user is active
-    if user.status != "active":
-        logger.warning(f"Login failed - inactive user: {request.email}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Account is not active"
-        )
-    
-    # Get user's account memberships
-    stmt = select(AccountMembership).where(
-        AccountMembership.user_id == user.id,
-        AccountMembership.status == "active"
-    ).options(selectinload(AccountMembership.account))
-    
-    result = await session.execute(stmt)
-    memberships = result.scalars().all()
-    
-    if not memberships:
-        logger.warning(f"Login failed - no active accounts for: {request.email}")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No active account memberships"
-        )
-    
-    # Use first active account for now (MVP)
-    account = memberships[0].account
-    
-    # Get workspace for the account
-    from core_platform.entities.core.workspace import Workspace
-    
-    workspace_stmt = select(Workspace).where(
-        Workspace.account_id == account.id,
-        Workspace.is_default == True
-    )
-    workspace_result = await session.execute(workspace_stmt)
-    workspace = workspace_result.scalar_one_or_none()
-    
-    # If no default workspace, get any workspace for the account
-    if not workspace:
-        workspace_stmt = select(Workspace).where(
-            Workspace.account_id == account.id
-        ).limit(1)
-        workspace_result = await session.execute(workspace_stmt)
-        workspace = workspace_result.scalar_one_or_none()
-    
-    if not workspace:
-        logger.error(f"No workspace for account: {account.slug}")
+    except Exception as e:
+        logger.error(f"Unexpected error during login: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Account has no workspace configured"
+            detail={
+                "message": "Login failed. Please try again.",
+                "code": "LOGIN_ERROR"
+            }
         )
-    
-    # Create access token with workspace info
-    token_data = {
-        "sub": str(user.id),
-        "email": user.email,
-        "account_id": str(account.id),
-        "account_slug": account.slug,
-        "workspace_id": str(workspace.id),
-        "workspace_slug": workspace.slug
-    }
-    
-    access_token = create_access_token(token_data)
-    
-    # Update last login
-    user.last_login_at = datetime.utcnow()
-    await session.commit()
-    
-    logger.info(f"Login successful for: {request.email}")
-    
-    return LoginResponse(
-        access_token=access_token,
-        token_type="bearer",
-        user_id=str(user.id),
-        email=user.email,
-        first_name=user.first_name,
-        last_name=user.last_name,
-        account_id=str(account.id),
-        account_slug=account.slug,
-        account_name=account.name,
-        workspace_id=str(workspace.id),
-        workspace_slug=workspace.slug,
-        workspace_name=workspace.name
-    )
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh")
 async def refresh_token(
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
-):
-    """Refresh access token."""
-    logger.info(f"Token refresh for user: {current_user.email}")
+    request_body: Dict[str, Any] = Body(...),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Refresh access token.
     
-    # Get user's active account (MVP - use first)
-    stmt = select(AccountMembership).where(
-        AccountMembership.user_id == current_user.id,
-        AccountMembership.status == "active"
-    ).options(selectinload(AccountMembership.account))
-    
-    result = await session.execute(stmt)
-    membership = result.scalars().first()
-    
-    if not membership:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No active account membership"
+    Returns a new JWT token using the current user context.
+    """
+    try:
+        logger.info(f"Token refresh for user: {current_user.email}")
+        
+        # Validate request
+        is_valid, validated_data, error_msg = AuthValidator.validate_refresh_token(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        # Refresh token through service
+        refresh_result = await auth_service.refresh_token(
+            user_id=current_user.id,
+            refresh_token=validated_data.get("refresh_token")
         )
-    
-    # Create new token
-    token_data = {
-        "sub": str(current_user.id),
-        "email": current_user.email,
-        "account_id": str(membership.account.id),
-        "account_slug": membership.account.slug
-    }
-    
-    access_token = create_access_token(token_data)
-    
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer"
-    )
+        
+        if not refresh_result["success"]:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "message": refresh_result.get("message", "Invalid refresh token"),
+                    "code": "REFRESH_FAILED"
+                }
+            )
+        
+        # Transform to response using mapper
+        return AuthMapper.to_refresh_response(
+            access_token=refresh_result["access_token"],
+            expires_in=refresh_result.get("expires_in", 3600)
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error refreshing token: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to refresh token",
+                "code": "REFRESH_ERROR"
+            }
+        )
 
 
 @router.get("/me")
 async def get_current_user_info(
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
-):
-    """Get current user information."""
-    # Get account memberships
-    stmt = select(AccountMembership).where(
-        AccountMembership.user_id == current_user.id,
-        AccountMembership.status == "active"
-    ).options(selectinload(AccountMembership.account))
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get current user information.
     
-    result = await session.execute(stmt)
-    memberships = result.scalars().all()
-    
-    accounts = [
-        {
-            "id": str(m.account.id),
-            "name": m.account.name,
-            "slug": m.account.slug
+    Returns user profile and account memberships.
+    """
+    try:
+        # Get user info through service
+        user_info = await auth_service.get_user_info(current_user.id)
+        
+        return {
+            "id": str(current_user.id),
+            "email": current_user.email,
+            "first_name": current_user.first_name,
+            "last_name": current_user.last_name,
+            "account_id": str(current_user.account_id) if current_user.account_id else None,
+            "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
+            "roles": current_user.roles,
+            "permissions": current_user.permissions,
+            "accounts": user_info.get("accounts", [])
         }
-        for m in memberships
-    ]
-    
-    return {
-        "id": str(current_user.id),
-        "email": current_user.email,
-        "first_name": current_user.first_name,
-        "last_name": current_user.last_name,
-        "status": current_user.status,
-        "accounts": accounts
-    }
+        
+    except Exception as e:
+        logger.error(f"Error getting user info: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to get user information",
+                "code": "USER_INFO_ERROR"
+            }
+        )
 
 
 @router.post("/logout")
-async def logout(current_user: User = Depends(get_current_user)):
-    """Logout endpoint (for client-side token removal)."""
-    logger.info(f"Logout for user: {current_user.email}")
-    return {"message": "Logged out successfully"}
+async def logout(
+    request_body: Optional[Dict[str, Any]] = Body(default={}),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Logout endpoint.
+    
+    Invalidates tokens and logs the logout event.
+    """
+    try:
+        logger.info(f"Logout for user: {current_user.email}")
+        
+        # Validate request if refresh token provided
+        validated_data = {}
+        if request_body:
+            is_valid, validated_data, error_msg = AuthValidator.validate_logout(request_body)
+            if not is_valid:
+                logger.warning(f"Logout validation error: {error_msg}")
+        
+        # Logout through service
+        logout_result = await auth_service.logout(
+            user_id=current_user.id,
+            refresh_token=validated_data.get("refresh_token")
+        )
+        
+        # Transform to response using mapper
+        return AuthMapper.to_logout_response(
+            logged_out=logout_result.get("success", True)
+        )
+        
+    except Exception as e:
+        logger.error(f"Error during logout: {str(e)}", exc_info=True)
+        # Logout should always succeed from user perspective
+        return AuthMapper.to_logout_response(logged_out=True)
 
 
 # ============================================================================
 # Test/Development Endpoints
 # ============================================================================
 
-@router.get("/test-token", response_model=LoginResponse)
-async def get_test_token(
-    session: AsyncSession = Depends(get_async_session)
-):
+@router.get("/test-token")
+async def get_test_token() -> Dict[str, Any]:
     """
     🚀 Quick test token for development (GET method for easy browser access).
     
@@ -282,151 +251,67 @@ async def get_test_token(
     
     **Note:** This endpoint should be disabled in production.
     """
+    import os
+    
+    # Only allow in development
+    if os.getenv("ENVIRONMENT", "development") == "production":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Endpoint not available"
+        )
+    
     logger.info("🔑 Quick test token endpoint called")
     
-    # Use the test account credentials
-    test_email = "test@example.com"
-    test_password = "Test@123"
-    
-    # Find test user
-    stmt = select(User).where(User.email == test_email)
-    result = await session.execute(stmt)
-    user = result.scalar_one_or_none()
-    
-    if not user:
-        logger.error(f"Test user not found: {test_email}")
+    try:
+        # Use the test account credentials
+        test_email = "test@example.com"
+        test_password = "Test@123"
+        
+        # Authenticate through service
+        auth_result = await auth_service.authenticate(
+            email=test_email,
+            password=test_password,
+            account_slug="example-corp"
+        )
+        
+        if not auth_result["success"]:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={
+                    "message": "Test account not properly configured",
+                    "code": "TEST_ACCOUNT_ERROR"
+                }
+            )
+        
+        # Return full login response for testing
+        return AuthMapper.to_login_response(
+            access_token=auth_result["access_token"],
+            user_data=auth_result["user"],
+            account_data=auth_result["account"],
+            workspace_data=auth_result["workspace"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating test token: {str(e)}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Test user not configured. Run 'task db:reset' to create test data."
+            detail={
+                "message": "Failed to generate test token",
+                "code": "TEST_TOKEN_ERROR"
+            }
         )
-    
-    # Verify password (should always work for test user)
-    if not user.check_password(test_password):
-        logger.error(f"Test user password mismatch for: {test_email}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Test user password incorrect. Run 'task db:reset' to reset test data."
-        )
-    
-    # Get test user's account and workspace memberships
-    stmt = select(AccountMembership).where(
-        AccountMembership.user_id == user.id,
-        AccountMembership.status == "active"
-    ).options(selectinload(AccountMembership.account))
-    
-    result = await session.execute(stmt)
-    membership = result.scalars().first()
-    
-    if not membership:
-        logger.error(f"No account membership for test user: {test_email}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Test user has no account. Run 'task db:reset' to fix test data."
-        )
-    
-    account = membership.account
-    
-    # Get user's workspace membership (using default workspace for the account)
-    from core_platform.entities.core.workspace import Workspace
-    from core_platform.entities.core.memberships import WorkspaceMembership
-    
-    # Get default workspace for the account
-    workspace_stmt = select(Workspace).where(
-        Workspace.account_id == account.id,
-        Workspace.is_default == True
-    )
-    workspace_result = await session.execute(workspace_stmt)
-    workspace = workspace_result.scalar_one_or_none()
-    
-    # If no default workspace, get any workspace for the account
-    if not workspace:
-        workspace_stmt = select(Workspace).where(
-            Workspace.account_id == account.id
-        ).limit(1)
-        workspace_result = await session.execute(workspace_stmt)
-        workspace = workspace_result.scalar_one_or_none()
-    
-    if not workspace:
-        logger.error(f"No workspace for account: {account.slug}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Account has no workspace. Run 'task db:reset' to fix test data."
-        )
-    
-    # Create access token with workspace info
-    token_data = {
-        "sub": str(user.id),
-        "email": user.email,
-        "account_id": str(account.id),
-        "account_slug": account.slug,
-        "workspace_id": str(workspace.id),
-        "workspace_slug": workspace.slug
-    }
-    
-    access_token = create_access_token(token_data)
-    
-    # Update last login
-    user.last_login_at = datetime.utcnow()
-    await session.commit()
-    
-    logger.info(f"✅ Test token generated for: {test_email}")
-    
-    return LoginResponse(
-        access_token=access_token,
-        token_type="bearer",
-        user_id=str(user.id),
-        email=user.email,
-        first_name=user.first_name,
-        last_name=user.last_name,
-        account_id=str(account.id),
-        account_slug=account.slug,
-        account_name=account.name,
-        workspace_id=str(workspace.id),
-        workspace_slug=workspace.slug,
-        workspace_name=workspace.name
-    )
 
 
-@router.post("/test-token", response_model=LoginResponse)
-async def post_test_token(
-    session: AsyncSession = Depends(get_async_session)
-):
+@router.post("/test-token")
+async def create_test_token() -> Dict[str, Any]:
     """
-    🚀 Quick test token for development (POST method for Postman compatibility).
+    🚀 Quick test token for development (POST method for consistency).
     
     Returns a valid JWT token for test@example.com / Test@123.
-    Same as GET /test-token but with POST method.
+    Useful for quick testing in Postman or curl.
     
     **Note:** This endpoint should be disabled in production.
     """
-    return await get_test_token(session)
-
-
-@router.post("/quick-login", response_model=LoginResponse)
-async def quick_login(
-    session: AsyncSession = Depends(get_async_session)
-):
-    """
-    🚀 Quick login endpoint for UI compatibility.
-    
-    Returns a valid JWT token for test@example.com / Test@123.
-    This endpoint is used by the UI for quick development login.
-    
-    **Note:** This endpoint should be disabled in production.
-    """
-    logger.info("🔑 Quick login endpoint called from UI")
-    return await get_test_token(session)
-
-
-@router.get("/quick-login", response_model=LoginResponse)
-async def quick_login_get(
-    session: AsyncSession = Depends(get_async_session)
-):
-    """
-    🚀 Quick login endpoint (GET version for browser testing).
-    
-    Returns a valid JWT token for test@example.com / Test@123.
-    
-    **Note:** This endpoint should be disabled in production.
-    """
-    return await get_test_token(session)
+    return await get_test_token()
