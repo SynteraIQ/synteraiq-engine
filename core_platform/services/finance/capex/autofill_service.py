@@ -267,7 +267,8 @@ class CapExAutofillService:
         self,
         documents: List[Dict[str, Any]],
         existing_data: Optional[Dict[str, Any]] = None,
-        target_fields: Optional[List[str]] = None
+        target_fields: Optional[List[str]] = None,
+        user_context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Extract and autofill CapEx proposal fields with confidence scores
@@ -301,7 +302,7 @@ class CapExAutofillService:
             extracted_data = []
             for i, doc in enumerate(documents, 1):
                 logger.info(f"📄 Extracting from document {i}/{len(documents)}: {doc.get('filename', 'unknown')}")
-                doc_result = await self._extract_with_context(doc)
+                doc_result = await self._extract_with_context(doc, user_context)
                 if doc_result:
                     extracted_data.append(doc_result)
                     logger.info(f"✅ Successfully extracted data from document {i}")
@@ -398,7 +399,7 @@ class CapExAutofillService:
                 "suggestions": []
             }
 
-    async def _extract_with_context(self, document: Dict[str, Any]) -> Dict[str, Any]:
+    async def _extract_with_context(self, document: Dict[str, Any], user_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Extract data with context for confidence scoring"""
         content = document.get("content", "")
         doc_type = document.get("type", "unknown")
@@ -470,14 +471,30 @@ class CapExAutofillService:
                 from llm.client import LLMExecutorRequest
                 from llm import OutputFormat
                 
+                # Combine user context with LLM context
+                llm_context = {
+                    "temperature": extraction_prompt.temperature or 0.1,
+                    "max_tokens": 4000  # Increase to ensure complete JSON response
+                }
+                
+                # Add user context if provided
+                if user_context:
+                    llm_context["user_context"] = user_context
+                    # Also append user context to the prompt for better extraction
+                    if user_context.get("proposal_type") or user_context.get("category"):
+                        formatted_prompt += f"\n\nAdditional Context:\n"
+                        if user_context.get("proposal_type"):
+                            formatted_prompt += f"- Proposal Type: {user_context['proposal_type']}\n"
+                        if user_context.get("category"):
+                            formatted_prompt += f"- Category: {user_context['category']}\n"
+                        if user_context.get("priority"):
+                            formatted_prompt += f"- Priority: {user_context['priority']}\n"
+                
                 llm_request = LLMExecutorRequest(
                     task_type="extraction",
                     prompt=formatted_prompt,
                     output_format=OutputFormat.JSON,
-                    context={
-                        "temperature": extraction_prompt.temperature or 0.1,
-                        "max_tokens": 4000  # Increase to ensure complete JSON response
-                    },
+                    context=llm_context,
                     cache_enabled=True
                 )
                 
