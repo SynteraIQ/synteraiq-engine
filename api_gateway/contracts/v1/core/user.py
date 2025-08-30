@@ -1,0 +1,62 @@
+"""
+User Contracts - API request/response models
+
+Defines Pydantic models for user-related API operations.
+"""
+
+from typing import Optional
+from uuid import UUID
+from pydantic import BaseModel, EmailStr, Field, validator
+
+
+class UserCreateRequest(BaseModel):
+    """Request model for creating a user"""
+    email: EmailStr = Field(..., description="User's email address")
+    first_name: str = Field(..., min_length=1, max_length=100, description="User's first name")
+    last_name: str = Field(..., min_length=1, max_length=100, description="User's last name")
+    password: str = Field(..., min_length=8, max_length=128, description="User's password")
+    is_active: bool = Field(default=True, description="Whether user is active")
+    workspace_id: Optional[UUID] = Field(None, description="Initial workspace ID")
+    
+    @validator('password')
+    def validate_password(cls, v):
+        """Ensure password meets requirements"""
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.islower() for c in v):
+            raise ValueError("Password must contain at least one lowercase letter")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        return v
+
+
+class UserUpdateRequest(BaseModel):
+    """Request model for updating a user"""
+    email: Optional[EmailStr] = Field(None, description="User's email address")
+    first_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's first name")
+    last_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's last name")
+    is_active: Optional[bool] = Field(None, description="Whether user is active")
+    phone: Optional[str] = Field(None, max_length=20, description="User's phone number")
+    timezone: Optional[str] = Field(None, description="User's timezone")
+    language: Optional[str] = Field(None, description="User's preferred language")
+
+
+class PasswordChangeRequest(BaseModel):
+    """Request model for changing password"""
+    current_password: str = Field(..., description="Current password")
+    new_password: str = Field(..., min_length=8, max_length=128, description="New password")
+    
+    @validator('new_password')
+    def validate_new_password(cls, v):
+        """Ensure new password meets requirements"""
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.islower() for c in v):
+            raise ValueError("Password must contain at least one lowercase letter")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        return v

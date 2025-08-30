@@ -14,8 +14,11 @@ from fastapi import APIRouter, Depends, HTTPException, status, Response, Query, 
 from fastapi.responses import JSONResponse
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.validators.account_validator import AccountValidator
-from api_gateway.mappers.core.account_mapper import AccountMapper
+from api_gateway.dependencies.common import PaginationParams, get_request_id, get_client_ip
+from api_gateway.utils.security import validate_email, validate_text_input, sanitize_html
+from api_gateway.validators.core import AccountValidator
+from api_gateway.mappers.core.account import AccountMapper
+from api_gateway.constants import MAX_NAME_LENGTH
 from core_platform.services.core.account_service import AccountService
 from core_platform.exceptions.business import (
     ResourceNotFoundException,
@@ -42,6 +45,8 @@ service = AccountService()
 )
 async def public_signup(
     request_body: Dict[str, Any] = Body(...),
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
     response: Response = None,
 ) -> Dict[str, Any]:
     """
@@ -72,8 +77,24 @@ async def public_signup(
                 }
             )
         
-        # Log signup attempt
-        logger.info(f"Public signup attempt for {validated_data['company_name']} ({validated_data['admin_email']})")
+        # Sanitize and validate inputs
+        validated_data['company_name'] = validate_text_input(
+            validated_data['company_name'],
+            'company_name',
+            max_length=MAX_NAME_LENGTH
+        )
+        
+        validated_data['admin_email'] = validate_email(validated_data['admin_email'])
+        
+        # Log signup attempt with request context
+        logger.info(
+            f"Public signup attempt for {validated_data['company_name']} ({validated_data['admin_email']})",
+            extra={
+                "request_id": request_id,
+                "client_ip": client_ip,
+                "company": validated_data['company_name']
+            }
+        )
         
         # Prepare account data
         account_data = {
@@ -96,7 +117,7 @@ async def public_signup(
             default_workspace_name=validated_data.get("workspace_name", "Main Workspace")
         )
         
-        # Log successful creation
+        # Log successful creation with audit trail
         logger.info(
             f"Account created successfully: {account.slug} "
             f"(ID: {account.id}, Admin: {validated_data['admin_email']})"

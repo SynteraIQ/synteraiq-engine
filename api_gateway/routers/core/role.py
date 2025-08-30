@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException, status, Body
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.services.core.role_service import RoleService
-from api_gateway.mappers.core.role_mapper import RoleMapper
-from api_gateway.validators.role_validator import RoleValidator
+from api_gateway.mappers.core.role import RoleMapper
+from api_gateway.validators.core import RoleValidator
 from core_platform.exceptions import (
     ResourceNotFoundException,
     DuplicateResourceException,

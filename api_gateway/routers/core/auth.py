@@ -11,10 +11,12 @@ from typing import Dict, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, Body
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.validators.auth_validator import AuthValidator
-from api_gateway.mappers.core.auth_mapper import AuthMapper
+from core_platform.db.async_session import get_async_session
+from api_gateway.validators.core import AuthValidator
+from api_gateway.mappers.core.auth import AuthMapper
 from core_platform.services.auth_service import AuthService
 from core_platform.exceptions.business import (
     ResourceNotFoundException,
@@ -26,9 +28,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 security = HTTPBearer()
 
-# Create service instance
-auth_service = AuthService()
-
 
 # ============================================================================
 # Auth Endpoints
@@ -36,7 +35,8 @@ auth_service = AuthService()
 
 @router.post("/login")
 async def login(
-    request_body: Dict[str, Any] = Body(...)
+    request_body: Dict[str, Any] = Body(...),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     User login endpoint.
@@ -56,6 +56,9 @@ async def login(
             )
         
         logger.info(f"Login attempt for: {validated_data['email']}")
+        
+        # Create service with session
+        auth_service = AuthService(session)
         
         # Authenticate through service
         auth_result = await auth_service.authenticate(
@@ -109,7 +112,8 @@ async def login(
 @router.post("/refresh")
 async def refresh_token(
     request_body: Dict[str, Any] = Body(...),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Refresh access token.
@@ -129,6 +133,9 @@ async def refresh_token(
                     "code": "VALIDATION_ERROR"
                 }
             )
+        
+        # Create service with session
+        auth_service = AuthService(session)
         
         # Refresh token through service
         refresh_result = await auth_service.refresh_token(
@@ -166,7 +173,8 @@ async def refresh_token(
 
 @router.get("/me")
 async def get_current_user_info(
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get current user information.
@@ -174,6 +182,9 @@ async def get_current_user_info(
     Returns user profile and account memberships.
     """
     try:
+        # Create service with session
+        auth_service = AuthService(session)
+        
         # Get user info through service
         user_info = await auth_service.get_user_info(current_user.id)
         
@@ -203,7 +214,8 @@ async def get_current_user_info(
 @router.post("/logout")
 async def logout(
     request_body: Optional[Dict[str, Any]] = Body(default={}),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Logout endpoint.
@@ -219,6 +231,9 @@ async def logout(
             is_valid, validated_data, error_msg = AuthValidator.validate_logout(request_body)
             if not is_valid:
                 logger.warning(f"Logout validation error: {error_msg}")
+        
+        # Create service with session
+        auth_service = AuthService(session)
         
         # Logout through service
         logout_result = await auth_service.logout(
@@ -242,7 +257,9 @@ async def logout(
 # ============================================================================
 
 @router.get("/test-token")
-async def get_test_token() -> Dict[str, Any]:
+async def get_test_token(
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
     """
     🚀 Quick test token for development (GET method for easy browser access).
     
@@ -266,6 +283,9 @@ async def get_test_token() -> Dict[str, Any]:
         # Use the test account credentials
         test_email = "test@example.com"
         test_password = "Test@123"
+        
+        # Create service with session
+        auth_service = AuthService(session)
         
         # Authenticate through service
         auth_result = await auth_service.authenticate(
@@ -305,7 +325,9 @@ async def get_test_token() -> Dict[str, Any]:
 
 
 @router.post("/test-token")
-async def create_test_token() -> Dict[str, Any]:
+async def create_test_token(
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
     """
     🚀 Quick test token for development (POST method for consistency).
     
@@ -314,4 +336,4 @@ async def create_test_token() -> Dict[str, Any]:
     
     **Note:** This endpoint should be disabled in production.
     """
-    return await get_test_token()
+    return await get_test_token(session)

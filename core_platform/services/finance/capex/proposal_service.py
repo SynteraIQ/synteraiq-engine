@@ -550,3 +550,165 @@ class CapExProposalService(BaseService):
         proposal.updated_by = rejected_by
         
         return proposal
+    
+    async def validate_aop_project(
+        self,
+        aop_project_id: UUID,
+        workspace_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Validate if an AOP project exists and is accessible.
+        
+        Args:
+            aop_project_id: AOP project ID to validate
+            workspace_id: Current user's workspace ID
+            
+        Returns:
+            Dictionary with validation result and project details
+        """
+        from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+        
+        aop_repo = AOPProjectRepository(self.session)
+        aop_project = await aop_repo.get_by_id(aop_project_id)
+        
+        if not aop_project:
+            return {
+                "valid": False,
+                "message": "AOP Project not found",
+                "code": "NOT_FOUND"
+            }
+        
+        # Check if it belongs to the user's workspace
+        if aop_project.workspace_id != workspace_id:
+            return {
+                "valid": False,
+                "message": "AOP Project belongs to a different workspace",
+                "code": "WRONG_WORKSPACE"
+            }
+        
+        return {
+            "valid": True,
+            "message": "AOP Project is valid",
+            "project": {
+                "id": str(aop_project.id),
+                "name": aop_project.name,
+                "budget_allocated": float(aop_project.budget_allocated) if aop_project.budget_allocated else 0,
+                "budget_utilized": float(aop_project.budget_utilized) if aop_project.budget_utilized else 0,
+                "budget_available": float(aop_project.budget_allocated - aop_project.budget_utilized) 
+                    if aop_project.budget_allocated and aop_project.budget_utilized 
+                    else float(aop_project.budget_allocated) if aop_project.budget_allocated else 0
+            }
+        }
+    
+    async def get_dashboard_metrics(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> Dict[str, Any]:
+        """
+        Get dashboard metrics for proposals.
+        
+        Args:
+            account_id: Account ID
+            workspace_id: Optional workspace ID filter
+            
+        Returns:
+            Dictionary with dashboard metrics
+        """
+        # This is a placeholder - implement actual metrics logic
+        # based on your business requirements
+        
+        from sqlalchemy import func
+        
+        # Build base query
+        query = select(
+            CapExProposal.status,
+            func.count(CapExProposal.id).label('count'),
+            func.sum(CapExProposal.amount).label('total_amount')
+        ).where(
+            CapExProposal.account_id == account_id
+        )
+        
+        if workspace_id:
+            query = query.where(CapExProposal.workspace_id == workspace_id)
+        
+        query = query.group_by(CapExProposal.status)
+        
+        result = await self.session.execute(query)
+        status_metrics = result.all()
+        
+        # Build metrics response
+        metrics = {
+            "total_proposals": 0,
+            "pending_approval": 0,
+            "approved": 0,
+            "rejected": 0,
+            "draft": 0,
+            "total_amount": 0.0,
+            "approved_amount": 0.0,
+            "pending_amount": 0.0,
+            "by_status": {}
+        }
+        
+        for row in status_metrics:
+            status = row.status
+            count = row.count
+            amount = float(row.total_amount) if row.total_amount else 0.0
+            
+            metrics["total_proposals"] += count
+            metrics["total_amount"] += amount
+            metrics["by_status"][status] = {
+                "count": count,
+                "amount": amount
+            }
+            
+            if status == 'pending_approval':
+                metrics["pending_approval"] = count
+                metrics["pending_amount"] = amount
+            elif status == 'approved':
+                metrics["approved"] = count
+                metrics["approved_amount"] = amount
+            elif status == 'rejected':
+                metrics["rejected"] = count
+            elif status == 'draft':
+                metrics["draft"] = count
+        
+        return metrics
+    
+    async def check_proposal_editable(
+        self,
+        proposal_id: UUID,
+        workspace_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Check if a proposal can be edited.
+        
+        Args:
+            proposal_id: Proposal ID
+            workspace_id: Workspace ID
+            
+        Returns:
+            Dictionary with editability status and reason
+        """
+        proposal = await self.get_proposal(proposal_id, workspace_id)
+        
+        if not proposal:
+            return {
+                "is_editable": False,
+                "status": None,
+                "is_locked": None,
+                "reason": "Proposal not found"
+            }
+        
+        # Check editability - unlocked and in draft or returned status
+        is_editable = not proposal.is_locked and proposal.status in ['draft', 'returned']
+        
+        return {
+            "is_editable": is_editable,
+            "status": proposal.status,
+            "is_locked": proposal.is_locked,
+            "reason": None if is_editable else (
+                "Proposal is locked due to workflow submission" if proposal.is_locked 
+                else f"Proposal is in {proposal.status} status and cannot be edited"
+            )
+        }

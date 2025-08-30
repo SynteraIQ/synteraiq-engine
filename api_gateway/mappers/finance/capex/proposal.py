@@ -265,6 +265,171 @@ class CapExProposalMapper(BaseMapper):
         )
     
     @staticmethod
+    def to_response_dict(proposal: CapExProposal) -> Dict[str, Any]:
+        """
+        Convert CapExProposal entity to response dictionary (clean architecture).
+        
+        Args:
+            proposal: CapExProposal entity
+            
+        Returns:
+            Dictionary with all proposal fields
+        """
+        return {
+            'id': str(proposal.id),
+            'account_id': str(proposal.account_id) if proposal.account_id else None,
+            'proposal_no': proposal.proposal_no,
+            'proposal_type': proposal.proposal_type,
+            'aop_project_id': str(proposal.aop_project_id) if proposal.aop_project_id else None,
+            'aop_project_no': proposal.aop_project_no,
+            
+            # Basic information
+            'name': proposal.name,
+            'description': proposal.description,
+            'justification': proposal.justification,
+            'category': proposal.category,
+            'priority': proposal.priority,
+            'status': proposal.status,
+            
+            # Dates
+            'submission_date': proposal.submission_date.isoformat() if proposal.submission_date else None,
+            'required_by_date': proposal.required_by_date.isoformat() if proposal.required_by_date else None,
+            'expected_completion_date': proposal.expected_completion_date.isoformat() if proposal.expected_completion_date else None,
+            
+            # Department
+            'department_id': str(proposal.department_id) if proposal.department_id else None,
+            'department_name': proposal.department_name,
+            
+            # Financial details
+            'amount': float(proposal.amount) if proposal.amount else 0.0,
+            'currency': proposal.currency or 'INR',
+            'exchange_rate': float(proposal.exchange_rate) if proposal.exchange_rate else 1.0,
+            'amount_inr': float(proposal.amount_inr) if proposal.amount_inr else 0.0,
+            
+            # ROI and payback
+            'payback_period_months': proposal.payback_period_months,
+            'payback_roi': proposal.payback_roi,
+            
+            # Cost details
+            'cost_category': proposal.cost_category,
+            'cost_subcategory': proposal.cost_subcategory,
+            'cost_breakdown': proposal.cost_breakdown,
+            
+            # Vendor information
+            'vendor_name': proposal.vendor_name,
+            'vendor_justification': proposal.vendor_justification,
+            
+            # Terms
+            'payment_terms': proposal.payment_terms,
+            'warranty_terms': proposal.warranty_terms,
+            'delivery_terms': proposal.delivery_terms,
+            
+            # Implementation details
+            'location_site': proposal.location_site,
+            'implementation_timeline': proposal.implementation_timeline,
+            'it_system_impact': proposal.it_system_impact,
+            'manpower_requirements': proposal.manpower_requirements,
+            'training_requirements': proposal.training_requirements,
+            
+            # Workflow fields
+            'workflow_definition_id': str(proposal.workflow_definition_id) if hasattr(proposal, 'workflow_definition_id') and proposal.workflow_definition_id else None,
+            'workflow_run_id': str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None,
+            'workflow_state': proposal.workflow_state if hasattr(proposal, 'workflow_state') else None,
+            
+            # Lock fields
+            'is_locked': proposal.is_locked if hasattr(proposal, 'is_locked') else False,
+            'locked_at': proposal.locked_at.isoformat() if hasattr(proposal, 'locked_at') and proposal.locked_at else None,
+            'locked_by': str(proposal.locked_by) if hasattr(proposal, 'locked_by') and proposal.locked_by else None,
+            'lock_reason': proposal.lock_reason if hasattr(proposal, 'lock_reason') else None,
+            
+            # Approval fields
+            'approved_by': str(proposal.approved_by) if hasattr(proposal, 'approved_by') and proposal.approved_by else None,
+            'approved_at': proposal.approved_at.isoformat() if hasattr(proposal, 'approved_at') and proposal.approved_at else None,
+            'approval_notes': proposal.approval_notes if hasattr(proposal, 'approval_notes') else None,
+            'rejection_reason': proposal.rejection_reason if hasattr(proposal, 'rejection_reason') else None,
+            
+            # Submission fields
+            'submitted_by': str(proposal.submitted_by) if hasattr(proposal, 'submitted_by') and proposal.submitted_by else None,
+            'submitted_at': proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
+            'notes_for_approval': proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') else None,
+            
+            # Audit fields
+            'created_at': proposal.created_at.isoformat() if proposal.created_at else None,
+            'updated_at': proposal.updated_at.isoformat() if proposal.updated_at else None,
+            'created_by': str(proposal.created_by) if hasattr(proposal, 'created_by') and proposal.created_by else None,
+            'updated_by': str(proposal.updated_by) if hasattr(proposal, 'updated_by') and proposal.updated_by else None,
+        }
+    
+    @staticmethod
+    def to_list_item_dict(enriched_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Convert enriched proposal data to list item dictionary (clean architecture).
+        
+        Args:
+            enriched_data: Dictionary with enriched proposal data from service
+            
+        Returns:
+            Dictionary with list item fields
+        """
+        proposal = enriched_data['proposal']
+        workflow_progress = enriched_data.get('workflow_progress', {})
+        
+        return {
+            # Core Identification
+            'id': str(proposal.id),
+            'proposal_no': proposal.proposal_no,
+            'name': proposal.name,
+            'description': proposal.description if hasattr(proposal, 'description') else None,
+            
+            # Category and Status
+            'category': proposal.category,
+            'status': proposal.status,
+            'priority': proposal.priority,
+            
+            # Financial
+            'amount': float(proposal.amount) if proposal.amount else 0.0,
+            
+            # Department
+            'department': enriched_data.get('department_name'),
+            
+            # AOP
+            'aop_project_name': enriched_data.get('aop_project_name'),
+            'is_budgeted': proposal.category == 'budgeted',
+            
+            # Submission
+            'submitter_name': enriched_data.get('submitter_name'),
+            'submitted_at': proposal.submitted_at.isoformat() if hasattr(proposal, 'submitted_at') and proposal.submitted_at else None,
+            
+            # Workflow
+            'current_step': workflow_progress.get('current_step'),
+            'total_steps': workflow_progress.get('total_steps'),
+            
+            # Lock status
+            'is_locked': proposal.is_locked if hasattr(proposal, 'is_locked') else False,
+            
+            # Metrics
+            'tat': enriched_data.get('tat_days'),
+            'attachment_count': enriched_data.get('attachment_count', 0),
+            
+            # Audit
+            'created_at': proposal.created_at.isoformat() if proposal.created_at else None,
+            'updated_at': proposal.updated_at.isoformat() if proposal.updated_at else None,
+        }
+    
+    @staticmethod
+    def to_dashboard_metrics_dict(metrics: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Convert dashboard metrics to response dictionary.
+        
+        Args:
+            metrics: Metrics data from service
+            
+        Returns:
+            Dictionary with dashboard metrics
+        """
+        return metrics  # Service already returns proper format
+    
+    @staticmethod
     def validate_coverage():
         """
         Validate that all entity properties are mapped to the response.

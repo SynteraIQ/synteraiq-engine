@@ -25,7 +25,7 @@ from api_gateway.contracts.v1.finance.capex.aop import (
     AOPUploadHistoryListResponse,
     AOPProjectMetadataResponse
 )
-from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+from api_gateway.mappers.finance.capex.aop import AOPMapper
 from core_platform.services.core.rbac_service import RbacService
 from core_platform.exceptions import (
     ValidationException,

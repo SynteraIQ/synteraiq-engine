@@ -41,7 +41,6 @@ from api_gateway.routers.workflow.definition import router as workflow_definitio
 # from api_gateway.routers.workflow.approval import router as workflow_approval_router  # Not needed - using CapEx approval instead
 
 # Other routers
-from api_gateway.routers.analytics import router as analytics_router
 from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
 
@@ -404,7 +403,7 @@ app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflo
 # app.include_router(workflow_approval_router,   prefix=API_V1_STR, tags=["Workflow Approval"])  # Not needed - using CapEx approval instead
 
 # Other routers
-app.include_router(analytics_router,  prefix=API_V1_STR, tags=["Analytics"])
+# Analytics router removed - will implement insights properly later
 app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
 
 

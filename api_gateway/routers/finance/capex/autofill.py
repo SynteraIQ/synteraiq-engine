@@ -1,73 +1,99 @@
-# api_gateway/routers/finance/capex/autofill.py
 """
-CapEx Autofill Router - AI-powered document extraction and form filling.
+CapEx Autofill Router - Clean Architecture Implementation
+
+Clean architecture pattern:
+Router → Service → AI Processing
+- No Pydantic models in router signatures
+- All business logic in service layer
+- Uses Dict[str, Any] for request/response
+- Validator handles contract validation
+- Mapper transforms service results
 """
 
 import time
 import logging
-from typing import Optional, List
+from typing import Dict, Any, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.db import get_async_db as get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from core_platform.entities.core import User
+from api_gateway.dependencies.common import get_request_id
+from api_gateway.utils.security import validate_file_upload, sanitize_html
+from api_gateway.validators.finance.capex import AutofillValidator
+from api_gateway.mappers.finance.capex.autofill import AutofillMapper
+from api_gateway.constants import MAX_FILES_PER_REQUEST
+
+from core_platform.db import get_async_db as get_async_session
 from core_platform.services.finance.capex import CapExAutofillService
 from core_platform.services.core.rbac_service import RbacService
 
-# Import contracts
-from api_gateway.contracts.v1.finance.capex.autofill import (
-    AutoFillRequest,
-    AutoFillResponse
-)
-from api_gateway.contracts.v1.base import UserContext
-from api_gateway.contracts.v1.enums import ProposalType
-from api_gateway.contracts.v1.base import ErrorResponse
-
 logger = logging.getLogger(__name__)
 
-router = APIRouter(
-    tags=["autofill"],
-)
+router = APIRouter(tags=["autofill"])
 
-# Single endpoint
+
 @router.post(
     "/autofill",
-    response_model=AutoFillResponse,
     summary="AI Document Autofill",
-    description="Extract proposal data from documents using AI. Requires proposal creation permission.",
-    responses={
-        400: {"model": ErrorResponse},
-        413: {"model": ErrorResponse},
-        500: {"model": ErrorResponse}
-    }
+    description="Extract and structure information from documents using AI"
 )
 async def autofill(
     files: List[UploadFile] = File(...),
-    proposal_type: ProposalType = Form(...),
+    proposal_type: str = Form(...),
     aop_id: Optional[str] = Form(None),
     category: Optional[str] = Form(None),
     priority: Optional[str] = Form("medium"),
     additional_context: Optional[str] = Form(None),
     field: Optional[str] = Form(None),
+    request_id: str = Depends(get_request_id),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-) -> AutoFillResponse:
+) -> Dict[str, Any]:
     """
-    Autofill CapEx form from uploaded documents.
+    AI-powered document autofill for CapEx proposals.
     
-    Args:
-        files: Documents to process (PDF, Word, Excel) - can be multiple files
-        proposal_type: Type of proposal (budgeted/unbudgeted)
-        aop_id: AOP project ID (required for budgeted proposals)
-        category: Project category
-        priority: Priority level (high/medium/low)
-        additional_context: Optional context or instructions
-        field: Optional specific field to autofill (if provided, only this field will be extracted)
+    Clean architecture implementation:
+    - Router handles HTTP concerns only
+    - Validator validates input
+    - Service processes documents
+    - Mapper transforms results
     """
-    # Check permission
+    start_time = time.time()
+    
+    logger.info(
+        f"Autofill request from {current_user.email} with {len(files)} files",
+        extra={"request_id": request_id, "user_id": str(current_user.id)}
+    )
+    
+    # Validate number of files
+    if len(files) > MAX_FILES_PER_REQUEST:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": f"Too many files. Maximum {MAX_FILES_PER_REQUEST} allowed",
+                "code": "TOO_MANY_FILES",
+                "max_files": MAX_FILES_PER_REQUEST
+            }
+        )
+    
+    # Validate each uploaded file
+    validated_files = []
+    for file in files:
+        validated_file = await validate_file_upload(file, required=True)
+        if validated_file:
+            validated_files.append(validated_file)
+            logger.info(
+                f"Processing file: {validated_file.filename}",
+                extra={"request_id": request_id}
+            )
+    
+    # Sanitize additional context if provided
+    if additional_context:
+        additional_context = sanitize_html(additional_context)
+    
+    # Check permissions
     rbac_service = RbacService(session=session, current_user_id=current_user.id)
     has_permission, role_names, message = await rbac_service.check_user_permission(
         user_id=current_user.id,
@@ -77,360 +103,230 @@ async def autofill(
     if not has_permission:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Access denied. {message}"
+            detail={
+                "message": f"Access denied. {message}",
+                "code": "PERMISSION_DENIED"
+            }
         )
     
-    start_time = time.time()
-    
-    # Validate number of files (max 10)
-    if len(files) > 10:
+    # Validate file constraints (already validated above, but check business rules)
+    is_valid, error_msg = AutofillValidator.validate_file_constraints(validated_files)
+    if not is_valid:
+        logger.warning(
+            f"File validation failed: {error_msg}",
+            extra={"request_id": request_id}
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Maximum 10 files allowed"
+            detail={
+                "message": error_msg,
+                "code": "FILE_VALIDATION_ERROR"
+            }
         )
     
-    # Validate total file size (max 100MB combined)
-    total_size = sum(file.size for file in files if file.size)
-    if total_size > 100 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="Combined file size exceeds 100MB limit"
-        )
+    # Validate request data
+    request_data = {
+        "proposal_type": proposal_type,
+        "aop_id": aop_id,
+        "category": category,
+        "priority": priority,
+        "additional_context": additional_context,
+        "field": field
+    }
     
-    # Validate request data using contract
-    try:
-        request_data = AutoFillRequest(
-            proposal_type=proposal_type,
-            aop_id=aop_id,
-            category=category,
-            priority=priority,
-            additional_context=additional_context,
-            field=field
-        )
-    except ValueError as e:
+    is_valid, validated_data, error_msg = AutofillValidator.validate_autofill_request(request_data)
+    if not is_valid:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": f"Validation error: {error_msg}",
+                "code": "VALIDATION_ERROR"
+            }
         )
     
     # Build user context
-    user_context = UserContext(
-        user_id=str(current_user.id),
-        account_id=str(current_user.account_id),
-        workspace_id=str(current_user.workspace_id),
-        department=getattr(current_user, 'department', None),
-        role=getattr(current_user, 'role', None)
-    )
-    
-    # Initialize service (without passing session - it will create its own LLM client)
-    service = CapExAutofillService()
+    user_context = {
+        "user_id": str(current_user.id),
+        "account_id": str(current_user.account_id),
+        "workspace_id": str(current_user.workspace_id),
+        "department": getattr(current_user, 'department', None),
+        "role": getattr(current_user, 'role', None)
+    }
     
     try:
         logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
         logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
         
-        # Process documents with enriched context
-        # Convert UploadFile objects to document format expected by the service
-        documents = []
-        for i, file in enumerate(files, 1):
-            logger.info(f"📄 Processing file {i}/{len(files)}: {file.filename} (type: {file.content_type}, size: {file.size} bytes)")
-            
-            # Read file content
-            content = await file.read()
-            # Reset file pointer in case it needs to be read again
-            await file.seek(0)
-            
-            # Try to decode content based on file type
-            logger.info(f"🔍 Content type check: isinstance(content, bytes)={isinstance(content, bytes)}, type={type(content)}")
-            logger.info(f"🔍 File content_type: {file.content_type}")
-            logger.info(f"🔍 Filename: {file.filename}, ends with .docx: {file.filename.lower().endswith('.docx')}")
-            
-            if isinstance(content, bytes):
-                # Check if it's a DOCX file
-                is_docx = False
-                if file.content_type and 'wordprocessingml' in file.content_type.lower():
-                    is_docx = True
-                    logger.info(f"📄 DOCX detected by content_type: {file.content_type}")
-                elif file.filename.lower().endswith('.docx'):
-                    is_docx = True
-                    logger.info(f"📄 DOCX detected by filename: {file.filename}")
-                
-                if is_docx:
-                    logger.info(f"📄 DOCX file detected: {file.filename}")
-                    try:
-                        # Use python-docx for reliable extraction
-                        from io import BytesIO
-                        import docx
-                        
-                        # Load DOCX from bytes
-                        doc = docx.Document(BytesIO(content))
-                        
-                        # Extract all text from paragraphs
-                        texts = []
-                        for paragraph in doc.paragraphs:
-                            if paragraph.text.strip():
-                                texts.append(paragraph.text.strip())
-                        
-                        # Also extract text from tables
-                        for table in doc.tables:
-                            for row in table.rows:
-                                for cell in row.cells:
-                                    if cell.text.strip():
-                                        texts.append(cell.text.strip())
-                        
-                        decoded_content = '\n'.join(texts)
-                        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file using python-docx")
-                        logger.debug(f"📝 First 500 chars of extracted text: {decoded_content[:500]}...")
-                        
-                    except Exception as e:
-                        logger.error(f"Failed to extract text from DOCX: {e}", exc_info=True)
-                        # Try alternative method with zipfile
-                        try:
-                            import zipfile
-                            import xml.etree.ElementTree as ET
-                            
-                            docx_zip = zipfile.ZipFile(BytesIO(content))
-                            xml_content = docx_zip.read('word/document.xml')
-                            tree = ET.fromstring(xml_content)
-                            
-                            texts = []
-                            for elem in tree.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'):
-                                if elem.text:
-                                    texts.append(elem.text)
-                            
-                            decoded_content = ' '.join(texts)
-                            logger.info(f"✅ Extracted {len(decoded_content)} chars using XML parsing")
-                        except Exception as e2:
-                            logger.error(f"XML extraction also failed: {e2}")
-                            # Final fallback to base64
-                            import base64
-                            decoded_content = base64.b64encode(content).decode('ascii')
-                            logger.warning(f"📦 Falling back to base64 encoding for {file.filename}")
-                else:
-                    try:
-                        # Try UTF-8 decoding for text files
-                        decoded_content = content.decode('utf-8')
-                        logger.info(f"✅ Successfully decoded {file.filename} as UTF-8 text ({len(decoded_content)} chars)")
-                    except UnicodeDecodeError:
-                        # For binary files (PDFs, images, etc.), keep as bytes or base64
-                        import base64
-                        decoded_content = base64.b64encode(content).decode('ascii')
-                        logger.info(f"📦 Encoded {file.filename} as base64 (binary file)")
-            else:
-                decoded_content = content
-                logger.info(f"📝 File {file.filename} already decoded")
-            
-            documents.append({
-                'content': decoded_content,
-                'filename': file.filename,
-                'content_type': file.content_type or 'application/octet-stream'
-            })
+        # Process documents through service
+        service = CapExAutofillService(session=session)
         
-        # Add additional_context as a document for LLM to process
-        if additional_context:
-            logger.info(f"📝 Adding additional_context as document for LLM extraction: {additional_context}")
-            documents.append({
-                'content': f"User provided context:\n{additional_context}",
-                'filename': 'additional_context.txt',
-                'content_type': 'text/plain'
-            })
+        # Convert files to service format
+        documents = await _prepare_documents_for_service(files, additional_context)
         
-        # Call the service with confidence scoring
-        logger.info(f"🤖 Calling autofill service with {len(documents)} documents...")
-        
-        # If field is specified, only extract that specific field
+        # Determine target fields
         target_fields = [field] if field else None
         
+        # Process through service
         result = await service.autofill_with_confidence(
             documents=documents,
-            existing_data=request_data.dict() if request_data else None,
-            target_fields=target_fields
+            existing_data=validated_data,
+            target_fields=target_fields,
+            user_context=user_context
         )
         
-        # Calculate metrics
+        # Calculate processing time
         processing_time_ms = int((time.time() - start_time) * 1000)
         
-        # Extract fields from the result
-        fields = result.get('fields', {})
-        metadata = result.get('metadata', {})
+        # Transform result using mapper
+        if field:
+            response_data = AutofillMapper.to_field_specific_response(
+                extracted_fields=result,
+                metadata=result.get('metadata', {}),
+                processing_time_ms=processing_time_ms,
+                requested_field=field
+            )
+        else:
+            response_data = AutofillMapper.to_autofill_response(
+                extracted_fields=result,
+                metadata=result.get('metadata', {}),
+                processing_time_ms=processing_time_ms
+            )
         
         logger.info(f"📊 Extraction completed in {processing_time_ms}ms")
-        logger.info(f"📈 Overall confidence: {metadata.get('overall_confidence', 0) * 100:.1f}%")
+        logger.info(f"📈 Overall confidence: {response_data.get('overall_confidence', 0)}%")
         
-        if field:
-            logger.info(f"🎯 Requested specific field: {field}")
-            if field in fields:
-                logger.info(f"✅ Successfully extracted field '{field}'")
-            else:
-                logger.info(f"⚠️ Field '{field}' not found in documents")
-        else:
-            logger.info(f"🔢 Extracted {len(fields)} fields from documents")
-        
-        # Build extracted data with confidence scores
-        extracted_data = {}
-        confidence_scores = {}
-        
-        logger.info("📝 Extracted Fields:")
-        for field_name, field_data in fields.items():
-            value = field_data.get('value')
-            confidence = field_data.get('confidence', 0)
-            confidence_pct = round(confidence * 100, 1)
-            source = field_data.get('source', 'unknown')
-            
-            # Skip invalid values
-            # Check for numeric -1 as well as string '-1'
-            is_invalid = (
-                value is None or 
-                str(value) in ['NOT_FOUND', '-1', 'null', 'None'] or
-                (isinstance(value, (int, float)) and value < 0)
-            )
-            
-            if not is_invalid and value:
-                extracted_data[field_name] = value
-                confidence_scores[field_name] = confidence_pct
-            else:
-                # Don't store invalid values at all (don't set to None)
-                # This way the .get() calls will return None naturally
-                continue  # Don't add confidence for invalid fields
-            
-            # Log each extracted field with details
-            if value and str(value) != 'NOT_FOUND' and str(value).strip():
-                # Special handling for dict/list values in logging
-                if isinstance(value, (dict, list)):
-                    value_str = str(value)[:100]
-                else:
-                    value_str = str(value)[:100]
-                logger.info(f"  ✓ {field_name}: '{value_str}{'...' if len(str(value)) > 100 else ''}' "
-                          f"(confidence: {confidence_pct}%, source: {source})")
-            else:
-                logger.debug(f"  ✗ {field_name}: Not found or empty")
-        
-        # Get specific fields with defaults, handling nested structures
-        proposal_number = extracted_data.get('proposal_number', '')
-        # Auto-generate proposal number if not found or invalid
-        if not proposal_number or proposal_number == 'NOT_FOUND' or proposal_number == '-1':
-            from datetime import datetime
-            timestamp = datetime.now().strftime('%Y%m%d%H%M')
-            proposal_number = f'CAPEX-{timestamp}'
-        # Clean up string fields - don't show NOT_FOUND or -1
-        def clean_string_field(value):
-            if value and str(value) not in ['NOT_FOUND', '-1', 'null', 'None']:
-                return str(value)
-            return ''
-        
-        project_name = clean_string_field(extracted_data.get('project_name') or extracted_data.get('name'))
-        description = clean_string_field(extracted_data.get('description'))
-        
-        # Handle justification - could be string or dict
-        justification_value = extracted_data.get('justification', '')
-        if isinstance(justification_value, dict):
-            # Extract business_need from nested structure
-            justification = justification_value.get('business_need', '')
-            # Also extract ROI fields from justification if present
-            if not extracted_data.get('roi_percentage') and justification_value.get('roi_estimate'):
-                extracted_data['roi_percentage'] = justification_value.get('roi_estimate')
-            if not extracted_data.get('payback_months') and justification_value.get('payback_period'):
-                extracted_data['payback_months'] = justification_value.get('payback_period')
-        else:
-            justification = justification_value if justification_value and str(justification_value) != 'NOT_FOUND' else ''
-        
-        # Get estimated cost, filtering out invalid values
-        raw_estimated = extracted_data.get('estimated_cost')
-        raw_budget = extracted_data.get('budget_requested')
-        logger.debug(f"💵 Raw estimated_cost: {raw_estimated}, budget_requested: {raw_budget}")
-        
-        estimated_cost = raw_estimated or raw_budget or 0
-        # Check for both string and numeric -1, and any negative values
-        if estimated_cost and (estimated_cost == -1 or estimated_cost == '-1' or estimated_cost < 0):
-            logger.info(f"💵 Filtering out invalid cost value: {estimated_cost}, setting to 0")
-            estimated_cost = 0
-        currency = clean_string_field(extracted_data.get('currency')) or 'INR'
-        timeline = clean_string_field(extracted_data.get('timeline'))
-        vendor = clean_string_field(extracted_data.get('vendor') or extracted_data.get('vendor_name'))
-        
-        # Get simple payback_roi value
-        payback_roi = extracted_data.get('payback_roi')
-        if payback_roi and str(payback_roi) not in ['NOT_FOUND', '-1', 'null', 'None']:
-            # Clean up the value - could be just a number or a formatted string
-            payback_roi = str(payback_roi).strip()
-            logger.info(f"📊 ROI extracted: {payback_roi}")
-        else:
-            payback_roi = None
-            logger.info(f"📊 No ROI value found")
-        
-        # Build cost breakdown if available
-        cost_breakdown = None
-        breakdown_value = extracted_data.get('cost_breakdown')
-        
-        logger.debug(f"💰 Cost breakdown value: {breakdown_value}, type: {type(breakdown_value)}")
-        
-        if isinstance(breakdown_value, dict) and breakdown_value:
-            # Clean up the cost breakdown - remove NOT_FOUND and negative values
-            cleaned_breakdown = {}
-            for key, value in breakdown_value.items():
-                # Skip invalid values
-                if value is None or str(value) in ['NOT_FOUND', 'null']:
-                    continue
-                # Convert to number and check if valid
-                try:
-                    if isinstance(value, str):
-                        num_value = float(value.replace(',', ''))
-                    else:
-                        num_value = float(value)
-                    
-                    # Only include positive values
-                    if num_value > 0:
-                        cleaned_breakdown[key] = num_value
-                except:
-                    # Skip non-numeric values
-                    continue
-            
-            if cleaned_breakdown:
-                cost_breakdown = cleaned_breakdown
-                logger.info(f"💰 Cost breakdown extracted: {cost_breakdown}")
-        
-        # Fallback to simple total if no breakdown available and cost is valid
-        if not cost_breakdown and estimated_cost and estimated_cost > 0:
-            cost_breakdown = {
-                "total": estimated_cost
-            }
-            logger.info(f"💰 Using simple cost breakdown with total: {estimated_cost}")
-        
-        # Handle risks field - ensure it's a list
-        risks_value = extracted_data.get('risks', [])
-        if isinstance(risks_value, list):
-            risks = [r for r in risks_value if r and str(r) != 'NOT_FOUND']
-        else:
-            risks = []
-
-        #Proposal number was always being returned no matter what, So I added this validation
-        # when there is a specific field, it only returns it if the field is proposal_no
-        if field and field != 'proposal_no':
-            logger.info(f"🎯 Clearing non-specific fields for field '{field}'")
-            proposal_number = None
-        
-        return AutoFillResponse(
-            proposal_number=proposal_number,
-            project_name=project_name,
-            description=description,
-            justification=justification,
-            estimated_cost=estimated_cost,
-            currency=currency,
-            timeline=timeline,
-            vendor=vendor,
-            confidence_scores=confidence_scores,
-            cost_breakdown=cost_breakdown,
-            payback_roi=payback_roi,
-            risks=risks,
-            overall_confidence=round(metadata.get('overall_confidence', 0.5) * 100, 1),  # Convert to percentage
-            extraction_method="ai_enhanced",
-            processing_time_ms=processing_time_ms,
-            status="success"
-        )
+        return response_data
         
     except Exception as e:
         logger.error(f"Autofill processing error: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to process document"
+            detail={
+                "message": "Failed to process documents",
+                "code": "PROCESSING_ERROR"
+            }
         )
+
+
+# Private helper functions
+
+async def _prepare_documents_for_service(
+    files: List[UploadFile],
+    additional_context: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """
+    Prepare uploaded files for service processing.
+    
+    Args:
+        files: List of uploaded files
+        additional_context: Optional additional context
+        
+    Returns:
+        List of document dictionaries for service
+    """
+    documents = []
+    
+    for i, file in enumerate(files, 1):
+        logger.info(f"📄 Processing file {i}/{len(files)}: {file.filename} (type: {file.content_type}, size: {file.size} bytes)")
+        
+        # Read file content
+        content = await file.read()
+        await file.seek(0)  # Reset file pointer
+        
+        # Process content based on file type
+        decoded_content = await _process_file_content(content, file)
+        
+        documents.append({
+            'content': decoded_content,
+            'filename': file.filename,
+            'content_type': file.content_type or 'application/octet-stream'
+        })
+    
+    # Add additional context as document if provided
+    if additional_context:
+        logger.info(f"📝 Adding additional_context as document for processing")
+        documents.append({
+            'content': f"User provided context:\n{additional_context}",
+            'filename': 'additional_context.txt',
+            'content_type': 'text/plain'
+        })
+    
+    return documents
+
+
+async def _process_file_content(content: bytes, file: UploadFile) -> str:
+    """
+    Process file content based on file type.
+    
+    Args:
+        content: Raw file content
+        file: UploadFile object
+        
+    Returns:
+        Processed content as string
+    """
+    if not isinstance(content, bytes):
+        return content
+    
+    # Check if it's a DOCX file
+    is_docx = False
+    if file.content_type and 'wordprocessingml' in file.content_type.lower():
+        is_docx = True
+    elif file.filename.lower().endswith('.docx'):
+        is_docx = True
+    
+    if is_docx:
+        return await _extract_docx_content(content, file.filename)
+    else:
+        return await _extract_text_content(content, file.filename)
+
+
+async def _extract_docx_content(content: bytes, filename: str) -> str:
+    """Extract text content from DOCX files"""
+    try:
+        from io import BytesIO
+        import docx
+        
+        # Load DOCX from bytes
+        doc = docx.Document(BytesIO(content))
+        
+        # Extract all text from paragraphs
+        texts = []
+        for paragraph in doc.paragraphs:
+            if paragraph.text.strip():
+                texts.append(paragraph.text.strip())
+        
+        # Also extract text from tables
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    if cell.text.strip():
+                        texts.append(cell.text.strip())
+        
+        decoded_content = '\n'.join(texts)
+        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file using python-docx")
+        return decoded_content
+        
+    except Exception as e:
+        logger.error(f"Failed to extract text from DOCX: {e}")
+        
+        # Fallback to base64 for binary files
+        import base64
+        logger.warning(f"📦 Falling back to base64 encoding for {filename}")
+        return base64.b64encode(content).decode('ascii')
+
+
+async def _extract_text_content(content: bytes, filename: str) -> str:
+    """Extract text content from non-DOCX files"""
+    try:
+        # Try UTF-8 decoding for text files
+        decoded_content = content.decode('utf-8')
+        logger.info(f"✅ Successfully decoded {filename} as UTF-8 text ({len(decoded_content)} chars)")
+        return decoded_content
+        
+    except UnicodeDecodeError:
+        # For binary files, use base64 encoding
+        import base64
+        decoded_content = base64.b64encode(content).decode('ascii')
+        logger.info(f"📦 Encoded {filename} as base64 (binary file)")
+        return decoded_content

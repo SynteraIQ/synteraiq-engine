@@ -472,3 +472,157 @@ class WorkflowExecutionService:
                 logging.warning(f"Could not resume Temporal workflow: {e}")
         
         return True
+    
+    async def get_workflow_run_by_id(self, run_id: UUID) -> Optional[WorkflowRun]:
+        """
+        Get a workflow run by ID.
+        
+        Args:
+            run_id: The workflow run ID
+            
+        Returns:
+            WorkflowRun or None if not found
+        """
+        return await self.run_repo.get_by_id(run_id)
+    
+    async def get_workflow_run(self, run_id: UUID) -> Optional[WorkflowRun]:
+        """
+        Get a workflow run by ID (alias for compatibility).
+        
+        Args:
+            run_id: The workflow run ID
+            
+        Returns:
+            WorkflowRun or None if not found
+        """
+        return await self.run_repo.get(run_id)
+    
+    async def get_steps_for_run(self, run_id: UUID) -> List[Any]:
+        """
+        Get all steps for a workflow run.
+        
+        Args:
+            run_id: The workflow run ID
+            
+        Returns:
+            List of step runs
+        """
+        return await self.step_repo.find_by_workflow_run(run_id)
+    
+    async def list_runs_by_entity(
+        self,
+        target_entity_type: str,
+        target_entity_id: UUID,
+        skip: int = 0,
+        limit: int = 10
+    ) -> Tuple[List[WorkflowRun], int]:
+        """
+        List workflow runs by target entity.
+        
+        Args:
+            target_entity_type: Type of the target entity
+            target_entity_id: ID of the target entity
+            skip: Number of items to skip
+            limit: Maximum number of items to return
+            
+        Returns:
+            Tuple of (runs, total_count)
+        """
+        return await self.run_repo.list_runs_by_target(
+            target_entity_type=target_entity_type,
+            target_entity_id=target_entity_id,
+            skip=skip,
+            limit=limit
+        )
+    
+    async def list_runs_by_workflow(
+        self,
+        workflow_id: UUID,
+        skip: int = 0,
+        limit: int = 10
+    ) -> Tuple[List[WorkflowRun], int]:
+        """
+        List workflow runs by workflow ID.
+        
+        Args:
+            workflow_id: The workflow ID
+            skip: Number of items to skip
+            limit: Maximum number of items to return
+            
+        Returns:
+            Tuple of (runs, total_count)
+        """
+        return await self.run_repo.list_runs_by_workflow(
+            workflow_id=workflow_id,
+            skip=skip,
+            limit=limit
+        )
+    
+    async def list_runs_by_status(
+        self,
+        status: str,
+        skip: int = 0,
+        limit: int = 10
+    ) -> Tuple[List[WorkflowRun], int]:
+        """
+        List workflow runs by status.
+        
+        Args:
+            status: The workflow run status
+            skip: Number of items to skip
+            limit: Maximum number of items to return
+            
+        Returns:
+            Tuple of (runs, total_count)
+        """
+        return await self.run_repo.list_runs_by_status(
+            status=status,
+            skip=skip,
+            limit=limit
+        )
+    
+    async def list_all_runs(
+        self,
+        skip: int = 0,
+        limit: int = 10
+    ) -> Tuple[List[WorkflowRun], int]:
+        """
+        List all workflow runs.
+        
+        Args:
+            skip: Number of items to skip
+            limit: Maximum number of items to return
+            
+        Returns:
+            Tuple of (runs, total_count)
+        """
+        return await self.run_repo.list_all(
+            skip=skip,
+            limit=limit
+        )
+    
+    async def update_run_status(
+        self,
+        run_id: UUID,
+        status: str,
+        result: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None
+    ) -> bool:
+        """
+        Update the status of a workflow run.
+        
+        Args:
+            run_id: The workflow run ID
+            status: New status
+            result: Optional result data
+            error: Optional error message
+            
+        Returns:
+            True if updated successfully
+        """
+        return await self.run_repo.update_run_status(
+            run_id=run_id,
+            status=status,
+            result=result,
+            error=error
+        )

@@ -154,7 +154,7 @@ async def update_workflow_definition(
     service = WorkflowAuthoringService(session)
 
     # Get existing definition to check permissions
-    existing = await service.repository.get(definition_id)
+    existing = await service.get_workflow_by_id(definition_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -242,7 +242,7 @@ async def publish_workflow_definition(
     service = WorkflowAuthoringService(session)
 
     # Get existing definition to check permissions
-    existing = await service.repository.get(definition_id)
+    existing = await service.get_workflow_by_id(definition_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -358,7 +358,7 @@ async def get_workflow_definition(
     """
     service = WorkflowAuthoringService(session)
 
-    definition = await service.repository.get(definition_id)
+    definition = await service.get_workflow_by_id(definition_id)
     if not definition:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -380,8 +380,8 @@ async def get_workflow_definition(
 
     # Add version history if requested
     if include_versions:
-        # Get version history from repository
-        versions = await service.repository.get_version_history(
+        # Get version history from service
+        versions = await service.get_version_history(
             account_id=current_user.account_id,
             slug=definition.slug
         )
@@ -438,7 +438,7 @@ async def validate_workflow_definition(
     """
     service = WorkflowAuthoringService(session)
 
-    definition = await service.repository.get(definition_id)
+    definition = await service.get_workflow_by_id(definition_id)
     if not definition:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -493,7 +493,7 @@ async def deprecate_workflow_definition(
     service = WorkflowAuthoringService(session)
 
     # Get existing definition
-    existing = await service.repository.get(definition_id)
+    existing = await service.get_workflow_by_id(definition_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -238,8 +238,8 @@ async def get_workflow_run(
     """
     execution_service = WorkflowExecutionService(session)
     
-    # Get run and steps separately to avoid greenlet issues
-    workflow_run = await execution_service.run_repo.get_by_id(run_id)
+    # Get run and steps using service methods
+    workflow_run = await execution_service.get_workflow_run_by_id(run_id)
     
     if not workflow_run:
         raise HTTPException(
@@ -247,8 +247,8 @@ async def get_workflow_run(
             detail=f"Workflow run {run_id} not found"
         )
     
-    # Get steps separately
-    steps = await execution_service.step_repo.find_by_workflow_run(run_id)
+    # Get steps using service method
+    steps = await execution_service.get_steps_for_run(run_id)
     
     # Verify access (check context for account/workspace)
     run_account = workflow_run.context.get("account_id") if workflow_run.context else None
@@ -317,8 +317,8 @@ async def resubmit_workflow_run(
     try:
         execution_service = WorkflowExecutionService(session)
         
-        # Get original run to verify access
-        original_run = await execution_service.run_repo.get(run_id)
+        # Get original run to verify access using service method
+        original_run = await execution_service.get_workflow_run(run_id)
         if not original_run:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -403,7 +403,7 @@ async def list_workflow_runs(
     
     # If filtering by specific entity
     if target_entity_type and target_entity_id:
-        runs, total = await execution_service.run_repo.list_runs_by_target(
+        runs, total = await execution_service.list_runs_by_entity(
             target_entity_type=target_entity_type,
             target_entity_id=target_entity_id,
             skip=skip,
@@ -411,16 +411,24 @@ async def list_workflow_runs(
         )
     elif definition_id:
         # Filter by definition
-        runs, total = await execution_service.run_repo.list_runs_by_definition(
-            definition_id=definition_id,
+        runs, total = await execution_service.list_runs_by_workflow(
+            workflow_id=definition_id,
+            skip=skip,
+            limit=page_size
+        )
+    elif status:
+        # Filter by status
+        runs, total = await execution_service.list_runs_by_status(
+            status=status,
             skip=skip,
             limit=page_size
         )
     else:
-        # General listing - would need to add account filtering method
-        # For now, return empty list as we need account-scoped query
-        runs = []
-        total = 0
+        # General listing
+        runs, total = await execution_service.list_all_runs(
+            skip=skip,
+            limit=page_size
+        )
     
     # Filter runs by account (from context)
     account_filtered_runs = []
@@ -471,8 +479,8 @@ async def cancel_workflow_run(
     """
     execution_service = WorkflowExecutionService(session)
     
-    # Get run
-    workflow_run = await execution_service.run_repo.get(run_id)
+    # Get run using service method
+    workflow_run = await execution_service.get_workflow_run(run_id)
     if not workflow_run:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -494,12 +502,15 @@ async def cancel_workflow_run(
             detail=f"Cannot cancel run with status: {workflow_run.status}"
         )
     
-    # Update status
-    updated_run = await execution_service.run_repo.update_run_status(
-        workflow_run_id=run_id,
-        status=WorkflowRunStatus.CANCELLED,
-        completed_at=datetime.now(timezone.utc)
+    # Update status using service method
+    await execution_service.update_run_status(
+        run_id=run_id,
+        status="cancelled",
+        error=f"Cancelled by {current_user.email}: {reason}"
     )
+    
+    # Get updated run
+    updated_run = await execution_service.get_workflow_run(run_id)
     
     # Add cancellation info to context
     if not updated_run.context:
@@ -544,10 +555,9 @@ async def get_runs_for_entity(
     
     skip = (page - 1) * page_size
     
-    runs, total = await execution_service.run_repo.list_runs_by_target(
+    runs, total = await execution_service.list_runs_by_entity(
         target_entity_type=entity_type,
         target_entity_id=entity_id,
-        include_step_runs=include_steps,
         skip=skip,
         limit=page_size
     )

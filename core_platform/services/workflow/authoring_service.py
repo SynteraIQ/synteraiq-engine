@@ -354,6 +354,41 @@ class WorkflowAuthoringService:
             version=version,
             workspace_id=workspace_id
         )
+    
+    async def get_workflow_by_id(
+        self,
+        definition_id: UUID
+    ) -> Optional[WorkflowDefinition]:
+        """
+        Get a workflow definition by ID.
+        
+        Args:
+            definition_id: Workflow definition ID
+            
+        Returns:
+            WorkflowDefinition or None
+        """
+        return await self.repository.get(definition_id)
+    
+    async def get_version_history(
+        self,
+        account_id: UUID,
+        slug: str
+    ) -> List[WorkflowDefinition]:
+        """
+        Get version history for a workflow.
+        
+        Args:
+            account_id: Account ID
+            slug: Workflow slug
+            
+        Returns:
+            List of workflow definitions
+        """
+        return await self.repository.get_version_history(
+            account_id=account_id,
+            slug=slug
+        )
 
     async def list_workflows(
         self,

@@ -6,21 +6,18 @@ Simple chat endpoint for MVP - processes messages without conversation history.
 
 import logging
 from typing import Optional, Dict, Any
-from uuid import UUID
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from core_platform.services.token_service import decode_token
 from core_platform.services.chat_service import ChatService
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["Chat"])
-security = HTTPBearer()
 
 # ============================================================================
 # Request/Response Schemas
@@ -40,29 +37,6 @@ class ChatMessageResponse(BaseModel):
     session_id: Optional[str] = None  # For future use
 
 # ============================================================================
-# Dependencies
-# ============================================================================
-
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
-) -> dict:
-    """Get current user from JWT token."""
-    try:
-        payload = decode_token(credentials.credentials)
-        if not payload:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials"
-            )
-        return payload
-    except Exception as e:
-        logger.error(f"Token validation error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials"
-        )
-
-# ============================================================================
 # Chat Endpoints
 # ============================================================================
 
@@ -74,7 +48,7 @@ async def get_current_user(
 )
 async def send_message(
     request: ChatMessageRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -106,13 +80,12 @@ async def send_message(
                 detail="Message cannot be empty"
             )
         
-        # Get user and account info
-        user_id = UUID(current_user.get("user_id", current_user.get("sub")))
-        account_id = current_user.get("account_id")
-        workspace_id = current_user.get("workspace_id")
-        if account_id:
-            account_id = UUID(account_id)
+        # Get user and account info from CurrentUser object
+        user_id = current_user.id
+        account_id = current_user.account_id
+        workspace_id = current_user.workspace_id
         
+        logger.info(f"Processing chat message for user: {current_user.email}")
         logger.info(f"Workspace ID: {workspace_id}")
         logger.info(f"Account ID: {account_id}")
         logger.info(f"User ID: {user_id}")
@@ -134,9 +107,9 @@ async def send_message(
         return ChatMessageResponse(
             success=True,
             response={
-                "id": f"msg-{datetime.utcnow().timestamp()}",
+                "id": f"msg-{datetime.now(timezone.utc).timestamp()}",
                 "text": response["content"],
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "agent": request.agent_type,
                 "metadata": response.get("metadata", {})
             },
@@ -158,7 +131,7 @@ async def send_message(
     description="Get list of available chat agents"
 )
 async def list_agents(
-    current_user: dict = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user)
 ):
     """
     Get list of available chat agents.
@@ -204,5 +177,5 @@ async def health_check():
     return {
         "status": "healthy",
         "service": "chat",
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat()
     }
