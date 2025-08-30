@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from api_gateway.dependencies import get_current_user, CurrentUser
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core.workspace import Workspace
 

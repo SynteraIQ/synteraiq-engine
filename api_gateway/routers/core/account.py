@@ -15,7 +15,7 @@ from ...contracts.v1 import (
     UpdateAccountRequest,
     AccountResponse,
 )
-from api_gateway.dependencies import get_current_user
+from api_gateway.dependencies.auth import get_current_user
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.account_service import AccountService
 from core_platform.entities.core.user import User

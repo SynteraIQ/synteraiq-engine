@@ -23,9 +23,8 @@ from api_gateway.contracts.v1.workflow.definition import (
 )
 from core_platform.services.workflow import WorkflowAuthoringService, WorkflowExecutionService
 from core_platform.entities.workflow import WorkflowDefinition
-from api_gateway.dependencies import get_current_user, CurrentUser
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session as get_db_session
-import api_gateway.dependencies as deps
 
 router = APIRouter(
     prefix="/workflows/definitions",
