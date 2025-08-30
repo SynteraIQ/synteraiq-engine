@@ -37,23 +37,17 @@ class ProposalValidator:
             return True, contract.dict(), ""
             
         except Exception as e:
-            # Extract field-specific errors
+            # Return the actual error message from Pydantic validation
+            # This preserves the specific error details from the contract
             error_msg = str(e)
-            if "name" in error_msg.lower():
-                return False, {}, "Proposal name is required"
-            elif "amount" in error_msg.lower():
-                return False, {}, "Invalid amount value"
-            elif "category" in error_msg.lower():
-                return False, {}, "Invalid category. Must be 'budgeted' or 'unbudgeted'"
-            elif "aop_project_id" in error_msg.lower():
-                return False, {}, "AOP Project ID is required for budgeted proposals"
-            elif "workspace_id" in error_msg.lower():
-                return False, {}, "Invalid workspace ID"
-            elif "priority" in error_msg.lower():
-                return False, {}, "Invalid priority level"
-            elif "expected_completion_date" in error_msg.lower():
-                return False, {}, "Invalid completion date format"
-            return False, {}, f"Validation error: {error_msg}"
+            
+            # Handle Pydantic ValidationError with multiple errors
+            if hasattr(e, 'errors'):
+                # Get the first error for simplicity
+                first_error = e.errors()[0] if e.errors() else {}
+                error_msg = first_error.get('msg', str(e))
+                
+            return False, {}, error_msg
     
     @staticmethod
     def validate_update_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
@@ -74,17 +68,17 @@ class ProposalValidator:
             return True, contract.dict(exclude_unset=True), ""
             
         except Exception as e:
-            # Extract field-specific errors
+            # Return the actual error message from Pydantic validation
+            # This preserves the specific error details from the contract
             error_msg = str(e)
-            if "amount" in error_msg.lower():
-                return False, {}, "Invalid amount value"
-            elif "category" in error_msg.lower():
-                return False, {}, "Invalid category. Must be 'budgeted' or 'unbudgeted'"
-            elif "priority" in error_msg.lower():
-                return False, {}, "Invalid priority level"
-            elif "expected_completion_date" in error_msg.lower():
-                return False, {}, "Invalid completion date format"
-            return False, {}, f"Validation error: {error_msg}"
+            
+            # Handle Pydantic ValidationError with multiple errors
+            if hasattr(e, 'errors'):
+                # Get the first error for simplicity
+                first_error = e.errors()[0] if e.errors() else {}
+                error_msg = first_error.get('msg', str(e))
+                
+            return False, {}, error_msg
     
     @staticmethod
     def validate_list_filters(
