@@ -429,6 +429,8 @@ async def create_proposal(
             workspace_id=workspace_uuid,
             created_by=current_user.id,
             aop_project_id=UUID(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
+            department_id=UUID(validated_data['department_id']) if validated_data.get('department_id') else None,
+            department_name=validated_data.get('department_name'),
             proposal_no=validated_data.get('proposal_no'),
             payback_roi=validated_data.get('payback_roi'),
             notes_for_approval=validated_data.get('notes_for_approval'),

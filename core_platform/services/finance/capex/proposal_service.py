@@ -30,6 +30,98 @@ class CapExProposalService(BaseService):
         """Get service name for logging and identification."""
         return "CapExProposalService"
     
+    async def resolve_department_id(
+        self,
+        session: AsyncSession,
+        account_id: UUID,
+        user_id: UUID,
+        department_id: Optional[UUID] = None,
+        department_name: Optional[str] = None,
+        category: str = "unbudgeted",
+        aop_project_id: Optional[UUID] = None
+    ) -> Optional[UUID]:
+        """
+        Smart department resolution with fallback strategies:
+        
+        1. If department_id provided -> use it
+        2. If department_name provided -> find or create department
+        3. If budgeted with AOP -> use AOP's department
+        4. If user manages department(s) -> use first one
+        5. Create "General" department as fallback
+        6. Allow None for maximum flexibility
+        """
+        from core_platform.services.core.department_service import DepartmentService
+        
+        self.logger.info(f"Resolving department for user {user_id}: dept_id={department_id}, dept_name='{department_name}', category={category}")
+        
+        # Strategy 1: Direct department_id provided
+        if department_id:
+            self.logger.info(f"Using provided department_id: {department_id}")
+            return department_id
+        
+        # Strategy 2: Department name provided - find or create
+        if department_name and department_name.strip():
+            dept_service = DepartmentService(session)
+            try:
+                department = await dept_service.get_or_create_by_name(
+                    account_id=account_id,
+                    department_name=department_name.strip(),
+                    user_id=user_id
+                )
+                self.logger.info(f"Resolved department by name '{department_name}': {department.id}")
+                return department.id
+            except Exception as e:
+                self.logger.warning(f"Failed to resolve department by name '{department_name}': {e}")
+        
+        # Strategy 3: Budgeted proposal - inherit from AOP project
+        if category == "budgeted" and aop_project_id:
+            try:
+                from core_platform.entities.finance.capex import AOPProject
+                aop_stmt = select(AOPProject.department_id).where(AOPProject.id == aop_project_id)
+                aop_result = await session.execute(aop_stmt)
+                aop_dept_id = aop_result.scalar_one_or_none()
+                if aop_dept_id:
+                    self.logger.info(f"Using department from AOP project {aop_project_id}: {aop_dept_id}")
+                    return aop_dept_id
+            except Exception as e:
+                self.logger.warning(f"Failed to get department from AOP project {aop_project_id}: {e}")
+        
+        # Strategy 4: Check if user manages any departments
+        try:
+            from core_platform.entities.core.department import Department
+            dept_stmt = select(Department.id).where(
+                and_(
+                    Department.account_id == account_id,
+                    Department.manager_id == user_id,
+                    Department.is_active == True,
+                    Department.deleted_at.is_(None)
+                )
+            ).limit(1)
+            dept_result = await session.execute(dept_stmt)
+            managed_dept_id = dept_result.scalar_one_or_none()
+            if managed_dept_id:
+                self.logger.info(f"Using user's managed department: {managed_dept_id}")
+                return managed_dept_id
+        except Exception as e:
+            self.logger.warning(f"Failed to find user's managed departments: {e}")
+        
+        # Strategy 5: Create/use "General" department as fallback
+        try:
+            dept_service = DepartmentService(session)
+            general_dept = await dept_service.get_or_create_by_name(
+                account_id=account_id,
+                department_name="General",
+                user_id=user_id
+            )
+            self.logger.info(f"Using General department as fallback: {general_dept.id}")
+            return general_dept.id
+        except Exception as e:
+            self.logger.error(f"Failed to create General department fallback: {e}")
+        
+        # Strategy 6: Allow None (most flexible - let business logic decide)
+        self.logger.info("No department resolved, allowing None for maximum flexibility")
+        return None
+
     @transactional()
     async def create_proposal(
         self,
@@ -44,6 +136,7 @@ class CapExProposalService(BaseService):
         created_by: UUID,
         aop_project_id: Optional[UUID] = None,
         department_id: Optional[UUID] = None,
+        department_name: Optional[str] = None,
         **additional_data
     ) -> CapExProposal:
         """Create a new CapEx proposal"""
@@ -68,12 +161,16 @@ class CapExProposalService(BaseService):
         result = await session.execute(stmt)
         account_id = result.scalar_one()
         
-        # If department_id not provided but AOP project is, get department from AOP
-        if not department_id and aop_project_id:
-            from core_platform.entities.finance.capex import AOPProject
-            aop_stmt = select(AOPProject.department_id).where(AOPProject.id == aop_project_id)
-            aop_result = await session.execute(aop_stmt)
-            department_id = aop_result.scalar_one_or_none()
+        # Smart department resolution
+        resolved_department_id = await self.resolve_department_id(
+            session=session,
+            account_id=account_id,
+            user_id=created_by,
+            department_id=department_id,
+            department_name=department_name,
+            category=category,
+            aop_project_id=aop_project_id
+        )
         
         proposal = CapExProposal(
             name=name,  # Correct field name
@@ -85,7 +182,7 @@ class CapExProposalService(BaseService):
             account_id=account_id,  # Add account_id
             workspace_id=workspace_id,
             aop_project_id=aop_project_id,
-            department_id=department_id,  # Add department_id
+            department_id=resolved_department_id,  # Use smart-resolved department_id
             status="draft",
             proposal_no=proposal_no,
             fiscal_year=datetime.datetime.now().year,  # Current year for MVP
