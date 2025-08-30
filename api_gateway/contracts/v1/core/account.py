@@ -1,12 +1,17 @@
 """
-Account MVP contracts - Phase 1 only.
+Account contracts - All account-related operations.
+
+Includes:
+- Account CRUD operations
+- Account signup with RBAC
+- Account management
 """
 
 from __future__ import annotations
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from ..base import BaseRequest, BaseResponse
 
@@ -56,3 +61,165 @@ class UpdateAccountRequest(BaseRequest):
     """Update account basics."""
     name: Optional[str] = Field(None, min_length=1, max_length=255)
     # Keep it simple for MVP - just name change allowed
+
+
+# ==================== Account Signup Contracts ====================
+
+class AccountSignupRequest(BaseModel):
+    """Request model for account signup with RBAC integration."""
+    
+    # Company Information
+    company_name: str = Field(
+        ...,
+        min_length=2,
+        max_length=100,
+        description="Legal company name",
+        example="GMR Group"
+    )
+    
+    company_slug: Optional[str] = Field(
+        None,
+        min_length=2,
+        max_length=50,
+        pattern="^[a-z0-9-]+$",
+        description="URL-friendly identifier (auto-generated if not provided)",
+        example="gmr-group"
+    )
+    
+    industry: Optional[str] = Field(
+        "general",
+        max_length=50,
+        description="Industry vertical",
+        example="infrastructure"
+    )
+    
+    # Admin User Information
+    admin_email: EmailStr = Field(
+        ...,
+        description="Admin user email address",
+        example="admin@gmrgroup.in"
+    )
+    
+    admin_first_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=50,
+        description="Admin user first name",
+        example="Rajesh"
+    )
+    
+    admin_last_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=50,
+        description="Admin user last name",
+        example="Kumar"
+    )
+    
+    admin_password: str = Field(
+        ...,
+        min_length=8,
+        max_length=128,
+        description="Admin user password (must meet security requirements)",
+        example="SecurePass@123"
+    )
+    
+    # Workspace Configuration
+    workspace_name: Optional[str] = Field(
+        None,
+        min_length=2,
+        max_length=100,
+        description="Initial workspace name (defaults to 'Main Workspace')",
+        example="Hyderabad Airports"
+    )
+    
+    # Subscription Configuration
+    subscription_tier: str = Field(
+        "trial",
+        description="Subscription tier: trial, professional, enterprise",
+        example="enterprise"
+    )
+    
+    @field_validator('company_slug')
+    @classmethod
+    def validate_slug(cls, v: Optional[str]) -> Optional[str]:
+        """Validate slug format if provided."""
+        if v and not v.replace('-', '').replace('_', '').isalnum():
+            raise ValueError("Slug must contain only letters, numbers, hyphens and underscores")
+        return v
+    
+    @field_validator('admin_password')
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        """Validate password meets minimum security requirements."""
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters long")
+        
+        has_upper = any(c.isupper() for c in v)
+        has_lower = any(c.islower() for c in v)
+        has_digit = any(c.isdigit() for c in v)
+        
+        if not (has_upper and has_lower and has_digit):
+            raise ValueError(
+                "Password must contain at least one uppercase letter, "
+                "one lowercase letter, and one digit"
+            )
+        
+        return v
+    
+    @field_validator('subscription_tier')
+    @classmethod
+    def validate_subscription_tier(cls, v: str) -> str:
+        """Validate subscription tier."""
+        valid_tiers = ['trial', 'professional', 'enterprise']
+        if v not in valid_tiers:
+            raise ValueError(f"Subscription tier must be one of: {', '.join(valid_tiers)}")
+        return v
+
+
+class AccountSignupResponse(BaseModel):
+    """Response model for successful account signup."""
+    
+    success: bool = Field(True, description="Operation success status")
+    message: str = Field(..., description="Success message")
+    
+    # Account Information
+    account: Dict[str, Any] = Field(
+        ...,
+        description="Created account details"
+    )
+    
+    # Admin User Information
+    admin_user: Dict[str, Any] = Field(
+        ...,
+        description="Created admin user details"
+    )
+    
+    # Workspace Information
+    workspace: Dict[str, Any] = Field(
+        ...,
+        description="Created workspace details"
+    )
+    
+    # RBAC Setup Summary
+    rbac_setup: Dict[str, Any] = Field(
+        ...,
+        description="RBAC configuration summary"
+    )
+    
+    # Next Steps
+    next_steps: List[str] = Field(
+        default_factory=list,
+        description="Recommended next actions"
+    )
+    
+    # Authentication Tokens (optional, for auto-login)
+    access_token: Optional[str] = Field(
+        None,
+        description="JWT access token for immediate login"
+    )
+    
+    refresh_token: Optional[str] = Field(
+        None,
+        description="JWT refresh token for session management"
+    )

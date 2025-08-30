@@ -1,0 +1,234 @@
+"""
+Account Mapper - Transforms account entities to response dictionaries
+
+Following the architecture pattern:
+- Service returns entities or dictionaries
+- Mapper transforms to response format
+- No business logic, only transformation
+"""
+
+from typing import Dict, Any, Optional, List
+from uuid import UUID
+from datetime import datetime
+
+from core_platform.entities.core.account import Account
+from core_platform.entities.core.user import User
+from core_platform.entities.core.workspace import Workspace
+
+
+class AccountMapper:
+    """Mapper for transforming account entities to response dictionaries"""
+    
+    @staticmethod
+    def to_response_dict(account: Account) -> Dict[str, Any]:
+        """
+        Transform an Account entity to response dictionary
+        
+        Args:
+            account: Account entity
+            
+        Returns:
+            Dictionary with account data for API response
+        """
+        return {
+            "id": str(account.id),
+            "name": account.name,
+            "slug": account.slug,
+            "created_at": account.created_at.isoformat(),
+            "updated_at": account.updated_at.isoformat(),
+            "is_active": account.is_active,
+            # Basic stats (these would come from service layer)
+            "user_count": getattr(account, 'user_count', 0),
+            "workspace_count": getattr(account, 'workspace_count', 0)
+        }
+    
+    @staticmethod
+    def to_create_response(
+        account: Account,
+        admin_user_id: UUID,
+        workspace_id: UUID,
+        access_token: str,
+        refresh_token: str
+    ) -> Dict[str, Any]:
+        """
+        Transform account creation result to response dictionary
+        
+        Args:
+            account: Created account entity
+            admin_user_id: ID of the admin user
+            workspace_id: ID of the default workspace
+            access_token: JWT access token
+            refresh_token: JWT refresh token
+            
+        Returns:
+            Dictionary with complete account creation response
+        """
+        return {
+            "account": AccountMapper.to_response_dict(account),
+            "admin_user_id": str(admin_user_id),
+            "workspace_id": str(workspace_id),
+            "access_token": access_token,
+            "refresh_token": refresh_token
+        }
+    
+    @staticmethod
+    def to_list_response(accounts: List[Account]) -> Dict[str, Any]:
+        """
+        Transform a list of Account entities to list response
+        
+        Args:
+            accounts: List of account entities
+            
+        Returns:
+            Dictionary with list of accounts
+        """
+        return {
+            "items": [AccountMapper.to_response_dict(account) for account in accounts],
+            "total": len(accounts)
+        }
+    
+    @staticmethod
+    def from_service_result(result: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform service layer result to response format
+        
+        This is useful when the service returns a dictionary
+        with additional computed fields.
+        
+        Args:
+            result: Dictionary from service layer
+            
+        Returns:
+            Formatted response dictionary
+        """
+        # Handle different result structures
+        if "account" in result and isinstance(result["account"], Account):
+            result["account"] = AccountMapper.to_response_dict(result["account"])
+        
+        if "accounts" in result:
+            result["accounts"] = [
+                AccountMapper.to_response_dict(acc) if isinstance(acc, Account) else acc
+                for acc in result["accounts"]
+            ]
+        
+        return result
+    
+    # ==================== Signup-specific Methods ====================
+    
+    @staticmethod
+    def to_signup_response(
+        account: Any,
+        admin_user: Any,
+        workspace: Any,
+        rbac_setup: Dict[str, Any],
+        access_token: Optional[str] = None,
+        refresh_token: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Transform account signup result to response dictionary
+        
+        Args:
+            account: Account data (entity or dict)
+            admin_user: Admin user data (entity or dict)
+            workspace: Workspace data (entity or dict)
+            rbac_setup: RBAC setup summary
+            access_token: Optional JWT access token
+            refresh_token: Optional JWT refresh token
+            
+        Returns:
+            Dictionary with complete signup response
+        """
+        # Format account data
+        account_data = AccountMapper._format_account_for_signup(account)
+        
+        # Format admin user data
+        admin_user_data = AccountMapper._format_user_for_signup(admin_user)
+        
+        # Format workspace data
+        workspace_data = AccountMapper._format_workspace_for_signup(workspace)
+        
+        # Build response
+        response = {
+            "success": True,
+            "message": f"Account '{account_data['name']}' created successfully with complete RBAC setup",
+            "account": account_data,
+            "admin_user": admin_user_data,
+            "workspace": workspace_data,
+            "rbac_setup": rbac_setup,
+            "next_steps": AccountMapper._get_signup_next_steps()
+        }
+        
+        # Add tokens if provided
+        if access_token:
+            response["access_token"] = access_token
+        if refresh_token:
+            response["refresh_token"] = refresh_token
+            
+        return response
+    
+    @staticmethod
+    def _format_account_for_signup(account: Any) -> Dict[str, Any]:
+        """Format account data for signup response"""
+        if hasattr(account, 'id'):  # Entity
+            return {
+                "id": str(account.id),
+                "name": account.name,
+                "slug": account.slug,
+                "status": getattr(account, 'status', 'active'),
+                "subscription_tier": getattr(account, 'subscription_tier', 'trial')
+            }
+        else:  # Dictionary
+            return {
+                "id": str(account.get('id', '')),
+                "name": account.get('name', ''),
+                "slug": account.get('slug', ''),
+                "status": account.get('status', 'active'),
+                "subscription_tier": account.get('subscription_tier', 'trial')
+            }
+    
+    @staticmethod
+    def _format_user_for_signup(user: Any) -> Dict[str, Any]:
+        """Format user data for signup response"""
+        if hasattr(user, 'id'):  # Entity
+            return {
+                "id": str(user.id),
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "status": getattr(user, 'status', 'active')
+            }
+        else:  # Dictionary
+            return {
+                "id": str(user.get('id', '')),
+                "email": user.get('email', ''),
+                "first_name": user.get('first_name', ''),
+                "last_name": user.get('last_name', ''),
+                "status": user.get('status', 'active')
+            }
+    
+    @staticmethod
+    def _format_workspace_for_signup(workspace: Any) -> Dict[str, Any]:
+        """Format workspace data for signup response"""
+        if hasattr(workspace, 'id'):  # Entity
+            return {
+                "id": str(workspace.id),
+                "name": workspace.name,
+                "slug": getattr(workspace, 'slug', workspace.name.lower().replace(' ', '-'))
+            }
+        else:  # Dictionary
+            return {
+                "id": str(workspace.get('id', '')),
+                "name": workspace.get('name', ''),
+                "slug": workspace.get('slug', workspace.get('name', '').lower().replace(' ', '-'))
+            }
+    
+    @staticmethod
+    def _get_signup_next_steps() -> List[str]:
+        """Get recommended next steps after signup"""
+        return [
+            "Login with your admin credentials",
+            "Complete company profile setup",
+            "Create additional workspaces",
+            "Invite team members",
+            "Configure approval workflows"
+        ]
