@@ -89,7 +89,7 @@ class ApprovalService:
         """
         try:
             # Get user's account_id from workspace using service
-            workspace = await self.workspace_service.get_workspace_by_id(workspace_id)
+            workspace = await self.workspace_service.get_workspace(workspace_id)
             account_id = workspace.account_id if workspace else None
             
             if not account_id:
@@ -109,16 +109,29 @@ class ApprovalService:
                 'category': category
             }
             
-            # Apply status filter
+            # For pending, we need to get multiple statuses separately
+            all_proposals = []
             if status == "pending":
-                filters['status'] = ["submitted", "pending_approval"]
-            elif status == "approved":
-                filters['status'] = "approved"
-            elif status == "rejected":
-                filters['status'] = "rejected"
-            
-            # Get all proposals from service
-            all_proposals = await self.proposal_service.list_proposals(**filters)
+                # Get submitted proposals
+                filters['status'] = "submitted"
+                result1 = await self.proposal_service.list_proposals(**filters)
+                submitted = result1.get('proposals', []) if isinstance(result1, dict) else []
+                
+                # Get pending_approval proposals
+                filters['status'] = "pending_approval"
+                result2 = await self.proposal_service.list_proposals(**filters)
+                pending = result2.get('proposals', []) if isinstance(result2, dict) else []
+                
+                all_proposals = submitted + pending
+            else:
+                # Apply single status filter
+                if status:
+                    filters['status'] = status
+                
+                # Get all proposals from service
+                result = await self.proposal_service.list_proposals(**filters)
+                # Extract the proposals list from the result dict
+                all_proposals = result.get('proposals', []) if isinstance(result, dict) else result
             
             # Filter proposals based on user permissions
             visible_proposals = []
@@ -573,7 +586,7 @@ class ApprovalService:
             return {"name": None}
         
         try:
-            department = await self.department_service.get_department_by_id(department_id)
+            department = await self.department_service.get_department(department_id)
             
             if department:
                 return {"name": department.name}
