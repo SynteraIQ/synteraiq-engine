@@ -72,6 +72,9 @@ class BaseService(ABC):
         # Cache for expensive operations (service-specific)
         self._cache: Dict[str, Any] = {}
         
+        # Initialize service-specific logger
+        self.logger = get_logger(self.__class__.__module__ + '.' + self.__class__.__name__)
+        
         logger.debug(
             f"Initialized {self.__class__.__name__}",
             extra={
