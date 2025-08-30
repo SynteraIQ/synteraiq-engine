@@ -60,6 +60,135 @@ class ApprovalService:
         """
         # This method is now deprecated - use the new finance approval router instead
         return []
+    
+    async def list_user_approvals(
+        self,
+        user_id: UUID,
+        workspace_id: UUID,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0
+    ) -> Dict[str, Any]:
+        """
+        List approval requests for a specific user in a workspace.
+        
+        Args:
+            user_id: User UUID
+            workspace_id: Workspace UUID
+            status: Optional status filter
+            category: Optional category filter
+            limit: Maximum results to return
+            offset: Number of results to skip
+            
+        Returns:
+            Dictionary with approvals list and metadata
+        """
+        try:
+            # Get user's account_id from workspace  
+            from core_platform.entities.core.workspace import Workspace
+            stmt = select(Workspace.account_id).where(Workspace.id == workspace_id)
+            result = await self.session.execute(stmt)
+            account_id = result.scalar_one_or_none()
+            
+            if not account_id:
+                return {
+                    "approvals": [],
+                    "total_count": 0,
+                    "has_next": False,
+                    "has_prev": False
+                }
+            
+            # Get user roles and permissions
+            user_roles, user_permissions = await self.get_user_roles_and_permissions(user_id, account_id)
+            
+            # Query for CapEx proposals that need approval
+            from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+            
+            # Base query for proposals in this workspace
+            base_query = select(CapExProposal).where(
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.deleted_at.is_(None)
+            )
+            
+            # Apply status filter
+            if status:
+                if status == "pending":
+                    base_query = base_query.where(
+                        CapExProposal.status.in_(["submitted", "pending_approval"])
+                    )
+                elif status == "approved":
+                    base_query = base_query.where(CapExProposal.status == "approved")
+                elif status == "rejected":
+                    base_query = base_query.where(CapExProposal.status == "rejected")
+            
+            # Apply category filter
+            if category:
+                base_query = base_query.where(CapExProposal.category == category)
+            
+            # Get total count for pagination
+            total_result = await self.session.execute(base_query)
+            all_proposals = total_result.scalars().all()
+            
+            # Filter proposals based on user permissions
+            visible_proposals = []
+            for proposal in all_proposals:
+                # Determine current step (simplified logic)
+                current_step = "Pending Approval"
+                if proposal.status == "approved":
+                    current_step = "Completed"
+                elif proposal.status == "rejected":
+                    current_step = "Rejected"
+                
+                # Check if user should see this approval
+                should_see = await self.should_user_see_approval(
+                    proposal, user_roles, user_permissions, current_step, user_id
+                )
+                
+                if should_see:
+                    visible_proposals.append(proposal)
+            
+            # Apply pagination to visible proposals
+            total_count = len(visible_proposals)
+            paginated_proposals = visible_proposals[offset:offset + limit]
+            
+            # Format response
+            formatted_approvals = []
+            for proposal in paginated_proposals:
+                approval_data = {
+                    "id": str(proposal.id),
+                    "proposal_id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "name": proposal.name,
+                    "description": proposal.description,
+                    "amount": float(proposal.amount) if proposal.amount else 0.0,
+                    "category": proposal.category,
+                    "status": proposal.status,
+                    "priority": proposal.priority,
+                    "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
+                    "submitted_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
+                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
+                    "current_step": "Pending Approval" if proposal.status in ["submitted", "pending_approval"] else proposal.status.title(),
+                    "requester_name": "Unknown",  # TODO: Get from user lookup
+                    "department": "Unknown"  # TODO: Get from department lookup
+                }
+                formatted_approvals.append(approval_data)
+            
+            return {
+                "approvals": formatted_approvals,
+                "total_count": total_count,
+                "has_next": offset + limit < total_count,
+                "has_prev": offset > 0
+            }
+            
+        except Exception as e:
+            logger.error(f"Error listing user approvals: {e}")
+            return {
+                "approvals": [],
+                "total_count": 0,
+                "has_next": False,
+                "has_prev": False
+            }
 
     async def approve_step(
         self,
