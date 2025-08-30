@@ -38,6 +38,82 @@ router = APIRouter(prefix="/approvals", tags=["Approvals"])
 
 
 # ============================================================================
+# List All Approvals (Base Route)
+# ============================================================================
+
+@router.get("/")
+async def list_all_approvals(
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status (pending, approved, rejected)"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """List all approvals for the current user's workspace with optional filters."""
+    
+    logger.info(f"Listing approvals for user {current_user.email}")
+    
+    try:
+        # Check permission
+        rbac_service = RbacService(session=session, current_user_id=current_user.id)
+        has_permission, _, message = await rbac_service.check_user_permission(
+            user_id=current_user.id,
+            permission_key="approval.read"
+        )
+        
+        if not has_permission:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
+            )
+        
+        # Get approvals from service
+        approval_service = ApprovalService(session)
+        approvals = await approval_service.list_user_approvals(
+            user_id=current_user.id,
+            workspace_id=current_user.workspace_id,
+            status=status_filter,
+            category=category,
+            limit=page_size,
+            offset=(page - 1) * page_size
+        )
+        
+        # Transform to response format
+        items = []
+        for approval in approvals:
+            items.append({
+                "proposal_id": str(approval.proposal_id),
+                "title": approval.proposal_title or "Untitled Proposal",
+                "amount": approval.proposal_amount,
+                "category": approval.category,
+                "status": approval.status,
+                "priority": approval.priority,
+                "submitted_at": approval.created_at.isoformat(),
+                "approver": approval.approver_name,
+                "current_level": approval.approval_level
+            })
+        
+        return {
+            "items": items,
+            "total": len(items),
+            "page": page,
+            "page_size": page_size,
+            "has_next": len(items) == page_size,
+            "has_prev": page > 1
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error listing approvals: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": "Failed to list approvals", "code": "INTERNAL_ERROR"}
+        )
+
+
+# ============================================================================
 # List Pending Approvals
 # ============================================================================
 
@@ -45,7 +121,7 @@ router = APIRouter(prefix="/approvals", tags=["Approvals"])
 async def list_pending_approvals(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
     amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
     amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
@@ -75,7 +151,7 @@ async def list_pending_approvals(
         
         # Validate filters
         is_valid, validated_filters, error_msg = ApprovalValidator.validate_list_filters(
-            status=status,
+            status=status_filter,
             category=category,
             amount_min=amount_min,
             amount_max=amount_max,
