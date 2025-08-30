@@ -94,7 +94,6 @@ async def health_check(
     request: Request,
     check_db: bool = Query(False, description="Include database check"),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> HealthCheckResponse:
     """
     Basic health check endpoint.
@@ -129,13 +128,7 @@ async def health_check(
                 message = "Service degraded: database connectivity issues"
                 database_healthy = False
         
-        # Add cache headers for health check
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.public(15),  # Very short cache for health
-                etag=None  # Dynamic health status
-            )
+        # Cache headers handled by middleware
         
         return HealthCheckResponse(
             success=status_val != "unhealthy",
@@ -193,7 +186,6 @@ async def health_check(
 @limiter.limit("1000 per minute")  # Extremely high limit for k8s probes
 async def liveness_probe(
     request: Request,
-    response: Response = None,
 ) -> HealthCheckResponse:
     """
     Kubernetes liveness probe endpoint.
@@ -205,13 +197,7 @@ async def liveness_probe(
     """
     uptime = (datetime.now() - SERVICE_START_TIME).total_seconds()
     
-    # Add cache headers for liveness probe
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.public(5),  # Very short cache
-            etag=None  # Always fresh for k8s
-        )
+    # Cache headers handled by middleware
     
     return HealthCheckResponse(
         success=True,
@@ -282,7 +268,6 @@ async def liveness_probe(
 async def readiness_probe(
     request: Request,
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> HealthCheckResponse:
     """
     Kubernetes readiness probe endpoint.
@@ -360,13 +345,7 @@ async def readiness_probe(
             ).model_dump()
         )
     
-    # Add cache headers for readiness probe
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.public(10),  # Short cache for readiness
-            etag=None  # Dynamic readiness status
-        )
+    # Cache headers handled by middleware
     
     return HealthCheckResponse(
         ready=is_ready,
@@ -430,7 +409,6 @@ async def get_metrics(
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Get comprehensive application metrics.
@@ -546,13 +524,7 @@ async def get_metrics(
             }
         )
         
-        # Add cache headers for metrics
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(30),  # Short cache for metrics
-                etag=f"metrics-{int(uptime)}"
-            )
+        # Cache headers handled by middleware
         
         return dict(
             success=True,
@@ -758,7 +730,6 @@ async def clear_cache(
 @limiter.limit("200 per minute")  # High limit for info endpoint
 async def get_service_info(
     request: Request,
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Get service information and configuration.
@@ -775,13 +746,7 @@ async def get_service_info(
     - API discovery
     - Version compatibility checks
     """
-    # Add cache headers for service info (semi-static data)
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.public(300),  # Cache for 5 minutes
-            etag="service-info-v1"
-        )
+    # Cache headers handled by middleware
     
     return dict(
         success=True,

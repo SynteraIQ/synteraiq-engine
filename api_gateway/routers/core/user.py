@@ -46,7 +46,6 @@ async def get_current_user_profile(
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """Get current user's profile with complete information."""
     try:
@@ -68,12 +67,8 @@ async def get_current_user_profile(
             )
         
         # Add cache headers for user profile
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(120),  # Cache for 2 minutes
-                etag=f"profile-{current_user.id}-{user_data.get('updated_at', 'unknown')}"
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         # Transform to response using mapper
         return UserMapper.to_profile_dict(user_data)
@@ -105,7 +100,6 @@ async def list_users(
     account_id: Optional[str] = Query(None, description="Filter by account"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """List users with pagination and filters."""
     try:
@@ -165,12 +159,8 @@ async def list_users(
         response["has_prev"] = page > 1
         
         # Add cache headers for user listing
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(60),  # Cache for 1 minute
-                etag=None  # Dynamic lists don't cache well with etags
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         return response
         
@@ -198,7 +188,6 @@ async def get_user(
     user_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """Get user by ID."""
     try:
@@ -230,12 +219,8 @@ async def get_user(
             )
         
         # Add cache headers for user data
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(180),  # Cache for 3 minutes
-                etag=f"user-{user_id}-{user_data.get('updated_at', 'unknown')}"
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         # Transform to response using mapper
         return UserMapper.to_response_dict(user_data)

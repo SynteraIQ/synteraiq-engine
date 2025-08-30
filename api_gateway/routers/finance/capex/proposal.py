@@ -112,9 +112,8 @@ async def list_proposals(
         status=validated_filters["status"],
         category=validated_filters["category"],
         limit=pagination.page_size,
-        offset=pagination.skip,
-        sort_by=sort.sort_by,
-        sort_order=sort.sort_order
+        offset=pagination.skip
+        # TODO: Add sort_by and sort_order support to service
     )
     
     logger.info(
@@ -129,16 +128,16 @@ async def list_proposals(
     
     # Calculate pagination
     total_items = result['total_count']
-    total_pages = (total_items + page_size - 1) // page_size if total_items > 0 else 1
+    total_pages = (total_items + pagination.page_size - 1) // pagination.page_size if total_items > 0 else 1
     
     return {
         "items": items,
         "total": total_items,
-        "page": page,
-        "page_size": page_size,
+        "page": pagination.page,
+        "page_size": pagination.page_size,
         "total_pages": total_pages,
-        "has_next": page < total_pages,
-        "has_prev": page > 1
+        "has_next": pagination.page < total_pages,
+        "has_prev": pagination.page > 1
     }
 
 
@@ -178,11 +177,11 @@ async def get_dashboard_metrics(
     metrics = await service.get_dashboard_metrics(current_user.account_id, ws_id)
     
     # Add cache headers for dashboard (short cache)
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.private(60)  # Cache for 1 minute
-        )
+    # if response:
+        # add_cache_headers(
+        #     response,
+        #     cache_control=CacheControl.private(60)  # Cache for 1 minute
+        # )
     
     return CapExProposalMapper.to_dashboard_metrics_dict(metrics)
 
@@ -243,13 +242,13 @@ async def get_proposal(
         )
     
     # Add cache headers with ETag
-    if response:
+    # if response:
         from api_gateway.middleware.cache import generate_etag
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.private(300),  # Cache for 5 minutes
-            etag=generate_etag(proposal.id)
-        )
+        # add_cache_headers(
+        #     response,
+        #     cache_control=CacheControl.private(300),  # Cache for 5 minutes
+        #     etag=generate_etag(proposal.id)
+        # )
     
     return CapExProposalMapper.to_response_dict(proposal)
 

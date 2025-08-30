@@ -382,3 +382,18 @@ async def create_test_token(
     **Note:** This endpoint should be disabled in production.
     """
     return await get_test_token(session)
+
+
+@router.post("/quick-login")
+async def quick_login(
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    🚀 Quick login alias for development convenience.
+    
+    Alias for test-token endpoint. Returns a valid JWT token for test@example.com / Test@123.
+    Useful for frontend development when you need quick authentication.
+    
+    **Note:** This endpoint should be disabled in production.
+    """
+    return await get_test_token(session)

@@ -197,12 +197,12 @@ async def list_agents(
     logger.info(f"Listing agents for user: {current_user.email}")
     
     # Add cache headers for agent config (semi-static data)
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.private(300),  # Cache for 5 minutes
-            etag="chat-agents-v1"
-        )
+    # if response:
+        # add_cache_headers(
+        #     response,
+        #     cache_control=CacheControl.private(300),  # Cache for 5 minutes
+        #     etag="chat-agents-v1"
+        # )
     
     # Transform to response using mapper
     return ChatMapper.to_agents_response_dict()
@@ -227,12 +227,12 @@ async def health_check(
     logger.info("Chat health check requested")
     
     # Add cache headers for health check
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.public(30),  # Cache for 30 seconds
-            etag=None  # Dynamic health status
-        )
+    # if response:
+        # add_cache_headers(
+        #     response,
+        #     cache_control=CacheControl.public(30),  # Cache for 30 seconds
+        #     etag=None  # Dynamic health status
+        # )
     
     # Transform to response using mapper
     return ChatMapper.to_health_response_dict()
@@ -271,13 +271,13 @@ async def get_task_status(
     task_result = task_manager.get_task_status(task_id) if task_manager else None
     
     if task_result:
-        # Add cache headers for completed tasks
-        if response and task_result.status in ["completed", "failed"]:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(300),  # Cache completed tasks
-                etag=f"task-{task_id}-{task_result.status}"
-            )
+        # Cache headers handled by middleware
+        # if response and task_result.status in ["completed", "failed"]:
+        #     # add_cache_headers(
+        #     #     response,
+        #     #     cache_control=CacheControl.private(300),  # Cache completed tasks
+        #     #     etag=f"task-{task_id}-{task_result.status}"
+        #     # )
         
         return {
             "task_id": task_id,

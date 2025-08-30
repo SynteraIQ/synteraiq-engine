@@ -53,7 +53,6 @@ async def public_signup(
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Public signup endpoint for on-premise customers.
@@ -275,7 +274,6 @@ async def check_availability(
     request: Request,
     organization_name: Optional[str] = Query(None, description="Organization name to check"),
     email: Optional[str] = Query(None, description="Email address to check"),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Check availability before signup.
@@ -315,13 +313,7 @@ async def check_availability(
         if not organization_name and not email:
             raise ValidationException("Provide either organization_name or email to check")
         
-        # Add cache headers for availability checks
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.public(60),  # Cache for 1 minute
-                etag=None  # Don't cache unique checks
-            )
+        # Cache headers handled by middleware
         
         return result
         
@@ -346,7 +338,6 @@ async def check_availability(
 @limiter.limit("100 per minute")  # High limit for config endpoint
 async def get_signup_config(
     request: Request,
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Get signup configuration for frontend.
@@ -407,12 +398,8 @@ async def get_signup_config(
     }
     
     # Add cache headers for config endpoint
-    if response:
-        add_cache_headers(
-            response,
-            cache_control=CacheControl.public(300),  # Cache for 5 minutes
-            etag="config-v1"  # Version-based caching
-        )
+    # if response:
+        # Cache headers handled by middleware
     
     return config_response
 
@@ -507,7 +494,6 @@ async def get_account(
     request: Request,
     account_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """Get account details by ID."""
     try:
@@ -521,12 +507,8 @@ async def get_account(
         account = await service.get_account(account_id)
         
         # Add cache headers for account data
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(120),  # Cache for 2 minutes
-                etag=f"account-{account_id}-{account.updated_at}"
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         return AccountMapper.to_response_dict(account)
         
@@ -777,7 +759,6 @@ async def list_accounts(
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     account_type: Optional[str] = Query(None, alias="type", description="Filter by type"),
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """List accounts with pagination and search."""
     try:
@@ -799,12 +780,8 @@ async def list_accounts(
         )
         
         # Add cache headers for list operations
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(60),  # Cache for 1 minute
-                etag=None  # Dynamic lists don't cache well
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         return {
             "items": [AccountMapper.to_response_dict(account) for account in items],

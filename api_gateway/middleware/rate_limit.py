@@ -46,7 +46,7 @@ def get_real_ip(request: Request) -> str:
 limiter = Limiter(
     key_func=get_real_ip,
     default_limits=[RATE_LIMIT_DEFAULT],
-    headers_enabled=True,  # Add rate limit headers to responses
+    headers_enabled=False,  # Disable rate limit headers to avoid Response dependency
     swallow_errors=False,  # Don't swallow errors in production
     storage_uri="memory://",  # Use in-memory storage (Redis recommended for production)
 )

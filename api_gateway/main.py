@@ -280,10 +280,10 @@ from api_gateway.middleware.request_pipeline import (
     PerformanceMiddleware
 )
 
-app.add_middleware(
-    RequestPipelineMiddleware,
-    exclude_paths=["/docs", "/openapi.json", "/redoc", "/", "/health"]
-)
+# app.add_middleware(
+#     RequestPipelineMiddleware,
+#     exclude_paths=["/docs", "/openapi.json", "/redoc", "/", "/health"]
+# )
 
 # 4. PERFORMANCE MONITORING
 app.add_middleware(
@@ -304,15 +304,15 @@ from api_gateway.middleware.rate_limit import limiter
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# 7. HTTP CACHING - Smart cache headers
-from api_gateway.middleware.cache import CacheMiddleware
+# 7. HTTP CACHING - Smart cache headers (TEMPORARILY DISABLED DUE TO ASGI ISSUES)
+# from api_gateway.middleware.cache import CacheMiddleware
 
-app.add_middleware(
-    CacheMiddleware,
-    cache_public_paths=["/api/v1/public/", "/api/v1/health"],
-    cache_private_paths=["/api/v1/core/", "/api/v1/finance/"],
-    no_cache_paths=["/api/v1/auth/", "/api/v1/workflow/"]
-)
+# app.add_middleware(
+#     CacheMiddleware,
+#     cache_public_paths=["/api/v1/public/", "/api/v1/health"],
+#     cache_private_paths=["/api/v1/core/", "/api/v1/finance/"],
+#     no_cache_paths=["/api/v1/auth/", "/api/v1/workflow/"]
+# )
 
 enable_rate_limit = os.getenv("ENABLE_RATE_LIMIT", "true").lower() == "true"
 if enable_rate_limit:

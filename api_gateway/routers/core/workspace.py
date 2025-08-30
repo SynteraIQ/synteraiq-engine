@@ -49,7 +49,6 @@ async def list_workspaces(
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """List all workspaces for the current account."""
     try:
@@ -107,13 +106,13 @@ async def list_workspaces(
         response["has_next"] = page < response["total_pages"]
         response["has_prev"] = page > 1
         
-        # Add cache headers for workspace listing
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(90),  # Cache for 90 seconds
-                etag=f"workspaces-{current_user.account_id}-{response['total']}"
-            )
+        # Cache headers handled by middleware
+        # # if response:
+        #     # add_cache_headers(
+        #         response,
+        #         cache_control=CacheControl.private(90),  # Cache for 90 seconds
+        #         etag=f"workspaces-{current_user.account_id}-{response['total']}"
+        #     )
         
         return response
         
@@ -141,7 +140,6 @@ async def get_workspace(
     workspace_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """Get workspace by ID with details."""
     try:
@@ -180,12 +178,13 @@ async def get_workspace(
             )
         
         # Add cache headers for workspace data
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(180),  # Cache for 3 minutes
-                etag=f"workspace-{workspace_id}-{workspace_data.get('updated_at', 'unknown')}"
-            )
+        # Cache headers handled by middleware
+        # # if response:
+        #     # add_cache_headers(
+        #         response,
+        #         cache_control=CacheControl.private(180),  # Cache for 3 minutes
+        #         etag=f"workspace-{workspace_id}-{workspace_data.get('updated_at', 'unknown')}"
+        #     )
         
         # Transform to response using mapper
         return WorkspaceMapper.to_detail_dict(workspace_data)
@@ -515,7 +514,6 @@ async def list_workspace_members(
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """List workspace members."""
     try:
@@ -548,12 +546,13 @@ async def list_workspace_members(
         members = [WorkspaceMapper.to_member_dict(member) for member in result.get("members", [])]
         
         # Add cache headers for member listing
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(120),  # Cache for 2 minutes
-                etag=f"workspace-members-{workspace_id}-{result.get('total', 0)}"
-            )
+        # Cache headers handled by middleware
+        # # if response:
+        #     # add_cache_headers(
+        #         response,
+        #         cache_control=CacheControl.private(120),  # Cache for 2 minutes
+        #         etag=f"workspace-members-{workspace_id}-{result.get('total', 0)}"
+        #     )
         
         return {
             "items": members,

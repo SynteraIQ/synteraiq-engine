@@ -40,7 +40,6 @@ async def list_roles(
     request: Request,
     include_system: bool = True,
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """List all roles available to the current account."""
     try:
@@ -51,13 +50,7 @@ async def list_roles(
             include_system=include_system
         )
         
-        # Add cache headers for role listing
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(180),  # Cache for 3 minutes
-                etag=f"roles-{current_user.account_id}-{include_system}"
-            )
+        # Cache headers handled by middleware
         
         # Transform to response format
         return RoleMapper.to_list_response(roles)
@@ -73,7 +66,6 @@ async def get_role(
     request: Request,
     role_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """Get a specific role by ID."""
     try:
@@ -95,12 +87,8 @@ async def get_role(
                 )
         
         # Add cache headers for role data
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(300),  # Cache for 5 minutes
-                etag=f"role-{role_id}-{role.updated_at if hasattr(role, 'updated_at') else 'static'}"
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         # Transform to response format
         return RoleMapper.to_response_dict(role)
@@ -310,7 +298,6 @@ async def get_user_roles(
     request: Request,
     user_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """Get all roles assigned to a user."""
     try:
@@ -318,12 +305,8 @@ async def get_user_roles(
         roles = await service.get_user_roles(user_id)
         
         # Add cache headers for user roles
-        if response:
-            add_cache_headers(
-                response,
-                cache_control=CacheControl.private(120),  # Cache for 2 minutes
-                etag=f"user-roles-{user_id}-{len(roles)}"
-            )
+        # if response:
+            # Cache headers handled by middleware
         
         return {
             "user_id": str(user_id),

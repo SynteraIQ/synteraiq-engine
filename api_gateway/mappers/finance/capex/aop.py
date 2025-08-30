@@ -12,11 +12,13 @@ from decimal import Decimal
 from datetime import datetime
 from uuid import UUID
 
-# Import AOP entities
+# Import AOP contracts
+from api_gateway.contracts.v1.finance.capex.aop import AOPUploadHistoryResponse
+
+# Import AOP entities (with fallback)
 try:
     from core_platform.entities.finance.aop import AOPProject, AOPProjectYear
 except ImportError:
-    # Fallback for when entities don't exist yet
     AOPProject = None
     AOPProjectYear = None
 
@@ -527,7 +529,7 @@ class AOPMapper:
         return [AOPMapper.to_project_response(project) for project in projects]
     
     @staticmethod
-    def to_upload_history_response(entity: Any) -> dict:
+    def to_upload_history_response(entity: Any) -> AOPUploadHistoryResponse:
         """
         Convert AOPUploadHistory entity to response model.
         
