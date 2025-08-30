@@ -262,8 +262,7 @@ class WorkflowMapper:
             "current_step": current_step,
             "total_steps": total_steps,
             "current_step_name": current_step_name,
-            "elapsed_hours": elapsed_hours,
-            "output_data": run.output_data if hasattr(run, 'output_data') else None
+            "elapsed_hours": elapsed_hours
         })
         
         return base_dict
@@ -311,10 +310,8 @@ class WorkflowMapper:
             "can_approve": can_approve
         })
         
-        # Add timestamps at root level
+        # Add timestamps at root level (but not input/output data - those are in context/result)
         base_dict.update({
-            "input_data": step.context.get('input_data', {}) if hasattr(step, 'context') and step.context else {},
-            "output_data": step.result or {} if hasattr(step, 'result') else {},
             "created_at": WorkflowMapper._format_datetime(step.created_at if hasattr(step, 'created_at') else None),
             "updated_at": WorkflowMapper._format_datetime(step.updated_at if hasattr(step, 'updated_at') else None)
         })
@@ -349,12 +346,6 @@ class WorkflowMapper:
             run_dict["steps"].sort(key=lambda x: x.get("created_at") or "")
         else:
             run_dict["steps"] = []
-        
-        # Add additional detail fields
-        run_dict.update({
-            "input_data": run.input_data if hasattr(run, 'input_data') else {},
-            "entity_data": run.context.get("entity_data", {}) if hasattr(run, 'context') and run.context else {}
-        })
         
         return run_dict
     
