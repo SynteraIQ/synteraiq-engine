@@ -50,9 +50,9 @@ SERVICE_START_TIME = datetime.now()
 # ============================================================================
 
 @router.get(
-    "/",
+    "",
     response_model=HealthCheckResponse,
-    summary="Basic health check",
+    summary="Basic health check", 
     description="Quick health status check for load balancers and monitoring",
     tags=["monitoring"],
     responses={

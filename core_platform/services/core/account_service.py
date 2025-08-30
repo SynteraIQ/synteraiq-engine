@@ -10,7 +10,7 @@ This version demonstrates best practices for:
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, List
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -38,11 +38,13 @@ from core_platform.exceptions.business import (
 
 from core_platform.utils.logging import get_logger, log_timing, LogContext
 from core_platform.utils.database import DatabaseContext, with_retry
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
 
 
-class AccountService:
+class AccountService(BaseService):
     """
     Production-ready business logic for Accounts with improved patterns.
     
@@ -52,7 +54,340 @@ class AccountService:
     3. Explicit error handling with context
     4. Performance monitoring
     5. Retry logic for transient failures
+    6. Clean architecture with DTOs and ServiceResult
     """
+
+    def get_service_name(self) -> str:
+        """Return service name for logging and identification."""
+        return "AccountService"
+
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+
+    @log_timing("create_account_clean")
+    @with_retry(max_attempts=3)
+    async def create_account(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create account with admin user using clean architecture patterns.
+        
+        Args:
+            data: Validated input data from router/contract
+            
+        Returns:
+            ServiceResult with account creation outcome
+        """
+        logger.info(
+            "Creating account with admin",
+            extra={
+                'account_name': data.get('name'),
+                'admin_email': data.get('admin_email'),
+                'operation': 'create_account',
+                'request_id': data.get('request_id')
+            }
+        )
+
+        try:
+            # Extract and validate required fields
+            if not data.get('name') or len(data['name'].strip()) < 2:
+                raise ValidationException("Account name must be at least 2 characters")
+            
+            if not data.get('admin_email') or "@" not in data['admin_email']:
+                raise ValidationException("Valid admin email is required")
+            
+            # Call the existing implementation
+            account_data = {
+                "name": data['name'],
+                "display_name": data.get('display_name', data['name']),
+                "slug": data.get('slug'),
+                "description": data.get('description'),
+                "type": data.get('account_type', 'business'),
+                "primary_email": data.get('admin_email'),
+                "country": data.get('country', 'IND'),
+                "currency": data.get('currency', 'INR'),
+                "timezone": data.get('timezone', 'Asia/Kolkata'),
+                "language": data.get('language', 'en-IN'),
+                "subscription_tier": data.get('subscription_tier', 'trial'),
+                "max_workspaces": data.get('max_workspaces', 10),
+                "max_users": data.get('max_users', 50),
+                "ui_labels": data.get('ui_labels', {}),
+                "settings": data.get('settings', {}),
+                "metadata": data.get('metadata', {})
+            }
+
+            account, workspace_id, user_id, temp_password = await self.create_account_with_admin(
+                account_data=account_data,
+                admin_email=data['admin_email'],
+                admin_first_name=data['admin_first_name'],
+                admin_last_name=data['admin_last_name'],
+                admin_password=data.get('admin_password'),
+                default_workspace_name=data.get('default_workspace_name'),
+                request_id=data.get('request_id')
+            )
+
+            result_data = {
+                "account": {
+                    "id": str(account.id),
+                    "name": account.name,
+                    "display_name": account.display_name,
+                    "slug": account.slug,
+                    "type": account.type,
+                    "status": account.status
+                },
+                "workspace": {
+                    "id": str(workspace_id),
+                    "name": data.get('default_workspace_name', 'Default')
+                },
+                "admin_user": {
+                    "id": str(user_id),
+                    "email": data['admin_email'],
+                    "name": f"{data['admin_first_name']} {data['admin_last_name']}"
+                },
+                "temp_password": temp_password
+            }
+
+            return ServiceResult.success_result(
+                message="Account created successfully with admin user and default workspace",
+                data=result_data,
+                metadata={
+                    "operation_duration": "measured_by_decorator",
+                    "entities_created": ["account", "admin_user", "workspace"],
+                    "request_id": data.get('request_id')
+                }
+            )
+
+        except ValidationException as e:
+            logger.warning(f"Validation error during account creation: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except DuplicateResourceException as e:
+            logger.warning(f"Duplicate resource error: {e}")
+            return ServiceResult.error_result(
+                message="Resource already exists",
+                errors=[str(e)],
+                metadata={"duplicate_error": True}
+            )
+
+        except Exception as e:
+            logger.error(f"Unexpected error during account creation: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create account due to system error",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+
+    @log_timing("get_account_clean")
+    async def get_account_by_id(self, account_id: UUID, request_id: Optional[str] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get account by ID using clean architecture patterns.
+        
+        Args:
+            account_id: Account UUID
+            request_id: Optional request ID for tracing
+            
+        Returns:
+            ServiceResult with account data or error
+        """
+        logger.info(
+            f"Retrieving account: {account_id}",
+            extra={
+                'account_id': str(account_id),
+                'operation': 'get_account_by_id',
+                'request_id': request_id
+            }
+        )
+
+        try:
+            account = await self.get_account(account_id, request_id)
+
+            account_data = {
+                "id": str(account.id),
+                "name": account.name,
+                "display_name": account.display_name,
+                "slug": account.slug,
+                "description": account.description,
+                "type": account.type,
+                "status": account.status,
+                "primary_email": account.primary_email,
+                "country": account.country,
+                "currency": account.currency,
+                "timezone": account.timezone,
+                "language": account.language,
+                "subscription_tier": account.subscription_tier,
+                "max_workspaces": account.max_workspaces,
+                "max_users": account.max_users,
+                "settings": account.settings,
+                "ui_labels": account.ui_labels,
+                "created_at": account.created_at.isoformat() if account.created_at else None,
+                "updated_at": account.updated_at.isoformat() if account.updated_at else None
+            }
+
+            return ServiceResult.success_result(
+                message="Account retrieved successfully",
+                data={"account": account_data},
+                metadata={"request_id": request_id}
+            )
+
+        except ResourceNotFoundException as e:
+            logger.info(f"Account not found: {account_id}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["ACCOUNT_NOT_FOUND"],
+                metadata={"account_id": str(account_id)}
+            )
+
+        except Exception as e:
+            logger.error(f"Error retrieving account {account_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve account",
+                errors=["SYSTEM_ERROR"],
+                metadata={"account_id": str(account_id), "error_type": type(e).__name__}
+            )
+
+    @log_timing("update_account_clean")
+    @with_retry(max_attempts=2)
+    async def update_account_data(self, account_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update account using clean architecture patterns.
+        
+        Args:
+            account_id: Account UUID to update
+            data: Validated update data from router/contract
+            
+        Returns:
+            ServiceResult with update outcome
+        """
+        logger.info(
+            f"Updating account: {account_id}",
+            extra={
+                'account_id': str(account_id),
+                'operation': 'update_account',
+                'request_id': data.get('request_id')
+            }
+        )
+
+        try:
+            # Build update data from provided fields
+            update_data = {}
+            if 'name' in data:
+                update_data["name"] = data['name']
+            if 'display_name' in data:
+                update_data["display_name"] = data['display_name']
+            if 'description' in data:
+                update_data["description"] = data['description']
+            if 'settings' in data:
+                update_data["settings"] = data['settings']
+            if 'ui_labels' in data:
+                update_data["ui_labels"] = data['ui_labels']
+
+            if not update_data:
+                return ServiceResult.warning_result(
+                    message="No changes provided",
+                    warnings=["NO_CHANGES_PROVIDED"]
+                )
+
+            updated_account = await self.update_account(
+                account_id=account_id,
+                update_data=update_data,
+                request_id=data.get('request_id')
+            )
+
+            account_data = {
+                "id": str(updated_account.id),
+                "name": updated_account.name,
+                "display_name": updated_account.display_name,
+                "slug": updated_account.slug,
+                "description": updated_account.description,
+                "type": updated_account.type,
+                "status": updated_account.status,
+                "settings": updated_account.settings,
+                "ui_labels": updated_account.ui_labels,
+                "updated_at": updated_account.updated_at.isoformat() if updated_account.updated_at else None
+            }
+
+            return ServiceResult.success_result(
+                message="Account updated successfully",
+                data={"account": account_data},
+                metadata={
+                    "fields_updated": list(update_data.keys()),
+                    "request_id": input_dto.request_id
+                }
+            )
+
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["ACCOUNT_NOT_FOUND"],
+                metadata={"account_id": str(account_id)}
+            )
+
+        except Exception as e:
+            logger.error(f"Error updating account {account_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update account",
+                errors=["SYSTEM_ERROR"],
+                metadata={"account_id": str(account_id), "error_type": type(e).__name__}
+            )
+
+    @log_timing("check_slug_availability_clean")
+    async def check_slug(self, slug: str, request_id: Optional[str] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Check slug availability using clean architecture patterns.
+        
+        Args:
+            slug: Slug to check
+            request_id: Optional request ID for tracing
+            
+        Returns:
+            ServiceResult with availability status and suggestions
+        """
+        logger.info(
+            f"Checking slug availability: {slug}",
+            extra={
+                'slug': slug,
+                'operation': 'check_slug',
+                'request_id': request_id
+            }
+        )
+
+        try:
+            is_available, suggestions = await self.check_slug_availability(slug, request_id)
+
+            result_data = {
+                "slug": slug,
+                "available": is_available,
+                "suggestions": suggestions
+            }
+
+            if is_available:
+                return ServiceResult.success_result(
+                    message=f"Slug '{slug}' is available",
+                    data=result_data,
+                    metadata={"request_id": request_id}
+                )
+            else:
+                return ServiceResult.warning_result(
+                    message=f"Slug '{slug}' is not available",
+                    data=result_data,
+                    warnings=["SLUG_NOT_AVAILABLE"],
+                    metadata={"request_id": request_id}
+                )
+
+        except Exception as e:
+            logger.error(f"Error checking slug availability: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to check slug availability",
+                errors=["SYSTEM_ERROR"],
+                metadata={"slug": slug, "error_type": type(e).__name__}
+            )
+
+    # ========================================================================
+    # Original Methods (kept for backward compatibility)
+    # ========================================================================
 
     # ---------- Create ----------
 
