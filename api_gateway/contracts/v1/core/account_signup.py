@@ -261,24 +261,20 @@ class AccountSignupErrorResponse(BaseModel):
     
     class Config:
         json_schema_extra = {
-            "examples": {
-                "duplicate_email": {
-                    "value": {
-                        "success": False,
-                        "message": "Email already registered",
-                        "code": "DUPLICATE_EMAIL",
-                        "field": "admin_email",
-                        "suggestions": ["Try using a different email address"]
-                    }
+            "examples": [
+                {
+                    "success": False,
+                    "message": "Email already registered",
+                    "code": "DUPLICATE_EMAIL",
+                    "field": "admin_email",
+                    "suggestions": ["Try using a different email address"]
                 },
-                "duplicate_company": {
-                    "value": {
-                        "success": False,
-                        "message": "Company name already exists",
-                        "code": "DUPLICATE_COMPANY",
-                        "field": "company_name",
-                        "suggestions": ["GMR Group 2", "GMR Group India", "GMR Infrastructure"]
-                    }
+                {
+                    "success": False,
+                    "message": "Company name already exists",
+                    "code": "DUPLICATE_COMPANY",
+                    "field": "company_name",
+                    "suggestions": ["GMR Group 2", "GMR Group India", "GMR Infrastructure"]
                 }
-            }
+            ]
         }

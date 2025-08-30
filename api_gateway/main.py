@@ -26,19 +26,19 @@ logger = logging.getLogger(__name__)
 
 # Routers
 from api_gateway.routers.core.account import router as account_router
-from api_gateway.routers.core.account_enhanced import router as account_enhanced_router
+# from api_gateway.routers.core.account_enhanced import router as account_enhanced_router  # Consolidated into account.py
 from api_gateway.routers.core.auth import router as auth_router
 from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
-from api_gateway.routers.core.role import router as role_router
-from api_gateway.routers.core.rbac import router as rbac_router
+from api_gateway.routers.core.role import router as role_router  # Clean version without Pydantic in signatures
+# from api_gateway.routers.core.rbac import router as rbac_router  # Functionality handled by role router
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
 
 # Workflow routers  
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
 from api_gateway.routers.workflow.definition import router as workflow_definition_router
-from api_gateway.routers.workflow.approval import router as workflow_approval_router
+# from api_gateway.routers.workflow.approval import router as workflow_approval_router  # Not needed - using CapEx approval instead
 
 # Other routers
 from api_gateway.routers.analytics import router as analytics_router
@@ -355,9 +355,9 @@ API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
 
 app.include_router(health_router,     prefix=API_V1_STR)
 app.include_router(auth_router,       prefix=API_V1_STR)
-app.include_router(rbac_router)  # RBAC router with its own prefix
+# app.include_router(rbac_router)  # Functionality handled by role router
 app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
-app.include_router(account_enhanced_router, prefix=f"{API_V1_STR}/core")  # Enhanced account with RBAC
+# app.include_router(account_enhanced_router, prefix=f"{API_V1_STR}/core")  # Consolidated into account.py
 app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
@@ -367,7 +367,7 @@ app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["Cap
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
 app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
-app.include_router(workflow_approval_router,   prefix=API_V1_STR, tags=["Workflow Approval"])
+# app.include_router(workflow_approval_router,   prefix=API_V1_STR, tags=["Workflow Approval"])  # Not needed - using CapEx approval instead
 
 # Other routers
 app.include_router(analytics_router,  prefix=API_V1_STR, tags=["Analytics"])

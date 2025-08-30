@@ -142,28 +142,29 @@ async def reject_request(
     
     return {"success": True, "message": "Rejection successful", "data": result}
 
-@router.get("/pending", response_model=PendingApprovalSummary)
-async def get_pending_approvals(
-    current_user: Dict = Depends(get_current_user_account),
-    urgent_only: bool = Query(False, description="Only show urgent approvals"),
-    workflow_id: Optional[str] = Query(None, description="Filter by workflow run ID")
-) -> PendingApprovalSummary:
-    """
-    Get all pending approvals for the current user.
-    
-    Returns approvals where the user is the designated approver.
-    """
-    user_id = current_user["user_id"]
-    user_email = current_user.get("email", "")
-    
-    # Get all pending approvals for this user
-    # In production, this would query the database
-    all_approvals = []
-    urgent_approvals = []
-    
-    # For now, using in-memory state manager
-    # In production, filter by user in database query
-    for request_id, approval in approval_state_manager._approvals.items():
+# TEMPORARILY DISABLED - approval_state_manager not implemented
+# @router.get("/pending", response_model=PendingApprovalSummary)
+# async def get_pending_approvals(
+#     current_user: Dict = Depends(get_current_user_account),
+#     urgent_only: bool = Query(False, description="Only show urgent approvals"),
+#     workflow_id: Optional[str] = Query(None, description="Filter by workflow run ID")
+# ) -> PendingApprovalSummary:
+#     """
+#     Get all pending approvals for the current user.
+#     
+#     Returns approvals where the user is the designated approver.
+#     """
+#     user_id = current_user["user_id"]
+#     user_email = current_user.get("email", "")
+#     
+#     # Get all pending approvals for this user
+#     # In production, this would query the database
+#     all_approvals = []
+#     urgent_approvals = []
+#     
+#     # For now, using in-memory state manager
+#     # In production, filter by user in database query
+#     for request_id, approval in approval_state_manager._approvals.items():
         # Check if user is the approver
         if approval.approver in [user_id, user_email]:
             if approval.status.value == "pending":
@@ -201,17 +202,18 @@ async def get_pending_approvals(
         approvals=approvals_to_return
     )
 
-@router.get("/{request_id}", response_model=ApprovalResponse)
-async def get_approval_details(
-    request_id: str,
-    current_user: Dict = Depends(get_current_user_account)
-) -> ApprovalResponse:
-    """
-    Get details of a specific approval request.
-    
-    Users can only view approvals they are involved with.
-    """
-    approval = await approval_state_manager.get_approval_request(request_id)
+# TEMPORARILY DISABLED - approval_state_manager not implemented
+# @router.get("/{request_id}", response_model=ApprovalResponse)
+# async def get_approval_details(
+#     request_id: str,
+#     current_user: Dict = Depends(get_current_user_account)
+# ) -> ApprovalResponse:
+#     """
+#     Get details of a specific approval request.
+#     
+#     Users can only view approvals they are involved with.
+#     """
+#     approval = await approval_state_manager.get_approval_request(request_id)
     
     if not approval:
         raise HTTPException(status_code=404, detail="Approval request not found")
@@ -244,20 +246,21 @@ async def get_approval_details(
         context=approval.context
     )
 
-@router.post("/{request_id}/decide")
-async def submit_approval_decision(
-    request_id: str,
-    decision: ApprovalDecisionRequest,
-    current_user: Dict = Depends(get_current_user_account),
-    auto_resume: bool = Query(True, description="Automatically resume workflow after decision")
-) -> Dict[str, Any]:
-    """
-    Submit an approval decision (approve or reject).
-    
-    Only the designated approver can make decisions.
-    """
-    # Get the approval request
-    approval = await approval_state_manager.get_approval_request(request_id)
+# TEMPORARILY DISABLED - approval_state_manager not implemented
+# @router.post("/{request_id}/decide")
+# async def submit_approval_decision(
+#     request_id: str,
+#     decision: ApprovalDecisionRequest,
+#     current_user: Dict = Depends(get_current_user_account),
+#     auto_resume: bool = Query(True, description="Automatically resume workflow after decision")
+# ) -> Dict[str, Any]:
+#     """
+#     Submit an approval decision (approve or reject).
+#     
+#     Only the designated approver can make decisions.
+#     """
+#     # Get the approval request
+#     approval = await approval_state_manager.get_approval_request(request_id)
     
     if not approval:
         raise HTTPException(status_code=404, detail="Approval request not found")
@@ -319,19 +322,20 @@ async def submit_approval_decision(
     
     return result
 
-@router.post("/{request_id}/delegate")
-async def delegate_approval(
-    request_id: str,
-    delegation: ApprovalDelegationRequest,
-    current_user: Dict = Depends(get_current_user_account)
-) -> Dict[str, Any]:
-    """
-    Delegate an approval to another user.
-    
-    Only the current approver can delegate.
-    """
-    # Get the approval request
-    approval = await approval_state_manager.get_approval_request(request_id)
+# TEMPORARILY DISABLED - approval_state_manager not implemented
+# @router.post("/{request_id}/delegate")
+# async def delegate_approval(
+#     request_id: str,
+#     delegation: ApprovalDelegationRequest,
+#     current_user: Dict = Depends(get_current_user_account)
+# ) -> Dict[str, Any]:
+#     """
+#     Delegate an approval to another user.
+#     
+#     Only the current approver can delegate.
+#     """
+#     # Get the approval request
+#     approval = await approval_state_manager.get_approval_request(request_id)
     
     if not approval:
         raise HTTPException(status_code=404, detail="Approval request not found")
@@ -376,17 +380,18 @@ async def delegate_approval(
         "new_approver": delegation.delegate_to
     }
 
-@router.get("/workflow/{workflow_run_id}/pending")
-async def get_workflow_pending_approvals(
-    workflow_run_id: str,
-    current_user: Dict = Depends(get_current_user_account)
-) -> List[ApprovalResponse]:
-    """
-    Get all pending approvals for a specific workflow.
-    
-    Useful for workflow status pages.
-    """
-    approvals = await approval_state_manager.get_workflow_approvals(workflow_run_id)
+# TEMPORARILY DISABLED - approval_state_manager not implemented
+# @router.get("/workflow/{workflow_run_id}/pending")
+# async def get_workflow_pending_approvals(
+#     workflow_run_id: str,
+#     current_user: Dict = Depends(get_current_user_account)
+# ) -> List[ApprovalResponse]:
+#     """
+#     Get all pending approvals for a specific workflow.
+#     
+#     Useful for workflow status pages.
+#     """
+#     approvals = await approval_state_manager.get_workflow_approvals(workflow_run_id)
     
     # Filter for pending approvals
     pending_approvals = []
@@ -407,18 +412,19 @@ async def get_workflow_pending_approvals(
     
     return pending_approvals
 
-@router.post("/workflow/{workflow_run_id}/resume")
-async def resume_paused_workflow(
-    workflow_run_id: str,
-    current_user: Dict = Depends(get_current_user_account)
-) -> Dict[str, Any]:
-    """
-    Manually resume a paused workflow.
-    
-    Checks if all required approvals are complete.
-    """
-    # Get workflow execution state
-    result = await execution_manager.get_execution_state(workflow_run_id)
+# TEMPORARILY DISABLED - execution_manager not implemented
+# @router.post("/workflow/{workflow_run_id}/resume")
+# async def resume_paused_workflow(
+#     workflow_run_id: str,
+#     current_user: Dict = Depends(get_current_user_account)
+# ) -> Dict[str, Any]:
+#     """
+#     Manually resume a paused workflow.
+#     
+#     Checks if all required approvals are complete.
+#     """
+#     # Get workflow execution state
+#     result = await execution_manager.get_execution_state(workflow_run_id)
     
     if not result:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -458,34 +464,35 @@ async def resume_paused_workflow(
 
 # --- Webhooks for External Systems ---
 
-@router.post("/webhook/approval-update")
-async def handle_external_approval_webhook(
-    request_id: str,
-    approved: bool,
-    decided_by: str,
-    comment: Optional[str] = None,
-    api_key: str = Query(..., description="API key for authentication")
-) -> Dict[str, Any]:
-    """
-    Webhook endpoint for external systems to update approval decisions.
-    
-    This allows integration with external approval systems.
-    """
-    # Validate API key (in production, use proper authentication)
-    # if not validate_api_key(api_key):
-    #     raise HTTPException(status_code=401, detail="Invalid API key")
-    
-    # Handle the approval decision
-    result = await handle_approval_decision(
-        request_id=request_id,
-        approved=approved,
-        decided_by=decided_by,
-        comment=comment
-    )
-    
-    if result["success"]:
-        # Get the approval to find workflow ID
-        approval = await approval_state_manager.get_approval_request(request_id)
+# TEMPORARILY DISABLED - handle_approval_decision and approval_state_manager not implemented
+# @router.post("/webhook/approval-update")
+# async def handle_external_approval_webhook(
+#     request_id: str,
+#     approved: bool,
+#     decided_by: str,
+#     comment: Optional[str] = None,
+#     api_key: str = Query(..., description="API key for authentication")
+# ) -> Dict[str, Any]:
+#     """
+#     Webhook endpoint for external systems to update approval decisions.
+#     
+#     This allows integration with external approval systems.
+#     """
+#     # Validate API key (in production, use proper authentication)
+#     # if not validate_api_key(api_key):
+#     #     raise HTTPException(status_code=401, detail="Invalid API key")
+#     
+#     # Handle the approval decision
+#     result = await handle_approval_decision(
+#         request_id=request_id,
+#         approved=approved,
+#         decided_by=decided_by,
+#         comment=comment
+#     )
+#     
+#     if result["success"]:
+#         # Get the approval to find workflow ID
+#         approval = await approval_state_manager.get_approval_request(request_id)
         
         if approval:
             # Attempt to resume workflow

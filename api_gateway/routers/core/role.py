@@ -1,20 +1,23 @@
 """
-Role Router for API Gateway - Simplified
+Role Router - Clean Architecture
+
+No Pydantic models in router signatures.
+Uses plain dictionaries for request/response.
+Validation through dedicated validator layer.
 """
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status, Body
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
-from api_gateway.dependencies.auth import get_current_user
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.core.rbac import Role
-from core_platform.services.core.rbac_service import RbacService
+from core_platform.services.core.role_service import RoleService
+from api_gateway.mappers.core.role_mapper import RoleMapper
+from api_gateway.validators.role_validator import RoleValidator
 from core_platform.exceptions import (
     ResourceNotFoundException,
     DuplicateResourceException,
@@ -24,82 +27,44 @@ from core_platform.exceptions import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/roles", tags=["Roles"])
 
-# ============================================================================
-# Request/Response Models
-# ============================================================================
-
-class RoleCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    permissions: List[str] = []
-
-class RoleResponse(BaseModel):
-    id: UUID
-    name: str
-    description: Optional[str]
-    permissions: List[str]
-    is_system_role: bool
-    is_active: bool
-    account_id: Optional[UUID]
-    created_at: str
-    updated_at: str
-
-class UserRoleAssignment(BaseModel):
-    user_id: UUID
-    role_id: UUID
-    scope: str = "account"  # global, account, workspace
-    workspace_id: Optional[UUID] = None
 
 # ============================================================================
 # Endpoints
 # ============================================================================
 
-@router.get("/", response_model=List[RoleResponse])
+@router.get("/")
 async def list_roles(
+    include_system: bool = True,
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
-):
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
     """List all roles available to the current account."""
     try:
-        account_id = UUID(current_user["account_id"])
+        service = RoleService(session)
         
-        # Query roles directly - both system roles and account-specific roles
-        stmt = select(Role).where(
-            (Role.account_id == account_id) | (Role.is_system_role == True)
+        roles = await service.list_roles(
+            account_id=current_user.account_id,
+            include_system=include_system
         )
-        result = await session.execute(stmt)
-        roles = result.scalars().all()
         
-        return [
-            RoleResponse(
-                id=role.id,
-                name=role.name,
-                description=role.description,
-                permissions=role.permissions or [],
-                is_system_role=role.is_system_role,
-                is_active=role.is_active,
-                account_id=role.account_id,
-                created_at=role.created_at.isoformat(),
-                updated_at=role.updated_at.isoformat()
-            )
-            for role in roles
-        ]
+        # Transform to response format
+        return RoleMapper.to_list_response(roles)
+        
     except Exception as e:
         logger.error(f"Error listing roles: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/{role_id}", response_model=RoleResponse)
+
+@router.get("/{role_id}")
 async def get_role(
     role_id: UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
-):
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Get a specific role by ID."""
     try:
-        # Query role directly
-        stmt = select(Role).where(Role.id == role_id)
-        result = await session.execute(stmt)
-        role = result.scalar_one_or_none()
+        service = RoleService(session)
+        role = await service.get_role(role_id)
         
         if not role:
             raise HTTPException(
@@ -109,136 +74,212 @@ async def get_role(
         
         # Check access - system roles are accessible to all, custom roles only to same account
         if not role.is_system_role and role.account_id:
-            if str(role.account_id) != current_user["account_id"]:
+            if role.account_id != current_user.account_id:
                 raise HTTPException(
                     status_code=403,
                     detail="Access denied to this role"
                 )
         
-        return RoleResponse(
-            id=role.id,
-            name=role.name,
-            description=role.description,
-            permissions=role.permissions or [],
-            is_system_role=role.is_system_role,
-            is_active=role.is_active,
-            account_id=role.account_id,
-            created_at=role.created_at.isoformat(),
-            updated_at=role.updated_at.isoformat()
-        )
+        # Transform to response format
+        return RoleMapper.to_response_dict(role)
+        
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error getting role: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/", response_model=RoleResponse, status_code=201)
+
+@router.post("/", status_code=201)
 async def create_role(
-    role_data: RoleCreate,
+    request_body: Dict[str, Any] = Body(...),
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
-):
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Create a new custom role for the account."""
     try:
-        service = RbacService(session)
+        if not current_user.account_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Account ID is required to create roles"
+            )
+        
+        # Validate request using validator
+        is_valid, validated_data, error_msg = RoleValidator.validate_create(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Validation error: {error_msg}"
+            )
+        
+        service = RoleService(session)
         
         role = await service.create_role(
-            name=role_data.name,
-            description=role_data.description,
-            permissions=role_data.permissions,
-            account_id=UUID(current_user["account_id"]),
-            created_by=UUID(current_user["user_id"])
+            name=validated_data["name"],
+            account_id=current_user.account_id,
+            description=validated_data.get("description"),
+            permissions=validated_data.get("permissions", []),
+            created_by=current_user.id
         )
         
-        return RoleResponse(
-            id=role.id,
-            name=role.name,
-            description=role.description,
-            permissions=role.permissions or [],
-            is_system_role=role.is_system_role,
-            is_active=role.is_active,
-            account_id=role.account_id,
-            created_at=role.created_at.isoformat(),
-            updated_at=role.updated_at.isoformat()
-        )
+        # Transform to response format
+        return RoleMapper.to_response_dict(role)
+        
     except DuplicateResourceException as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValidationException as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error creating role: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/assign", status_code=204)
+
+@router.post("/assign")
 async def assign_role_to_user(
-    assignment: UserRoleAssignment,
+    request_body: Dict[str, Any] = Body(...),
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
-):
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Assign a role to a user."""
     try:
-        service = RbacService(session)
+        # Validate request
+        is_valid, validated_data, error_msg = RoleValidator.validate_assign(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Validation error: {error_msg}"
+            )
+        
+        service = RoleService(session)
+        
+        # Get role name for response
+        role = await service.get_role(UUID(validated_data["role_id"]))
         
         await service.assign_role_to_user(
-            user_id=assignment.user_id,
-            role_id=assignment.role_id,
-            scope=assignment.scope,
-            workspace_id=assignment.workspace_id,
-            assigned_by=UUID(current_user["user_id"])
+            user_id=UUID(validated_data["user_id"]),
+            role_id=UUID(validated_data["role_id"]),
+            scope=validated_data.get("scope", "account"),
+            workspace_id=UUID(validated_data["workspace_id"]) if validated_data.get("workspace_id") else None,
+            assigned_by=current_user.id
         )
+        
+        return {
+            "success": True,
+            "message": "Role assigned successfully",
+            "user_id": validated_data["user_id"],
+            "role_id": validated_data["role_id"],
+            "role_name": role.name if role else None
+        }
+        
     except ValidationException as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error assigning role: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.delete("/assign", status_code=204)
+
+@router.delete("/assign")
 async def remove_role_from_user(
     user_id: UUID,
     role_id: UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
-):
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Remove a role from a user."""
     try:
-        service = RbacService(session)
+        service = RoleService(session)
         
-        await service.remove_role_from_user(
+        success = await service.remove_role_from_user(
             user_id=user_id,
             role_id=role_id
         )
+        
+        return {
+            "success": success,
+            "message": "Role removed successfully" if success else "Failed to remove role"
+        }
+        
     except ResourceNotFoundException as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error removing role: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.get("/user/{user_id}", response_model=List[RoleResponse])
+
+@router.get("/user/{user_id}")
 async def get_user_roles(
     user_id: UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user)
-):
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Get all roles assigned to a user."""
     try:
-        service = RbacService(session)
-        
+        service = RoleService(session)
         roles = await service.get_user_roles(user_id)
         
-        return [
-            RoleResponse(
-                id=role.id,
-                name=role.name,
-                description=role.description,
-                permissions=role.permissions or [],
-                is_system_role=role.is_system_role,
-                is_active=role.is_active,
-                account_id=role.account_id,
-                created_at=role.created_at.isoformat(),
-                updated_at=role.updated_at.isoformat()
-            )
-            for role in roles
-        ]
+        return {
+            "user_id": str(user_id),
+            "roles": [RoleMapper.to_response_dict(role) for role in roles],
+            "total": len(roles)
+        }
+        
     except Exception as e:
         logger.error(f"Error getting user roles: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
+# Permission Check Endpoint (for UI compatibility)
+# ============================================================================
+
+@router.post("/permission-check")
+async def check_permission(
+    request_body: Dict[str, Any] = Body(...),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Check if a user has a specific permission.
+    
+    This endpoint is used by the UI to check permissions dynamically.
+    """
+    try:
+        # Validate request
+        is_valid, validated_data, error_msg = RoleValidator.validate_permission_check(request_body)
+        if not is_valid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Validation error: {error_msg}"
+            )
+        
+        # Use current user's ID if not specified
+        user_id = UUID(validated_data["user_id"]) if validated_data.get("user_id") else current_user.id
+        
+        # Initialize Role service
+        service = RoleService(session)
+        
+        # Check permission
+        has_permission, role_names, message = await service.check_user_permission(
+            user_id=user_id,
+            permission_key=validated_data["permission_key"],
+            resource_type=validated_data.get("resource_type"),
+            resource_id=UUID(validated_data["resource_id"]) if validated_data.get("resource_id") else None
+        )
+        
+        return {
+            "has_permission": has_permission,
+            "permission_key": validated_data["permission_key"],
+            "user_id": str(user_id),
+            "roles": role_names,
+            "message": message
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error checking permission: {e}")
         raise HTTPException(status_code=500, detail=str(e))
