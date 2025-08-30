@@ -70,7 +70,7 @@ async def list_all_approvals(
         
         # Get approvals from service
         approval_service = ApprovalService(session)
-        approvals = await approval_service.list_user_approvals(
+        result = await approval_service.list_user_approvals(
             user_id=current_user.id,
             workspace_id=current_user.workspace_id,
             status=status_filter,
@@ -81,26 +81,26 @@ async def list_all_approvals(
         
         # Transform to response format
         items = []
-        for approval in approvals:
+        for approval in result.get("approvals", []):
             items.append({
-                "proposal_id": str(approval.proposal_id),
-                "title": approval.proposal_title or "Untitled Proposal",
-                "amount": approval.proposal_amount,
-                "category": approval.category,
-                "status": approval.status,
-                "priority": approval.priority,
-                "submitted_at": approval.created_at.isoformat(),
-                "approver": approval.approver_name,
-                "current_level": approval.approval_level
+                "proposal_id": approval.get("proposal_id", approval.get("id")),
+                "title": approval.get("name", "Untitled Proposal"),
+                "amount": approval.get("amount", 0),
+                "category": approval.get("category", ""),
+                "status": approval.get("status", ""),
+                "priority": approval.get("priority", "medium"),
+                "submitted_at": approval.get("submitted_at") or approval.get("created_at", ""),
+                "approver": approval.get("requester_name", "Unknown"),
+                "current_level": approval.get("current_step", "Pending")
             })
         
         return {
             "items": items,
-            "total": len(items),
+            "total": result.get("total_count", 0),
             "page": page,
             "page_size": page_size,
-            "has_next": len(items) == page_size,
-            "has_prev": page > 1
+            "has_next": result.get("has_next", False),
+            "has_prev": result.get("has_prev", False)
         }
         
     except HTTPException:
