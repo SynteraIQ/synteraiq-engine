@@ -12,7 +12,16 @@ from sqlalchemy import select, and_, or_
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
+from core_platform.utils.logging import get_logger, log_timing
+from core_platform.exceptions.business import (
+    ValidationException,
+    ResourceNotFoundException,
+    DuplicateResourceException
+)
+
+logger = get_logger(__name__)
 
 
 class CapExProposalService(BaseService):
@@ -29,6 +38,226 @@ class CapExProposalService(BaseService):
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "CapExProposalService"
+    
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+    
+    @log_timing("create_proposal_clean")
+    @transactional()
+    async def create_proposal_v2(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create a new CapEx proposal using clean architecture patterns.
+        
+        Args:
+            data: Validated proposal data from router/contract
+            
+        Returns:
+            ServiceResult with created proposal data
+        """
+        logger.info(
+            "Creating new CapEx proposal",
+            extra={
+                'proposal_name': data.get('name'),
+                'workspace_id': str(data.get('workspace_id')),
+                'category': data.get('category'),
+                'amount': data.get('amount')
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('name'):
+                raise ValidationException("Proposal name is required")
+            if not data.get('workspace_id'):
+                raise ValidationException("Workspace ID is required")
+            if not data.get('amount') or data['amount'] <= 0:
+                raise ValidationException("Valid amount is required")
+            
+            # Call existing create_proposal method
+            proposal = await self.create_proposal(
+                session=self.session,
+                name=data['name'],
+                description=data.get('description', ''),
+                requested_amount=data['amount'],
+                category=data.get('category', 'unbudgeted'),
+                priority=data.get('priority', 'medium'),
+                justification=data.get('justification', ''),
+                workspace_id=data['workspace_id'],
+                created_by=data['created_by'],
+                aop_project_id=data.get('aop_project_id'),
+                department_id=data.get('department_id'),
+                department_name=data.get('department_name'),
+                **{k: v for k, v in data.items() if k not in [
+                    'name', 'description', 'amount', 'category', 'priority',
+                    'justification', 'workspace_id', 'created_by', 
+                    'aop_project_id', 'department_id', 'department_name'
+                ]}
+            )
+            
+            # Prepare response data
+            result_data = {
+                "proposal": {
+                    "id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "name": proposal.name,
+                    "description": proposal.description,
+                    "amount": float(proposal.amount),
+                    "category": proposal.category,
+                    "priority": proposal.priority,
+                    "status": proposal.status,
+                    "department_id": str(proposal.department_id) if proposal.department_id else None,
+                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
+                    "workspace_id": str(proposal.workspace_id),
+                    "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
+                    "created_by": str(proposal.created_by)
+                }
+            }
+            
+            return ServiceResult.success_result(
+                message="Proposal created successfully",
+                data=result_data,
+                metadata={
+                    "proposal_no": proposal.proposal_no,
+                    "status": proposal.status
+                }
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error creating proposal: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error creating proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create proposal",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_proposal_clean")
+    async def get_proposal_v2(self, proposal_id: UUID, workspace_id: Optional[UUID] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get a proposal by ID using clean architecture patterns.
+        
+        Args:
+            proposal_id: Proposal UUID
+            workspace_id: Optional workspace ID for validation
+            
+        Returns:
+            ServiceResult with proposal data
+        """
+        logger.info(f"Retrieving proposal: {proposal_id}")
+        
+        try:
+            proposal = await self.get_proposal(proposal_id, workspace_id)
+            
+            if not proposal:
+                raise ResourceNotFoundException(f"Proposal {proposal_id} not found")
+            
+            # Prepare response data
+            result_data = {
+                "proposal": {
+                    "id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "name": proposal.name,
+                    "description": proposal.description,
+                    "amount": float(proposal.amount),
+                    "category": proposal.category,
+                    "priority": proposal.priority,
+                    "status": proposal.status,
+                    "justification": proposal.justification,
+                    "department_id": str(proposal.department_id) if proposal.department_id else None,
+                    "aop_project_id": str(proposal.aop_project_id) if proposal.aop_project_id else None,
+                    "workspace_id": str(proposal.workspace_id),
+                    "workflow_run_id": str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
+                    "created_at": proposal.created_at.isoformat() if proposal.created_at else None,
+                    "created_by": str(proposal.created_by),
+                    "updated_at": proposal.updated_at.isoformat() if proposal.updated_at else None
+                }
+            }
+            
+            return ServiceResult.success_result(
+                message="Proposal retrieved successfully",
+                data=result_data,
+                metadata={"proposal_id": str(proposal_id)}
+            )
+            
+        except ResourceNotFoundException as e:
+            logger.info(f"Proposal not found: {proposal_id}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["PROPOSAL_NOT_FOUND"],
+                metadata={"proposal_id": str(proposal_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving proposal {proposal_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve proposal",
+                errors=["SYSTEM_ERROR"],
+                metadata={"proposal_id": str(proposal_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("list_proposals_clean")
+    async def list_proposals_v2(self, filters: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        List proposals with filters using clean architecture patterns.
+        
+        Args:
+            filters: Filter criteria (workspace_id, status, category, etc.)
+            
+        Returns:
+            ServiceResult with proposals list
+        """
+        logger.info(
+            "Listing proposals",
+            extra={'filters': filters}
+        )
+        
+        try:
+            # Validate required filters
+            if not filters.get('workspace_id'):
+                raise ValidationException("Workspace ID is required")
+            
+            # Call existing list_proposals method
+            result = await self.list_proposals(
+                workspace_id=filters['workspace_id'],
+                status=filters.get('status'),
+                category=filters.get('category'),
+                created_by=filters.get('created_by'),
+                limit=filters.get('limit', 50),
+                offset=filters.get('offset', 0)
+            )
+            
+            return ServiceResult.success_result(
+                message="Proposals retrieved successfully",
+                data=result,
+                metadata={
+                    "total_count": result.get('total_count', 0),
+                    "filters_applied": list(filters.keys())
+                }
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error listing proposals: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing proposals: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list proposals",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
     
     async def resolve_department_id(
         self,

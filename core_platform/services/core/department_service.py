@@ -15,19 +15,445 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_
 from sqlalchemy.orm import selectinload
 
-from core_platform.utils.logging import get_logger
+from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.core import Department
 from core_platform.exceptions import ValidationException, BusinessException
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
 
 
-class DepartmentService:
-    """Service for managing departments."""
+class DepartmentService(BaseService):
+    """Service for managing departments with clean architecture patterns."""
     
     def __init__(self, session: AsyncSession):
         """Initialize service with database session."""
+        super().__init__(session)
         self.session = session
+    
+    def get_service_name(self) -> str:
+        """Return service name for logging and identification."""
+        return "DepartmentService"
+    
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+    
+    @log_timing("create_department_clean")
+    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create a new department using clean architecture patterns.
+        
+        Args:
+            data: Validated input data from router/contract
+            
+        Returns:
+            ServiceResult with created department data
+        """
+        logger.info(
+            "Creating department",
+            extra={
+                'department_name': data.get('name'),
+                'account_id': data.get('account_id'),
+                'operation': 'create_department'
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('name'):
+                raise ValidationException("Department name is required")
+            if not data.get('account_id'):
+                raise ValidationException("Account ID is required")
+            if not data.get('user_id'):
+                raise ValidationException("User ID is required")
+            
+            # Generate code if not provided
+            code = data.get('code') or self._generate_code(data['name'])
+            
+            # Create department
+            department = await self.create_department(
+                account_id=data['account_id'],
+                name=data['name'],
+                code=code,
+                user_id=data['user_id'],
+                description=data.get('description'),
+                parent_id=data.get('parent_id'),
+                manager_id=data.get('manager_id'),
+                cost_center=data.get('cost_center')
+            )
+            
+            department_data = {
+                "id": str(department.id),
+                "name": department.name,
+                "code": department.code,
+                "description": department.description,
+                "parent_id": str(department.parent_id) if department.parent_id else None,
+                "manager_id": str(department.manager_id) if department.manager_id else None,
+                "cost_center": department.cost_center,
+                "is_active": department.is_active,
+                "created_at": department.created_at.isoformat() if department.created_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Department created successfully",
+                data={"department": department_data},
+                metadata={"department_id": str(department.id)}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except BusinessException as e:
+            logger.warning(f"Business rule violation: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["BUSINESS_RULE_VIOLATION"],
+                metadata={"business_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Unexpected error creating department: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_department_clean")
+    async def get_by_id(self, department_id: UUID, account_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get department by ID using clean architecture patterns.
+        
+        Args:
+            department_id: Department UUID
+            account_id: Account UUID for security
+            
+        Returns:
+            ServiceResult with department data
+        """
+        logger.info(
+            f"Retrieving department: {department_id}",
+            extra={
+                'department_id': str(department_id),
+                'account_id': str(account_id),
+                'operation': 'get_department_by_id'
+            }
+        )
+        
+        try:
+            department = await self.get_department(department_id, account_id)
+            
+            if not department:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["DEPARTMENT_NOT_FOUND"],
+                    metadata={"department_id": str(department_id)}
+                )
+            
+            department_data = {
+                "id": str(department.id),
+                "name": department.name,
+                "code": department.code,
+                "description": department.description,
+                "parent_id": str(department.parent_id) if department.parent_id else None,
+                "manager_id": str(department.manager_id) if department.manager_id else None,
+                "cost_center": department.cost_center,
+                "is_active": department.is_active,
+                "created_at": department.created_at.isoformat() if department.created_at else None,
+                "updated_at": department.updated_at.isoformat() if department.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Department retrieved successfully",
+                data={"department": department_data},
+                metadata={"department_id": str(department_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving department {department_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("update_department_clean")
+    async def update(self, department_id: UUID, account_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update department using clean architecture patterns.
+        
+        Args:
+            department_id: Department UUID
+            account_id: Account UUID for validation
+            data: Validated update data from router/contract
+            
+        Returns:
+            ServiceResult with updated department data
+        """
+        logger.info(
+            f"Updating department: {department_id}",
+            extra={
+                'department_id': str(department_id),
+                'account_id': str(account_id),
+                'operation': 'update_department'
+            }
+        )
+        
+        try:
+            if not data.get('user_id'):
+                raise ValidationException("User ID is required for update")
+            
+            # Remove user_id from update_data
+            user_id = data.pop('user_id')
+            
+            updated_department = await self.update_department(
+                department_id=department_id,
+                account_id=account_id,
+                user_id=user_id,
+                update_data=data
+            )
+            
+            if not updated_department:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["DEPARTMENT_NOT_FOUND"],
+                    metadata={"department_id": str(department_id)}
+                )
+            
+            department_data = {
+                "id": str(updated_department.id),
+                "name": updated_department.name,
+                "code": updated_department.code,
+                "description": updated_department.description,
+                "parent_id": str(updated_department.parent_id) if updated_department.parent_id else None,
+                "manager_id": str(updated_department.manager_id) if updated_department.manager_id else None,
+                "cost_center": updated_department.cost_center,
+                "is_active": updated_department.is_active,
+                "updated_at": updated_department.updated_at.isoformat() if updated_department.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Department updated successfully",
+                data={"department": department_data},
+                metadata={
+                    "department_id": str(department_id),
+                    "fields_updated": list(data.keys())
+                }
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error updating department {department_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("list_departments_clean")
+    async def list(self, account_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        List departments using clean architecture patterns.
+        
+        Args:
+            account_id: Account UUID
+            filters: Optional filters (is_active, parent_id, limit, offset)
+            
+        Returns:
+            ServiceResult with list of departments
+        """
+        logger.info(
+            "Listing departments",
+            extra={
+                'account_id': str(account_id),
+                'filters': filters,
+                'operation': 'list_departments'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            departments = await self.list_departments(
+                account_id=account_id,
+                is_active=filters.get('is_active'),
+                parent_id=filters.get('parent_id'),
+                limit=filters.get('limit', 100),
+                offset=filters.get('offset', 0)
+            )
+            
+            departments_data = []
+            for dept in departments:
+                departments_data.append({
+                    "id": str(dept.id),
+                    "name": dept.name,
+                    "code": dept.code,
+                    "description": dept.description,
+                    "parent_id": str(dept.parent_id) if dept.parent_id else None,
+                    "manager_id": str(dept.manager_id) if dept.manager_id else None,
+                    "cost_center": dept.cost_center,
+                    "is_active": dept.is_active,
+                    "created_at": dept.created_at.isoformat() if dept.created_at else None
+                })
+            
+            return ServiceResult.success_result(
+                message="Departments retrieved successfully",
+                data={
+                    "departments": departments_data,
+                    "total": len(departments_data)
+                },
+                metadata={
+                    "account_id": str(account_id),
+                    "filters_applied": list(filters.keys())
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing departments: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list departments",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("delete_department_clean")
+    async def delete(self, department_id: UUID, account_id: UUID, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Soft delete department using clean architecture patterns.
+        
+        Args:
+            department_id: Department UUID
+            account_id: Account UUID for validation
+            user_id: User performing deletion
+            
+        Returns:
+            ServiceResult with deletion status
+        """
+        logger.info(
+            f"Deleting department: {department_id}",
+            extra={
+                'department_id': str(department_id),
+                'account_id': str(account_id),
+                'user_id': str(user_id),
+                'operation': 'delete_department'
+            }
+        )
+        
+        try:
+            deleted = await self.delete_department(
+                department_id=department_id,
+                account_id=account_id,
+                user_id=user_id
+            )
+            
+            if not deleted:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["DEPARTMENT_NOT_FOUND"],
+                    metadata={"department_id": str(department_id)}
+                )
+            
+            return ServiceResult.success_result(
+                message="Department deleted successfully",
+                data={"deleted": True, "department_id": str(department_id)},
+                metadata={"deleted_by": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting department {department_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to delete department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_or_create_department_clean")
+    async def get_or_create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get or create department using clean architecture patterns.
+        
+        Args:
+            data: Input data containing account_id, department_name, user_id
+            
+        Returns:
+            ServiceResult with department data
+        """
+        logger.info(
+            "Get or create department",
+            extra={
+                'department_name': data.get('department_name'),
+                'account_id': data.get('account_id'),
+                'operation': 'get_or_create_department'
+            }
+        )
+        
+        try:
+            if not data.get('department_name'):
+                raise ValidationException("Department name is required")
+            if not data.get('account_id'):
+                raise ValidationException("Account ID is required")
+            if not data.get('user_id'):
+                raise ValidationException("User ID is required")
+            
+            department = await self.get_or_create_by_name(
+                account_id=data['account_id'],
+                department_name=data['department_name'],
+                user_id=data['user_id']
+            )
+            
+            department_data = {
+                "id": str(department.id),
+                "name": department.name,
+                "code": department.code,
+                "description": department.description,
+                "parent_id": str(department.parent_id) if department.parent_id else None,
+                "manager_id": str(department.manager_id) if department.manager_id else None,
+                "cost_center": department.cost_center,
+                "is_active": department.is_active,
+                "created_at": department.created_at.isoformat() if department.created_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Department retrieved or created successfully",
+                data={"department": department_data},
+                metadata={
+                    "department_id": str(department.id),
+                    "was_created": department.created_at == department.updated_at if department.updated_at else True
+                }
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error in get_or_create department: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get or create department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    # ========================================================================
+    # Original Methods (kept for backward compatibility)
+    # ========================================================================
     
     async def get_or_create_by_name(
         self,
