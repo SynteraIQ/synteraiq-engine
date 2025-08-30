@@ -170,8 +170,7 @@ async def autofill(
         result = await service.autofill_with_confidence(
             documents=documents,
             existing_data=validated_data,
-            target_fields=target_fields,
-            user_context=user_context
+            target_fields=target_fields
         )
         
         # Calculate processing time
