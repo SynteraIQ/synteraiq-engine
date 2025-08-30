@@ -84,7 +84,8 @@ async def list_all_approvals(
         for approval in result.get("approvals", []):
             items.append({
                 "proposal_id": approval.get("proposal_id", approval.get("id")),
-                "title": approval.get("name", "Untitled Proposal"),
+                "proposal_name": approval.get("name", "Untitled Proposal"),
+                "title": approval.get("name", "Untitled Proposal"),  # Backward compatibility
                 "amount": approval.get("amount", 0),
                 "category": approval.get("category", ""),
                 "status": approval.get("status", ""),

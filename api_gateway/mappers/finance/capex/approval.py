@@ -127,6 +127,7 @@ class ApprovalMapper:
         return {
             "id": str(request_data.get("id")) if request_data.get("id") else None,
             "proposal_id": str(request_data.get("proposal_id")) if request_data.get("proposal_id") else None,
+            "proposal_name": request_data.get("name", "Untitled Proposal"),
             "workflow_run_id": str(request_data.get("workflow_run_id")) if request_data.get("workflow_run_id") else None,
             "step_id": str(request_data.get("step_id")) if request_data.get("step_id") else None,
             "approver_id": str(request_data.get("approver_id")) if request_data.get("approver_id") else None,
