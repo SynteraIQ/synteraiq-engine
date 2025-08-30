@@ -486,9 +486,9 @@ class ApprovalService:
             return False
     
     async def _get_workflow_info(self, proposal) -> Dict[str, Any]:
-        """Get workflow information for a proposal."""
+        """Get workflow information for a proposal using workflow service."""
         try:
-            # Handle different proposal statuses
+            # Handle different proposal statuses when no workflow
             if not proposal.workflow_run_id:
                 # No workflow yet - check proposal status
                 if proposal.status == "draft":
@@ -516,59 +516,49 @@ class ApprovalService:
                         "next_approver": None
                     }
             
-            # Get workflow run information
-            from core_platform.entities.workflow import WorkflowRun, StepRun
+            # Use WorkflowExecutionService to get workflow details
+            from core_platform.services.workflow.execution_service import WorkflowExecutionService
+            from api_gateway.mappers.workflow.workflow import WorkflowMapper
             
-            workflow_stmt = select(WorkflowRun).where(WorkflowRun.id == proposal.workflow_run_id)
-            workflow_result = await self.session.execute(workflow_stmt)
-            workflow_run = workflow_result.scalar_one_or_none()
+            workflow_service = WorkflowExecutionService(self.session)
             
+            # Get the workflow run and steps
+            workflow_run = await workflow_service.get_workflow_run_by_id(proposal.workflow_run_id)
             if not workflow_run:
                 return {
-                    "current_step": 1,
-                    "total_steps": 1,
-                    "current_step_name": "Pending Approval",
+                    "current_step": 0,
+                    "total_steps": 0,
+                    "current_step_name": "Unknown",
                     "step_run_id": None,
                     "next_approver": None
                 }
             
-            # Get step runs for this workflow
-            steps_stmt = select(StepRun).where(
-                StepRun.workflow_run_id == proposal.workflow_run_id
-            ).order_by(StepRun.step_number)
-            steps_result = await self.session.execute(steps_stmt)
-            steps = steps_result.scalars().all()
+            # Get steps for the workflow
+            steps = await workflow_service.get_steps_for_run(proposal.workflow_run_id)
             
-            total_steps = len(steps)
-            current_step = 1
-            current_step_name = "Pending Approval"
-            current_step_run_id = None
+            # Use WorkflowMapper to get consistent workflow response
+            workflow_response = WorkflowMapper.to_execution_response_dict(workflow_run, steps)
+            
+            # Extract the fields we need for approval context
+            current_step_name = workflow_response.get("current_step_name")
+            
+            # Find the current step details
+            current_step_id = None
             next_approver = None
-            
-            # Find current step
-            for i, step in enumerate(steps):
-                if step.status == "pending" or step.status == "in_progress":
-                    current_step = i + 1
-                    current_step_name = step.step_name or f"Step {current_step}"
-                    current_step_run_id = str(step.id)
-                    
-                    # Get next approver information from step metadata
-                    if step.step_data and isinstance(step.step_data, dict):
-                        next_approver = step.step_data.get('assigned_to')
-                    break
-                elif step.status == "completed":
-                    current_step = i + 2  # Next step
-                    
-            # Handle case where all steps are completed
-            if current_step > total_steps:
-                current_step = total_steps
-                current_step_name = "Completed"
+            if steps:
+                for step in steps:
+                    if hasattr(step, 'status') and step.status in ["pending", "in_progress", "running"]:
+                        current_step_id = str(step.id) if hasattr(step, 'id') else None
+                        # Get assigned users from step context
+                        if hasattr(step, 'context') and step.context:
+                            next_approver = step.context.get('assigned_to')
+                        break
             
             return {
-                "current_step": current_step,
-                "total_steps": total_steps,
+                "current_step": workflow_response.get("current_step", 0),
+                "total_steps": workflow_response.get("total_steps", 0),
                 "current_step_name": current_step_name,
-                "step_run_id": current_step_run_id,
+                "step_run_id": current_step_id,
                 "next_approver": next_approver
             }
             
