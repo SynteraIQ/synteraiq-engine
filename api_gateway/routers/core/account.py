@@ -1,805 +1,412 @@
 """
-Account Router - Clean Architecture
+Account Router - Migrated to UnifiedHandler
 
-No Pydantic models in router signatures.
-Uses plain dictionaries for request/response.
-Validation through dedicated validator layer.
+Account management with complete UnifiedHandler integration.
 """
 
-import logging
-from typing import Any, Dict, List, Optional
+from typing import Dict, Any, List, Optional
 from uuid import UUID
+from fastapi import APIRouter, Query, Body, Request
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response, Query, Body, Request
-from fastapi.responses import JSONResponse
-
-from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.common import PaginationParams, get_request_id, get_client_ip, get_user_agent
-from api_gateway.utils.security import validate_email, validate_text_input, sanitize_html
-from api_gateway.utils.audit import audit_logger, AuditAction
-from api_gateway.middleware.cache import add_cache_headers, CacheControl
-from api_gateway.middleware.rate_limit import limiter
-from api_gateway.validators.core import AccountValidator
-from api_gateway.mappers.core.account import AccountMapper
-from api_gateway.constants import MAX_NAME_LENGTH
-from core_platform.services.core.account_service import AccountService
-from core_platform.exceptions.business import (
-    ResourceNotFoundException,
-    DuplicateResourceException,
-    ValidationException,
+from api_gateway.dependencies.unified_handler import (
+    UnifiedHandler,
+    PaginationParams,
+    OperationMode,
+    IsolationLevel,
+    get_handler,
+    readonly_handler,
+    transactional_handler,
+    cached_handler,
+    bulk_handler,
+    get_pagination
 )
+from api_gateway.validators.core.account import AccountValidator
+from api_gateway.mappers.core.account import AccountMapper
+from api_gateway.middleware.authorization import PermissionChecker
 
-logger = logging.getLogger(__name__)
+from core_platform.services.core.account_service import AccountService
+
 router = APIRouter(prefix="/accounts", tags=["accounts"])
-
-# Create service instance (AccountService manages its own session)
-service = AccountService()
 
 
 # ============================================================================
 # PUBLIC SIGNUP ENDPOINT (No Authentication Required)
 # ============================================================================
-
 @router.post(
     "/public/signup",
-    status_code=status.HTTP_201_CREATED,
     summary="Public signup for on-premise",
     description="Create account with admin user - no authentication required"
 )
-@limiter.limit("5 per minute")  # Strict limit for account creation
 async def public_signup(
     request: Request,
-    request_body: Dict[str, Any] = Body(...),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
+    request_data: Dict[str, Any] = Body(...),
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
-    """
-    Public signup endpoint for on-premise customers.
+    """Create account with admin user - no authentication required."""
     
-    Features:
-    - No authentication required
-    - Auto-provisions account immediately
-    - Creates admin user with provided password
-    - Returns structured response with next steps
+    # Special handling for public endpoint - no authentication check
+    # Rate limiting should be handled at middleware level
     
-    Process:
-    1. Validates input data
-    2. Creates account with ACTIVE status
-    3. Creates admin user with owner privileges
-    4. Creates default workspace
-    5. Returns credentials and guidance
-    """
-    try:
-        # Validate request using signup validator
-        is_valid, validated_data, error_msg = AccountValidator.validate_signup(request_body)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": f"Validation error: {error_msg}",
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        # Sanitize and validate inputs
-        validated_data['company_name'] = validate_text_input(
-            validated_data['company_name'],
-            'company_name',
-            max_length=MAX_NAME_LENGTH
-        )
-        
-        validated_data['admin_email'] = validate_email(validated_data['admin_email'])
-        
-        # Log signup attempt with request context
-        logger.info(
-            f"Public signup attempt for {validated_data['company_name']} ({validated_data['admin_email']})",
-            extra={
-                "request_id": request_id,
-                "client_ip": client_ip,
-                "company": validated_data['company_name']
-            }
-        )
-        
-        # Prepare account data
-        account_data = {
-            "name": validated_data["company_name"],
-            "slug": validated_data.get("company_slug") or validated_data["company_name"].lower().replace(' ', '-'),
-            "status": "ACTIVE",  # Auto-activate for on-premise
-            "primary_email": validated_data["admin_email"],
-            "subscription_tier": validated_data.get("subscription_tier", "trial"),
-            "max_workspaces": 10,
-            "max_users": 50,
-        }
-        
-        # Create account with admin user
-        account, workspace_id, admin_user_id, temp_password = await service.create_account_with_admin(
-            account_data=account_data,
-            admin_email=validated_data["admin_email"],
-            admin_first_name=validated_data["admin_first_name"],
-            admin_last_name=validated_data["admin_last_name"],
-            admin_password=validated_data["admin_password"],
-            default_workspace_name=validated_data.get("workspace_name", "Main Workspace")
-        )
-        
-        # Log successful creation with audit trail
-        logger.info(
-            f"Account created successfully: {account.slug} "
-            f"(ID: {account.id}, Admin: {validated_data['admin_email']})"
-        )
-        
-        # Audit log account creation
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_CREATE,
-            user_id=admin_user_id,
-            account_id=account.id,
-            entity_type="account",
-            entity_id=account.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "company_name": validated_data["company_name"],
-                "admin_email": validated_data["admin_email"],
-                "account_slug": account.slug,
-                "signup_method": "public_signup"
-            }
-        )
-        
-        # For now, create minimal response objects
-        # In production, these would be fetched from repositories
-        workspace_name = validated_data.get("workspace_name") or "Main Workspace"
-        workspace = {
-            'id': str(workspace_id),
-            'name': workspace_name,
-            'slug': workspace_name.lower().replace(' ', '-')
-        }
-        
-        admin_user = {
-            'id': str(admin_user_id),
-            'email': validated_data["admin_email"],
-            'first_name': validated_data["admin_first_name"],
-            'last_name': validated_data["admin_last_name"],
-            'status': 'active'
-        }
-        
-        # Prepare RBAC setup summary (basic for now)
-        rbac_setup = {
-            "roles_created": ["account_admin", "workspace_admin"],
-            "permissions_count": 32,
-            "user_roles_assigned": [
-                {"role": "account_admin", "scope": "account"},
-                {"role": "workspace_admin", "scope": "workspace"}
-            ]
-        }
-        
-        # TODO: Generate actual JWT tokens
-        access_token = None
-        refresh_token = None
-        
-        # Prepare response using signup mapper
-        response_data = AccountMapper.to_signup_response(
-            account=account,
-            admin_user=admin_user,
-            workspace=workspace,
-            rbac_setup=rbac_setup,
-            access_token=access_token,
-            refresh_token=refresh_token
-        )
-        
-        return response_data
-        
-    except DuplicateResourceException as e:
-        # Handle duplicate resources with specific error messages
-        logger.warning(f"Duplicate resource during signup: {str(e)}")
-        
-        # Audit failed signup attempt
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_CREATE,
-            success=False,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "error": "duplicate_resource",
-                "company_name": request_body.get("company_name"),
-                "admin_email": request_body.get("admin_email"),
-                "error_message": str(e)
-            }
-        )
-        
-        error_detail = {
-            "message": str(e),
-            "code": "DUPLICATE_RESOURCE"
-        }
-        
-        # Determine which field caused the conflict
-        error_msg = str(e).lower()
-        if "email" in error_msg:
-            error_detail.update({
-                "field": "admin_email",
-                "code": "DUPLICATE_EMAIL",
-                "message": "This email is already registered. Please login or use a different email."
-            })
-        elif "slug" in error_msg or "name" in error_msg:
-            # Generate suggestions for alternative names
-            from core_platform.utils.slugify import slugify
-            base_slug = slugify(validated_data.get("company_name", ""))
-            suggestions = [
-                f"{base_slug}-1",
-                f"{base_slug}-2024",
-                f"{base_slug}-corp",
-                f"{base_slug}-inc"
-            ]
-            error_detail.update({
-                "field": "company_name",
-                "code": "DUPLICATE_NAME",
-                "message": f"Organization name '{validated_data.get('company_name', '')}' is already taken.",
-                "suggestions": ", ".join(suggestions[:3]) if suggestions else ""
-            })
-        
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=error_detail
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=AccountValidator.validate_public_signup
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    # Check if this is allowed (e.g., first account creation)
+    account_count = await handler.execute(
+        operation=handler.service(AccountService).get_account_count,
+        operation_name="check_signup_allowed"
+    )
+    
+    if account_count and account_count > 0:
+        return handler.error(
+            "Public signup is disabled. Please contact your administrator.",
+            "SIGNUP_DISABLED",
+            403
         )
     
-    except ValidationException as e:
-        logger.warning(f"Validation error during signup: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "message": str(e),
-                "code": "VALIDATION_ERROR"
-            }
-        )
+    # Create account with admin user
+    result = await handler.execute(
+        operation=handler.service(AccountService).create_account_with_admin,
+        operation_name="public_signup",
+        with_transaction=True,
+        client_ip=request.client.host,
+        **validated_data
+    )
     
-    except Exception as e:
-        logger.error(f"Unexpected error during public signup: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to create account. Please try again or contact support.",
-                "code": "SIGNUP_FAILED"
-            }
-        )
-
-
-@router.post(
-    "/public/check-availability",
-    summary="Check slug/email availability",
-    description="Check if organization name or email is available for signup"
-)
-@limiter.limit("20 per minute")  # Allow frequent availability checks
-async def check_availability(
-    request: Request,
-    organization_name: Optional[str] = Query(None, description="Organization name to check"),
-    email: Optional[str] = Query(None, description="Email address to check"),
-) -> Dict[str, Any]:
-    """
-    Check availability before signup.
-    Useful for real-time form validation.
-    
-    Returns availability status and suggestions for alternatives if not available.
-    """
-    try:
-        result = {"success": True}
-        
-        if organization_name:
-            # Generate slug from organization name
-            from core_platform.utils.slugify import slugify
-            slug = slugify(organization_name)
-            
-            # Check slug availability using AccountService
-            available, suggestions = await service.check_slug_availability(slug)
-            
-            org_result = {
-                "value": organization_name,
-                "available": str(available),
-                "slug": slug,
-                "suggestions": ", ".join(suggestions[:3]) if not available and suggestions else ""
-            }
-            result["organization_name"] = org_result
-        
-        if email:
-            email = email.lower().strip()
-            
-            # Check if email exists through service
-            # TODO: Implement check_email_exists in AccountService
-            exists = False  # Temporary workaround
-            
-            email_result = {
-                "value": email,
-                "available": str(not exists)  # Convert bool to string for consistency
-            }
-            result["email"] = email_result
-        
-        if not organization_name and not email:
-            raise ValidationException("Provide either organization_name or email to check")
-        
-        # Cache headers handled by middleware
-        
-        return result
-        
-    except ValidationException as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": str(e), "code": "INVALID_REQUEST"}
-        )
-    except Exception as e:
-        logger.error(f"Error checking availability: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": "Failed to check availability", "code": "CHECK_FAILED"}
-        )
-
-
-@router.get(
-    "/public/signup-config",
-    summary="Get signup configuration",
-    description="Get configuration options for signup form"
-)
-@limiter.limit("100 per minute")  # High limit for config endpoint
-async def get_signup_config(
-    request: Request,
-) -> Dict[str, Any]:
-    """
-    Get signup configuration for frontend.
-    Includes available options, defaults, and validation rules.
-    
-    This helps build dynamic forms that adapt to backend configuration.
-    """
-    config_response = {
-        "success": True,
-        "config": {
-            "defaults": {
-                "type": "BUSINESS",
-                "country": "IND",
-                "currency": "INR",
-                "timezone": "Asia/Kolkata",
-                "language": "en-IN",
-                "max_workspaces": 10,
-                "max_users": 50
-            },
-            "validation": {
-                "name": {
-                    "min_length": 2,
-                    "max_length": 255,
-                    "required": True
-                },
-                "admin_email": {
-                    "required": True,
-                    "type": "email"
-                },
-                "admin_password": {
-                    "min_length": 8,
-                    "max_length": 128,
-                    "required": True,
-                    "requirements": [
-                        "At least 8 characters",
-                        "Mix of letters and numbers recommended",
-                        "Special characters allowed"
-                    ]
-                },
-                "admin_first_name": {
-                    "min_length": 1,
-                    "max_length": 100,
-                    "required": True
-                },
-                "admin_last_name": {
-                    "min_length": 1,
-                    "max_length": 100,
-                    "required": True
-                }
-            },
-            "features": {
-                "auto_generate_password": False,
-                "auto_activate_account": True,
-                "email_verification_required": False,
-                "captcha_required": False
-            }
-        }
-    }
-    
-    # Add cache headers for config endpoint
-    # if response:
-        # Cache headers handled by middleware
-    
-    return config_response
+    return handler.success(
+        data=AccountMapper.to_signup_response_dict(result),
+        message="Account created successfully"
+    )
 
 
 # ============================================================================
-# AUTHENTICATED ACCOUNT OPERATIONS
+# Get Current Account
 # ============================================================================
-
-@router.post("/", status_code=status.HTTP_201_CREATED)
-@limiter.limit("10 per minute")  # Admin account creation
-async def create_account(
-    request: Request,
-    request_body: Dict[str, Any] = Body(...),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user),
+@router.get("/current")
+async def get_current_account(
+    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
 ) -> Dict[str, Any]:
-    """
-    Create new account with admin user and default workspace.
-    Requires authentication (platform admin).
-    """
-    try:
-        # Check if user is platform admin
-        if "platform_admin" not in current_user.roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Platform admin role required"
-            )
-        
-        # Validate request
-        is_valid, validated_data, error_msg = AccountValidator.validate_create(request_body)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Validation error: {error_msg}"
-            )
-        
-        # Prepare account data
-        account_data = {
-            "name": validated_data["account_name"],
-            "slug": validated_data["account_slug"]
-        }
-        
-        # Create account
-        account, workspace_id, admin_user_id, temp_password = await service.create_account_with_admin(
-            account_data=account_data,
-            admin_email=validated_data["admin_email"],
-            admin_first_name=validated_data["admin_first_name"],
-            admin_last_name=validated_data["admin_last_name"],
-            admin_password=validated_data.get("admin_password"),
-        )
-        
-        # Audit log admin account creation
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_CREATE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="account",
-            entity_id=account.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "account_name": validated_data["account_name"],
-                "admin_email": validated_data["admin_email"],
-                "created_by": "platform_admin"
-            }
-        )
-        
-        return {
-            "account": AccountMapper.to_response_dict(account),
-            "workspace_id": str(workspace_id),
-            "admin_user_id": str(admin_user_id),
-            "temporary_password": temp_password,
-        }
-        
-    except DuplicateResourceException as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    except ValidationException as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to create account: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
-@router.get("/{account_id}")
-@limiter.limit("60 per minute")  # Read operations
-async def get_account(
-    request: Request,
-    account_id: UUID,
-    current_user: CurrentUser = Depends(get_current_user),
-) -> Dict[str, Any]:
-    """Get account details by ID."""
-    try:
-        # Check access - users can only see their own account unless platform admin
-        if current_user.account_id != account_id and "platform_admin" not in current_user.roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied"
-            )
-        
-        account = await service.get_account(account_id)
-        
-        # Add cache headers for account data
-        # if response:
-            # Cache headers handled by middleware
-        
-        return AccountMapper.to_response_dict(account)
-        
-    except ResourceNotFoundException:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Account {account_id} not found"
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to get account: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
-@router.patch("/{account_id}")
-@limiter.limit("30 per minute")  # Update operations
-async def update_account(
-    request: Request,
-    account_id: UUID,
-    request_body: Dict[str, Any] = Body(...),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user),
-) -> Dict[str, Any]:
-    """Update account details."""
-    try:
-        # Check access - only account owners or platform admins can update
-        if current_user.account_id != account_id and "platform_admin" not in current_user.roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied"
-            )
-        
-        # Validate request
-        is_valid, validated_data, error_msg = AccountValidator.validate_update(request_body)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Validation error: {error_msg}"
-            )
-        
-        # Update account
-        updated_account = await service.update_account(account_id, validated_data)
-        
-        # Audit log account update
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_UPDATE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="account",
-            entity_id=account_id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "updated_fields": list(validated_data.keys()),
-                "updated_by_role": "platform_admin" if "platform_admin" in current_user.roles else "account_admin"
-            }
-        )
-        
-        return AccountMapper.to_response_dict(updated_account)
-        
-    except ResourceNotFoundException:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Account {account_id} not found"
-        )
-    except ValidationException as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to update account: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
-@router.delete("/{account_id}")
-@limiter.limit("10 per minute")  # Strict limit for deletion
-async def delete_account(
-    request: Request,
-    account_id: UUID,
-    reason: str = Query("Deleted by admin", description="Reason for deletion"),
-    cascade_workspaces: bool = Query(True, description="Also delete workspaces"),
-    cascade_memberships: bool = Query(True, description="Also deactivate memberships"),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user),
-) -> Dict[str, Any]:
-    """
-    Soft delete account with optional cascade.
+    """Get current account information."""
     
-    This performs a proper soft delete that:
-    - Sets deleted_at timestamp
-    - Records who deleted it
-    - Optionally cascades to workspaces
-    - Creates full audit trail
-    """
-    try:
-        # Only platform admins can delete accounts
-        if "platform_admin" not in current_user.roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Platform admin role required"
-            )
-        
-        # Perform soft delete through service
-        deleted_account = await service.soft_delete_account(
-            account_id=account_id,
-            user_id=current_user.id,
-            reason=reason,
-            cascade_workspaces=cascade_workspaces,
-            cascade_memberships=cascade_memberships
-        )
-        
-        # Audit log account deletion (critical operation)
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_DELETE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="account",
-            entity_id=account_id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "reason": reason,
-                "cascade_workspaces": cascade_workspaces,
-                "cascade_memberships": cascade_memberships,
-                "deleted_by": current_user.email
-            }
-        )
-        
-        if deleted_account:
-            return {
-                "success": True,
-                "message": f"Account {account_id} has been soft deleted",
-                "deleted_at": deleted_account.deleted_at.isoformat() if deleted_account.deleted_at else None,
-                "deleted_by": str(deleted_account.deleted_by) if deleted_account.deleted_by else None,
-                "reason": deleted_account.delete_reason
-            }
-        else:
-            raise ResourceNotFoundException(f"Account {account_id} not found")
-            
-    except ResourceNotFoundException:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Account {account_id} not found"
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to soft delete account: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
-@router.post("/{account_id}/restore")
-@limiter.limit("10 per minute")  # Strict limit for restoration
-async def restore_account(
-    request: Request,
-    account_id: UUID,
-    reason: str = Query("Restored by admin", description="Reason for restoration"),
-    restore_workspaces: bool = Query(True, description="Also restore workspaces"),
-    restore_memberships: bool = Query(True, description="Also restore memberships"),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user),
-) -> Dict[str, Any]:
-    """
-    Restore a soft-deleted account.
+    result = await handler.execute(
+        operation=handler.service(AccountService).get_account_details,
+        operation_name="get_current_account",
+        with_cache=True,
+        account_id=handler.current_user.account_id
+    )
     
-    This restores a soft-deleted account by:
-    - Clearing deleted_at timestamp
-    - Optionally restoring workspaces
-    - Reactivating memberships
-    - Creating audit trail
-    """
-    try:
-        # Only platform admins can restore accounts
-        if "platform_admin" not in current_user.roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Platform admin role required"
-            )
-        
-        # Restore account through service
-        restored_account = await service.restore_account(
-            account_id=account_id,
-            user_id=current_user.id,
-            reason=reason,
-            restore_workspaces=restore_workspaces,
-            restore_memberships=restore_memberships
-        )
-        
-        # Audit log account restoration (critical operation)
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_UPDATE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="account",
-            entity_id=account_id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "operation": "restore",
-                "reason": reason,
-                "restore_workspaces": restore_workspaces,
-                "restore_memberships": restore_memberships,
-                "restored_by": current_user.email
-            }
-        )
-        
-        if restored_account:
-            return {
-                "success": True,
-                "message": f"Account {account_id} has been restored",
-                "account": AccountMapper.to_response_dict(restored_account)
-            }
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Account {account_id} is not deleted or does not exist"
-            )
-            
-    except ResourceNotFoundException:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Account {account_id} not found"
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to restore account: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+    return AccountMapper.to_account_detail_dict(result)
 
 
+# ============================================================================
+# Update Current Account
+# ============================================================================
+@router.patch("/current")
+async def update_current_account(
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("account.update")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Update current account information."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=AccountValidator.validate_update_account
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).update_account,
+        operation_name="update_account",
+        with_transaction=True,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=AccountMapper.to_account_detail_dict(result),
+        message="Account updated successfully"
+    )
+
+
+# ============================================================================
+# List Accounts (Super Admin Only)
+# ============================================================================
 @router.get("")
-@limiter.limit("60 per minute")  # List operations
 async def list_accounts(
-    request: Request,
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    search: Optional[str] = Query(None, description="Search in name, slug, email"),
-    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
-    account_type: Optional[str] = Query(None, alias="type", description="Filter by type"),
-    current_user: CurrentUser = Depends(get_current_user),
+    search: Optional[str] = Query(None, description="Search by name or slug"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("account.admin")),
+    handler: UnifiedHandler = Depends(cached_handler(60))  # 1 minute cache
 ) -> Dict[str, Any]:
-    """List accounts with pagination and search."""
-    try:
-        # Only platform admins can list all accounts
-        if "platform_admin" not in current_user.roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Platform admin role required"
-            )
-        
-        # TODO: Implement search_accounts in AccountService
-        items: List[Dict[str, Any]] = []  # Temporary workaround
-        total = 0
-        pages = 1
-        # items, total, pages = await service.search_accounts(
-        #     search=search,
-        #     status=status_filter,
-        #     type=account_type,
-        #     page=page,
-        #     page_size=page_size,
-        #     order_by="created_at",
-        #     order_desc=True,
-        # )
-        
-        # Add cache headers for list operations
-        # if response:
-            # Cache headers handled by middleware
-        
-        return {
-            "items": [AccountMapper.to_response_dict(account) for account in items],
-            "total": total,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": pages,
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to list accounts: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+    """List all accounts (super admin only)."""
+    
+    filters = {}
+    if search:
+        filters["search"] = search
+    if status:
+        filters["status"] = status
+    
+    return await handler.paginate(
+        operation=handler.service(AccountService).list_accounts,
+        pagination=pagination,
+        mapper=AccountMapper.to_account_list_item,
+        **filters
+    )
+
+
+# ============================================================================
+# Get Account Details (Super Admin Only)
+# ============================================================================
+@router.get("/{account_id}")
+async def get_account(
+    account_id: UUID,
+    _: bool = Depends(PermissionChecker("account.admin")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get account details (super admin only)."""
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).get_account_details,
+        operation_name="get_account",
+        with_cache=True,
+        account_id=account_id
+    )
+    
+    if not result:
+        return handler.not_found("Account", account_id)
+    
+    return AccountMapper.to_account_detail_dict(result)
+
+
+# ============================================================================
+# Account Settings
+# ============================================================================
+@router.get("/current/settings")
+async def get_account_settings(
+    _: bool = Depends(PermissionChecker("account.settings.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get account settings."""
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).get_account_settings,
+        operation_name="get_account_settings",
+        with_cache=True,
+        account_id=handler.current_user.account_id
+    )
+    
+    return AccountMapper.to_settings_dict(result)
+
+
+# ============================================================================
+# Update Account Settings
+# ============================================================================
+@router.patch("/current/settings")
+async def update_account_settings(
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("account.settings.update")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Update account settings."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=AccountValidator.validate_update_settings
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).update_account_settings,
+        operation_name="update_account_settings",
+        with_transaction=True,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=AccountMapper.to_settings_dict(result),
+        message="Settings updated successfully"
+    )
+
+
+# ============================================================================
+# Account Branding
+# ============================================================================
+@router.get("/current/branding")
+async def get_account_branding(
+    _: bool = Depends(PermissionChecker("account.branding.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get account branding configuration."""
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).get_account_branding,
+        operation_name="get_account_branding",
+        with_cache=True,
+        account_id=handler.current_user.account_id
+    )
+    
+    return AccountMapper.to_branding_dict(result)
+
+
+# ============================================================================
+# Update Account Branding
+# ============================================================================
+@router.patch("/current/branding")
+async def update_account_branding(
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("account.branding.update")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Update account branding."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=AccountValidator.validate_update_branding
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).update_account_branding,
+        operation_name="update_account_branding",
+        with_transaction=True,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=AccountMapper.to_branding_dict(result),
+        message="Branding updated successfully"
+    )
+
+
+# ============================================================================
+# Account Subscription & Usage
+# ============================================================================
+@router.get("/current/subscription")
+async def get_account_subscription(
+    _: bool = Depends(PermissionChecker("account.subscription.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get account subscription information."""
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).get_subscription_info,
+        operation_name="get_subscription",
+        with_cache=True,
+        account_id=handler.current_user.account_id
+    )
+    
+    return AccountMapper.to_subscription_dict(result)
+
+
+# ============================================================================
+# Account Usage Statistics
+# ============================================================================
+@router.get("/current/usage")
+async def get_account_usage(
+    days: int = Query(30, ge=1, le=365, description="Number of days"),
+    _: bool = Depends(PermissionChecker("account.usage.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get account usage statistics."""
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).get_usage_statistics,
+        operation_name="get_account_usage",
+        with_cache=True,
+        account_id=handler.current_user.account_id,
+        days=days
+    )
+    
+    return handler.success(
+        data=result,
+        message="Usage statistics retrieved successfully"
+    )
+
+
+# ============================================================================
+# Account Audit Log
+# ============================================================================
+@router.get("/current/audit")
+async def get_account_audit_log(
+    action: Optional[str] = Query(None, description="Filter by action"),
+    user_id: Optional[UUID] = Query(None, description="Filter by user"),
+    date_from: Optional[str] = Query(None, description="From date (YYYY-MM-DD)"),
+    date_to: Optional[str] = Query(None, description="To date (YYYY-MM-DD)"),
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("account.audit.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get account audit log."""
+    
+    filters = {}
+    if action:
+        filters["action"] = action
+    if user_id:
+        filters["user_id"] = user_id
+    if date_from:
+        filters["date_from"] = date_from
+    if date_to:
+        filters["date_to"] = date_to
+    
+    return await handler.paginate(
+        operation=handler.service(AccountService).get_audit_log,
+        pagination=pagination,
+        mapper=AccountMapper.to_audit_item,
+        account_id=handler.current_user.account_id,
+        **filters
+    )
+
+
+# ============================================================================
+# Delete Account (Super Admin Only)
+# ============================================================================
+@router.delete("/{account_id}")
+async def delete_account(
+    account_id: UUID,
+    confirmation: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("account.admin")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Delete account (super admin only)."""
+    
+    # Validate confirmation
+    is_valid, validated_data, errors = handler.validate(
+        data=confirmation,
+        validator=AccountValidator.validate_delete_confirmation
+    )
+    
+    if not is_valid:
+        return handler.error("Confirmation required", "CONFIRMATION_REQUIRED", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(AccountService).delete_account,
+        operation_name="delete_account",
+        with_transaction=True,
+        account_id=account_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("Account", account_id)
+    
+    return handler.success(
+        message="Account deleted successfully"
+    )

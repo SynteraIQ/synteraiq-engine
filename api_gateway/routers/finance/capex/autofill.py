@@ -7,7 +7,7 @@ AI-powered document extraction with complete UnifiedHandler integration.
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, File, UploadFile, Form, Query
+from fastapi import APIRouter, File, UploadFile, Form, Query, Depends
 
 from api_gateway.dependencies.unified_handler import (
     UnifiedHandler,

@@ -1,24 +1,30 @@
 """
-Clean Architecture Workflow Definition Router
+Workflow Definition Router - Migrated to UnifiedHandler
 
-Follows clean architecture principles:
-- No Pydantic models in router signatures 
-- Uses validators for input validation
-- Uses services for business logic
-- Uses mappers for response transformation
-- Returns plain dictionaries
+Workflow definition management with complete UnifiedHandler integration.
 """
 
-from typing import List, Optional, Dict, Any
+from typing import Dict, Any, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Query, Body
 
+from api_gateway.dependencies.unified_handler import (
+    UnifiedHandler,
+    PaginationParams,
+    OperationMode,
+    IsolationLevel,
+    get_handler,
+    readonly_handler,
+    transactional_handler,
+    cached_handler,
+    bulk_handler,
+    get_pagination
+)
 from api_gateway.validators.workflow.definition import WorkflowDefinitionValidator
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
+from api_gateway.middleware.authorization import PermissionChecker
+
 from core_platform.services.workflow import WorkflowAuthoringService, WorkflowExecutionService
-from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from core_platform.db.async_session import get_async_session as get_db_session
 
 router = APIRouter(
     prefix="/workflows/definitions",
@@ -30,16 +36,18 @@ router = APIRouter(
 )
 
 
+# ============================================================================
+# Create Workflow Definition
+# ============================================================================
 @router.post(
     "",
-    status_code=status.HTTP_201_CREATED,
     summary="Create workflow definition",
     description="Create a new workflow definition in draft status"
 )
 async def create_workflow_definition(
-    request_data: Dict[str, Any],
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.create")),
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
     """
     Create a new workflow definition.
@@ -49,514 +57,458 @@ async def create_workflow_definition(
     - Generates slug from name
     - Scoped to user's account and workspace
     """
-    # Validate input
-    is_valid, validated_data, error_msg = WorkflowDefinitionValidator.validate_create_workflow_definition(request_data)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
-
-    service = WorkflowAuthoringService(session)
-
-    try:
-        definition, warnings = await service.create_workflow(
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            name=validated_data["name"],
-            description=validated_data.get("description", ""),
-            schema_json=validated_data["schema_json"],
-            created_by=current_user.id,
-            category=validated_data.get("category"),
-            tags=validated_data.get("tags", []),
-            metadata=validated_data.get("metadata", {}),
-            requires_dop=validated_data.get("requires_dop", False),
-            sla_days=validated_data.get("sla_days"),
-            tat_hours=validated_data.get("tat_hours"),
-            approval_matrix=validated_data.get("approval_matrix", {})
-        )
-
-        response = WorkflowMapper.to_definition_response_dict(definition, current_user)
-
-        # Add warnings to validation_status if any
-        if warnings:
-            response["validation_status"] = f"Warnings: {', '.join(warnings)}"
-
-        return response
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": str(e), "code": "INVALID_REQUEST"}
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to create workflow definition: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
-
-
-@router.put(
-    "/{definition_id}",
-    summary="Update workflow definition",
-    description="Update a draft workflow definition"
-)
-async def update_workflow_definition(
-    definition_id: UUID,
-    request_data: Dict[str, Any],
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Update a workflow definition.
-
-    - Only DRAFT definitions can be updated
-    - User must be owner or Admin/SPG
-    - Schema validation performed if schema changed
-    """
-    # Validate input
-    is_valid, validated_data, error_msg = WorkflowDefinitionValidator.validate_update_workflow_definition(request_data)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
-
-    service = WorkflowAuthoringService(session)
-
-    # Get existing definition to check permissions
-    existing = await service.get_workflow_by_id(definition_id)
-    if not existing:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow definition {definition_id} not found", "code": "NOT_FOUND"}
-        )
-
-    # Check account access
-    if existing.account_id != current_user.account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow definition", "code": "ACCESS_DENIED"}
-        )
-
-    # Check edit permissions - workflows can be edited if they're active drafts
-    # Using is_active as the status indicator (True = draft/editable, False = published/locked)
-    if not existing.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": "Cannot update inactive/published workflow", "code": "INVALID_STATUS"}
-        )
-
-    if str(existing.created_by) != str(current_user.id) and current_user.role not in ["Admin", "SPG"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Only the owner or Admin/SPG can update this workflow", "code": "INSUFFICIENT_PERMISSIONS"}
-        )
-
-    try:
-        definition, warnings = await service.update_workflow(
-            definition_id=definition_id,
-            updated_by=current_user.id,
-            **validated_data
-        )
-
-        response = WorkflowMapper.to_definition_response_dict(definition, current_user)
-
-        if warnings:
-            response["validation_status"] = f"Warnings: {', '.join(warnings)}"
-
-        return response
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": str(e), "code": "INVALID_REQUEST"}
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to update workflow definition: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
-
-
-@router.post(
-    "/{definition_id}/publish",
-    summary="Publish workflow definition",
-    description="Publish a workflow definition to make it available for execution"
-)
-async def publish_workflow_definition(
-    definition_id: UUID,
-    request_data: Dict[str, Any],
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Publish a workflow definition.
-
-    - Changes status from DRAFT to PUBLISHED
-    - Only Admin/SPG roles can publish
-    - Creates immutable version
-    - Makes available for execution
-    """
-    # Check authorization - only Admin/SPG can publish
-    if current_user.role not in ["Admin", "SPG"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Only Admin or SPG roles can publish workflows", "code": "INSUFFICIENT_PERMISSIONS"}
-        )
-
-    # Validate input
-    is_valid, validated_data, error_msg = WorkflowDefinitionValidator.validate_publish_workflow_definition(request_data)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
-
-    service = WorkflowAuthoringService(session)
-
-    # Get existing definition to check permissions
-    existing = await service.get_workflow_by_id(definition_id)
-    if not existing:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow definition {definition_id} not found", "code": "NOT_FOUND"}
-        )
-
-    # Check account access
-    if existing.account_id != current_user.account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow definition", "code": "ACCESS_DENIED"}
-        )
-
-    try:
-        definition = await service.publish_workflow(
-            definition_id=definition_id,
-            published_by=current_user.id,
-            new_version=validated_data.get("version"),
-            publish_message=validated_data.get("publish_message"),
-            force=validated_data.get("force", False)
-        )
-
-        return WorkflowMapper.to_definition_response_dict(definition, current_user)
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": str(e), "code": "INVALID_REQUEST"}
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to publish workflow definition: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
-
-
-@router.get(
-    "",
-    summary="List workflow definitions",
-    description="List workflow definitions with filtering and pagination"
-)
-async def list_workflow_definitions(
-    workflow_status: Optional[str] = Query(None, alias="status", description="Filter by status"),
-    category: Optional[str] = Query(None, description="Filter by category"),
-    tags: Optional[List[str]] = Query(None, description="Filter by tags"),
-    search: Optional[str] = Query(None, description="Search in name and description"),
-    workspace_id: Optional[str] = Query(None, description="Filter by workspace"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(10, ge=1, le=100, description="Items per page"),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    List workflow definitions.
     
-    - Scoped to user's account and workspace
-    - Supports filtering by status, category, tags
-    - Search functionality
-    - Paginated results
-    """
-    # Validate search parameters
-    is_valid, filters, error_msg = WorkflowDefinitionValidator.validate_search_parameters(
-        status=workflow_status,
-        category=category,
-        workspace_id=workspace_id,
-        search=search,
-        tags=tags,
-        page=page,
-        page_size=page_size
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=WorkflowDefinitionValidator.validate_create_definition
     )
+    
     if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
-
-    service = WorkflowAuthoringService(session)
-
-    try:
-        # Get definitions using service
-        definitions, total_count, has_more = await service.list_workflows(
-            account_id=current_user.account_id,
-            workspace_id=filters.get("workspace_id") or current_user.workspace_id,
-            is_active=None,  # Use is_active instead of status
-            category=filters.get("category"),
-            tags=filters.get("tags"),
-            search=filters.get("search"),
-            page=page,
-            page_size=page_size
-        )
-
-        # Transform to response using mapper
-        return WorkflowMapper.to_definition_list_response_dict(
-            definitions=definitions,
-            total=total_count,
-            page=page,
-            page_size=page_size,
-            current_user=current_user
-        )
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to list workflow definitions: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    # Add user context
+    validated_data.update({
+        "account_id": handler.current_user.account_id,
+        "workspace_id": handler.current_user.workspace_id,
+        "created_by": handler.current_user.id
+    })
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).create_workflow_definition,
+        operation_name="create_workflow_definition",
+        with_transaction=True,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=WorkflowMapper.to_definition_detail_dict(result),
+        message="Workflow definition created successfully"
+    )
 
 
-@router.get(
-    "/{definition_id}",
-    summary="Get workflow definition",
-    description="Get detailed information about a workflow definition"
-)
+# ============================================================================
+# List Workflow Definitions
+# ============================================================================
+@router.get("")
+async def list_workflow_definitions(
+    status: Optional[str] = Query(None, description="Filter by status"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    search: Optional[str] = Query(None, description="Search by name or description"),
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(60))  # 1 minute cache
+) -> Dict[str, Any]:
+    """List workflow definitions with pagination and filtering."""
+    
+    filters = {}
+    if status:
+        filters["status"] = status
+    if category:
+        filters["category"] = category
+    if search:
+        filters["search"] = search
+    
+    return await handler.paginate(
+        operation=handler.service(WorkflowAuthoringService).list_workflow_definitions,
+        pagination=pagination,
+        mapper=WorkflowMapper.to_definition_list_item,
+        account_id=handler.current_user.account_id,
+        workspace_id=handler.current_user.workspace_id,
+        **filters
+    )
+
+
+# ============================================================================
+# Get Workflow Definition
+# ============================================================================
+@router.get("/{definition_id}")
 async def get_workflow_definition(
     definition_id: UUID,
-    include_stats: bool = Query(False, description="Include execution statistics"),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    include_schema: bool = Query(True, description="Include workflow schema"),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
 ) -> Dict[str, Any]:
-    """
-    Get workflow definition details.
+    """Get workflow definition details."""
     
-    - Returns definition with validation status
-    - Optionally includes execution statistics
-    - Access controlled by account
-    """
-    service = WorkflowAuthoringService(session)
-
-    # Get definition
-    definition = await service.get_workflow_by_id(definition_id)
-    if not definition:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow definition {definition_id} not found", "code": "NOT_FOUND"}
-        )
-
-    # Check account access
-    if definition.account_id != current_user.account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow definition", "code": "ACCESS_DENIED"}
-        )
-
-    try:
-        # Prepare response data
-        response_data: Dict[str, Any] = {"definition": definition}
-
-        # Add statistics if requested
-        if include_stats:
-            # TODO: Implement definition stats when the service method is available
-            response_data.update({
-                "run_count": 0,
-                "last_run_at": None
-            })
-
-        # Transform to response using mapper
-        return WorkflowMapper.to_definition_detail_dict(response_data, current_user)
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to get workflow definition: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).get_workflow_definition,
+        operation_name="get_workflow_definition",
+        with_cache=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id,
+        include_schema=include_schema
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return WorkflowMapper.to_definition_detail_dict(result)
 
 
-@router.post(
-    "/{definition_id}/validate",
-    summary="Validate workflow definition",
-    description="Validate a workflow definition schema and configuration"
-)
-async def validate_workflow_definition(
+# ============================================================================
+# Update Workflow Definition
+# ============================================================================
+@router.put("/{definition_id}")
+async def update_workflow_definition(
     definition_id: UUID,
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.update")),
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
-    """
-    Validate a workflow definition.
+    """Update workflow definition."""
     
-    - Validates schema structure
-    - Checks business rules
-    - Returns validation result with errors/warnings
-    """
-    service = WorkflowAuthoringService(session)
-
-    # Get definition
-    definition = await service.get_workflow_by_id(definition_id)
-    if not definition:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow definition {definition_id} not found", "code": "NOT_FOUND"}
-        )
-
-    # Check account access
-    if definition.account_id != current_user.account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow definition", "code": "ACCESS_DENIED"}
-        )
-
-    try:
-        # TODO: Implement workflow validation when the service method is available
-        # For now, return a basic validation result
-        validation_result = {
-            "is_valid": True,
-            "errors": [],
-            "warnings": [],
-            "message": "Validation not yet implemented"
-        }
-        
-        # Transform to response using mapper
-        return WorkflowMapper.to_validation_result_dict(validation_result)
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to validate workflow definition: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
-
-
-@router.post(
-    "/{definition_id}/deprecate",
-    summary="Deprecate workflow definition",
-    description="Mark a workflow definition as deprecated"
-)
-async def deprecate_workflow_definition(
-    definition_id: UUID,
-    request_data: Dict[str, Any],
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Deprecate a workflow definition.
-    
-    - Changes status to DEPRECATED
-    - Only Admin/SPG can deprecate
-    - Prevents new executions
-    """
-    # Check authorization - only Admin/SPG can deprecate
-    if current_user.role not in ["Admin", "SPG"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Only Admin or SPG roles can deprecate workflows", "code": "INSUFFICIENT_PERMISSIONS"}
-        )
-
     # Validate input
-    is_valid, validated_data, error_msg = WorkflowDefinitionValidator.validate_deprecate_workflow_definition(request_data)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
-
-    service = WorkflowAuthoringService(session)
-
-    # Get definition
-    definition = await service.get_workflow_by_id(definition_id)
-    if not definition:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow definition {definition_id} not found", "code": "NOT_FOUND"}
-        )
-
-    # Check account access
-    if definition.account_id != current_user.account_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow definition", "code": "ACCESS_DENIED"}
-        )
-
-    try:
-        # Deprecate using service
-        deprecated_definition = await service.deprecate_workflow(
-            definition_id=definition_id,
-            deprecated_by=current_user.id,
-            reason=validated_data.get("reason", "Deprecated by user")
-        )
-        
-        # Transform to response using mapper
-        return WorkflowMapper.to_definition_response_dict(deprecated_definition, current_user)
-
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": str(e), "code": "INVALID_REQUEST"}
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to deprecate workflow definition: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
-
-
-@router.get(
-    "/by-slug/{slug}",
-    summary="Get workflow by slug",
-    description="Get the latest published version of a workflow by slug"
-)
-async def get_workflow_by_slug(
-    slug: str,
-    version: Optional[str] = Query(None, description="Specific version (defaults to latest)"),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get workflow definition by slug.
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=WorkflowDefinitionValidator.validate_update_definition
+    )
     
-    - Returns latest published version by default
-    - Can specify exact version
-    - Used by execution engine
-    """
-    # Validate slug
-    is_valid_slug, slug_error = WorkflowDefinitionValidator.validate_workflow_slug(slug)
-    if not is_valid_slug:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": slug_error, "code": "INVALID_SLUG"}
-        )
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).update_workflow_definition,
+        operation_name="update_workflow_definition",
+        with_transaction=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        data=WorkflowMapper.to_definition_detail_dict(result),
+        message="Workflow definition updated successfully"
+    )
 
-    service = WorkflowAuthoringService(session)
 
-    try:
-        # Get definition by slug using service
-        definition = await service.get_workflow(
-            account_id=current_user.account_id,
-            slug=slug,
-            version=version
-        )
-        
-        if not definition:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"message": f"Workflow with slug '{slug}' not found", "code": "NOT_FOUND"}
-            )
+# ============================================================================
+# Delete Workflow Definition
+# ============================================================================
+@router.delete("/{definition_id}")
+async def delete_workflow_definition(
+    definition_id: UUID,
+    _: bool = Depends(PermissionChecker("workflow.delete")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Soft delete a workflow definition."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).delete_workflow_definition,
+        operation_name="delete_workflow_definition",
+        with_transaction=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        message="Workflow definition deleted successfully"
+    )
 
-        # Transform to response using mapper
-        return WorkflowMapper.to_definition_response_dict(definition, current_user)
 
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to get workflow by slug: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
+# ============================================================================
+# Publish Workflow Definition
+# ============================================================================
+@router.post("/{definition_id}/publish")
+async def publish_workflow_definition(
+    definition_id: UUID,
+    request_data: Dict[str, Any] = Body(default={}),
+    _: bool = Depends(PermissionChecker("workflow.publish")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Publish a workflow definition."""
+    
+    version_notes = request_data.get("version_notes", "")
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).publish_workflow_definition,
+        operation_name="publish_workflow_definition",
+        with_transaction=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id,
+        version_notes=version_notes
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        data=WorkflowMapper.to_definition_detail_dict(result),
+        message="Workflow definition published successfully"
+    )
+
+
+# ============================================================================
+# Unpublish Workflow Definition
+# ============================================================================
+@router.post("/{definition_id}/unpublish")
+async def unpublish_workflow_definition(
+    definition_id: UUID,
+    request_data: Dict[str, Any] = Body(default={}),
+    _: bool = Depends(PermissionChecker("workflow.publish")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Unpublish a workflow definition."""
+    
+    reason = request_data.get("reason", "Unpublished by user")
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).unpublish_workflow_definition,
+        operation_name="unpublish_workflow_definition",
+        with_transaction=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id,
+        reason=reason
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        data=WorkflowMapper.to_definition_detail_dict(result),
+        message="Workflow definition unpublished successfully"
+    )
+
+
+# ============================================================================
+# Clone Workflow Definition
+# ============================================================================
+@router.post("/{definition_id}/clone")
+async def clone_workflow_definition(
+    definition_id: UUID,
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.create")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Clone a workflow definition."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=WorkflowDefinitionValidator.validate_clone_definition
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).clone_workflow_definition,
+        operation_name="clone_workflow_definition",
+        with_transaction=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id,
+        created_by=handler.current_user.id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        data=WorkflowMapper.to_definition_detail_dict(result),
+        message="Workflow definition cloned successfully"
+    )
+
+
+# ============================================================================
+# Workflow Definition Versions
+# ============================================================================
+@router.get("/{definition_id}/versions")
+async def get_workflow_definition_versions(
+    definition_id: UUID,
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get all versions of a workflow definition."""
+    
+    return await handler.paginate(
+        operation=handler.service(WorkflowAuthoringService).get_definition_versions,
+        pagination=pagination,
+        mapper=WorkflowMapper.to_version_item,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id
+    )
+
+
+# ============================================================================
+# Get Specific Version
+# ============================================================================
+@router.get("/{definition_id}/versions/{version}")
+async def get_workflow_definition_version(
+    definition_id: UUID,
+    version: str,
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get a specific version of workflow definition."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).get_definition_version,
+        operation_name="get_definition_version",
+        with_cache=True,
+        definition_id=definition_id,
+        version=version,
+        account_id=handler.current_user.account_id
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition version", f"{definition_id}:{version}")
+    
+    return WorkflowMapper.to_definition_detail_dict(result)
+
+
+# ============================================================================
+# Validate Workflow Schema
+# ============================================================================
+@router.post("/{definition_id}/validate")
+async def validate_workflow_schema(
+    definition_id: UUID,
+    _: bool = Depends(PermissionChecker("workflow.update")),
+    handler: UnifiedHandler = Depends(readonly_handler)
+) -> Dict[str, Any]:
+    """Validate workflow definition schema."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).validate_workflow_schema,
+        operation_name="validate_workflow_schema",
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        data=result,
+        message="Schema validation completed"
+    )
+
+
+# ============================================================================
+# Get Workflow Templates
+# ============================================================================
+@router.get("/templates/list")
+async def get_workflow_templates(
+    category: Optional[str] = Query(None, description="Filter by category"),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get available workflow templates."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).get_workflow_templates,
+        operation_name="get_workflow_templates",
+        with_cache=True,
+        category=category
+    )
+    
+    return handler.success(
+        data=result,
+        message="Templates retrieved successfully"
+    )
+
+
+# ============================================================================
+# Create from Template
+# ============================================================================
+@router.post("/templates/{template_id}/create")
+async def create_from_template(
+    template_id: UUID,
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.create")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Create workflow definition from template."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=WorkflowDefinitionValidator.validate_create_from_template
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    # Add user context
+    validated_data.update({
+        "account_id": handler.current_user.account_id,
+        "workspace_id": handler.current_user.workspace_id,
+        "created_by": handler.current_user.id
+    })
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).create_from_template,
+        operation_name="create_from_template",
+        with_transaction=True,
+        template_id=template_id,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=WorkflowMapper.to_definition_detail_dict(result),
+        message="Workflow definition created from template successfully"
+    )
+
+
+# ============================================================================
+# Workflow Definition Statistics
+# ============================================================================
+@router.get("/statistics/summary")
+async def get_workflow_definition_statistics(
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
+    _: bool = Depends(PermissionChecker("workflow.analytics")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get workflow definition statistics."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).get_definition_statistics,
+        operation_name="get_definition_statistics",
+        with_cache=True,
+        account_id=handler.current_user.account_id,
+        workspace_id=workspace_id or handler.current_user.workspace_id
+    )
+    
+    return handler.success(
+        data=result,
+        message="Statistics retrieved successfully"
+    )
+
+
+# ============================================================================
+# Export Workflow Definition
+# ============================================================================
+@router.get("/{definition_id}/export")
+async def export_workflow_definition(
+    definition_id: UUID,
+    format: str = Query("json", regex="^(json|yaml)$", description="Export format"),
+    version: Optional[str] = Query(None, description="Specific version to export"),
+    _: bool = Depends(PermissionChecker("workflow.export")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Export workflow definition."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowAuthoringService).export_workflow_definition,
+        operation_name="export_workflow_definition",
+        with_cache=True,
+        definition_id=definition_id,
+        account_id=handler.current_user.account_id,
+        format=format,
+        version=version
+    )
+    
+    if not result:
+        return handler.not_found("Workflow definition", definition_id)
+    
+    return handler.success(
+        data=result,
+        message="Export completed successfully"
+    )

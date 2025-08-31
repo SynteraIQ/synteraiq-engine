@@ -1,521 +1,431 @@
 """
-User Router - Clean Architecture Implementation
+User Router - Migrated to UnifiedHandler
 
-Clean architecture pattern:
-- No Pydantic models in router signatures
-- All business logic in service layer
-- Uses Dict[str, Any] for request/response
-- Validator handles input validation
-- Mapper transforms service results
+User management with complete UnifiedHandler integration.
 """
 
-import logging
-from typing import Any, Dict, List, Optional
+from typing import Dict, Any, List, Optional
 from uuid import UUID
+from fastapi import APIRouter, Query, Body
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Body, Request, Response
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
-from api_gateway.utils.audit import audit_logger, AuditAction
-from api_gateway.middleware.cache import add_cache_headers, CacheControl
-from api_gateway.middleware.rate_limit import limiter
-from core_platform.db.async_session import get_async_session
+from api_gateway.dependencies.unified_handler import (
+    UnifiedHandler,
+    PaginationParams,
+    OperationMode,
+    IsolationLevel,
+    get_handler,
+    readonly_handler,
+    transactional_handler,
+    cached_handler,
+    bulk_handler,
+    get_pagination
+)
 from api_gateway.validators.core.user import UserValidator
 from api_gateway.mappers.core.user import UserMapper
-from core_platform.services.core.user_service import UserService
-from api_gateway.middleware.authorization import (
-    PermissionChecker,
-    require_permission
-)
-from core_platform.exceptions.business import (
-    ResourceNotFoundException,
-    DuplicateResourceException,
-    ValidationException
-)
+from api_gateway.middleware.authorization import PermissionChecker
 
-logger = logging.getLogger(__name__)
+from core_platform.services.core.user_service import UserService
+
 router = APIRouter(prefix="/users", tags=["Users"])
 
 
 # ============================================================================
 # Get Current User Profile
 # ============================================================================
-
 @router.get("/me")
-@limiter.limit("60 per minute")  # Profile access
 async def get_current_user_profile(
-    request: Request,
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session),
+    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
 ) -> Dict[str, Any]:
-    """Get current user's profile with complete information."""
-    try:
-        logger.info(f"Getting profile for user: {current_user.email}")
-        
-        # Create service with session
-        user_service = UserService(session)
-        
-        # Get user details
-        # TODO: Implement get_user_with_details in UserService
-        user_data = await user_service.get_user_by_id(current_user.id)
-        
-        if not user_data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={
-                    "message": "User profile not found",
-                    "code": "USER_NOT_FOUND"
-                }
-            )
-        
-        # Add cache headers for user profile
-        # if response:
-            # Cache headers handled by middleware
-        
-        # Transform to response using mapper
-        return UserMapper.to_profile_dict(user_data)
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error getting user profile: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to get user profile",
-                "code": "PROFILE_ERROR"
-            }
-        )
+    """Get current user profile information."""
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).get_user_profile,
+        operation_name="get_current_user_profile",
+        with_cache=True,
+        user_id=handler.current_user.id
+    )
+    
+    return UserMapper.to_profile_dict(result)
+
+
+# ============================================================================
+# Update Current User Profile
+# ============================================================================
+@router.patch("/me")
+async def update_current_user_profile(
+    request_data: Dict[str, Any] = Body(...),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Update current user profile."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=UserValidator.validate_profile_update
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).update_user_profile,
+        operation_name="update_user_profile",
+        with_transaction=True,
+        user_id=handler.current_user.id,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=UserMapper.to_profile_dict(result),
+        message="Profile updated successfully"
+    )
 
 
 # ============================================================================
 # List Users
 # ============================================================================
-
 @router.get("")
-@limiter.limit("60 per minute")  # List operations
 async def list_users(
-    request: Request,
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    is_active: Optional[bool] = Query(None, description="Filter by active status"),
-    account_id: Optional[str] = Query(None, description="Filter by account"),
-    
-    # Authorization handled by dependency
+    search: Optional[str] = Query(None, description="Search by name or email"),
+    role: Optional[str] = Query(None, description="Filter by role"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
+    pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("user.read")),
+    handler: UnifiedHandler = Depends(cached_handler(60))  # 1 minute cache
+) -> Dict[str, Any]:
+    """List users with pagination and filtering."""
     
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session),
-) -> Dict[str, Any]:
-    """List users with pagination and filters."""
-    try:
-        # Validate filters
-        is_valid, validated_filters, error_msg = UserValidator.validate_list_filters(
-            page=page,
-            page_size=page_size,
-            is_active=is_active,
-            account_id=account_id
-        )
-        
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": error_msg,
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        # Use current user's account if not specified
-        account_uuid = UUID(account_id) if account_id else current_user.account_id
-        
-        # Get users from service
-        user_service = UserService(session)
-        result = await user_service.list_users(
-            account_id=account_uuid,
-            is_active=validated_filters["is_active"],
-            limit=validated_filters["page_size"],
-            offset=(validated_filters["page"] - 1) * validated_filters["page_size"]
-        )
-        
-        # Transform to response using mapper
-        response = UserMapper.to_list_response_dict(
-            users=result.get("users", []),
-            total=result.get("total", 0)
-        )
-        
-        # Add pagination metadata
-        response["page"] = page
-        response["page_size"] = page_size
-        response["total_pages"] = (response["total"] + page_size - 1) // page_size if response["total"] > 0 else 1
-        response["has_next"] = page < response["total_pages"]
-        response["has_prev"] = page > 1
-        
-        # Add cache headers for user listing
-        # if response:
-            # Cache headers handled by middleware
-        
-        return response
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error listing users: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to list users",
-                "code": "LIST_ERROR"
-            }
-        )
+    filters = {}
+    if search:
+        filters["search"] = search
+    if role:
+        filters["role"] = role
+    if status:
+        filters["status"] = status
+    if workspace_id:
+        filters["workspace_id"] = workspace_id
+    
+    return await handler.paginate(
+        operation=handler.service(UserService).list_users,
+        pagination=pagination,
+        mapper=UserMapper.to_user_list_item,
+        account_id=handler.current_user.account_id,
+        **filters
+    )
 
 
 # ============================================================================
-# Get User by ID
+# Get User Details
 # ============================================================================
-
 @router.get("/{user_id}")
-@limiter.limit("60 per minute")  # Read operations
 async def get_user(
-    request: Request,
     user_id: UUID,
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session),
+    _: bool = Depends(PermissionChecker("user.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
 ) -> Dict[str, Any]:
-    """Get user by ID."""
-    try:
-        # Special permission logic: users can view their own profile even without user.read
-        if user_id != current_user.id:
-            # For other users, use permission checking
-            await require_permission("user.read")(current_user=current_user, session=session)
-        
-        # Get user from service
-        user_service = UserService(session)
-        user_data = await user_service.get_user_by_id(user_id)
-        
-        if not user_data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={
-                    "message": f"User with ID {user_id} not found",
-                    "code": "USER_NOT_FOUND"
-                }
-            )
-        
-        # Add cache headers for user data
-        # if response:
-            # Cache headers handled by middleware
-        
-        # Transform to response using mapper
-        return UserMapper.to_response_dict(user_data)
-        
-    except HTTPException:
-        raise
-    except ResourceNotFoundException as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "message": str(e),
-                "code": "USER_NOT_FOUND"
-            }
-        )
-    except Exception as e:
-        logger.error(f"Error getting user: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to get user",
-                "code": "GET_ERROR"
-            }
-        )
+    """Get user details."""
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).get_user_details,
+        operation_name="get_user",
+        with_cache=True,
+        user_id=user_id,
+        account_id=handler.current_user.account_id
+    )
+    
+    if not result:
+        return handler.not_found("User", user_id)
+    
+    return UserMapper.to_user_detail_dict(result)
 
 
 # ============================================================================
 # Create User
 # ============================================================================
-
-@router.post("", status_code=status.HTTP_201_CREATED)
-@limiter.limit("20 per minute")  # User creation
+@router.post("")
 async def create_user(
-    request: Request,
-    request_body: Dict[str, Any] = Body(...),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    
-    # Authorization handled by dependency
+    request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("user.create")),
-    
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
     """Create a new user."""
-    try:
-        
-        # Validate request
-        is_valid, validated_data, error_msg = UserValidator.validate_create_user(request_body)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": f"Validation error: {error_msg}",
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        logger.info(f"Creating user: {validated_data['email']}")
-        
-        # Set account from current user if not provided
-        validated_data["account_id"] = current_user.account_id
-        
-        # Create user through service
-        user_service = UserService(session)
-        user = await user_service.create_user(
-            email=validated_data["email"],
-            first_name=validated_data["first_name"],
-            last_name=validated_data["last_name"],
-            password=validated_data["password"],
-            account_id=validated_data["account_id"],
-            workspace_id=validated_data.get("workspace_id"),
-            is_active=validated_data.get("is_active", True),
-            created_by=current_user.id
-        )
-        
-        logger.info(f"User created successfully: {user.email}")
-        
-        # Audit log user creation
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_CREATE,  # Using generic create action
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user",
-            entity_id=user.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "new_user_email": validated_data["email"],
-                "new_user_name": f"{validated_data['first_name']} {validated_data['last_name']}",
-                "workspace_id": str(validated_data.get("workspace_id")) if validated_data.get("workspace_id") else None,
-                "created_by": current_user.email
-            }
-        )
-        
-        # Transform to response using mapper
-        return UserMapper.to_response_dict(user)
-        
-    except HTTPException:
-        raise
-    except DuplicateResourceException as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "message": str(e),
-                "code": "DUPLICATE_USER",
-                "field": "email"
-            }
-        )
-    except ValidationException as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "message": str(e),
-                "code": "VALIDATION_ERROR"
-            }
-        )
-    except Exception as e:
-        logger.error(f"Error creating user: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to create user",
-                "code": "CREATE_ERROR"
-            }
-        )
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=UserValidator.validate_create_user
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    # Add account context
+    validated_data["account_id"] = handler.current_user.account_id
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).create_user,
+        operation_name="create_user",
+        with_transaction=True,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=UserMapper.to_user_detail_dict(result),
+        message="User created successfully"
+    )
 
 
 # ============================================================================
-# Update Current User
+# Update User
 # ============================================================================
-
-@router.put("/me")
-@limiter.limit("30 per minute")  # Profile updates
-async def update_current_user(
-    request: Request,
-    request_body: Dict[str, Any] = Body(...),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+@router.put("/{user_id}")
+async def update_user(
+    user_id: UUID,
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("user.update")),
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
-    """Update current user's profile."""
-    try:
-        # Validate request
-        is_valid, validated_data, error_msg = UserValidator.validate_update_user(request_body)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": f"Validation error: {error_msg}",
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        logger.info(f"Updating profile for user: {current_user.email}")
-        
-        # Update user through service
-        user_service = UserService(session)
-        updated_user = await user_service.update_user(
-            user_id=current_user.id,
-            update_data=validated_data,
-            updated_by=current_user.id
-        )
-        
-        logger.info(f"User profile updated successfully: {current_user.email}")
-        
-        # Audit log profile update
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_UPDATE,  # Using generic update action
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user",
-            entity_id=current_user.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "updated_fields": list(validated_data.keys()),
-                "user_email": current_user.email,
-                "update_type": "self_update"
-            }
-        )
-        
-        # Transform to response using mapper
-        return UserMapper.to_response_dict(updated_user)
-        
-    except HTTPException:
-        raise
-    except ResourceNotFoundException as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "message": str(e),
-                "code": "USER_NOT_FOUND"
-            }
-        )
-    except ValidationException as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "message": str(e),
-                "code": "VALIDATION_ERROR"
-            }
-        )
-    except Exception as e:
-        logger.error(f"Error updating user: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to update user",
-                "code": "UPDATE_ERROR"
-            }
-        )
+    """Update user information."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=UserValidator.validate_update_user
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).update_user,
+        operation_name="update_user",
+        with_transaction=True,
+        user_id=user_id,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("User", user_id)
+    
+    return handler.success(
+        data=UserMapper.to_user_detail_dict(result),
+        message="User updated successfully"
+    )
 
 
 # ============================================================================
-# Change Password
+# Delete User
 # ============================================================================
+@router.delete("/{user_id}")
+async def delete_user(
+    user_id: UUID,
+    _: bool = Depends(PermissionChecker("user.delete")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Soft delete a user."""
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).delete_user,
+        operation_name="delete_user",
+        with_transaction=True,
+        user_id=user_id,
+        account_id=handler.current_user.account_id
+    )
+    
+    if not result:
+        return handler.not_found("User", user_id)
+    
+    return handler.success(
+        message="User deleted successfully"
+    )
 
-@router.post("/me/change-password", status_code=status.HTTP_204_NO_CONTENT)
-@limiter.limit("10 per minute")  # Strict limit for password changes
-async def change_password(
-    request: Request,
-    request_body: Dict[str, Any] = Body(...),
-    request_id: str = Depends(get_request_id),
-    client_ip: str = Depends(get_client_ip),
-    user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
-) -> None:
-    """Change current user's password."""
-    try:
-        # Validate request
-        is_valid, validated_data, error_msg = UserValidator.validate_password_change(request_body)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": f"Validation error: {error_msg}",
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        logger.info(f"Changing password for user: {current_user.email}")
-        
-        # Change password through service
-        user_service = UserService(session)
-        success = await user_service.change_password(
-            user_id=current_user.id,
-            current_password=validated_data["current_password"],
-            new_password=validated_data["new_password"]
-        )
-        
-        if not success:
-            # Audit log failed password change
-            audit_logger.log(
-                action=AuditAction.ACCOUNT_UPDATE,  # Using generic update for password change
-                user_id=current_user.id,
-                account_id=current_user.account_id,
-                entity_type="user",
-                entity_id=current_user.id,
-                success=False,
-                ip_address=client_ip,
-                user_agent=user_agent,
-                request_id=request_id,
-                details={
-                    "user_email": current_user.email,
-                    "security_event": "password_change_failed",
-                    "error": "invalid_current_password"
-                }
-            )
-            
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": "Current password is incorrect",
-                    "code": "INVALID_PASSWORD"
-                }
-            )
-        
-        logger.info(f"Password changed successfully for user: {current_user.email}")
-        
-        # Audit log password change (security event)
-        audit_logger.log(
-            action=AuditAction.ACCOUNT_UPDATE,  # Using generic update for password change
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user",
-            entity_id=current_user.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "user_email": current_user.email,
-                "security_event": "password_change_success"
-            }
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error changing password: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to change password",
-                "code": "PASSWORD_CHANGE_ERROR"
-            }
-        )
+
+# ============================================================================
+# Change User Password
+# ============================================================================
+@router.post("/{user_id}/password")
+async def change_user_password(
+    user_id: UUID,
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("user.password")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Change user password (admin only)."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=UserValidator.validate_password_change
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).change_user_password,
+        operation_name="change_password",
+        with_transaction=True,
+        user_id=user_id,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("User", user_id)
+    
+    return handler.success(
+        message="Password changed successfully"
+    )
+
+
+# ============================================================================
+# Change Own Password
+# ============================================================================
+@router.post("/me/password")
+async def change_own_password(
+    request_data: Dict[str, Any] = Body(...),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Change own password."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=UserValidator.validate_own_password_change
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).change_own_password,
+        operation_name="change_own_password",
+        with_transaction=True,
+        user_id=handler.current_user.id,
+        **validated_data
+    )
+    
+    return handler.success(
+        message="Password changed successfully"
+    )
+
+
+# ============================================================================
+# User Roles Management
+# ============================================================================
+@router.get("/{user_id}/roles")
+async def get_user_roles(
+    user_id: UUID,
+    _: bool = Depends(PermissionChecker("user.roles.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get user roles."""
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).get_user_roles,
+        operation_name="get_user_roles",
+        with_cache=True,
+        user_id=user_id,
+        account_id=handler.current_user.account_id
+    )
+    
+    if not result:
+        return handler.not_found("User", user_id)
+    
+    return {
+        "user_id": user_id,
+        "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])],
+        "permissions": result.get("permissions", [])
+    }
+
+
+# ============================================================================
+# Assign User Roles
+# ============================================================================
+@router.post("/{user_id}/roles")
+async def assign_user_roles(
+    user_id: UUID,
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("user.roles.update")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Assign roles to user."""
+    
+    # Validate input
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=UserValidator.validate_assign_roles
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).assign_user_roles,
+        operation_name="assign_user_roles",
+        with_transaction=True,
+        user_id=user_id,
+        account_id=handler.current_user.account_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("User", user_id)
+    
+    return handler.success(
+        data={
+            "user_id": user_id,
+            "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])]
+        },
+        message="Roles assigned successfully"
+    )
+
+
+# ============================================================================
+# User Activity
+# ============================================================================
+@router.get("/{user_id}/activity")
+async def get_user_activity(
+    user_id: UUID,
+    days: int = Query(30, ge=1, le=365, description="Number of days"),
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("user.activity.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))
+) -> Dict[str, Any]:
+    """Get user activity history."""
+    
+    return await handler.paginate(
+        operation=handler.service(UserService).get_user_activity,
+        pagination=pagination,
+        mapper=UserMapper.to_activity_item,
+        user_id=user_id,
+        account_id=handler.current_user.account_id,
+        days=days
+    )
+
+
+# ============================================================================
+# User Statistics
+# ============================================================================
+@router.get("/statistics/summary")
+async def get_user_statistics(
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
+    _: bool = Depends(PermissionChecker("user.analytics")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get user statistics and metrics."""
+    
+    result = await handler.execute(
+        operation=handler.service(UserService).get_user_statistics,
+        operation_name="get_user_statistics",
+        with_cache=True,
+        account_id=handler.current_user.account_id,
+        workspace_id=workspace_id
+    )
+    
+    return handler.success(
+        data=result,
+        message="Statistics retrieved successfully"
+    )

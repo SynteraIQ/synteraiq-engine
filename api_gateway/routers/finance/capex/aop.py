@@ -6,7 +6,7 @@ Annual Operating Plan router with complete UnifiedHandler integration.
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, File, UploadFile, Form
+from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends
 
 from api_gateway.dependencies.unified_handler import (
     UnifiedHandler,
