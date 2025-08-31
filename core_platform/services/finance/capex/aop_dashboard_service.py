@@ -18,6 +18,17 @@ from sqlalchemy import select, func, and_, extract
 from core_platform.entities.finance.capex.aop_project import AOPProject
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.utils.transaction import transactional
+
+# Configuration constants
+DEFAULT_PROJECT_LIMIT = 20
+QUARTERS_PER_YEAR = 4
+MONTHS_PER_YEAR = 12
+RISK_THRESHOLD_HIGH = 100.0  # Budget utilization percentage
+RISK_THRESHOLD_MEDIUM = 90.0  # Budget utilization percentage
+DEFAULT_SCHEDULE_PERFORMANCE = 85.0
+DEFAULT_COST_PERFORMANCE = 92.0
 
 logger = logging.getLogger(__name__)
 
@@ -123,23 +134,13 @@ class AOPDashboardService(BaseService):
         """Required by BaseService"""
         return "AOPDashboardService"
 
-    async def get_dashboard_metrics(
+    async def get_dashboard_metrics_internal(
         self, 
         account_id: UUID, 
         workspace_id: Optional[UUID] = None,
         year: Optional[int] = None
     ) -> DashboardMetrics:
-        """
-        Get comprehensive dashboard metrics for AOP.
-        
-        Args:
-            account_id: Account identifier
-            workspace_id: Optional workspace filter
-            year: Optional year filter (defaults to current year)
-            
-        Returns:
-            DashboardMetrics with all dashboard data
-        """
+        """Internal method for service-to-service calls (returns raw data)"""
         if year is None:
             year = datetime.now().year
             
@@ -179,13 +180,39 @@ class AOPDashboardService(BaseService):
             cost_performance=performance["cost_performance"]
         )
 
+    @transactional()
+    async def get_dashboard_metrics(
+        self, 
+        account_id: UUID, 
+        workspace_id: Optional[UUID] = None,
+        year: Optional[int] = None
+    ) -> ServiceResult[DashboardMetrics]:
+        """
+        Get comprehensive dashboard metrics for AOP.
+        
+        Args:
+            account_id: Account identifier
+            workspace_id: Optional workspace filter
+            year: Optional year filter (defaults to current year)
+            
+        Returns:
+            ServiceResult with DashboardMetrics
+        """
+        metrics = await self.get_dashboard_metrics_internal(account_id, workspace_id, year)
+        
+        return ServiceResult.success_result(
+            message=f"Dashboard metrics generated for {metrics.total_projects} projects",
+            data=metrics
+        )
+
+    @transactional()
     async def get_project_summaries(
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
         status_filter: Optional[str] = None,
-        limit: int = 20
-    ) -> List[ProjectSummary]:
+        limit: int = DEFAULT_PROJECT_LIMIT
+    ) -> ServiceResult[List[ProjectSummary]]:
         """
         Get project summaries for dashboard display.
         
@@ -242,7 +269,10 @@ class AOPDashboardService(BaseService):
             summaries.append(summary)
         
         logger.info(f"Retrieved {len(summaries)} project summaries")
-        return summaries
+        return ServiceResult.success_result(
+            message=f"Retrieved {len(summaries)} project summaries",
+            data=summaries
+        )
 
     async def _get_project_metrics(
         self, 
@@ -350,7 +380,7 @@ class AOPDashboardService(BaseService):
         for project in projects:
             spend = project.total_actuals
             # Distribute evenly across quarters for simplicity
-            quarterly_amount = spend / 4
+            quarterly_amount = spend / QUARTERS_PER_YEAR
             for quarter in quarterly_spend:
                 quarterly_spend[quarter] += quarterly_amount
         
@@ -394,7 +424,7 @@ class AOPDashboardService(BaseService):
             all_result = await self.session.execute(all_projects_query)
             all_projects = all_result.scalars().all()
             total_spend = sum(p.total_actuals for p in all_projects)
-            monthly_spend = total_spend / 12  # Simple monthly average
+            monthly_spend = total_spend / MONTHS_PER_YEAR  # Simple monthly average
             
             monthly_data.append({
                 "month": month_name,
@@ -417,17 +447,17 @@ class AOPDashboardService(BaseService):
         
         return {
             "budget_variance": 0.0,  # Placeholder
-            "schedule_performance": 85.0,  # Placeholder percentage
-            "cost_performance": 92.0  # Placeholder percentage
+            "schedule_performance": DEFAULT_SCHEDULE_PERFORMANCE,  # Placeholder percentage
+            "cost_performance": DEFAULT_COST_PERFORMANCE  # Placeholder percentage
         }
 
     def _calculate_risk_level(self, project: AOPProject, progress_percentage: float) -> str:
         """Calculate project risk level based on simple heuristics"""
         
         # Simple risk assessment logic
-        if progress_percentage > 100:
+        if progress_percentage > RISK_THRESHOLD_HIGH:
             return "HIGH"  # Over budget
-        elif progress_percentage > 90:
+        elif progress_percentage > RISK_THRESHOLD_MEDIUM:
             return "MEDIUM"  # Near budget limit
         elif project.status == 'DELAYED':
             return "HIGH"
