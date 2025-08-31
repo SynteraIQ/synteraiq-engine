@@ -295,8 +295,8 @@ class ApprovalService:
                         errors=["Proposal has no associated workflow"]
                     )
 
-                # Get current approval step
-                step_run = await self.workflow_query.get_current_approval_step(
+                # Get current approval step (internal call)
+                step_run = await self.workflow_query._get_current_approval_step_internal(
                     proposal.workflow_run_id,
                     proposal.account_id
                 )
@@ -324,8 +324,8 @@ class ApprovalService:
 
                 account_id = step_run.account_id
 
-            # Update step with approval decision
-            updated_step = await self.workflow_query.update_step_decision(
+            # Update step with approval decision (internal call)
+            updated_step = await self.workflow_query._update_step_decision_internal(
                 step_run_id=step_run_id,
                 account_id=account_id,
                 user_id=user_id,
@@ -411,8 +411,8 @@ class ApprovalService:
                         errors=["Proposal has no associated workflow"]
                     )
 
-                # Get current approval step
-                step_run = await self.workflow_query.get_current_approval_step(
+                # Get current approval step (internal call)
+                step_run = await self.workflow_query._get_current_approval_step_internal(
                     proposal.workflow_run_id,
                     proposal.account_id
                 )
@@ -440,8 +440,8 @@ class ApprovalService:
 
                 account_id = step_run.account_id
 
-            # Update step with rejection decision
-            updated_step = await self.workflow_query.update_step_decision(
+            # Update step with rejection decision (internal call)
+            updated_step = await self.workflow_query._update_step_decision_internal(
                 step_run_id=step_run_id,
                 account_id=account_id,
                 user_id=user_id,

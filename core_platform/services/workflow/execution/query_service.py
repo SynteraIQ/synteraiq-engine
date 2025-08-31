@@ -130,14 +130,14 @@ class WorkflowQueryService:
                 metadata={"workflow_run_id": str(workflow_run_id)}
             )
 
-    async def get_current_approval_step(
+    async def _get_current_approval_step_internal(
         self,
         workflow_run_id: UUID,
         account_id: UUID
     ) -> Optional[StepRun]:
         """
-        Get the current step waiting for approval.
-        Service-to-service call - returns entity directly.
+        Internal method: Get the current step waiting for approval.
+        Returns entity directly for service-to-service calls.
 
         Args:
             workflow_run_id: Workflow run ID
@@ -165,14 +165,48 @@ class WorkflowQueryService:
             logger.error(f"Failed to get current approval step: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve current approval step: {str(e)}")
 
-    async def get_step_run(
+    async def get_current_approval_step(
+        self,
+        workflow_run_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Optional[StepRun]]:
+        """
+        Router-facing method: Get the current step waiting for approval.
+        Returns ServiceResult for API boundary.
+
+        Args:
+            workflow_run_id: Workflow run ID
+            account_id: Account ID for security
+
+        Returns:
+            ServiceResult containing Current StepRun waiting for approval
+        """
+        try:
+            step_run = await self._get_current_approval_step_internal(workflow_run_id, account_id)
+            return ServiceResult.success_result(
+                message="Found current approval step" if step_run else "No pending approval step",
+                data=step_run,
+                metadata={
+                    "workflow_run_id": str(workflow_run_id),
+                    "has_pending_approval": step_run is not None
+                }
+            )
+        except Exception as e:
+            logger.error(f"Failed to get current approval step: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve current approval step",
+                errors=[f"System error: {str(e)}"],
+                metadata={"workflow_run_id": str(workflow_run_id)}
+            )
+
+    async def _get_step_run_internal(
         self,
         step_run_id: UUID,
         account_id: UUID
     ) -> Optional[StepRun]:
         """
-        Get step run by ID.
-        Service-to-service call - returns entity directly.
+        Internal method: Get step run by ID.
+        Returns entity directly for service-to-service calls.
 
         Args:
             step_run_id: Step run ID
@@ -197,6 +231,40 @@ class WorkflowQueryService:
         except Exception as e:
             logger.error(f"Failed to get step run: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve step run: {str(e)}")
+
+    async def get_step_run(
+        self,
+        step_run_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Optional[StepRun]]:
+        """
+        Router-facing method: Get step run by ID.
+        Returns ServiceResult for API boundary.
+
+        Args:
+            step_run_id: Step run ID
+            account_id: Account ID for security
+
+        Returns:
+            ServiceResult containing StepRun if found
+        """
+        try:
+            step_run = await self._get_step_run_internal(step_run_id, account_id)
+            return ServiceResult.success_result(
+                message="Found step run" if step_run else "Step run not found",
+                data=step_run,
+                metadata={
+                    "step_run_id": str(step_run_id),
+                    "found": step_run is not None
+                }
+            )
+        except Exception as e:
+            logger.error(f"Failed to get step run: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve step run",
+                errors=[f"System error: {str(e)}"],
+                metadata={"step_run_id": str(step_run_id)}
+            )
 
     async def get_step_runs_for_workflow(
         self,
@@ -242,7 +310,7 @@ class WorkflowQueryService:
                 metadata={"workflow_run_id": str(workflow_run_id)}
             )
 
-    async def update_step_decision(
+    async def _update_step_decision_internal(
         self,
         step_run_id: UUID,
         account_id: UUID,
@@ -252,8 +320,8 @@ class WorkflowQueryService:
         approved_amount: Optional[float] = None
     ) -> Optional[StepRun]:
         """
-        Update step run with approval decision.
-        Service-to-service call - returns entity directly.
+        Internal method: Update step run with approval decision.
+        Returns entity directly for service-to-service calls.
 
         Args:
             step_run_id: Step run ID
@@ -271,7 +339,7 @@ class WorkflowQueryService:
             if decision not in ['approved', 'rejected']:
                 raise ValidationException(f"Decision must be 'approved' or 'rejected', got: {decision}")
             
-            step_run = await self.get_step_run(step_run_id, account_id)
+            step_run = await self._get_step_run_internal(step_run_id, account_id)
             if not step_run:
                 raise ValidationException("Step run not found")
 
@@ -322,6 +390,52 @@ class WorkflowQueryService:
         except Exception as e:
             logger.error(f"Failed to update step decision: {e}", exc_info=True)
             raise BusinessException(f"Failed to update step decision: {str(e)}")
+
+    async def update_step_decision(
+        self,
+        step_run_id: UUID,
+        account_id: UUID,
+        user_id: UUID,
+        decision: str,
+        comment: Optional[str] = None,
+        approved_amount: Optional[float] = None
+    ) -> ServiceResult[Optional[StepRun]]:
+        """
+        Router-facing method: Update step run with approval decision.
+        Returns ServiceResult for API boundary.
+
+        Args:
+            step_run_id: Step run ID
+            account_id: Account ID for security
+            user_id: User making the decision
+            decision: Decision (approved/rejected)
+            comment: Optional comment
+            approved_amount: Optional approved amount
+
+        Returns:
+            ServiceResult containing Updated StepRun
+        """
+        try:
+            updated_step_run = await self._update_step_decision_internal(
+                step_run_id, account_id, user_id, decision, comment, approved_amount
+            )
+            return ServiceResult.success_result(
+                message=f"Step {decision} successfully",
+                data=updated_step_run,
+                metadata={
+                    "step_run_id": str(step_run_id),
+                    "decision": decision,
+                    "user_id": str(user_id),
+                    "timestamp": datetime.utcnow().isoformat()
+                }
+            )
+        except Exception as e:
+            logger.error(f"Failed to update step decision: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update step decision",
+                errors=[f"System error: {str(e)}"],
+                metadata={"step_run_id": str(step_run_id), "decision": decision}
+            )
 
     async def get_workflow_steps_display(
         self,
