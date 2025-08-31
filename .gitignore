@@ -197,6 +197,10 @@ tramp
 
 # macOS
 .DS_Store
+
+# Validation tracking
+.last_validated_commit
+.validation_cache.json
 .AppleDouble
 .LSOverride
 Icon
