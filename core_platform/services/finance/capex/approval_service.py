@@ -290,7 +290,7 @@ class ApprovalService:
                     if proposal_result.status != ServiceResultStatus.SUCCESS:
                         return ServiceResult.error_result(
                             message="Failed to get proposal",
-                            errors=proposal_result.errors or ["Proposal not found"]
+                            errors=getattr(proposal_result, 'errors', None) or ["Proposal not found"]
                         )
                     proposal = proposal_result.data
                 else:
@@ -419,7 +419,7 @@ class ApprovalService:
                     if proposal_result.status != ServiceResultStatus.SUCCESS:
                         return ServiceResult.error_result(
                             message="Failed to get proposal",
-                            errors=proposal_result.errors or ["Proposal not found"]
+                            errors=getattr(proposal_result, 'errors', None) or ["Proposal not found"]
                         )
                     proposal = proposal_result.data
                 else:
@@ -1053,7 +1053,7 @@ class ApprovalService:
                 if proposal_result.status != ServiceResultStatus.SUCCESS:
                     return ServiceResult.error_result(
                         message="Proposal not found",
-                        errors=proposal_result.errors or ["Proposal does not exist"]
+                        errors=getattr(proposal_result, 'errors', None) or ["Proposal does not exist"]
                     )
                 proposal = proposal_result.data
             else:
@@ -1283,7 +1283,7 @@ class ApprovalService:
                 if proposal_result.status != ServiceResultStatus.SUCCESS:
                     return ServiceResult.error_result(
                         message="Proposal not found",
-                        errors=proposal_result.errors or ["Proposal does not exist"]
+                        errors=getattr(proposal_result, 'errors', None) or ["Proposal does not exist"]
                     )
                 proposal = proposal_result.data
             else:
