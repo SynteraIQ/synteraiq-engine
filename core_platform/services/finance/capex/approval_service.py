@@ -145,7 +145,7 @@ class ApprovalService:
                 )
                 
                 if should_see:
-                    visible_proposals.append({'proposal': proposal, 'enrichment': enrichment_data})
+                    visible_proposals.append(proposal)  # Now just append the proposal entity directly
             
             # Apply pagination to visible proposals
             total_count = len(visible_proposals)
