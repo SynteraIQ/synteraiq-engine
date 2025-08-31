@@ -21,7 +21,7 @@ class WorkflowDefinitionValidator:
     """Validates workflow definition-related requests using contracts"""
     
     @staticmethod
-    def validate_create_workflow_definition(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create_workflow_definition(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create workflow definition request
         
@@ -52,7 +52,7 @@ class WorkflowDefinitionValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_update_workflow_definition(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_workflow_definition(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update workflow definition request
         
@@ -81,7 +81,7 @@ class WorkflowDefinitionValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_publish_workflow_definition(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_publish_workflow_definition(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate publish workflow definition request
         
@@ -110,7 +110,7 @@ class WorkflowDefinitionValidator:
         created_by: Optional[str] = None,
         page: int = 1,
         page_size: int = 20
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list workflow definitions filters
         
@@ -156,7 +156,7 @@ class WorkflowDefinitionValidator:
         }, ""
     
     @staticmethod
-    def validate_deprecate_workflow_definition(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_deprecate_workflow_definition(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate deprecate workflow definition request
         
@@ -184,7 +184,7 @@ class WorkflowDefinitionValidator:
         tags: Optional[List[str]] = None,
         page: int = 1,
         page_size: int = 10
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate search/list parameters
         
@@ -237,7 +237,7 @@ class WorkflowDefinitionValidator:
         }, ""
     
     @staticmethod
-    def validate_workflow_slug(slug: str) -> Tuple[bool, str]:
+    def validate_workflow_slug(slug: str) -> Tuple[ str]:
         """
         Validate workflow slug format
         

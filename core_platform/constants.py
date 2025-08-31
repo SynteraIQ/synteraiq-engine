@@ -8,7 +8,7 @@ Using string literals instead of enums for:
 - No enum constraints in database
 """
 
-from typing import Literal, get_args
+from typing import Any, List, Literal, get_args
 
 # ============================================================================
 # ACCOUNT CONSTANTS
@@ -370,7 +370,7 @@ AuditAction = Literal[
 # HELPER FUNCTIONS
 # ============================================================================
 
-def get_valid_values(literal_type: type) -> list[str]:
+def get_valid_values(literal_type: type) -> List[str]:
     """
     Get valid values from a Literal type.
     

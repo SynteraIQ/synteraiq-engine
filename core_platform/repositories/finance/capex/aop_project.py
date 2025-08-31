@@ -298,7 +298,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         
         Args:
             project_id: Project UUID
-            data: Dictionary of fields to update
+            data: Dict[str, Any]ionary of fields to update
             
         Returns:
             Updated AOPProject if found, None otherwise

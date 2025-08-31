@@ -6,7 +6,7 @@ and enabling loose coupling between services.
 """
 
 from __future__ import annotations
-from typing import Type, Optional, Dict, Any, List, Callable, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Set, Type, TypeVar
 from uuid import UUID
 from enum import Enum
 import asyncio

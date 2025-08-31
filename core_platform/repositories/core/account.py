@@ -108,7 +108,7 @@ class AccountRepository(AuditedRepository[Account]):
         account_data: Dict[str, Any],
         admin_user_id: UUID,
         workspace_name: Optional[str] = None
-    ) -> Tuple[Account, Workspace]:
+    ) -> Tuple[ Workspace]:
         """
         Create account with admin user and default workspace.
         

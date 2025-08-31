@@ -10,7 +10,7 @@ Clean architecture pattern:
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body, Request, Response

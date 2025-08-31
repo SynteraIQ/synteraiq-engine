@@ -512,7 +512,7 @@ class HardenedApprovalAgent(BaseAgent):
             
             # Create approval request
             approval_request = EnhancedApprovalRequest(
-                request_id=f"APR-{hashlib.md5(f"{proposal}{datetime.utcnow()}".encode()).hexdigest()[:8].upper()}",
+                request_id=f"APR-{hashlib.md5(f'{proposal}{datetime.utcnow()}'.encode()).hexdigest()[:8].upper()}",
                 proposal_id=proposal.get('id', 'unknown'),
                 requester=requester,
                 amount=amount,

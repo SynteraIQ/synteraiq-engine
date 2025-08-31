@@ -6,7 +6,7 @@ Provides utilities for handling long-running operations in the background.
 
 import asyncio
 import logging
-from typing import Any, Callable, Dict, Optional, List
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from enum import Enum
@@ -122,8 +122,8 @@ class BackgroundTaskManager:
         self,
         task_id: str,
         func: Callable,
-        args: tuple,
-        kwargs: dict
+        args: Tuple[Any, ...],
+        kwargs: Dict[str, Any]
     ):
         """
         Run task and update status.

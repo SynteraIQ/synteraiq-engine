@@ -5,6 +5,7 @@ from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from ..base import BaseEntity, Base
 from ..mixins import StandardEntityMixin, SoftDeleteMixin, AuditMixin
+from typing import Any, List
 
 class Role(BaseEntity, StandardEntityMixin, AuditMixin):
     """Role definition with soft delete support for safe role management.
@@ -48,7 +49,7 @@ class Role(BaseEntity, StandardEntityMixin, AuditMixin):
     
     # Convenience property to access permissions directly
     @property
-    def permissions(self):
+    def permissions(self) -> List[Any]:
         """Get list of permissions for this role"""
         if not self.role_permissions:
             return []

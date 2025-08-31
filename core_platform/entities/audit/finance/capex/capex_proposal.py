@@ -6,7 +6,7 @@ Tracks every field change with before/after values and full context.
 """
 
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, JSON, Index, CheckConstraint, Integer
@@ -325,7 +325,7 @@ class CapExProposalAudit(BaseEntity):
         return self.action in significant_actions
     
     @property
-    def changed_fields(self) -> list:
+    def changed_fields(self) -> List[Any]:
         """Get list of fields that were changed"""
         if self.field_changes:
             return list(self.field_changes.keys())

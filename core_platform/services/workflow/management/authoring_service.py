@@ -40,7 +40,7 @@ class WorkflowAuthoringService:
         sla_days: Optional[int] = None,
         tat_hours: Optional[int] = None,
         approval_matrix: Optional[Dict[str, Any]] = None
-    ) -> Tuple[WorkflowDefinition, List[str]]:
+    ) -> Tuple[ List[str]]:
         """
         Create a new workflow definition in draft status.
 
@@ -148,7 +148,7 @@ class WorkflowAuthoringService:
         description: Optional[str] = None,
         updated_by: Optional[UUID] = None,
         **kwargs
-    ) -> Tuple[WorkflowDefinition, List[str]]:
+    ) -> Tuple[ List[str]]:
         """
         Update a draft workflow definition.
 
@@ -400,7 +400,7 @@ class WorkflowAuthoringService:
         search: Optional[str] = None,
         page: int = 1,
         page_size: int = 10
-    ) -> Tuple[List[WorkflowDefinition], int, bool]:
+    ) -> Tuple[ int, bool]:
         """
         List workflow definitions with filters and pagination.
 

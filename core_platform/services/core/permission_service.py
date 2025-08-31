@@ -14,17 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.core.rbac import Permission, Role, RolePermission, UserRole
 from core_platform.entities.core.user import User
-from core_platform.repositories import PermissionRepository
+from core_platform.repositories import PermissionRepository, RoleRepository
 from core_platform.repositories import UserRoleRepository
-# RoleRepository not needed - using UserRoleRepository for role operations
 from core_platform.exceptions import (
     ResourceNotFoundException,
     UnauthorizedException,
     ValidationException
 )
-from core_platform.utils.database import DatabaseContext
 from core_platform.utils.logging import get_logger, LogContext, log_timing
-from core_platform.utils.transaction import TransactionMode
 from ..base_service import BaseService
 from ..audit_service import AuditService, AuditSeverity
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -180,24 +177,16 @@ class PermissionService(BaseService):
             # Validate required fields
             if not data.get('key'):
                 raise ValidationException("Permission key is required")
-            if not data.get('name'):
-                raise ValidationException("Permission name is required")
             
             permission = await self.create_permission(
                 key=data['key'],
-                name=data['name'],
-                description=data.get('description'),
-                category=data.get('category'),
-                metadata=data.get('metadata')
+                description=data.get('description')
             )
             
             permission_data = {
                 "id": str(permission.id),
                 "key": permission.key,
-                "name": permission.name,
                 "description": permission.description,
-                "category": permission.category,
-                "metadata": permission.metadata,
                 "created_at": permission.created_at.isoformat() if permission.created_at else None
             }
             
@@ -258,9 +247,7 @@ class PermissionService(BaseService):
                 permissions_data.append({
                     "id": str(perm.id),
                     "key": perm.key,
-                    "name": perm.name,
-                    "description": perm.description,
-                    "category": perm.category
+                    "description": perm.description
                 })
             
             return ServiceResult.success_result(
@@ -446,31 +433,30 @@ class PermissionService(BaseService):
                 }
             )
             
-            async with DatabaseContext(self.session, mode=TransactionMode.READ_ONLY) as db_session:
-                user_role_repo = UserRoleRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
+            user_role_repo = UserRoleRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            # Check if user has permission
+            has_permission = await user_role_repo.has_permission(
+                user_id=user_id,
+                permission_key=permission_key,
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+            
+            # Cache the result
+            self._permission_cache[cache_key] = has_permission
+            
+            if not has_permission and raise_on_denied:
+                logger.warning(
+                    f"Permission denied for user {user_id}: {permission_key}"
                 )
-                
-                # Check if user has permission
-                has_permission = await user_role_repo.has_permission(
-                    user_id=user_id,
-                    permission_key=permission_key,
-                    account_id=account_id,
-                    workspace_id=workspace_id
-                )
-                
-                # Cache the result
-                self._permission_cache[cache_key] = has_permission
-                
-                if not has_permission and raise_on_denied:
-                    logger.warning(
-                        f"Permission denied for user {user_id}: {permission_key}"
-                    )
-                    raise UnauthorizedException(f"Permission denied: {permission_key}")
-                
-                return has_permission
+                raise UnauthorizedException(f"Permission denied: {permission_key}")
+            
+            return has_permission
     
     @log_timing("check_any_permission")
     async def check_any_permission(
@@ -566,21 +552,20 @@ class PermissionService(BaseService):
             
             logger.info(f"Getting permissions for user {user_id}")
             
-            async with DatabaseContext(self.session, mode=TransactionMode.READ_ONLY) as db_session:
-                user_role_repo = UserRoleRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
-                
-                permissions = await user_role_repo.get_user_permissions(
-                    user_id=user_id,
-                    account_id=account_id,
-                    workspace_id=workspace_id
-                )
-                
-                logger.info(f"User {user_id} has {len(permissions)} permissions")
-                return permissions
+            user_role_repo = UserRoleRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            permissions = await user_role_repo.get_user_permissions(
+                user_id=user_id,
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+            
+            logger.info(f"User {user_id} has {len(permissions)} permissions")
+            return permissions
     
     @log_timing("get_user_roles")
     async def get_user_roles(
@@ -612,42 +597,35 @@ class PermissionService(BaseService):
             
             logger.info(f"Getting roles for user {user_id}")
             
-            async with DatabaseContext(self.session, mode=TransactionMode.READ_ONLY) as db_session:
-                user_role_repo = UserRoleRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
-                
-                roles = await user_role_repo.get_user_roles(
-                    user_id=user_id,
-                    account_id=account_id,
-                    workspace_id=workspace_id,
-                    include_inherited=include_inherited
-                )
-                
-                logger.info(f"User {user_id} has {len(roles)} roles")
-                return roles
+            user_role_repo = UserRoleRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            roles = await user_role_repo.get_user_roles(
+                user_id=user_id,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                include_inherited=include_inherited
+            )
+            
+            logger.info(f"User {user_id} has {len(roles)} roles")
+            return roles
     
     @log_timing("create_permission")
     async def create_permission(
         self,
         *,
         key: str,
-        name: str,
-        description: Optional[str] = None,
-        category: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None
+        description: Optional[str] = None
     ) -> Permission:
         """
         Create a new permission.
         
         Args:
             key: Permission key (e.g., "capex.create")
-            name: Human-readable name
             description: Permission description
-            category: Permission category for grouping
-            metadata: Additional metadata
             
         Returns:
             Created permission
@@ -666,30 +644,26 @@ class PermissionService(BaseService):
                     "Use lowercase with dots (e.g., 'module.action')"
                 )
             
-            async with DatabaseContext(self.session) as db_session:
-                permission_repo = PermissionRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
-                
-                permission = await permission_repo.create(
-                    key=key.lower(),
-                    name=name,
-                    description=description,
-                    category=category,
-                    metadata=metadata or {},
-                    created_by=self.current_user_id,
-                    updated_by=self.current_user_id
-                )
-                
-                await db_session.commit()
-                
-                # Clear cache
-                self._permission_cache.clear()
-                
-                logger.info(f"Permission created: {key}")
-                return permission
+            permission_repo = PermissionRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            permission = await permission_repo.create(
+                key=key.lower(),
+                description=description,
+                created_by=self.current_user_id,
+                updated_by=self.current_user_id
+            )
+            
+            await self.session.commit()
+            
+            # Clear cache
+            self._permission_cache.clear()
+            
+            logger.info(f"Permission created: {key}")
+            return permission
     
     @log_timing("bulk_create_permissions")
     async def bulk_create_permissions(
@@ -736,36 +710,35 @@ class PermissionService(BaseService):
         with self.log_context:
             logger.info(f"Getting permission hierarchy from {root_key or 'root'}")
             
-            async with DatabaseContext(self.session, mode=TransactionMode.READ_ONLY) as db_session:
-                permission_repo = PermissionRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+            permission_repo = PermissionRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            if root_key:
+                permissions = await permission_repo.get_by_prefix(root_key)
+            else:
+                permissions = await permission_repo.list()
+            
+            # Build hierarchy
+            hierarchy = {}
+            for perm in permissions:
+                parts = perm.key.split('.')
+                current = hierarchy
                 
-                if root_key:
-                    permissions = await permission_repo.get_by_prefix(root_key)
-                else:
-                    permissions = await permission_repo.list()
-                
-                # Build hierarchy
-                hierarchy = {}
-                for perm in permissions:
-                    parts = perm.key.split('.')
-                    current = hierarchy
-                    
-                    for i, part in enumerate(parts):
-                        if part not in current:
-                            current[part] = {
-                                "_meta": {
-                                    "key": '.'.join(parts[:i+1]),
-                                    "name": perm.name if i == len(parts) - 1 else part,
-                                    "description": perm.description if i == len(parts) - 1 else None
-                                }
+                for i, part in enumerate(parts):
+                    if part not in current:
+                        current[part] = {
+                            "_meta": {
+                                "key": '.'.join(parts[:i+1]),
+                                "name": part,  # Use the key part as name since Permission has no name field
+                                "description": perm.description if i == len(parts) - 1 else None
                             }
-                        current = current[part]
-                
-                return hierarchy
+                        }
+                    current = current[part]
+            
+            return hierarchy
     
     @log_timing("check_role_permission")
     async def check_role_permission(
@@ -784,27 +757,26 @@ class PermissionService(BaseService):
             True if role has permission
         """
         with self.log_context:
-            async with DatabaseContext(self.session, mode=TransactionMode.READ_ONLY) as db_session:
-                role_repo = RoleRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
-                
-                permissions = await role_repo.get_role_permissions(role_id)
-                
-                # Check for exact match or wildcard
-                permission_key_lower = permission_key.lower()
-                for perm in permissions:
-                    if perm.key == permission_key_lower:
+            role_repo = RoleRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            permissions = await role_repo.get_role_permissions(role_id)
+            
+            # Check for exact match or wildcard
+            permission_key_lower = permission_key.lower()
+            for perm in permissions:
+                if perm.key == permission_key_lower:
+                    return True
+                # Check wildcard permissions
+                if perm.key.endswith('.*'):
+                    prefix = perm.key[:-2]
+                    if permission_key_lower.startswith(prefix + '.'):
                         return True
-                    # Check wildcard permissions
-                    if perm.key.endswith('.*'):
-                        prefix = perm.key[:-2]
-                        if permission_key_lower.startswith(prefix + '.'):
-                            return True
-                
-                return False
+            
+            return False
     
     @log_timing("get_effective_permissions")
     async def get_effective_permissions(
@@ -846,24 +818,23 @@ class PermissionService(BaseService):
                     effective[perm.key] = True
             
             # Get all permissions to check against wildcards
-            async with DatabaseContext(self.session, mode=TransactionMode.READ_ONLY) as db_session:
-                permission_repo = PermissionRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
-                
-                all_permissions = await permission_repo.list()
-                
-                for perm in all_permissions:
-                    if perm.key not in effective:
-                        # Check if covered by wildcard
-                        for prefix in wildcard_prefixes:
-                            if perm.key.startswith(prefix + '.'):
-                                effective[perm.key] = True
-                                break
-                        else:
-                            effective[perm.key] = False
+            permission_repo = PermissionRepository(
+                self.session,
+                current_user_id=self.current_user_id,
+                request_id=self.request_id
+            )
+            
+            all_permissions = await permission_repo.list()
+            
+            for perm in all_permissions:
+                if perm.key not in effective:
+                    # Check if covered by wildcard
+                    for prefix in wildcard_prefixes:
+                        if perm.key.startswith(prefix + '.'):
+                            effective[perm.key] = True
+                            break
+                    else:
+                        effective[perm.key] = False
             
             return effective
     

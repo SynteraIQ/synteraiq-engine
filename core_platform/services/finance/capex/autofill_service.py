@@ -864,7 +864,7 @@ class CapExAutofillService:
         # Return None if not found
         return None, {"method": "not_found"}
     
-    def _get_nested_value(self, data: Dict, path: str) -> Any:
+    def _get_nested_value(self, data: Dict[str, Any], path: str) -> Any:
         """Get value from nested dictionary using dot notation"""
         keys = path.split(".")
         value = data

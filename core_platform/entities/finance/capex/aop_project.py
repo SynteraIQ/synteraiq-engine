@@ -5,7 +5,7 @@ Annual Operating Plan (AOP) project entities for CapEx planning.
 """
 
 from decimal import Decimal
-from typing import Optional, List
+from typing import Any, List, Optional
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     Boolean, DECIMAL, Integer, UniqueConstraint, Index, CheckConstraint
@@ -111,14 +111,14 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     
     # ========== Validations ==========
     @validates('project_no')
-    def validate_project_no(self, key, value):
+    def validate_project_no(self, key, value) -> Any:
         """Ensure project number is not empty and properly formatted"""
         if not value or not value.strip():
             raise ValueError("Project number cannot be empty")
         return value.strip().upper()
     
     @validates('priority')
-    def validate_priority(self, key, value):
+    def validate_priority(self, key, value) -> Any:
         """Validate priority is within allowed values"""
         # ProposalPriority is a Literal type, get valid values using get_args
         from typing import get_args
@@ -131,7 +131,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         return value
     
     @validates('fiscal_year')
-    def validate_fiscal_year(self, key, value):
+    def validate_fiscal_year(self, key, value) -> Any:
         """Validate fiscal year is reasonable"""
         if value is not None:
             if value < 2020 or value > 2100:
@@ -178,7 +178,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
                     return year
         return None
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<AOPProject(project_no={self.project_no}, name={self.name}, status={self.status})>"
 
 
@@ -231,14 +231,14 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
     
     # ========== Validations ==========
     @validates('fiscal_year')
-    def validate_fiscal_year(self, key, value):
+    def validate_fiscal_year(self, key, value) -> Any:
         """Validate fiscal year is reasonable"""
         if value < 2020 or value > 2100:
             raise ValueError(f"Invalid fiscal year: {value}")
         return value
     
     @validates('planned', 'actuals_till_date', 'estimate', 'likely', 'approved')
-    def validate_amounts(self, key, value):
+    def validate_amounts(self, key, value) -> Any:
         """Ensure amounts are non-negative"""
         if value is not None and value < 0:
             raise ValueError(f"{key} cannot be negative")
@@ -265,5 +265,5 @@ class AOPProjectYear(BaseEntity, StandardEntityMixin, AuditMixin):
         planned = Decimal(str(self.planned or 0))
         return actuals > planned
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<AOPProjectYear(fiscal_year={self.fiscal_year}, planned={self.planned})>"

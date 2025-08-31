@@ -162,7 +162,7 @@ class AOPMapper:
         Transform project with years to complete response dictionary.
         
         Args:
-            project_data: Dictionary with project and optional year allocations
+            project_data: Dict[str, Any]ionary with project and optional year allocations
             
         Returns:
             Dictionary formatted for complete project response
@@ -301,7 +301,7 @@ class AOPMapper:
         Transform dashboard metrics to response dictionary.
         
         Args:
-            metrics: Dictionary with dashboard metrics
+            metrics: Dict[str, Any]ionary with dashboard metrics
             
         Returns:
             Dictionary formatted for dashboard response
@@ -363,7 +363,7 @@ class AOPMapper:
             return "crores"
     
     @staticmethod
-    def to_year_response(year: Any) -> dict:
+    def to_year_response(year: Any) -> Dict[str, Any]:
         """
         Convert AOPProjectYear entity to response dictionary.
         
@@ -391,7 +391,7 @@ class AOPMapper:
         }
     
     @staticmethod
-    def to_project_response(project: Any) -> dict:
+    def to_project_response(project: Any) -> Dict[str, Any]:
         """
         Convert AOPProject entity to AOPProjectResponse.
         

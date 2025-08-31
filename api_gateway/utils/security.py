@@ -8,7 +8,7 @@ import re
 import hashlib
 import secrets
 from pathlib import Path
-from typing import Optional, Set, List
+from typing import Any, List, Optional, Set, Tuple
 from fastapi import UploadFile, HTTPException, status
 import bleach
 from api_gateway.constants import (
@@ -352,7 +352,7 @@ def generate_secure_token(length: int = 32) -> str:
     return secrets.token_hex(length)
 
 
-def hash_password(password: str, salt: Optional[str] = None) -> tuple[str, str]:
+def hash_password(password: str, salt: Optional[str] = None) -> Tuple[str, str]:
     """
     Hash a password with salt.
     

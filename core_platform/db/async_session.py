@@ -5,7 +5,7 @@ This module provides async database connectivity for the platform layer.
 The legacy api layer still uses sync connections from api/db/database.py.
 """
 
-from typing import AsyncGenerator, Optional, Dict
+from typing import Any, AsyncGenerator, Dict, Optional
 import logging
 import os
 import ssl as ssl_lib

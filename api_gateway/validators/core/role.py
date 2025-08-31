@@ -18,7 +18,7 @@ class RoleValidator:
     """Validates role-related requests using contracts"""
     
     @staticmethod
-    def validate_create(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create role request
         
@@ -36,7 +36,7 @@ class RoleValidator:
             return False, {}, str(e)
     
     @staticmethod
-    def validate_update(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """Validate update role request"""
         try:
             contract = UpdateRoleRequest(**data)
@@ -45,7 +45,7 @@ class RoleValidator:
             return False, {}, str(e)
     
     @staticmethod
-    def validate_assign(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_assign(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """Validate assign role request"""
         try:
             contract = AssignRoleRequest(**data)
@@ -54,7 +54,7 @@ class RoleValidator:
             return False, {}, str(e)
     
     @staticmethod
-    def validate_permission_check(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_permission_check(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """Validate permission check request"""
         try:
             contract = PermissionCheckRequest(**data)

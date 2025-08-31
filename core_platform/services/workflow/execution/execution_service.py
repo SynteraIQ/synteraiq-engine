@@ -5,7 +5,7 @@ Handles starting workflow runs with proper definition resolution,
 snapshot creation, and Temporal integration.
 """
 
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Type
 from uuid import UUID
 from datetime import datetime
 
@@ -61,7 +61,7 @@ class WorkflowExecutionService:
             definition_id: Direct definition ID (takes precedence)
             slug: Definition slug (used if definition_id not provided)
             version: Specific version (None for latest published)
-            target_entity_type: Type of entity being processed
+            target_entity_type: Type[Any]of entity being processed
             target_entity_id: ID of the target entity
             context: Runtime context including:
                 - proposal_id: CapEx proposal ID
@@ -189,7 +189,7 @@ class WorkflowExecutionService:
         original_run_id: UUID,
         revision_comment: str,
         updated_context: Dict[str, Any]
-    ) -> Tuple[WorkflowRun, str]:
+    ) -> Tuple[ str]:
         """
         Resubmit a workflow with updated context.
 
@@ -748,12 +748,12 @@ class WorkflowExecutionService:
         target_entity_id: UUID,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[List[WorkflowRun], int]:
+    ) -> Tuple[ int]:
         """
         List workflow runs by target entity.
         
         Args:
-            target_entity_type: Type of the target entity
+            target_entity_type: Type[Any]of the target entity
             target_entity_id: ID of the target entity
             skip: Number of items to skip
             limit: Maximum number of items to return
@@ -773,7 +773,7 @@ class WorkflowExecutionService:
         workflow_id: UUID,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[List[WorkflowRun], int]:
+    ) -> Tuple[ int]:
         """
         List workflow runs by workflow ID.
         
@@ -796,7 +796,7 @@ class WorkflowExecutionService:
         status: str,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[List[WorkflowRun], int]:
+    ) -> Tuple[ int]:
         """
         List workflow runs by status.
         
@@ -818,7 +818,7 @@ class WorkflowExecutionService:
         self,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[List[WorkflowRun], int]:
+    ) -> Tuple[ int]:
         """
         List all workflow runs.
         

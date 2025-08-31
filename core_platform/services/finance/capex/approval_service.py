@@ -4,7 +4,7 @@ Approval Service
 Business logic for managing workflow approvals.
 Follows layered architecture: Service orchestrates repositories.
 """
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 from datetime import datetime
 import logging
@@ -657,7 +657,7 @@ class ApprovalService:
         }
         return priority_map.get(priority, priority.title())
     
-    async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> tuple[List[str], List[str]]:
+    async def get_user_roles_and_permissions(self, user_id: UUID, account_id: UUID) -> Tuple[List[str], List[str]]:
         """
         Get user roles and permissions.
         

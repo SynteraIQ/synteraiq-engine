@@ -4,7 +4,7 @@ Simple health monitoring.
 """
 
 from __future__ import annotations
-from typing import Dict, Any
+from typing import Any, Dict, List
 from datetime import datetime
 from pydantic import BaseModel, Field
 
@@ -43,7 +43,7 @@ class DetailedHealthResponse(BaseResponse):
     uptime_seconds: int
     
     # Components
-    components: list[ComponentStatus]
+    components: List[ComponentStatus]
     
     # System info
     cpu_usage_percent: Optional[float] = None

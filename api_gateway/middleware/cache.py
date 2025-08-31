@@ -136,7 +136,7 @@ class CacheMiddleware:
     - Content type
     """
     
-    def __init__(self, app, cache_public_paths=None, cache_private_paths=None, no_cache_paths=None):
+    def __init__(self, app, cache_public_paths=None, cache_private_paths=None, no_cache_paths=None) -> None:
         self.app = app
         self.cache_public_paths = cache_public_paths or []
         self.cache_private_paths = cache_private_paths or []
@@ -164,7 +164,7 @@ class CacheMiddleware:
         r"/api/v1/.*/[a-f0-9-]{36}$": (CacheControl.private, CACHE_TTL_MEDIUM),
     }
     
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope, receive, send) -> None:
         """
         ASGI middleware implementation for cache headers.
         """
@@ -192,7 +192,7 @@ class CacheMiddleware:
         status_code = 200
         headers = []
         
-        async def send_wrapper(message):
+        async def send_wrapper(message) -> None:
             nonlocal response_started, status_code, headers
             
             if message["type"] == "http.response.start":

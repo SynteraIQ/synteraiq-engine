@@ -367,7 +367,7 @@ class AOPProjectService(SafeUpdateMixin):
         
         Args:
             entity_id: Entity (project) UUID
-            special_data: Dictionary containing special fields
+            special_data: Dict[str, Any]ionary containing special fields
             user_id: User performing update
         """
         # Handle year allocations if present
@@ -856,7 +856,7 @@ class AOPProjectService(SafeUpdateMixin):
             counts[priority] = counts.get(priority, 0) + 1
         return counts
     
-    def _format_status_options(self, status_counts: Dict[str, int], total: int) -> List[Dict]:
+    def _format_status_options(self, status_counts: Dict[str, int], total: int) -> List[Dict[str, Any]]:
         """Format status options with counts."""
         options = [
             {"value": "all", "label": "All Status", "count": total}
@@ -867,7 +867,7 @@ class AOPProjectService(SafeUpdateMixin):
         ])
         return options
     
-    def _format_count_options(self, counts: Dict[str, int]) -> List[Dict]:
+    def _format_count_options(self, counts: Dict[str, int]) -> List[Dict[str, Any]]:
         """Format count options for dropdowns."""
         return [
             {"value": key, "label": key.replace('_', ' ').title(), "count": count}

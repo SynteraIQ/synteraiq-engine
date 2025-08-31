@@ -6,7 +6,7 @@ Provides structured audit logging for security and compliance.
 
 import logging
 import json
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Type
 from datetime import datetime, timezone
 from uuid import UUID
 from enum import Enum
@@ -112,7 +112,7 @@ class AuditLogger:
             action: The action being performed
             user_id: ID of user performing action
             account_id: Account ID for multi-tenancy
-            entity_type: Type of entity being acted upon
+            entity_type: Type[Any]of entity being acted upon
             entity_id: ID of entity being acted upon
             details: Additional details about the action
             ip_address: Client IP address
@@ -225,7 +225,7 @@ class AuditLogger:
         
         Args:
             user_id: User accessing data
-            entity_type: Type of data accessed
+            entity_type: Type[Any]of data accessed
             entity_id: ID of data accessed
             action: Action performed (read, update, delete)
             fields_accessed: Specific fields accessed
@@ -259,8 +259,8 @@ def audit_action(action: AuditAction):
         async def create_proposal(...):
             ...
     """
-    def decorator(func):
-        async def wrapper(*args, **kwargs):
+    def decorator(func) -> Any:
+        async def wrapper(*args, **kwargs) -> Any:
             # Extract context from kwargs
             request_id = kwargs.get('request_id')
             current_user = kwargs.get('current_user')

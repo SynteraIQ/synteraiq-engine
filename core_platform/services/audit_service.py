@@ -6,7 +6,7 @@ entity-specific audit tables (e.g., account_audit_logs, user_audit_logs).
 """
 
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Type
 from uuid import UUID
 from datetime import datetime
 import json
@@ -80,7 +80,7 @@ class AuditService(BaseService):
         Log an audit event to the appropriate entity-specific audit table.
         
         Args:
-            entity_type: Type of entity (e.g., 'account', 'user', 'workspace')
+            entity_type: Type[Any]of entity (e.g., 'account', 'user', 'workspace')
             entity_id: ID of the entity being audited
             action: Action performed (e.g., 'create', 'update', 'delete')
             performed_by: ID of the user performing the action
@@ -162,6 +162,65 @@ class AuditService(BaseService):
                     "error": str(e)
                 }
             )
+    
+    async def log_action(
+        self,
+        user_id: UUID,
+        action: str,
+        entity_type: str,
+        entity_id: Optional[UUID] = None,
+        details: Optional[Dict[str, Any]] = None,
+        status: str = "success",
+        duration_ms: Optional[int] = None,
+        ip_address: Optional[str] = None,
+        user_agent: Optional[str] = None
+    ) -> None:
+        """
+        Log an action (alias for compatibility with audit dependency).
+        
+        Args:
+            user_id: ID of user performing the action
+            action: Action performed
+            entity_type: Type of entity
+            entity_id: ID of entity (optional)
+            details: Additional details
+            status: Status of the action
+            duration_ms: Duration in milliseconds
+            ip_address: Client IP address
+            user_agent: Client user agent
+        """
+        # Map status to severity
+        severity = AuditSeverity.LOW
+        if status == "error":
+            severity = AuditSeverity.HIGH
+        elif status == "warning":
+            severity = AuditSeverity.MEDIUM
+        
+        # Add status and duration to details
+        if details is None:
+            details = {}
+        details["status"] = status
+        if duration_ms is not None:
+            details["duration_ms"] = duration_ms
+        
+        # If no entity_id provided, use the user_id as entity_id for user actions
+        if entity_id is None and entity_type == "user":
+            entity_id = user_id
+        elif entity_id is None:
+            # Generate a placeholder UUID for actions without specific entity
+            import uuid
+            entity_id = uuid.UUID('00000000-0000-0000-0000-000000000000')
+        
+        await self.log_audit(
+            entity_type=entity_type,
+            entity_id=entity_id,
+            action=action,
+            performed_by=user_id,
+            details=details,
+            severity=severity,
+            ip_address=ip_address,
+            user_agent=user_agent
+        )
     
     async def log_account_audit(
         self,
@@ -444,7 +503,7 @@ class AuditMaintenanceService(BaseService):
         Clean up old audit records.
         
         Args:
-            entity_type: Type of entity audit table to clean
+            entity_type: Type[Any]of entity audit table to clean
             days_to_keep: Number of days of audit history to keep
             
         Returns:
@@ -494,7 +553,7 @@ class AuditMaintenanceService(BaseService):
         Get statistics about audit records.
         
         Args:
-            entity_type: Type of entity audit table
+            entity_type: Type[Any]of entity audit table
             
         Returns:
             Dictionary with audit statistics

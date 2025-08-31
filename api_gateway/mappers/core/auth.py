@@ -7,7 +7,7 @@ Following the architecture pattern:
 - No business logic, only transformation
 """
 
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional, Type
 from uuid import UUID
 from datetime import datetime
 
@@ -95,7 +95,7 @@ class AuthMapper:
         
         Args:
             access_token: JWT access token
-            token_type: Type of token (default: bearer)
+            token_type: Type[Any]of token (default: bearer)
             
         Returns:
             Dictionary with token response data

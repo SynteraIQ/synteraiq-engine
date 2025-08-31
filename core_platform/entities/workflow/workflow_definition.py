@@ -99,21 +99,21 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
         return bool(self.is_active)
     
     @property
-    def steps(self) -> list:
+    def steps(self) -> List[Any]:
         """Get workflow steps from definition"""
         if isinstance(self.definition, dict):
             return self.definition.get('steps', [])
         return []
     
     @property
-    def transitions(self) -> dict:
+    def transitions(self) -> Dict[str, Any]:
         """Get workflow transitions from definition"""
         if isinstance(self.definition, dict):
             return self.definition.get('transitions', {})
         return {}
     
     @property
-    def rules(self) -> dict:
+    def rules(self) -> Dict[str, Any]:
         """Get workflow rules from definition"""
         if isinstance(self.definition, dict):
             return self.definition.get('rules', {})
@@ -159,5 +159,5 @@ class WorkflowDefinition(BaseEntity, WorkspaceEntityMixin, VersionedEntityMixin)
         return True
     
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<WorkflowDefinition(name={self.name}, type={self.workflow_type})>"

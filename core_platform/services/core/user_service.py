@@ -654,7 +654,7 @@ class UserService(BaseService):
         send_welcome_email: bool = True,
         current_user_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
-    ) -> Tuple[User, Optional[str]]:
+    ) -> Tuple[ Optional[str]]:
         """
         Create a new user with optional account/workspace memberships.
         
@@ -937,7 +937,7 @@ class UserService(BaseService):
         password: str,
         account_slug: Optional[str] = None,
         request_id: Optional[str] = None,
-    ) -> Tuple[User, Optional[UUID]]:
+    ) -> Tuple[ Optional[UUID]]:
         """
         Authenticate a user with email and password.
         
@@ -1348,7 +1348,7 @@ class UserService(BaseService):
         page: int = 1,
         page_size: int = 20,
         request_id: Optional[str] = None,
-    ) -> Tuple[List[User], int, int]:
+    ) -> Tuple[ int, int]:
         """
         Search users with filters.
         

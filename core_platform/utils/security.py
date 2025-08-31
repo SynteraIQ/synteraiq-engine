@@ -2,7 +2,7 @@
 
 import secrets
 import string
-from typing import Optional
+from typing import Any, Dict, Optional, Tuple
 from datetime import datetime, timedelta
 import bcrypt
 import jwt
@@ -71,7 +71,7 @@ def create_jwt_token(
         algorithm=settings.JWT_ALGORITHM
     )
 
-def decode_jwt_token(token: str) -> dict:
+def decode_jwt_token(token: str) -> Dict[str, Any]:
     """Decode and validate a JWT token"""
     try:
         payload = jwt.decode(
@@ -134,7 +134,7 @@ def get_encryption_key() -> bytes:
     return _ENCRYPTION_KEY
 
 
-def derive_key_from_password(password: str, salt: Optional[bytes] = None) -> tuple[bytes, bytes]:
+def derive_key_from_password(password: str, salt: Optional[bytes] = None) -> Tuple[bytes, bytes]:
     """
     Derive encryption key from password using PBKDF2.
     
@@ -195,7 +195,7 @@ def decrypt_file(encrypted_content: bytes, key: Optional[bytes] = None) -> bytes
     return fernet.decrypt(encrypted_content)
 
 
-def encrypt_file_with_password(file_content: bytes, password: str, salt: Optional[bytes] = None) -> tuple[bytes, bytes]:
+def encrypt_file_with_password(file_content: bytes, password: str, salt: Optional[bytes] = None) -> Tuple[bytes, bytes]:
     """
     Encrypt file content using password-derived key.
     
@@ -319,7 +319,7 @@ def secure_delete_file(file_path: str, passes: int = 3) -> bool:
         return False
 
 
-def get_file_permissions(file_path: str) -> dict:
+def get_file_permissions(file_path: str) -> Dict[str, Any]:
     """
     Get file permissions and security information.
     

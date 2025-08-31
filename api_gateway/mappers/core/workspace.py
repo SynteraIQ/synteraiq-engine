@@ -85,7 +85,7 @@ class WorkspaceMapper:
         Transform workspace data to detailed response.
         
         Args:
-            workspace_data: Dictionary with workspace details including members
+            workspace_data: Dict[str, Any]ionary with workspace details including members
             
         Returns:
             Dictionary formatted for detailed response
@@ -111,7 +111,7 @@ class WorkspaceMapper:
         Transform workspace member data to response dictionary.
         
         Args:
-            member_data: Dictionary with member data
+            member_data: Dict[str, Any]ionary with member data
             
         Returns:
             Dictionary formatted for member response

@@ -4,6 +4,8 @@ API Gateway Constants - Production Configuration
 Central location for all API limits, timeouts, and configuration values.
 """
 
+from typing import Any, List
+
 # File Upload Limits
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 MAX_FILES_PER_REQUEST = 5
@@ -63,5 +65,5 @@ DEFAULT_WORKFLOW_TIMEOUT_DAYS = 30
 
 # API Versioning
 CURRENT_API_VERSION: str = "v1"
-SUPPORTED_API_VERSIONS: list[str] = ["v1"]
-DEPRECATED_API_VERSIONS: list[str] = []
+SUPPORTED_API_VERSIONS: List[str] = ["v1"]
+DEPRECATED_API_VERSIONS: List[str] = []

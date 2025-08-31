@@ -4,7 +4,7 @@ ApprovalThreshold Repository
 Handles database operations for approval threshold configuration.
 """
 
-from typing import List, Optional
+from typing import Any, List, Optional
 from decimal import Decimal
 from uuid import UUID
 

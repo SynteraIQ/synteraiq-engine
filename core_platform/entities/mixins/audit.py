@@ -5,7 +5,7 @@ Provides both soft delete capability and full audit history.
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional, Type
 from datetime import datetime, timezone
 from uuid import UUID
 import uuid
@@ -185,7 +185,7 @@ class AuditMixin:
         Create an audit log entry.
         
         Args:
-            action: Type of action performed
+            action: Type[Any]of action performed
             user_id: User performing action
             old_values: State before change
             new_values: State after change

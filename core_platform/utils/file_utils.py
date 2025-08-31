@@ -7,7 +7,7 @@ Common file handling utilities for the platform.
 import os
 import mimetypes
 from pathlib import Path
-from typing import Optional, List
+from typing import Any, List, Optional
 
 
 def get_file_extension(filename: str) -> str:

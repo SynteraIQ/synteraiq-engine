@@ -199,14 +199,14 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
     # Context is a JSON column that stores workflow context data
     
     @property
-    def input_data(self) -> dict:
+    def input_data(self) -> Dict[str, Any]:
         """Get input data from context"""
         if isinstance(self.context, dict):
             return self.context.get('input', {})
         return {}
     
     @property
-    def output_data(self) -> dict:
+    def output_data(self) -> Dict[str, Any]:
         """Get output data from context"""
         if isinstance(self.context, dict):
             return self.context.get('output', {})
@@ -227,5 +227,5 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
         """Check if workflow can be resumed"""
         return self.status in [RUN_STATUS_PAUSED, RUN_STATUS_FAILED]
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<WorkflowRun(id={self.id}, entity={self.entity_type}:{self.entity_id}, status={self.status})>"

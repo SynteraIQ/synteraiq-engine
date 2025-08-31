@@ -46,7 +46,7 @@ def audit_action(
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             # Get self (service instance)
             self = args[0] if args else None
             
@@ -225,7 +225,7 @@ def audit_query(
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             start_time = datetime.now(timezone.utc)
             
             # Get self
@@ -316,7 +316,7 @@ def audit_security(
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             # This is a specialized version of audit_action
             # with security-specific defaults
             return await audit_action(
@@ -352,7 +352,7 @@ def audit_financial(
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             # Capture financial parameters
             capture_args = ["amount", "currency", "invoice_id", "proposal_id"]
             

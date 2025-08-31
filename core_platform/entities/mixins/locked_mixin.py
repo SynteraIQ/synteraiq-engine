@@ -6,7 +6,7 @@ during certain states (e.g., during approval workflows).
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy import Column, Boolean, DateTime, String, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import validates
@@ -98,7 +98,7 @@ class LockedMixin:
             raise ValueError(f"Cannot modify locked entity (locked since {self.locked_at} for {self.lock_reason})")
     
     @validates('*')
-    def validate_not_locked(self, key, value):
+    def validate_not_locked(self, key, value) -> Any:
         """
         Generic validator to prevent any field changes when locked.
         

@@ -57,7 +57,7 @@ from api_gateway.routers.health import router as health_router
 # ----------------------------------------------------------------------------
 # Lifespan handler for startup/shutdown events
 # ----------------------------------------------------------------------------
-async def run_migrations():
+async def run_migrations() -> None:
     """Run database migrations on application startup."""
     try:
         logger.info("=" * 60)
@@ -368,6 +368,7 @@ else:
 # Exception handlers
 # ----------------------------------------------------------------------------
 from api_gateway.exceptions.handlers import register_exception_handlers
+from typing import Any, Awaitable, Dict
 
 # Register centralized exception handlers
 register_exception_handlers(app)
@@ -377,7 +378,7 @@ register_exception_handlers(app)
 # Base endpoints
 # ----------------------------------------------------------------------------
 @app.get("/")
-async def root():
+async def root() -> Dict[str, Any]:
     return {
         "message": "Welcome to SynteraIQ API",
         "version": "1.0.0",
@@ -389,7 +390,7 @@ async def root():
 # Backward compatibility health endpoint (without API prefix)
 @app.get("/health", tags=["health"])
 @limiter.limit("100 per minute")  # Higher limit for health checks
-async def health_check_legacy(request: Request):
+async def health_check_legacy(request: Request) -> Dict[str, Any]:
     """
     Legacy health check endpoint for backward compatibility.
     

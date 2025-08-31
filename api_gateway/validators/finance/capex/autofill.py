@@ -15,7 +15,7 @@ class AutofillValidator:
     """Validates autofill-related requests using contracts"""
     
     @staticmethod
-    def validate_autofill_request(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_autofill_request(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate autofill request data
         
@@ -46,7 +46,7 @@ class AutofillValidator:
             return False, {}, error_msg
     
     @staticmethod
-    def validate_file_constraints(files: List) -> Tuple[bool, str]:
+    def validate_file_constraints(files: List[Any]) -> Tuple[ str]:
         """
         Validate file upload constraints
         

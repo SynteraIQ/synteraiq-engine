@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, List
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy import select, and_, exists, update, delete, func
@@ -71,7 +71,7 @@ class WorkspaceMembershipRepository:
         user_id: UUID,
         *,
         status: str | MembershipStatus = "ACTIVE",
-        meta: dict | None = None,
+        meta: Dict[str, Any]| None = None,
         created_by: Optional[UUID] = None,
     ) -> WorkspaceMembership:
         row = await self.get(workspace_id, user_id)

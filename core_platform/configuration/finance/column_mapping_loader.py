@@ -28,7 +28,7 @@ class ColumnMappingLoader:
             session: Optional database session for loading account-specific configs
         """
         self.session = session
-        self._cache: Dict[str, Dict] = {}
+        self._cache: Dict[str, Dict[str, Any]] = {}
         self.base_path = Path(__file__).parent
     
     async def load_mapping(
@@ -135,7 +135,7 @@ class ColumnMappingLoader:
         
         return None
     
-    def _get_default_config(self) -> Dict:
+    def _get_default_config(self) -> Dict[str, Any]:
         """
         Return minimal default configuration.
         
@@ -171,7 +171,7 @@ class ColumnMappingLoader:
             }
         }
     
-    def get_required_fields(self, config: Dict) -> List[str]:
+    def get_required_fields(self, config: Dict[str, Any]) -> List[str]:
         """
         Get list of required fields from configuration.
         
@@ -187,7 +187,7 @@ class ColumnMappingLoader:
                 required.append(field_key)
         return required
     
-    def get_field_aliases(self, config: Dict, field_key: str) -> List[str]:
+    def get_field_aliases(self, config: Dict[str, Any], field_key: str) -> List[str]:
         """
         Get all aliases for a specific field.
         
@@ -223,7 +223,7 @@ class ColumnMappingLoader:
         self,
         account_id: UUID,
         config_name: str,
-        config_data: Dict
+        config_data: Dict[str, Any]
     ) -> bool:
         """
         Save account-specific configuration.

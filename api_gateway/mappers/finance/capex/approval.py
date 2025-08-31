@@ -77,7 +77,7 @@ class ApprovalMapper:
         Transform approval matrix data to response dictionary.
         
         Args:
-            matrix_data: Dictionary with approval matrix data
+            matrix_data: Dict[str, Any]ionary with approval matrix data
             
         Returns:
             Dictionary formatted for matrix response
@@ -98,7 +98,7 @@ class ApprovalMapper:
         Transform approval level to response dictionary.
         
         Args:
-            level: Dictionary with approval level data
+            level: Dict[str, Any]ionary with approval level data
             
         Returns:
             Dictionary formatted for level response
@@ -122,7 +122,7 @@ class ApprovalMapper:
         Transform approval request to response dictionary with enhanced fields and proposal details.
         
         Args:
-            request_data: Dictionary with approval request data including proposal entity or proposal_details
+            request_data: Dict[str, Any]ionary with approval request data including proposal entity or proposal_details
             
         Returns:
             Dictionary formatted for approval request response with nested proposal details

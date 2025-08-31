@@ -160,7 +160,7 @@ class RoleService(BaseService):
                 "description": role.description,
                 "account_id": str(role.account_id) if role.account_id else None,
                 "is_system_role": role.is_system_role,
-                "permissions": [p.key for p in (role.permissions or [])],
+                "permissions": [rp.permission.key for rp in (role.role_permissions or []) if rp.permission],
                 "created_at": role.created_at.isoformat() if role.created_at else None,
                 "updated_at": role.updated_at.isoformat() if role.updated_at else None
             }
@@ -411,7 +411,7 @@ class RoleService(BaseService):
                     "slug": role.slug,
                     "description": role.description,
                     "is_system_role": role.is_system_role,
-                    "permissions": [p.key for p in (role.permissions or [])]
+                    "permissions": [rp.permission.key for rp in (role.role_permissions or []) if rp.permission]
                 })
             
             return ServiceResult.success_result(
@@ -655,7 +655,7 @@ class RoleService(BaseService):
         permission_key: str,
         resource_type: Optional[str] = None,
         resource_id: Optional[UUID] = None
-    ) -> Tuple[bool, List[str], str]:
+    ) -> Tuple[ List[str], str]:
         """
         Check if a user has a specific permission
         
@@ -675,13 +675,16 @@ class RoleService(BaseService):
                 role_names.append(role.name)
                 
                 # Check if role has the permission
-                permission_keys = [p.key for p in (role.permissions or [])]
+                permission_keys = [rp.permission.key for rp in (role.role_permissions or []) if rp.permission]
                 if permission_key in permission_keys:
                     logger.info(f"User {user_id} has permission '{permission_key}' via role '{role.name}'")
                     return True, role_names, f"Permission granted via role: {role.name}"
                 
                 # Check for wildcard permissions (e.g., "proposal.*" matches "proposal.create")
-                for perm in (role.permissions or []):
+                for rp in (role.role_permissions or []):
+                    if not rp.permission:
+                        continue
+                    perm = rp.permission
                     if perm.key.endswith(".*"):
                         prefix = perm.key[:-2]
                         if permission_key.startswith(prefix + "."):

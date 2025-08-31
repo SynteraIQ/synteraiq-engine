@@ -156,16 +156,29 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     logger.warning(f"Total validation errors: {len(validation_errors)}")
     logger.warning("="*60)
     
+    # Check for common frontend bugs
+    frontend_bug_detected = False
+    enhanced_message = "Validation failed"
+    
+    for error in validation_errors:
+        if error.value in ["undefined", "null", "[object Object]", "NaN"]:
+            frontend_bug_detected = True
+            enhanced_message = f"Invalid value '{error.value}' detected - this usually indicates a frontend bug where the {error.field} variable was not properly initialized"
+            break
+    
+    # Use 400 for obvious frontend bugs, 422 for normal validation errors
+    status_code = status.HTTP_400_BAD_REQUEST if frontend_bug_detected else status.HTTP_422_UNPROCESSABLE_ENTITY
+    
     response = ErrorResponse(
         success=False,
-        message="Validation failed",
-        error_code="VALIDATION_ERROR",
+        message=enhanced_message,
+        error_code="FRONTEND_BUG" if frontend_bug_detected else "VALIDATION_ERROR",
         validation_errors=validation_errors,
         request_id=request_id
     )
     
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status_code,
         content=response.model_dump(exclude_none=True, mode='json')
     )
 
@@ -253,7 +266,7 @@ async def generic_exception_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
-def register_exception_handlers(app):
+def register_exception_handlers(app) -> None:
     """
     Register all exception handlers with the FastAPI app.
     

@@ -20,7 +20,7 @@ class WorkspaceCreateRequest(BaseModel):
     settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Workspace settings")
     
     @validator('slug')
-    def validate_slug(cls, v):
+    def validate_slug(cls, v) -> Any:
         """Ensure slug is URL-friendly"""
         if not re.match(r'^[a-z0-9-]+$', v):
             raise ValueError("Slug must contain only lowercase letters, numbers, and hyphens")
@@ -31,7 +31,7 @@ class WorkspaceCreateRequest(BaseModel):
         return v
     
     @validator('name')
-    def validate_name(cls, v):
+    def validate_name(cls, v) -> Any:
         """Ensure name is not empty after stripping"""
         if not v.strip():
             raise ValueError("Workspace name cannot be empty")
@@ -47,7 +47,7 @@ class WorkspaceUpdateRequest(BaseModel):
     settings: Optional[Dict[str, Any]] = Field(None, description="Workspace settings")
     
     @validator('name')
-    def validate_name(cls, v):
+    def validate_name(cls, v) -> Any:
         """Ensure name is not empty after stripping"""
         if v is not None and not v.strip():
             raise ValueError("Workspace name cannot be empty")
@@ -61,7 +61,7 @@ class WorkspaceMemberAddRequest(BaseModel):
     permissions: Optional[list[str]] = Field(default_factory=list, description="Additional permissions")
     
     @validator('role')
-    def validate_role(cls, v):
+    def validate_role(cls, v) -> Any:
         """Validate role value"""
         valid_roles = ['owner', 'admin', 'member', 'viewer']
         if v.lower() not in valid_roles:
@@ -76,7 +76,7 @@ class WorkspaceMemberUpdateRequest(BaseModel):
     is_active: Optional[bool] = Field(None, description="Member active status")
     
     @validator('role')
-    def validate_role(cls, v):
+    def validate_role(cls, v) -> Any:
         """Validate role value"""
         if v is not None:
             valid_roles = ['owner', 'admin', 'member', 'viewer']

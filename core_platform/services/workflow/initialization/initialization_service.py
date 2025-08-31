@@ -9,7 +9,7 @@ Creates and seeds workflow templates and definitions during:
 """
 
 import logging
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Type
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -100,7 +100,7 @@ class WorkflowInitializationService:
             account_id: Account ID
             workspace_id: New workspace ID
             created_by: User creating the workspace
-            workspace_type: Type of workspace (default, finance, operations, etc.)
+            workspace_type: Type[Any]of workspace (default, finance, operations, etc.)
             
         Returns:
             Summary of created definitions
@@ -264,7 +264,7 @@ class WorkflowInitializationService:
         Get default configuration overrides for workspace type.
         
         Args:
-            workspace_type: Type of workspace
+            workspace_type: Type[Any]of workspace
             
         Returns:
             Configuration overrides

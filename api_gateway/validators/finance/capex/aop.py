@@ -23,7 +23,7 @@ class AOPValidator:
     """Validates AOP-related requests using contracts"""
     
     @staticmethod
-    def validate_create_project(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create_project(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create AOP project request
         
@@ -54,7 +54,7 @@ class AOPValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_update_project(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_project(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update AOP project request
         
@@ -81,7 +81,7 @@ class AOPValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_project_with_years_create(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_project_with_years_create(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create project with years request
         
@@ -107,7 +107,7 @@ class AOPValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_project_with_years_update(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_project_with_years_update(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update project with years request
         
@@ -129,7 +129,7 @@ class AOPValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_project_year(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_project_year(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate project year allocation request
         
@@ -160,7 +160,7 @@ class AOPValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_upload_request(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_upload_request(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate AOP upload request
         
@@ -197,7 +197,7 @@ class AOPValidator:
         search: Optional[str] = None,
         page: int = 1,
         page_size: int = 20
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list projects filters
         
@@ -243,7 +243,7 @@ class AOPValidator:
         }, ""
     
     @staticmethod
-    def validate_project_id(project_id: str) -> Tuple[bool, UUID, str]:
+    def validate_project_id(project_id: str) -> Tuple[ UUID, str]:
         """
         Validate project ID format
         
@@ -264,7 +264,7 @@ class AOPValidator:
         filename: str,
         content_type: str,
         file_size: int
-    ) -> Tuple[bool, str]:
+    ) -> Tuple[ str]:
         """
         Validate file upload metadata
         

@@ -10,7 +10,7 @@ Clean architecture pattern:
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Body, Request, Response
@@ -505,7 +505,7 @@ async def list_workspace_members(
         result = {"members": [], "total": 0}
         
         # Transform members using mapper  
-        members: list[Dict[str, Any]] = []  # Empty list since service not implemented
+        members: List[Dict[str, Any]] = []  # Empty List[Any]since service not implemented
         
         # Add cache headers for member listing
         # Cache headers handled by middleware

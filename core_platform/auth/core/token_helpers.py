@@ -5,7 +5,7 @@ Token helper functions for extended authentication.
 import jwt
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 
 from core_platform.config import settings
 
@@ -14,7 +14,7 @@ def create_refresh_token(
     user_id: str,
     email: str,
     username: str,
-    roles: list = None
+    roles: List[Any]= None
 ) -> str:
     """
     Create a refresh token with longer expiration.

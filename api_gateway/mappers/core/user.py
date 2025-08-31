@@ -89,7 +89,7 @@ class UserMapper:
         Transform user data to profile response.
         
         Args:
-            user_data: Dictionary with user profile data
+            user_data: Dict[str, Any]ionary with user profile data
             
         Returns:
             Dictionary formatted for profile response

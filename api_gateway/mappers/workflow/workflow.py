@@ -158,7 +158,7 @@ class WorkflowMapper:
         Transform workflow run with steps to detailed response.
         
         Args:
-            run_data: Dictionary with run and steps data
+            run_data: Dict[str, Any]ionary with run and steps data
             
         Returns:
             Dictionary formatted for detailed response
@@ -203,7 +203,7 @@ class WorkflowMapper:
         Transform workflow start result to response dictionary.
         
         Args:
-            result: Dictionary with workflow start result
+            result: Dict[str, Any]ionary with workflow start result
             
         Returns:
             Dictionary formatted for start response
@@ -219,7 +219,7 @@ class WorkflowMapper:
         }
     
     @staticmethod
-    def to_execution_response_dict(run: Any, steps: List[Any] = None, current_user_id: UUID = None) -> Dict[str, Any]:
+    def to_execution_response_dict(run: Any, steps: Optional[List[Any]] = None, current_user_id: Optional[UUID] = None) -> Dict[str, Any]:
         """
         Transform workflow run to execution response with calculated fields.
         
@@ -268,7 +268,7 @@ class WorkflowMapper:
         return base_dict
     
     @staticmethod
-    def to_step_response_dict(step: Any, current_user_id: UUID = None) -> Dict[str, Any]:
+    def to_step_response_dict(step: Any, current_user_id: Optional[UUID] = None) -> Dict[str, Any]:
         """
         Transform step run to response with user-specific metadata.
         
@@ -319,12 +319,12 @@ class WorkflowMapper:
         return base_dict
     
     @staticmethod
-    def to_execution_detail_dict(run_data: Dict[str, Any], current_user_id: UUID = None) -> Dict[str, Any]:
+    def to_execution_detail_dict(run_data: Dict[str, Any], current_user_id: Optional[UUID] = None) -> Dict[str, Any]:
         """
         Transform workflow run to detailed execution response.
         
         Args:
-            run_data: Dictionary with run and steps data
+            run_data: Dict[str, Any]ionary with run and steps data
             current_user_id: Current user ID for permission checks
             
         Returns:
@@ -355,7 +355,7 @@ class WorkflowMapper:
         Transform workflow execution start result to response dictionary.
         
         Args:
-            result: Dictionary with execution start result
+            result: Dict[str, Any]ionary with execution start result
             
         Returns:
             Dictionary formatted for start execution response
@@ -398,7 +398,7 @@ class WorkflowMapper:
         }
     
     @staticmethod
-    def to_definition_response_dict(definition: Any, current_user: Any = None) -> Dict[str, Any]:
+    def to_definition_response_dict(definition: Any, current_user: Optional[Any] = None) -> Dict[str, Any]:
         """
         Transform workflow definition to response with user-specific fields.
         
@@ -447,12 +447,12 @@ class WorkflowMapper:
         return base_dict
     
     @staticmethod
-    def to_definition_detail_dict(definition_data: Dict[str, Any], current_user: Any = None) -> Dict[str, Any]:
+    def to_definition_detail_dict(definition_data: Dict[str, Any], current_user: Optional[Any] = None) -> Dict[str, Any]:
         """
         Transform workflow definition to detailed response.
         
         Args:
-            definition_data: Dictionary with definition and optional stats
+            definition_data: Dict[str, Any]ionary with definition and optional stats
             current_user: Current user for permission checks
             
         Returns:
@@ -518,7 +518,7 @@ class WorkflowMapper:
         Transform validation result to response dictionary.
         
         Args:
-            result: Dictionary with validation result
+            result: Dict[str, Any]ionary with validation result
             
         Returns:
             Dictionary formatted for validation response

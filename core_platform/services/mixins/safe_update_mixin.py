@@ -43,7 +43,7 @@ class SafeUpdateMixin:
     """
     
     # These attributes should be set in the inheriting class
-    entity_class: Type = None
+    entity_class: Type[Any] = None
     session: AsyncSession = None
     special_fields: Set[str] = set()
     
@@ -160,7 +160,7 @@ class SafeUpdateMixin:
         
         Args:
             entity_id: Entity UUID
-            special_data: Dictionary containing only special fields
+            special_data: Dict[str, Any]ionary containing only special fields
             user_id: User performing update
             
         Example:

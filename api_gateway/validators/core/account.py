@@ -17,7 +17,7 @@ class AccountValidator:
     """Validates account-related requests using contracts"""
     
     @staticmethod
-    def validate_create(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create account request
         
@@ -35,7 +35,7 @@ class AccountValidator:
             return False, {}, str(e)
     
     @staticmethod
-    def validate_update(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update account request
         
@@ -50,7 +50,7 @@ class AccountValidator:
             return False, {}, str(e)
     
     @staticmethod
-    def validate_signup(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_signup(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate account signup request with RBAC
         

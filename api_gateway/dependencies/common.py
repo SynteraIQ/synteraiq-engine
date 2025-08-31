@@ -5,7 +5,7 @@ Provides standardized pagination, sorting, and other common parameters.
 """
 
 import uuid
-from typing import Optional, Literal
+from typing import Any, Dict, List, Literal, Optional
 from fastapi import Query, Request, HTTPException, status
 from api_gateway.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, MIN_PAGE_SIZE
 
@@ -42,7 +42,7 @@ class PaginationParams:
         self.skip = (page - 1) * page_size
         self.limit = page_size
     
-    def to_dict(self):
+    def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for service layer."""
         return {
             "skip": self.skip,
@@ -78,7 +78,7 @@ class SortParams:
         self.sort_by = sort_by or "created_at"  # Default sort field
         self.sort_order = sort_order
     
-    def to_dict(self):
+    def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for service layer."""
         return {
             "sort_by": self.sort_by,
@@ -121,7 +121,7 @@ class FilterParams:
         self.created_after = created_after
         self.created_before = created_before
     
-    def to_dict(self):
+    def to_dict(self) -> Any:
         """Convert to dictionary for service layer."""
         filters = {}
         if self.search:

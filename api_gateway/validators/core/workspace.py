@@ -20,7 +20,7 @@ class WorkspaceValidator:
     """Validates workspace-related requests using contracts"""
     
     @staticmethod
-    def validate_create_workspace(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create_workspace(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create workspace request
         
@@ -52,7 +52,7 @@ class WorkspaceValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_update_workspace(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_workspace(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update workspace request
         
@@ -79,7 +79,7 @@ class WorkspaceValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_add_member(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_add_member(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate add workspace member request
         
@@ -106,7 +106,7 @@ class WorkspaceValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_update_member(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_member(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update workspace member request
         
@@ -136,7 +136,7 @@ class WorkspaceValidator:
         page_size: int = 20,
         is_active: Optional[bool] = None,
         account_id: Optional[str] = None
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list workspaces filters
         

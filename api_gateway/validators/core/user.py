@@ -19,7 +19,7 @@ class UserValidator:
     """Validates user-related requests using contracts"""
     
     @staticmethod
-    def validate_create_user(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create_user(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create user request
         
@@ -50,7 +50,7 @@ class UserValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_update_user(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_user(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update user request
         
@@ -79,7 +79,7 @@ class UserValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_password_change(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_password_change(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate password change request
         
@@ -115,7 +115,7 @@ class UserValidator:
         page_size: int = 20,
         is_active: Optional[bool] = None,
         account_id: Optional[str] = None
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list users filters
         

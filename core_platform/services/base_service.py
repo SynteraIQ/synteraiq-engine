@@ -523,7 +523,7 @@ class BaseService(ABC):
         Override this method if your service needs dependencies.
         
         Args:
-            dependencies: Dictionary of dependency name to instance
+            dependencies: Dict[str, Any]ionary of dependency name to instance
         """
         pass
     

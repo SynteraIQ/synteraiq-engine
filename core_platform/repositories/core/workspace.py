@@ -2,7 +2,7 @@
 Workspace Repository - Data access layer for workspace entities
 """
 
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Type
 from uuid import UUID
 from datetime import datetime, timezone
 
@@ -185,7 +185,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
             account_id: Account ID
             name: Workspace name
             slug: Workspace slug (must be unique within account)
-            workspace_type: Type of workspace
+            workspace_type: Type[Any]of workspace
             description: Optional description
             parent_id: Optional parent workspace ID
             display_name_override: Optional display name override

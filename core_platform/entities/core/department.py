@@ -14,6 +14,7 @@ from sqlalchemy.orm import relationship
 
 from ..base import BaseEntity
 from ..mixins import StandardEntityMixin, AuditMixin
+from typing import Any
 
 
 class Department(BaseEntity, StandardEntityMixin, AuditMixin):
@@ -150,5 +151,5 @@ class Department(BaseEntity, StandardEntityMixin, AuditMixin):
             return self.parent.level + 1
         return 0
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<Department(code={self.code}, name={self.name})>"

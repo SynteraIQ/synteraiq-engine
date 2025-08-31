@@ -6,7 +6,7 @@ environment-specific overrides and validation.
 """
 
 from __future__ import annotations
-from typing import Dict, Any, Optional, Type
+from typing import Any, Dict, List, Optional, Type
 from enum import Enum
 import os
 import json
@@ -90,7 +90,7 @@ class WorkspaceServiceConfig(ServiceConfigBase):
     default_workspace_name: str = "Default Workspace"
     
     # Reserved slugs
-    reserved_slugs: list[str] = [
+    reserved_slugs: List[str] = [
         "admin",
         "api",
         "system",
@@ -122,7 +122,7 @@ class AuditServiceConfig(ServiceConfigBase):
     alert_on_security: bool = True
     
     # Sensitive field patterns
-    sensitive_field_patterns: list[str] = [
+    sensitive_field_patterns: List[str] = [
         "password",
         "secret",
         "token",

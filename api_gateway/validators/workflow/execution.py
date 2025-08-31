@@ -20,7 +20,7 @@ class WorkflowExecutionValidator:
     """Validates workflow execution-related requests using contracts"""
     
     @staticmethod
-    def validate_start_workflow_run(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_start_workflow_run(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate start workflow run request
         
@@ -49,7 +49,7 @@ class WorkflowExecutionValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_resubmit_workflow_run(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_resubmit_workflow_run(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate resubmit workflow run request
         
@@ -80,7 +80,7 @@ class WorkflowExecutionValidator:
         created_before: Optional[datetime] = None,
         page: int = 1,
         page_size: int = 10
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list workflow runs filters
         

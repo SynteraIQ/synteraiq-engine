@@ -5,6 +5,7 @@ Auth Engine Core - Core authentication and authorization components
 # Avoid circular imports - these will be imported when needed
 # from ...services.auth_service import AuthService
 # from ...services.token_service import TokenService
+from typing import Optional
 from core_platform.exceptions import (
     AuthEngineError,
     AuthenticationError,
@@ -29,7 +30,7 @@ from core_platform.exceptions import (
 #     return _auth_service.authorize(token, resource, action)
 
 
-# def create_token(user_id: str, claims: dict = None):
+# def create_token(user_id: str, claims: Optional[dict] = None):
 #     """Create JWT token"""
 #     return _token_service.create_token(user_id, claims)
 

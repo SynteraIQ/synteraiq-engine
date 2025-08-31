@@ -75,7 +75,7 @@ class AttachmentMapper:
         Transform upload result to response dictionary.
         
         Args:
-            result: Dictionary with upload result
+            result: Dict[str, Any]ionary with upload result
             
         Returns:
             Dictionary formatted for upload response
@@ -98,7 +98,7 @@ class AttachmentMapper:
         Transform presigned URL result to response dictionary.
         
         Args:
-            result: Dictionary with presigned URL data
+            result: Dict[str, Any]ionary with presigned URL data
             
         Returns:
             Dictionary formatted for presigned URL response
@@ -143,7 +143,7 @@ class AttachmentMapper:
         Transform file validation result to response dictionary.
         
         Args:
-            result: Dictionary with validation result
+            result: Dict[str, Any]ionary with validation result
             
         Returns:
             Dictionary formatted for validation response
@@ -166,7 +166,7 @@ class AttachmentMapper:
         Transform delete result to response dictionary.
         
         Args:
-            result: Dictionary with delete result
+            result: Dict[str, Any]ionary with delete result
             
         Returns:
             Dictionary formatted for delete response

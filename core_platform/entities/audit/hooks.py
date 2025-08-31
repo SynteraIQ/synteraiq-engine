@@ -4,7 +4,7 @@ from sqlalchemy.event import listens_for
 from .context import current_actor_id
 
 @listens_for(Session, "before_flush")
-def apply_audit_columns(session, flush_context, instances):
+def apply_audit_columns(session, flush_context, instances) -> None:
     """Populate created_by / updated_by from contextvar if present."""
     actor = current_actor_id.get()
     if actor is None:

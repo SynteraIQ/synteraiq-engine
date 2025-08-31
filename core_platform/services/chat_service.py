@@ -6,7 +6,7 @@ Provides context-aware responses for business workflows and data queries.
 """
 
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Any, Dict, List, Optional, Type
 from datetime import datetime, timezone
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -88,7 +88,7 @@ class ChatService(BaseService):
         
         Args:
             message: User's message
-            agent_type: Type of AI agent to use
+            agent_type: Type[Any]of AI agent to use
             user_id: ID of the user sending the message
             # workspace_id: Current workspace context
             account_id: Account for multi-tenant isolation

@@ -1,7 +1,7 @@
 # core_platform/config/settings.py
 
 from pydantic import BaseSettings
-from typing import List
+from typing import Any, List
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "SynteraIQ API Gateway"

@@ -19,7 +19,7 @@ class ProposalValidator:
     """Validates proposal-related requests using contracts"""
     
     @staticmethod
-    def validate_create_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create_proposal(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create proposal request
         
@@ -50,7 +50,7 @@ class ProposalValidator:
             return False, {}, error_msg
     
     @staticmethod
-    def validate_update_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_proposal(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update proposal request
         
@@ -87,7 +87,7 @@ class ProposalValidator:
         status: Optional[str] = None,
         category: Optional[str] = None,
         priority: Optional[str] = None
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list proposals filters
         
@@ -133,7 +133,7 @@ class ProposalValidator:
         }, ""
     
     @staticmethod
-    def validate_submit_proposal(notes: Optional[str] = None) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_submit_proposal(notes: Optional[str] = None) -> Tuple[ Dict[str, Any], str]:
         """
         Validate submit proposal request
         
@@ -150,7 +150,7 @@ class ProposalValidator:
         return True, {"notes": notes}, ""
     
     @staticmethod
-    def validate_approve_proposal(comments: Optional[str] = None) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_approve_proposal(comments: Optional[str] = None) -> Tuple[ Dict[str, Any], str]:
         """
         Validate approve proposal request
         
@@ -167,7 +167,7 @@ class ProposalValidator:
         return True, {"comments": comments}, ""
     
     @staticmethod
-    def validate_reject_proposal(reason: str) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_reject_proposal(reason: str) -> Tuple[ Dict[str, Any], str]:
         """
         Validate reject proposal request
         

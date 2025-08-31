@@ -5,7 +5,7 @@ Manages dynamic approval workflow generation based on business rules.
 Determines approval steps, hierarchy, and routing based on amount thresholds.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Type
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime, timedelta
@@ -64,7 +64,7 @@ class ApprovalMatrixService:
             account_id: Account ID for tenant scoping
             workspace_id: Workspace ID
             department_id: Optional department for routing
-            proposal_type: Type of proposal (capex, opex, etc.)
+            proposal_type: Type[Any]of proposal (capex, opex, etc.)
             is_budgeted: Whether project is budgeted
             allocated_budget: Allocated budget if known
             
@@ -472,7 +472,7 @@ class ApprovalMatrixService:
         
         Args:
             account_id: Account ID
-            proposal_type: Type of proposal
+            proposal_type: Type[Any]of proposal
             
         Returns:
             List of approval thresholds
@@ -622,7 +622,7 @@ class ApprovalMatrixService:
         
         Args:
             amount: Proposal amount
-            proposal_type: Type of proposal
+            proposal_type: Type[Any]of proposal
             submitter_id: User submitting
             account_id: Account ID
             
@@ -676,7 +676,7 @@ class ApprovalMatrixService:
         Args:
             amount: Proposal amount
             priority: Priority level
-            proposal_type: Type of proposal
+            proposal_type: Type[Any]of proposal
             
         Returns:
             SLA information including deadlines

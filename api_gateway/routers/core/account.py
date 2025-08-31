@@ -7,7 +7,7 @@ Validation through dedicated validator layer.
 """
 
 import logging
-from typing import Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Response, Query, Body, Request
@@ -773,7 +773,7 @@ async def list_accounts(
             )
         
         # TODO: Implement search_accounts in AccountService
-        items: list[Dict[str, Any]] = []  # Temporary workaround
+        items: List[Dict[str, Any]] = []  # Temporary workaround
         total = 0
         pages = 1
         # items, total, pages = await service.search_accounts(

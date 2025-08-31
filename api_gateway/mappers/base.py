@@ -170,8 +170,8 @@ class BaseMapper:
     
     @staticmethod
     def validate_mapping(
-        entity_class: Type,
-        response_class: Type,
+        entity_class: Type[Any],
+        response_class: Type[Any],
         mapper_method: callable
     ) -> Dict[str, List[str]]:
         """
@@ -225,8 +225,8 @@ class BaseMapper:
     
     @staticmethod
     def log_mapping_coverage(
-        entity_class: Type,
-        response_class: Type,
+        entity_class: Type[Any],
+        response_class: Type[Any],
         mapper_name: str = "Mapper"
     ):
         """

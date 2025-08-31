@@ -8,6 +8,7 @@ from sqlalchemy.orm import relationship, validates
 from sqlalchemy.sql import func
 from ..base import BaseEntity
 from ..mixins import SoftDeleteMixin, AuditMixin
+from typing import Any
 from core_platform.constants import (
     ACCOUNT_TYPE_BUSINESS,
     ACCOUNT_STATUS_ACTIVE,
@@ -118,15 +119,15 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
 
     # ---------- Validators ----------
     @validates("type")
-    def _v_type(self, _, value): 
+    def _v_type(self, _, value) -> Any: 
         return validate_value(value, AccountType, "type")
 
     @validates("status")
-    def _v_status(self, _, value): 
+    def _v_status(self, _, value) -> Any: 
         return validate_value(value, AccountStatus, "status")
 
     @validates("currency")
-    def _v_currency(self, _, value): 
+    def _v_currency(self, _, value) -> Any: 
         return validate_value(value, Currency, "currency")
 
     @validates("slug")
@@ -140,5 +141,5 @@ class Account(BaseEntity, SoftDeleteMixin, AuditMixin):
             raise ValueError(f"slug '{v}' is reserved")
         return v
 
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<Account id={self.id} slug={self.slug} status={self.status}>"

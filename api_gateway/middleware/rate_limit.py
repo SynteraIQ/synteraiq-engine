@@ -8,6 +8,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from fastapi import Request, HTTPException
+from typing import Any
 from api_gateway.constants import (
     RATE_LIMIT_DEFAULT,
     RATE_LIMIT_AUTH,
@@ -52,7 +53,7 @@ limiter = Limiter(
 )
 
 
-def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+def rate_limit_handler(request: Request, exc: RateLimitExceeded) -> None:
     """
     Custom handler for rate limit exceeded errors.
     
@@ -83,6 +84,6 @@ upload_limit = limiter.limit(RATE_LIMIT_UPLOAD)
 export_limit = limiter.limit(RATE_LIMIT_EXPORT)
 
 
-def get_limiter():
+def get_limiter() -> Any:
     """Get the limiter instance for app integration."""
     return limiter

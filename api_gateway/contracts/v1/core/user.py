@@ -4,7 +4,7 @@ User Contracts - API request/response models
 Defines Pydantic models for user-related API operations.
 """
 
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field, validator
 
@@ -19,7 +19,7 @@ class UserCreateRequest(BaseModel):
     workspace_id: Optional[UUID] = Field(None, description="Initial workspace ID")
     
     @validator('password')
-    def validate_password(cls, v):
+    def validate_password(cls, v) -> Any:
         """Ensure password meets requirements"""
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")
@@ -49,7 +49,7 @@ class PasswordChangeRequest(BaseModel):
     new_password: str = Field(..., min_length=8, max_length=128, description="New password")
     
     @validator('new_password')
-    def validate_new_password(cls, v):
+    def validate_new_password(cls, v) -> Any:
         """Ensure new password meets requirements"""
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")

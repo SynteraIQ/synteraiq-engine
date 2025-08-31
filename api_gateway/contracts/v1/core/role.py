@@ -4,7 +4,7 @@ Role Management Contract Models
 Clean contracts for role and permission management.
 """
 
-from typing import Optional, List
+from typing import Any, List, Optional
 from uuid import UUID
 from datetime import datetime
 from pydantic import BaseModel, Field

@@ -2,7 +2,7 @@
 Authentication dependencies for API Gateway
 """
 
-from typing import Optional
+from typing import Any, List, Optional
 from uuid import UUID
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -27,8 +27,8 @@ class CurrentUser(BaseModel):
     account_id: UUID  # Required - every user must belong to an account
     workspace_id: UUID  # Required - every user must have a workspace
     role: Optional[str]  # Primary role
-    roles: list[str] = []
-    permissions: list[str] = []
+    roles: List[str] = []
+    permissions: List[str] = []
 
 security = HTTPBearer()
 

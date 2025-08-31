@@ -7,7 +7,7 @@ Tracks every action, decision, and state change for compliance and debugging.
 
 import json
 import logging
-from typing import Dict, Any, Optional, List
+from typing import Any, Dict, List, Optional, Type
 from uuid import UUID
 from datetime import datetime
 from enum import Enum
@@ -74,11 +74,11 @@ class WorkflowAuditService:
         Record an audit event.
         
         Args:
-            event_type: Type of event
+            event_type: Type[Any]of event
             workflow_id: Related workflow ID
             step_id: Related step ID
             user_id: User who triggered the event
-            entity_type: Type of related entity (e.g., 'capex_proposal')
+            entity_type: Type[Any]of related entity (e.g., 'capex_proposal')
             entity_id: ID of related entity
             description: Human-readable description
             metadata: Additional event data

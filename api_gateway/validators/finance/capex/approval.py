@@ -24,7 +24,7 @@ class ApprovalValidator:
     """Validates approval-related requests using contracts"""
     
     @staticmethod
-    def validate_approve_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_approve_proposal(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate approve proposal request
         
@@ -49,7 +49,7 @@ class ApprovalValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_reject_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_reject_proposal(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate reject proposal request
         
@@ -77,7 +77,7 @@ class ApprovalValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_return_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_return_proposal(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate return proposal request
         
@@ -107,7 +107,7 @@ class ApprovalValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_delegate_approval(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_delegate_approval(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate delegate approval request
         
@@ -140,7 +140,7 @@ class ApprovalValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_escalate_approval(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_escalate_approval(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate escalate approval request
         
@@ -170,7 +170,7 @@ class ApprovalValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_create_rule(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_create_rule(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate create approval rule request
         
@@ -205,7 +205,7 @@ class ApprovalValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_update_rule(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_update_rule(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate update approval rule request
         
@@ -243,7 +243,7 @@ class ApprovalValidator:
         amount_max: Optional[float] = None,
         page: int = 1,
         page_size: int = 20
-    ) -> Tuple[bool, Dict[str, Any], str]:
+    ) -> Tuple[ Dict[str, Any], str]:
         """
         Validate list approvals filters
         

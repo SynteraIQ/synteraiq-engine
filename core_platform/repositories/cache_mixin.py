@@ -5,7 +5,7 @@ Production-ready with minimal complexity.
 
 import time
 import logging
-from typing import Optional, Dict, Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -35,7 +35,7 @@ class CacheMixin:
         self._query_count = 0
         self._cache_hits = 0
         self._cache_misses = 0
-        self._slow_queries: list = []
+        self._slow_queries: List[Any]= []
         
     def _make_cache_key(self, prefix: str, *args: Any, **kwargs: Any) -> str:
         """Generate a cache key from prefix and arguments."""

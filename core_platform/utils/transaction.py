@@ -6,7 +6,7 @@ Provides decorators and context managers for automatic transaction management.
 
 from contextlib import asynccontextmanager
 from functools import wraps
-from typing import TypeVar, Callable, Optional, Any
+from typing import Any, Callable, Dict, Optional, TypeVar
 from enum import Enum
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +32,7 @@ class Transactional:
     
     Usage as decorator:
         @Transactional()
-        async def create_user(session: AsyncSession, data: dict):
+        async def create_user(session: AsyncSession, data: Dict[str, Any]):
             user = User(**data)
             session.add(user)
             # Auto-commits on success, auto-rollbacks on error
@@ -53,7 +53,7 @@ class Transactional:
         """Use as decorator for automatic transaction handling."""
         
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             # Find session in arguments
             session = self._find_session(args, kwargs)
             if not session:
@@ -78,7 +78,7 @@ class Transactional:
         
         return wrapper
     
-    async def __aenter__(self):
+    async def __aenter__(self) -> Any:
         """Use as async context manager."""
         if not self.session:
             raise ValueError("Session required for context manager usage")
@@ -93,7 +93,7 @@ class Transactional:
         
         return self
     
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         """Handle transaction completion."""
         if self._in_transaction:
             if exc_type:
@@ -123,7 +123,7 @@ def transactional(mode: TransactionMode = TransactionMode.READ_WRITE):
     
     Usage:
         @transactional()
-        async def create_account(session: AsyncSession, data: dict):
+        async def create_account(session: AsyncSession, data: Dict[str, Any]):
             account = Account(**data)
             session.add(account)
             return account  # Auto-commits
@@ -134,7 +134,7 @@ def transactional(mode: TransactionMode = TransactionMode.READ_WRITE):
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             # Find session
             session = None
             for arg in args:
@@ -167,18 +167,18 @@ class UnitOfWork:
             await uow.commit()  # Commits all changes
     """
     
-    def __init__(self, session_factory):
+    def __init__(self, session_factory) -> None:
         self.session_factory = session_factory
         self.session: Optional[AsyncSession] = None
         self._repositories = {}
     
-    async def __aenter__(self):
+    async def __aenter__(self) -> Any:
         """Start unit of work."""
         self.session = self.session_factory()
         logger.debug("Unit of work started")
         return self
     
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         """Complete unit of work."""
         try:
             if exc_type:
@@ -189,19 +189,19 @@ class UnitOfWork:
                 await self.session.close()
                 logger.debug("Unit of work completed")
     
-    async def commit(self):
+    async def commit(self) -> None:
         """Commit all changes."""
         if self.session:
             await self.session.commit()
             logger.info("Unit of work committed")
     
-    async def rollback(self):
+    async def rollback(self) -> None:
         """Rollback all changes."""
         if self.session:
             await self.session.rollback()
             logger.info("Unit of work rolled back")
     
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> Any:
         """
         Lazy-load repositories.
         
@@ -217,7 +217,7 @@ class UnitOfWork:
         
         return self._repositories[name]
     
-    def _get_repository_class(self, name: str):
+    def _get_repository_class(self, name: str) -> None:
         """Get repository class by name."""
         # This is a simple mapping - could be more dynamic
         mapping = {
@@ -300,7 +300,7 @@ def requires_transaction(func: Callable) -> Callable:
             # ... do work
     """
     @wraps(func)
-    async def wrapper(*args, **kwargs):
+    async def wrapper(*args, **kwargs) -> Any:
         # Find session
         session = None
         for arg in args:
@@ -341,20 +341,20 @@ class TransactionScope:
         self.session = session
         self._transaction = None
     
-    async def begin(self):
+    async def begin(self) -> None:
         """Start transaction."""
         if not self.session.in_transaction():
             self._transaction = await self.session.begin()
             logger.debug("Transaction scope started")
     
-    async def commit(self):
+    async def commit(self) -> None:
         """Commit transaction."""
         if self._transaction:
             await self.session.commit()
             logger.debug("Transaction scope committed")
             self._transaction = None
     
-    async def rollback(self):
+    async def rollback(self) -> None:
         """Rollback transaction."""
         if self._transaction:
             await self.session.rollback()
@@ -422,7 +422,7 @@ def service_transaction(mode: TransactionMode = TransactionMode.READ_WRITE):
                 self.session = session
             
             @service_transaction()
-            async def create_user(self, user_data: dict):
+            async def create_user(self, user_data: Dict[str, Any]):
                 user = User(**user_data)
                 self.session.add(user)
                 return user  # Auto-commits

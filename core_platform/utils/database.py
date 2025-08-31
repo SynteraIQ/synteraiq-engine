@@ -5,7 +5,7 @@ Provides robust patterns for session lifecycle, transactions, and error handling
 """
 
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Optional, TypeVar, Callable
+from typing import Any, AsyncGenerator, Callable, Optional, TypeVar
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError, OperationalError
 import asyncio
@@ -33,7 +33,7 @@ class SessionManager:
     4. Connection pool management
     """
     
-    def __init__(self, session_factory):
+    def __init__(self, session_factory) -> None:
         self.session_factory = session_factory
     
     @asynccontextmanager
@@ -142,7 +142,7 @@ def with_retry(max_attempts: int = 3, delay: float = 0.5):
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             last_exception = None
             
             for attempt in range(max_attempts):
@@ -189,13 +189,13 @@ class DatabaseContext:
         self.session: Optional[AsyncSession] = None
         self._transaction_manager: Optional[TransactionManager] = None
     
-    async def __aenter__(self):
+    async def __aenter__(self) -> Any:
         self.session = self.session_factory()
         self._transaction_manager = TransactionManager(self.session)
         logger.debug(f"Database context entered: {self.transaction_name}")
         return self
     
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         try:
             if exc_type:
                 if self.session and self.session.in_transaction():
@@ -207,13 +207,13 @@ class DatabaseContext:
                 await self.session.close()
                 logger.debug(f"Database context exited: {self.transaction_name}")
     
-    async def commit(self):
+    async def commit(self) -> None:
         """Explicitly commit the session."""
         if self.session:
             await self.session.commit()
             logger.info(f"Session committed: {self.transaction_name}")
     
-    async def rollback(self):
+    async def rollback(self) -> None:
         """Explicitly rollback the session."""
         if self.session:
             await self.session.rollback()

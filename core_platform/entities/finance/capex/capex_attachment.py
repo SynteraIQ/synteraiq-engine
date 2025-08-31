@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
+from typing import Any
 
 
 class AttachmentType(str, enum.Enum):
@@ -213,7 +214,7 @@ class CapExAttachment(BaseEntity, WorkspaceEntityMixin):
     
     # ========== Validations ==========
     @validates('file_size')
-    def validate_file_size(self, key, value):
+    def validate_file_size(self, key, value) -> Any:
         """Ensure file size is positive and within limits"""
         if value is not None:
             if value <= 0:
@@ -224,7 +225,7 @@ class CapExAttachment(BaseEntity, WorkspaceEntityMixin):
         return value
     
     @validates('attachment_type')
-    def validate_attachment_type(self, key, value):
+    def validate_attachment_type(self, key, value) -> Any:
         """Validate attachment type"""
         valid_types = [t.value for t in AttachmentType]
         if value and value not in valid_types:
@@ -234,11 +235,11 @@ class CapExAttachment(BaseEntity, WorkspaceEntityMixin):
         return value
     
     @validates('checksum')
-    def validate_checksum(self, key, value):
+    def validate_checksum(self, key, value) -> Any:
         """Validate checksum format (SHA-256 should be 64 characters)"""
         if value and len(value) != 64:
             raise ValueError("Checksum must be 64 characters (SHA-256)")
         return value
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<CapExAttachment(file_name={self.file_name}, proposal_id={self.proposal_id})>"

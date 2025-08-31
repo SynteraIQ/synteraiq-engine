@@ -403,7 +403,7 @@ class AccountService(BaseService):
         admin_password: Optional[str] = None,
         default_workspace_name: Optional[str] = None,
         request_id: Optional[str] = None,
-    ) -> Tuple[Account, UUID, UUID, Optional[str]]:
+    ) -> Tuple[ UUID, UUID, Optional[str]]:
         """
         Create account with admin user - production-ready version.
         
@@ -651,7 +651,7 @@ class AccountService(BaseService):
         self, 
         slug: str, 
         request_id: Optional[str] = None
-    ) -> Tuple[bool, list[str]]:
+    ) -> Tuple[ list[str]]:
         """
         Check if a slug is available and provide suggestions if not.
         
@@ -972,7 +972,7 @@ class AccountService(BaseService):
         account_id: UUID,
         limit: int = 100,
         request_id: Optional[str] = None
-    ) -> list:
+    ) -> List[Any]:
         """
         Get audit history for an account.
         

@@ -5,7 +5,7 @@ Handles all database operations for workflow definitions including
 creation, updates, publishing, and querying with multi-tenant support.
 """
 
-from typing import List, Optional, Dict, Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Type
 from uuid import UUID
 from datetime import datetime
 from sqlalchemy import select, and_, or_, func, update
@@ -40,7 +40,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
             account_id: Account ID for multi-tenancy
             workspace_id: Optional workspace ID
             name: Workflow name
-            workflow_type: Type of workflow
+            workflow_type: Type[Any]of workflow
             definition: Workflow definition structure
             created_by: User creating the definition
             is_active: Whether workflow is active
@@ -129,7 +129,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         search: Optional[str] = None,
         skip: int = 0,
         limit: int = 100
-    ) -> Tuple[List[WorkflowDefinition], int]:
+    ) -> Tuple[ int]:
         """
         List workflow definitions for an account with filters.
         
@@ -215,7 +215,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         Args:
             account_id: Account ID
             name: Workflow name
-            workflow_type: Type of workflow
+            workflow_type: Type[Any]of workflow
             workspace_id: Workspace ID (optional)
         
         Returns:
@@ -393,7 +393,7 @@ class WorkflowDefinitionRepository(BaseRepository[WorkflowDefinition]):
         
         Args:
             account_id: Account ID
-            workflow_type: Type of workflow
+            workflow_type: Type[Any]of workflow
             workspace_id: Optional workspace filter
             active_only: Only return active workflows
         

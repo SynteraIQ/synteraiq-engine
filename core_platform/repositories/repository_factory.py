@@ -4,7 +4,7 @@ Repository factory for managing repository instances.
 Provides centralized repository creation and management.
 """
 
-from typing import TypeVar, Type, Dict, Optional
+from typing import Any, Dict, Optional, Type, TypeVar
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories import BaseRepository
@@ -84,7 +84,7 @@ class RepositoryFactory:
                 repo.clear_cache()
                 logger.debug(f"Cleared cache for {key}")
     
-    def get_cache_stats(self) -> Dict[str, Dict]:
+    def get_cache_stats(self) -> Dict[str, Dict[str, Any]]:
         """Get cache statistics for all cached repositories."""
         stats = {}
         for key, repo in self._repositories.items():

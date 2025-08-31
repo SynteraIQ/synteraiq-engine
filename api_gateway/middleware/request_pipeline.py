@@ -7,7 +7,7 @@ Provides request ID generation, logging, timing, and context setup.
 import json
 import logging
 import time
-from typing import Callable
+from typing import Any, Awaitable, Callable, Dict, List
 from uuid import uuid4
 
 from fastapi import Request, Response
@@ -34,7 +34,7 @@ class RequestPipelineMiddleware(BaseHTTPMiddleware):
     - Request body caching for error logging
     """
     
-    def __init__(self, app, exclude_paths: list = None):
+    def __init__(self, app, exclude_paths: List[Any]= None):
         super().__init__(app)
         self.exclude_paths = exclude_paths or ["/docs", "/openapi.json", "/health", "/"]
     
@@ -66,7 +66,7 @@ class RequestPipelineMiddleware(BaseHTTPMiddleware):
                 if content_length and int(content_length) < 10240:  # 10KB limit
                     body = await request.body()
                     # Reset body for downstream processing
-                    async def receive():
+                    async def receive() -> Awaitable[Dict[str, Any]]:
                         return {"type": "http.request", "body": body}
                     request._receive = receive
             except Exception:
@@ -176,7 +176,7 @@ class RequestPipelineMiddleware(BaseHTTPMiddleware):
         except Exception as e:
             logger.debug(f"Failed to extract user context: {e}")
     
-    def _safe_json(self, body: bytes) -> dict:
+    def _safe_json(self, body: bytes) -> Dict[str, Any]:
         """Safely parse JSON body for logging."""
         try:
             if body:
@@ -242,13 +242,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         app,
         requests_per_minute: int = 60,
         burst_size: int = 10,
-        exclude_paths: list = None
+        exclude_paths: List[Any]= None
     ):
         super().__init__(app)
         self.requests_per_minute = requests_per_minute
         self.burst_size = burst_size
         self.exclude_paths = exclude_paths or ["/docs", "/openapi.json", "/health"]
-        self.request_counts = {}  # IP -> list of timestamps
+        self.request_counts = {}  # IP -> List of timestamps
         self.cleanup_interval = 60  # Cleanup old entries every minute
         self.last_cleanup = time.time()
     
@@ -342,7 +342,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         
         return max(0, self.requests_per_minute - recent_count)
     
-    def _cleanup_old_entries(self):
+    def _cleanup_old_entries(self) -> None:
         """Remove old entries to prevent memory growth."""
         current_time = time.time()
         

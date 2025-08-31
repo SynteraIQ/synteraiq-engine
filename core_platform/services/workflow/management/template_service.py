@@ -5,7 +5,7 @@ Manages versioned, reusable workflow templates.
 Templates define the structure, definitions use them with specific configurations.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Type
 from uuid import UUID, uuid4
 from datetime import datetime
 import logging
@@ -669,7 +669,7 @@ class WorkflowTemplateService:
             template_id: ID of template to version
             changes: Changes to apply to new version
             created_by: User creating new version
-            version_type: Type of version bump
+            version_type: Type[Any]of version bump
             
         Returns:
             New template version

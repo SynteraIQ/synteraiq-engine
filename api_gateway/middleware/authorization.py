@@ -5,7 +5,7 @@ Provides decorators and middleware for consistent authorization
 across all API endpoints.
 """
 
-from typing import Optional, List, Callable, Any, Union
+from typing import Any, Callable, List, Optional, Type, Union
 from functools import wraps
 import asyncio
 from uuid import UUID
@@ -147,7 +147,7 @@ def require_permission(
     """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        async def wrapper(*args, **kwargs):
+        async def wrapper(*args, **kwargs) -> Any:
             # Extract dependencies from kwargs
             current_user = None
             session = None
@@ -232,7 +232,7 @@ class ResourceOwnerChecker:
         Initialize resource owner checker.
         
         Args:
-            resource_type: Type of resource (for logging)
+            resource_type: Type[Any]of resource (for logging)
             override_permission: Permission that overrides ownership check
             owner_field: Field name for owner ID
         """

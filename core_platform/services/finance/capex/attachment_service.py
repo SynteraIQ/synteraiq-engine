@@ -9,7 +9,7 @@ import os
 import hashlib
 import logging
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, List, Optional, Tuple, Type
 from datetime import datetime, timezone
 from uuid import UUID
 import asyncio
@@ -122,7 +122,7 @@ class AttachmentService:
             account_id: Account ID for multi-tenancy
             workspace_id: Workspace ID for isolation
             description: Optional description of the attachment
-            attachment_type: Type of attachment (quote, spec, etc.)
+            attachment_type: Type[Any]of attachment (quote, spec, etc.)
         
         Returns:
             CapExAttachment entity with all metadata and AI processing results
@@ -250,7 +250,7 @@ class AttachmentService:
         self, 
         file: UploadFile, 
         proposal_id: UUID
-    ) -> tuple[str, str, str]:
+    ) -> Tuple[str, str, str]:
         """Prepare file path, name, and generate checksum"""
         # Generate storage path: public/uploads/capex/{year}/{month}/{proposal_id}/
         now = datetime.now()
@@ -817,7 +817,7 @@ class AttachmentService:
             account_id: Account ID for multi-tenancy
             workspace_id: Workspace ID for isolation
             description: Optional description
-            attachment_type: Type of attachments
+            attachment_type: Type[Any]of attachments
             
         Returns:
             ServiceResult with list of uploaded attachments

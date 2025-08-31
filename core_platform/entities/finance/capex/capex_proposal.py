@@ -7,7 +7,7 @@ Supports both budgeted (linked to AOP) and unbudgeted proposals.
 
 from decimal import Decimal
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
@@ -318,24 +318,24 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
     
     # ========== Validations ==========
     @validates('amount')
-    def validate_amount(self, key, value):
+    def validate_amount(self, key, value) -> Any:
         """Ensure amount is positive"""
         if value is not None and value <= 0:
             raise ValueError("Amount must be greater than 0")
         return value
     
     @validates('status')
-    def validate_status(self, key, value):
+    def validate_status(self, key, value) -> Any:
         """Ensure status is valid"""
         return validate_value(value, ProposalStatus, "status")
     
     @validates('priority')
-    def validate_priority(self, key, value):
+    def validate_priority(self, key, value) -> Any:
         """Ensure priority is valid"""
         return validate_value(value, ProposalPriority, "priority")
     
     @validates('category')
-    def validate_category(self, key, value):
+    def validate_category(self, key, value) -> Any:
         """Ensure category is valid"""
         valid_categories = ['budgeted', 'unbudgeted']
         if value and value not in valid_categories:
@@ -343,7 +343,7 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         return value
     
     @validates('fiscal_year')
-    def validate_fiscal_year(self, key, value):
+    def validate_fiscal_year(self, key, value) -> Any:
         """Ensure fiscal year is reasonable"""
         if value is not None:
             if value < 2020 or value > 2100:
@@ -426,5 +426,5 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         
         return f"{prefix}-{year:04d}-{month:02d}-{random_suffix}"
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<CapExProposal(proposal_no={self.proposal_no}, name={self.name}, status={self.status})>"

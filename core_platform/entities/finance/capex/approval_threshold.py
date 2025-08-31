@@ -6,7 +6,7 @@ Each workspace can define thresholds that determine approval requirements.
 """
 
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy import (
     Column, String, DECIMAL, Integer, Boolean, 
     Index, CheckConstraint, UniqueConstraint
@@ -133,7 +133,7 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     
     # ========== Validations ==========
     @validates('approval_role')
-    def validate_approval_role(self, key, value):
+    def validate_approval_role(self, key, value) -> Any:
         """Validate approval role is from allowed set"""
         allowed_roles = [
             'manager', 'director', 'vp', 'cfo', 'ceo', 
@@ -147,7 +147,7 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         return value.lower() if value else value
     
     @validates('min_amount', 'max_amount', 'auto_approve_below')
-    def validate_amounts(self, key, value):
+    def validate_amounts(self, key, value) -> Any:
         """Ensure amounts are non-negative"""
         if value is not None and value < 0:
             raise ValueError(f"{key} must be non-negative")
@@ -155,7 +155,7 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     
     
     @validates('approval_level')
-    def validate_level(self, key, value):
+    def validate_level(self, key, value) -> Any:
         """Ensure approval level is within valid range"""
         if value < 1 or value > 10:
             raise ValueError("Approval level must be between 1 and 10")
@@ -226,6 +226,6 @@ class ApprovalThreshold(BaseEntity, WorkspaceEntityMixin, AuditMixin):
         """Check if this is typically the final approval level"""
         return self.approval_role in ['board', 'ceo'] or self.approval_level >= 5
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         range_str = self.amount_range_display
         return f"<ApprovalThreshold {range_str}: {self.approval_role} (level {self.approval_level})>"

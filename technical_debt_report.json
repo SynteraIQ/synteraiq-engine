@@ -1,0 +1,28 @@
+{
+  "timestamp": "2025-08-31T06:36:08.583854",
+  "summary": {
+    "type_errors": 1,
+    "architecture_violations": 0,
+    "entity_errors": 24,
+    "technical_debt_markers": 57,
+    "lines_of_code": 66597,
+    "file_count": 238,
+    "health_score": 0
+  },
+  "details": {
+    "type_error_categories": {
+      "syntax": 1
+    },
+    "architecture": {
+      "critical": 0,
+      "warnings": 0,
+      "recommendations": 0
+    },
+    "todos": {
+      "TODO": 57,
+      "FIXME": 0,
+      "HACK": 0,
+      "XXX": 0
+    }
+  }
+}

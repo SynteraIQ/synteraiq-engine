@@ -5,6 +5,7 @@ from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
 from ..base import BaseEntity
 from ..mixins import SoftDeleteMixin, AuditMixin
+from typing import Any
 
 class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     """Workspace within an account. Includes soft delete support for safe removal.
@@ -55,5 +56,5 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     memberships = relationship("WorkspaceMembership", back_populates="workspace", cascade="all, delete-orphan")
     user_roles  = relationship("UserRole", back_populates="workspace", cascade="all, delete-orphan")
 
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<Workspace id={self.id} account_id={self.account_id} slug={self.slug}>"

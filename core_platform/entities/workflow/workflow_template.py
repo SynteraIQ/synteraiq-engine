@@ -173,7 +173,7 @@ class WorkflowTemplate(BaseEntity, VersionedBusinessEntityMixin):
         foreign_keys=[replacement_template_id]
     )
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<WorkflowTemplate(name={self.name}, version={self.version}, published={self.is_published})>"
     
     def publish(self, user_id: UUID):
@@ -189,7 +189,7 @@ class WorkflowTemplate(BaseEntity, VersionedBusinessEntityMixin):
         if replacement_id:
             self.replacement_template_id = replacement_id
     
-    def increment_usage(self):
+    def increment_usage(self) -> None:
         """Track template usage."""
         self.usage_count += 1
         self.last_used_at = datetime.utcnow()

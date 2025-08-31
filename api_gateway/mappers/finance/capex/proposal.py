@@ -174,7 +174,7 @@ class CapExProposalMapper(BaseMapper):
         Convert enriched proposal data to ProposalListItemResponse with ALL entity fields.
         
         Args:
-            enriched_data: Dictionary with enriched proposal data from service
+            enriched_data: Dict[str, Any]ionary with enriched proposal data from service
             
         Returns:
             ProposalListItemResponse instance with complete entity data
@@ -333,7 +333,7 @@ class CapExProposalMapper(BaseMapper):
         Convert enriched proposal data to list item dictionary (clean architecture).
         
         Args:
-            enriched_data: Dictionary with enriched proposal data from service
+            enriched_data: Dict[str, Any]ionary with enriched proposal data from service
             
         Returns:
             Dictionary with list item fields

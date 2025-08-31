@@ -7,7 +7,7 @@ Structure:
 - management/: Workflow definitions, templates, authoring
 - execution/: Workflow runs, submission, querying  
 - analytics/: TAT calculation, audit trails
-- initialization/: Setup and seeding
+- initialization/: Set[Any]up and seeding
 """
 
 # Management Services
@@ -29,6 +29,7 @@ from .initialization.initialization_service import WorkflowInitializationService
 
 # Backward compatibility - keep old import paths working
 from .management.definition_service import WorkflowDefinitionService as WorkflowService
+from typing import Any, Set
 
 __all__ = [
     # Management

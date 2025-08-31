@@ -40,7 +40,7 @@ class EntityUpdateHelper:
     }
     
     @classmethod
-    def get_column_names(cls, entity_class: Type) -> Set[str]:
+    def get_column_names(cls, entity_class: Type[Any]) -> Set[str]:
         """
         Get all actual column names from an entity class.
         
@@ -61,7 +61,7 @@ class EntityUpdateHelper:
         return columns
     
     @classmethod
-    def get_relationships(cls, entity_class: Type) -> Set[str]:
+    def get_relationships(cls, entity_class: Type[Any]) -> Set[str]:
         """
         Get all relationship names from an entity class.
         
@@ -81,7 +81,7 @@ class EntityUpdateHelper:
         return relationships
     
     @classmethod
-    def get_hybrid_properties(cls, entity_class: Type) -> Set[str]:
+    def get_hybrid_properties(cls, entity_class: Type[Any]) -> Set[str]:
         """
         Get all hybrid property names from an entity class.
         
@@ -103,7 +103,7 @@ class EntityUpdateHelper:
     @classmethod
     def clean_update_data(
         cls,
-        entity_class: Type,
+        entity_class: Type[Any],
         update_data: Dict[str, Any],
         exclude_fields: Optional[Set[str]] = None,
         include_audit: bool = True
@@ -166,7 +166,7 @@ class EntityUpdateHelper:
     @classmethod
     def prepare_update_data(
         cls,
-        entity_class: Type,
+        entity_class: Type[Any],
         update_data: Dict[str, Any],
         user_id: Optional[UUID] = None,
         exclude_fields: Optional[Set[str]] = None
@@ -225,7 +225,7 @@ class EntityUpdateHelper:
     @classmethod
     def validate_data_types(
         cls,
-        entity_class: Type,
+        entity_class: Type[Any],
         data: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
@@ -285,7 +285,7 @@ class BulkUpdateHelper:
     @classmethod
     def prepare_bulk_update_data(
         cls,
-        entity_class: Type,
+        entity_class: Type[Any],
         updates: List[Dict[str, Any]],
         user_id: Optional[UUID] = None
     ) -> List[Dict[str, Any]]:

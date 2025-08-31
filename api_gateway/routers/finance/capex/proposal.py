@@ -12,6 +12,7 @@ Clean architecture pattern:
 
 import json
 import logging
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.common import PaginationParams, SortParams, FilterParams, get_request_id, get_client_ip
+from api_gateway.dependencies.response import ResponseTransformer
 from api_gateway.utils.security import validate_text_input, validate_file_upload, sanitize_html
 from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.utils.background import run_in_background
@@ -193,12 +195,16 @@ async def get_dashboard_metrics(
 async def validate_aop_project(
     aop_project_id: UUID,
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    transform: ResponseTransformer = Depends()
 ) -> Dict[str, Any]:
     """Validate if an AOP project exists and is accessible."""
     
     service = CapExProposalService(session)
-    return await service.validate_aop_project(aop_project_id, current_user.workspace_id)
+    result = await service.validate_aop_project(aop_project_id, current_user.workspace_id)
+    
+    # Service returns dict directly, not ServiceResult
+    return result or {}
 
 
 # ============================================================================
@@ -514,6 +520,290 @@ async def create_proposal(
 
 
 # ============================================================================
+# Create and Submit Proposal (Combined)
+# ============================================================================
+
+@router.post(
+    "/create-and-submit",
+    status_code=status.HTTP_201_CREATED,
+    summary="Create and submit proposal",
+    description="Create a new CapEx proposal and immediately submit it for approval"
+)
+@limiter.limit("20 per minute")  # Stricter rate limit for combined operation
+async def create_and_submit_proposal(
+    request: Request,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    
+    # Authorization - requires both create and submit permissions
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    __: bool = Depends(PermissionChecker("proposal.submit")),
+    
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Create a new proposal and immediately submit it for approval.
+    
+    This combines the create and submit operations into a single atomic transaction.
+    Useful for UI flows where users want to create and submit in one step.
+    
+    Accepts either:
+    1. JSON body directly (Content-Type: application/json)
+    2. Multipart form data with 'data' field containing JSON and optional 'files'
+    
+    The JSON should include:
+    - All required proposal fields
+    - Optional 'notes_for_approval' field for submission notes
+    """
+    
+    logger.info(
+        f"Creating and submitting proposal for user {current_user.email}",
+        extra={"request_id": request_id, "user_id": str(current_user.id)}
+    )
+    
+    try:
+        # Parse request based on content type (same as create endpoint)
+        content_type = request.headers.get("content-type", "")
+        files = []
+        
+        if "multipart/form-data" in content_type:
+            # Parse multipart form data
+            form_data = await request.form()
+            
+            # Get JSON data from form field
+            data = form_data.get("data")
+            if not data:
+                # Try to construct from individual form fields
+                proposal_data = {}
+                for key, value in form_data.items():
+                    if key != "files" and not hasattr(value, "read"):
+                        proposal_data[key] = value
+                if not proposal_data:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail={"message": "No data provided", "code": "NO_DATA"}
+                    )
+            else:
+                import json
+                proposal_data = json.loads(data)
+            
+            # Get files from form
+            for key, value in form_data.items():
+                if hasattr(value, "read"):  # It's a file
+                    files.append(value)
+        else:
+            # Parse JSON body
+            proposal_data = await request.json()
+        
+        # Extract submission notes if provided
+        submission_notes = proposal_data.pop('submission_notes', None) or proposal_data.pop('notes_for_approval', None)
+        
+        # Validate proposal data
+        is_valid, validated_data, error_msg = ProposalValidator.validate_create_proposal(proposal_data)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+            )
+        
+        # Set workspace ID
+        workspace_uuid = validated_data.get('workspace_id')
+        if not workspace_uuid:
+            workspace_uuid = current_user.workspace_id
+        validated_data['workspace_id'] = workspace_uuid
+        
+        # Validate AOP project if budgeted
+        if validated_data.get('category') == 'budgeted' and validated_data.get('aop_project_id'):
+            service = CapExProposalService(session)
+            aop_validation = await service.validate_aop_project(
+                UUID(validated_data['aop_project_id']),
+                workspace_uuid
+            )
+            if not aop_validation['valid']:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "message": aop_validation['message'],
+                        "code": aop_validation['code'],
+                        "field": "aop_project_id"
+                    }
+                )
+        
+        # Build service data (matching the original create endpoint fields)
+        service_data = {
+            'name': validated_data.get('name') or validated_data.get('title', ''),
+            'description': validated_data.get('description', ''),
+            'amount': validated_data.get('amount') or validated_data.get('budget_amount', 0),
+            'category': validated_data['category'],
+            'priority': validated_data.get('priority', 'medium'),
+            'justification': validated_data.get('justification', ''),
+            'workspace_id': workspace_uuid,
+            'created_by': current_user.id,
+            'aop_project_id': UUID(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
+            'department_id': UUID(validated_data['department_id']) if validated_data.get('department_id') else None,
+            'department_name': validated_data.get('department_name') or validated_data.get('department'),
+            'proposal_no': validated_data.get('proposal_no'),
+            'payback_roi': validated_data.get('payback_roi'),
+            'notes_for_approval': validated_data.get('notes_for_approval'),
+            'expected_completion_date': validated_data.get('expected_completion_date'),
+            'cost_breakdown': validated_data.get('cost_breakdown'),
+            'alternatives_considered': validated_data.get('alternatives_considered'),
+            'risk_assessment': validated_data.get('risk_assessment'),
+            'currency': validated_data.get('currency', 'USD')
+        }
+        
+        # Step 1: Create the proposal
+        # Re-instantiate service if not already created (for AOP validation)
+        if 'service' not in locals():
+            service = CapExProposalService(session)
+        
+        create_result = await service.create_proposal_data(service_data)
+        
+        if not create_result.success:
+            # Handle creation errors with better messages
+            error_message = create_result.message or "Failed to create proposal. Please check your input and try again."
+            if create_result.metadata and create_result.metadata.get("validation_error"):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "message": error_message,
+                        "errors": create_result.errors or [],
+                        "code": "VALIDATION_ERROR",
+                        "field": create_result.metadata.get("field")
+                    }
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "message": error_message,
+                        "errors": create_result.errors or [],
+                        "code": "CREATION_FAILED"
+                    }
+                )
+        
+        proposal_data = create_result.data
+        if not proposal_data or 'id' not in proposal_data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={
+                    "message": "Proposal was created but ID was not returned. Please try again.",
+                    "code": "INVALID_RESPONSE"
+                }
+            )
+        
+        proposal_id = UUID(proposal_data['id'])
+        
+        logger.info(
+            f"Proposal created: {proposal_id}, now submitting",
+            extra={
+                "request_id": request_id,
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id)
+            }
+        )
+        
+        # Step 2: Submit the proposal for approval
+        submit_result = await service.submit_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            notes=submission_notes
+        )
+        
+        if not submit_result.success:
+            # Provide detailed error message for submission failure
+            error_message = submit_result.message or "Failed to submit proposal for approval. The proposal has been created but not submitted."
+            
+            # Note: Since we're not using explicit transaction, the proposal is already created
+            # We should inform the user about this
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": error_message,
+                    "errors": submit_result.errors or [],
+                    "code": "SUBMISSION_FAILED",
+                    "proposal_id": str(proposal_id),
+                    "note": "The proposal has been created but could not be submitted. You can try submitting it separately."
+                }
+            )
+        
+        # Handle file uploads in background if provided
+        if files:
+            task_id = await run_in_background(
+                _handle_file_uploads,
+                files, proposal_id, current_user, session, validated_data,
+                task_name="proposal_file_upload",
+                user_id=current_user.id
+            )
+            logger.info(
+                f"File upload task started: {task_id}",
+                extra={"request_id": request_id, "proposal_id": str(proposal_id)}
+            )
+        
+        # Merge the results
+        return {
+            "success": True,
+            "message": "Proposal created and submitted successfully",
+            "data": {
+                **create_result.data,
+                "submission": submit_result.data if submit_result.data else {},
+                "status": "submitted"
+            },
+            "metadata": {
+                "proposal_id": str(proposal_id),
+                "workflow_run_id": submit_result.data.get('workflow_run_id') if submit_result.data else None,
+                "created_and_submitted_at": datetime.utcnow().isoformat()
+            }
+        }
+            
+    except HTTPException:
+        raise
+    except ValueError as e:
+        # Handle specific value errors (like invalid UUIDs, amounts, etc.)
+        logger.warning(
+            f"Validation error in create and submit: {e}",
+            extra={"request_id": request_id, "error": str(e)}
+        )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": f"Invalid input: {str(e)}",
+                "code": "INVALID_INPUT",
+                "error": str(e)
+            }
+        )
+    except Exception as e:
+        logger.error(
+            f"Failed to create and submit proposal: {e}",
+            extra={"request_id": request_id, "error": str(e)},
+            exc_info=True
+        )
+        
+        # Provide user-friendly error message
+        user_message = "An unexpected error occurred while creating and submitting your proposal. Please try again or contact support if the issue persists."
+        
+        # Check for specific database errors
+        error_str = str(e).lower()
+        if "duplicate" in error_str or "unique" in error_str:
+            user_message = "A proposal with similar details may already exist. Please check your existing proposals."
+        elif "foreign key" in error_str or "constraint" in error_str:
+            user_message = "Some of the provided references (like department or AOP project) are invalid. Please verify your selections."
+        elif "timeout" in error_str or "connection" in error_str:
+            user_message = "The system is temporarily unavailable. Please try again in a moment."
+        
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": user_message,
+                "code": "OPERATION_FAILED",
+                "error": str(e) if logger.isEnabledFor(logging.DEBUG) else None,
+                "request_id": request_id
+            }
+        )
+
+
+# ============================================================================
 # Update Proposal
 # ============================================================================
 
@@ -634,12 +924,16 @@ async def check_proposal_editable(
     _: bool = Depends(PermissionChecker("proposal.read")),
     
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    transform: ResponseTransformer = Depends()
 ) -> Dict[str, Any]:
     """Check if a proposal can be edited."""
     
     service = CapExProposalService(session)
-    return await service.check_proposal_editable(proposal_id, current_user.workspace_id)
+    result = await service.check_proposal_editable(proposal_id, current_user.workspace_id)
+    
+    # Service returns dict directly, not ServiceResult
+    return result or {"editable": False, "reason": "Unknown"}
 
 
 # ============================================================================

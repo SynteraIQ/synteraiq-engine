@@ -91,7 +91,7 @@ class HealthChecker:
         
         return check_result
     
-    async def check_redis(self, redis_url: str = None) -> Dict[str, Any]:
+    async def check_redis(self, redis_url: Optional[str] = None) -> Dict[str, Any]:
         """
         Check Redis connectivity (if configured).
         

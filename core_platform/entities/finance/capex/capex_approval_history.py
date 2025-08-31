@@ -5,7 +5,7 @@ Tracks the complete approval chain and decision history for CapEx proposals.
 """
 
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Any, List, Optional
 from sqlalchemy import (
     Column, String, ForeignKey, JSON,
     DateTime, Integer, DECIMAL, Index, CheckConstraint, Boolean

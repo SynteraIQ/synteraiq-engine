@@ -5,7 +5,7 @@ Handles workflow execution tracking, including creating runs with
 immutable definition snapshots and managing step execution state.
 """
 
-from typing import List, Optional, Dict, Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
 from datetime import datetime, timedelta
 from sqlalchemy import select, and_, or_, func, update

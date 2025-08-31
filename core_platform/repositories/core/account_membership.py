@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, List
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from sqlalchemy import select, and_, func, exists, update, delete
@@ -99,7 +99,7 @@ class AccountMembershipRepository(BaseRepository[AccountMembership]):
         username: str | None = None,
         display_name_override: str | None = None,
         role_hint: str | None = None,
-        meta: dict | None = None,
+        meta: Dict[str, Any]| None = None,
     ) -> AccountMembership:
         """Create membership if missing, else update provided fields."""
         row = await self.get(account_id, user_id)

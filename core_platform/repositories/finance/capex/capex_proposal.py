@@ -69,7 +69,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         
         Args:
             proposal_id: Proposal UUID
-            update_data: Dictionary of fields to update
+            update_data: Dict[str, Any]ionary of fields to update
             
         Returns:
             Updated proposal if found

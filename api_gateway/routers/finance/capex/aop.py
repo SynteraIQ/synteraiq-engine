@@ -16,6 +16,13 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import CurrentUser
 # Import the function that validates against database
 from api_gateway.dependencies.auth import get_current_user_with_db as get_current_user_from_deps
+from api_gateway.dependencies.response import ResponseTransformer
+from api_gateway.dependencies.pagination import PaginationHandler
+from api_gateway.dependencies.search import SearchHandler
+from api_gateway.dependencies.validation import ValidationHandler
+from api_gateway.dependencies.audit import AuditHandler
+from api_gateway.dependencies.permissions import PermissionHandler
+from api_gateway.dependencies.file import FileHandler
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectResponse,
@@ -64,79 +71,43 @@ get_current_user = get_current_user_from_deps
 async def create_project(
     request: AOPProjectWithYearsCreate,
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session),
+    transform: ResponseTransformer = Depends(lambda: ResponseTransformer(success_status=status.HTTP_201_CREATED))
 ) -> Dict[str, Any]:
     """
     Create a new AOP project with year allocations.
 
     Args:
         request: Project and year data
-        account_id: Account UUID from token
+        current_user: Current authenticated user
         session: Database session
+        transform: Response transformer for ServiceResult handling
 
     Returns:
         Created project with computed fields
-
-    Raises:
-        400: If project number already exists
-        401: If not authenticated
-        403: If no account associated
     """
-    try:
-        service = AOPProjectService(session)
-        
-        # Convert request data to format expected by service
-        project_data = request.project.model_dump(exclude_unset=True)
-        if hasattr(request, 'years') and request.years:
-            project_data['year_allocations'] = [
-                year.model_dump(exclude_unset=True) for year in request.years
-            ]
-        
-        # Call service and get ServiceResult
-        result = await service.create_project(
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            project_data=project_data,
-            user_id=current_user.id
-        )
-        
-        # Handle ServiceResult properly
-        if not result.success:
-            logger.error(f"Failed to create project: {result.message}")
-            raise HTTPException(
-                status_code=400 if result.errors and any("validation" in str(e).lower() for e in result.errors) else 500,
-                detail={
-                    "message": result.message,
-                    "errors": result.errors
-                }
-            )
-        
-        # Extract the actual project from ServiceResult
-        project = result.data
-        
-        return AOPMapper.to_project_response(project)
-
-    except ValidationException as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e)
-        )
-    except BusinessException as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e)
-        )
-    except Exception as e:
-        logger.error(f"Error creating project: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create project"
-        )
+    service = AOPProjectService(session)
+    
+    # Convert request data to format expected by service
+    project_data = request.project.model_dump(exclude_unset=True)
+    if hasattr(request, 'years') and request.years:
+        project_data['year_allocations'] = [
+            year.model_dump(exclude_unset=True) for year in request.years
+        ]
+    
+    # Call service and get ServiceResult
+    result = await service.create_project(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        project_data=project_data,
+        user_id=current_user.id
+    )
+    
+    # Transform ServiceResult to data or raise HTTPException
+    project = transform(result)
+    
+    # Apply mapper and return
+    return AOPMapper.to_project_response(project)
 
 @router.get(
     "/projects/{project_id}",
@@ -148,7 +119,8 @@ async def create_project(
 async def get_project(
     project_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session),
+    transform: ResponseTransformer = Depends()
 ) -> Dict[str, Any]:
     """
     Get a project by ID with all year allocations.
@@ -158,35 +130,20 @@ async def get_project(
 
     Args:
         project_id: Project UUID
-        account_id: Account UUID from token
+        current_user: Current authenticated user
         session: Database session
+        transform: Response transformer
 
     Returns:
         Project with year data and computed fields
-
-    Raises:
-        404: If project not found
-        401: If not authenticated
-        403: If no account associated
     """
     service = AOPProjectService(session)
     
     # Call service and get ServiceResult
     result = await service.get_project(project_id, current_user.account_id)
     
-    # Handle ServiceResult properly
-    if not result.success:
-        logger.error(f"Failed to get project: {result.message}")
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "message": result.message,
-                "errors": result.errors
-            }
-        )
-    
-    # Extract the actual project from ServiceResult
-    project = result.data
+    # Transform ServiceResult to data or raise HTTPException
+    project = transform(result)
     
     if not project:
         raise HTTPException(
@@ -197,75 +154,52 @@ async def get_project(
     return AOPMapper.to_project_response(project)
 
 @router.get(
-    "/projects",
-    response_model=List[AOPProjectResponse],
+    "/projects", 
     summary="List AOP Projects",
-    description="List all projects for the account with optional filters. Shows department-specific data based on user role.",
-    dependencies=[Depends(PermissionChecker("aop.read"))]
+    description="List all projects for the account with optional filters. Shows department-specific data based on user role."
 )
 async def list_projects(
-    dept_id: Optional[UUID] = Query(None, description="Filter by department ID"),
-    status: Optional[str] = Query(None, description="Filter by status"),
-    project_type: Optional[str] = Query(None, description="Filter by project type"),
-    min_budget: Optional[float] = Query(None, description="Minimum total budget"),
-    max_budget: Optional[float] = Query(None, description="Maximum total budget"),
-    search: Optional[str] = Query(None, description="Search in project name or description"),
-    limit: int = Query(100, ge=1, le=500, description="Maximum results"),
-    offset: int = Query(0, ge=0, description="Result offset"),
+    # Centralized handlers
+    search: SearchHandler = Depends(),
+    page: PaginationHandler = Depends(),
+    perms: PermissionHandler = Depends(),
+    transform: ResponseTransformer = Depends(),
+    
+    # Standard dependencies
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-) -> List[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """
-    List projects for the account with optional filtering including budget range.
-
-    Args:
-        dept_id: Optional department UUID filter
-        status: Optional status filter
-        project_type: Optional project type filter
-        min_budget: Optional minimum total budget filter
-        max_budget: Optional maximum total budget filter
-        search: Optional search term for name/description
-        limit: Maximum results (default 100)
-        offset: Result offset (default 0)
-        account_id: Account UUID from token
-        session: Database session
-
-    Returns:
-        List of projects with computed fields
-
-    Raises:
-        401: If not authenticated
-        403: If no account associated
+    List projects with centralized search, pagination, and permissions.
+    
+    Clean implementation using all common handlers - no parameter duplication.
     """
+    # Check permissions using centralized handler
+    await perms.require("aop.read")
+    
+    # Get service
     service = AOPProjectService(session)
     
-    # Call service and get ServiceResult
+    # Call service with centralized parameters
     result = await service.list_projects(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        department=None,  # dept_id needs to be converted to department name
-        status=status,
-        fiscal_year=None,  # Add fiscal year filter if needed
-        limit=limit,
-        offset=offset
+        department=search.filters.get("department"),
+        status=search.filters.get("status"),
+        fiscal_year=search.filters.get("fiscal_year"),
+        limit=page.limit,
+        offset=page.offset
     )
     
-    # Handle ServiceResult properly
-    if not result.success:
-        logger.error(f"Failed to list projects: {result.message}")
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "message": result.message,
-                "errors": result.errors
-            }
-        )
+    # Transform ServiceResult to data
+    projects = transform(result) or []
     
-    # Extract the actual projects list from ServiceResult
-    projects = result.data if result.data else []
-    
-    # Now pass the actual list to the mapper
-    return AOPMapper.to_project_list_response(projects)
+    # Return paginated response with centralized handler
+    return page.paginate(
+        items=projects,
+        total=len(projects),  # Service should return total count
+        mapper=AOPMapper.to_project_response
+    )
 
 @router.patch(
     "/projects/{project_id}",
@@ -597,7 +531,7 @@ async def get_project_statistics(
         workspace_id=current_user.workspace_id if dept_id is None else None
     )
 
-    return stats
+    return stats or {}
 
 @router.get(
     "/metadata/filters",
@@ -700,85 +634,69 @@ async def get_project_metadata(
 
 @router.post(
     "/upload",
-    summary="Upload AOP Projects",
-    description="Upload AOP projects from Excel/CSV file with automatic validation and processing. Requires AOP create permission.",
-    dependencies=[Depends(PermissionChecker("aop.create"))]
+    summary="Upload AOP Projects", 
+    description="Upload AOP projects from Excel/CSV file with centralized validation and audit."
 )
 async def upload_excel(
     file: UploadFile = File(...),
     fiscal_year: Optional[int] = Form(None),
     validate_only: bool = Form(False),
     version_note: Optional[str] = Form(None),
+    
+    # Centralized handlers
+    file_handler: FileHandler = Depends(),
+    validator: ValidationHandler = Depends(),
+    audit: AuditHandler = Depends(),
+    perms: PermissionHandler = Depends(),
+    transform: ResponseTransformer = Depends(),
+    
+    # Standard dependencies  
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Upload AOP projects from Excel/CSV file.
-
-    Args:
-        file: Excel/CSV file containing AOP projects
-        fiscal_year: Optional fiscal year override
-        validate_only: If true, only validate without saving
-        version_note: Optional note for this version
-        current_user: Current authenticated user
-        account_id: Account UUID from token
-        session: Database session
-
-    Returns:
-        Upload result with created/updated/skipped counts
-
-    Raises:
-        400: If file format is invalid
-        401: If not authenticated
-        403: If no account associated
+    Upload AOP projects with centralized file validation and audit logging.
+    
+    Clean implementation using all common handlers.
     """
+    # Check permissions using centralized handler
+    await perms.require("aop.create")
+    
+    # Validate form data using centralized validator
+    if fiscal_year:
+        validator.validate_amount(fiscal_year, field="fiscal_year", min_val=2000, max_val=3000)
+    if version_note:
+        validator.validate_length("version_note", version_note, max_len=200)
+    validator.check()  # Raises 422 if validation errors
+    
+    # Validate and process file using centralized handler
+    await file_handler.validate(
+        file,
+        allowed_types=[".xlsx", ".xls", ".csv"],
+        max_size=10 * 1024 * 1024  # 10MB
+    )
+    
     logger.info(f"=== AOP Upload Started ===")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
     logger.info(f"Account: {current_user.account_id}")
     logger.info(f"Workspace: {current_user.workspace_id}")
-    logger.info(f"Fiscal Year: {fiscal_year}")
-    logger.info(f"Version Note: {version_note}")
-    logger.info(f"Validate Only: {validate_only}")
-    
-    # Check file extension
-    if not file.filename:
-        logger.error("No filename provided in upload")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No filename provided"
-        )
-
-    logger.info(f"File: {file.filename} (Content-Type: {file.content_type}, Size: {file.size if hasattr(file, 'size') else 'unknown'})")
-    
-    filename = file.filename.lower()
-    if not (filename.endswith('.xlsx') or filename.endswith('.xls') or filename.endswith('.csv')):
-        logger.error(f"Invalid file format: {filename}")
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid file format. Please upload Excel (.xlsx, .xls) or CSV file"
-        )
+    logger.info(f"File: {file_handler.safe_filename} ({file_handler.file_size} bytes)")
 
     try:
-        # Read file content
-        logger.info("Reading file content...")
-        content = await file.read()
-        logger.info(f"File content read: {len(content)} bytes")
-
+        # Get processed file content using centralized handler
+        content = await file_handler.process()
+        
         if validate_only:
-            # Just validate without saving
-            logger.info(f"Validating upload for account {current_user.account_id}")
-            # TODO: Implement validation-only mode
+            # TODO: Implement validation-only mode using service
+            await audit.log("aop.upload.validate", details={"filename": file_handler.safe_filename})
             return {
                 "success": True,
                 "message": "Validation not yet implemented",
                 "validated": True
             }
 
-        # Process upload
-        logger.info("Creating AOPUploadService instance...")
+        # Process upload using service
         service = AOPUploadService(session)
-
-        logger.info("Calling upload_aop service method...")
         result = await service.upload_aop(
             file=content,
             filename=file.filename,
@@ -789,12 +707,49 @@ async def upload_excel(
             workspace_id=current_user.workspace_id  # Add workspace_id
         )
 
-        logger.info(f"Upload completed successfully: {result}")
-        return result
+        # Transform ServiceResult using centralized handler
+        upload_data = transform(result)
+        
+        # Log audit trail for successful upload
+        await audit.log(
+            action="aop.upload.success",
+            entity_type="aop_upload",
+            details={
+                "filename": file_handler.safe_filename,
+                "file_size": file_handler.file_size,
+                "projects_created": upload_data.get("projects_created", 0),
+                "projects_updated": upload_data.get("projects_updated", 0),
+                "fiscal_year": fiscal_year,
+                "version_note": version_note
+            }
+        )
+        
+        logger.info(f"Upload completed successfully: {upload_data}")
+        return upload_data
 
     except HTTPException:
+        # Log audit trail for failed upload
+        await audit.log(
+            action="aop.upload.failed", 
+            entity_type="aop_upload",
+            status="failed",
+            details={
+                "filename": file_handler.safe_filename if file_handler.safe_filename else file.filename,
+                "error": "HTTP validation error"
+            }
+        )
         raise
     except Exception as e:
+        # Log audit trail for system error
+        await audit.log(
+            action="aop.upload.error",
+            entity_type="aop_upload", 
+            status="error",
+            details={
+                "filename": file_handler.safe_filename if file_handler.safe_filename else file.filename,
+                "error": str(e)
+            }
+        )
         logger.error(f"Excel upload failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -821,13 +776,13 @@ async def get_upload_history(
     offset: int = Query(0, ge=0, description="Result offset"),
     workspace_id: Optional[UUID] = Query(None, description="Optional workspace filter"),
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session),
+    transform: ResponseTransformer = Depends()
 ) -> AOPUploadHistoryListResponse:
     """
     Get upload history for AOP files.
     
-    Uses proper layered architecture:
-    Router -> Service -> Repository -> Entity
+    Uses proper layered architecture with centralized ServiceResult handling.
     
     Args:
         limit: Maximum number of results
@@ -835,53 +790,41 @@ async def get_upload_history(
         workspace_id: Optional workspace filter
         current_user: Current authenticated user
         session: Database session
+        transform: Response transformer
         
     Returns:
         AOPUploadHistoryListResponse with history records and statistics
     """
     logger.info(f"Fetching upload history for account {current_user.account_id}")
     
-    try:
-        # Use service layer (Router -> Service)
-        from core_platform.services.finance.capex.aop_upload_service import AOPUploadService
-        
-        # Create service instance
-        upload_service = AOPUploadService(session)
-        
-        # Get history through service (Service -> Repository)
-        result = await upload_service.get_upload_history(
-            account_id=current_user.account_id,
-            limit=limit,
-            offset=offset,
-            workspace_id=workspace_id
-        )
-        
-        # Transform entities to response models (Entity -> Response Model)
-        data = result.data or {}
-        history_responses = [
-            AOPMapper.to_upload_history_response(record)
-            for record in data.get('history', [])
-        ]
-        
-        logger.info(f"Found {len(history_responses)} upload history records")
-        
-        # Return structured response
-        return AOPUploadHistoryListResponse(
-            success=True,
-            history=history_responses,
-            total=data.get('total', 0),
-            limit=data.get('limit', limit),
-            offset=data.get('offset', offset),
-            stats=data.get('stats', {})
-        )
-        
-    except Exception as e:
-        logger.error(f"Failed to fetch upload history: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to fetch upload history",
-                "code": "UPLOAD_HISTORY_ERROR",
-                "details": str(e) if logger.level <= logging.DEBUG else None
-            }
-        )
+    # Create service instance
+    upload_service = AOPUploadService(session)
+    
+    # Get history through service
+    result = await upload_service.get_upload_history(
+        account_id=current_user.account_id,
+        limit=limit,
+        offset=offset,
+        workspace_id=workspace_id
+    )
+    
+    # Transform ServiceResult to data or raise HTTPException
+    data = transform(result) or {}
+    
+    # Transform entities to response models
+    history_responses = [
+        AOPMapper.to_upload_history_response(record)
+        for record in data.get('history', [])
+    ]
+    
+    logger.info(f"Found {len(history_responses)} upload history records")
+    
+    # Return structured response
+    return AOPUploadHistoryListResponse(
+        success=True,
+        history=history_responses,
+        total=data.get('total', 0),
+        limit=data.get('limit', limit),
+        offset=data.get('offset', offset),
+        stats=data.get('stats', {})
+    )

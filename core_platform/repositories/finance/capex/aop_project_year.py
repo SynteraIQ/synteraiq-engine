@@ -100,7 +100,7 @@ class AOPProjectYearRepository(BaseRepository[AOPProjectYear]):
         
         Args:
             year_id: Year record UUID
-            data: Dictionary of fields to update
+            data: Dict[str, Any]ionary of fields to update
             
         Returns:
             Updated AOPProjectYear if found, None otherwise

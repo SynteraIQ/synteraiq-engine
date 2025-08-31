@@ -40,31 +40,66 @@ tasks:
         fi
   
   validate:full:
-    desc: "Full validation of entire codebase (types, imports, architecture)"
-    deps: [validate:types, validate:imports, validate:architecture]
+    desc: "COMPREHENSIVE validation of ENTIRE codebase - catches ALL issues"
+    deps: [validate:types, validate:imports, validate:architecture, validate:entities]
     cmds:
       - |
-        echo "✅ Full validation completed!"
-        echo "   All checks passed on entire codebase."
+        echo ""
+        echo "============================================================"
+        echo "✅ COMPREHENSIVE VALIDATION COMPLETED!"
+        echo "============================================================"
+        echo "   ✅ Type checking: Full mypy analysis passed on entire codebase"
+        echo "   ✅ Import validation: All imports valid across entire codebase"
+        echo "   ✅ Architecture: No violations found in entire codebase"
+        echo "   ✅ Entity fields: All entity access patterns are correct"
+        echo ""
+        echo "🎯 The ENTIRE codebase is clean with ZERO issues!"
+        echo "============================================================"
+  
+  validate:dev:
+    desc: "Fast validation for development (critical issues only on modified files)"
+    deps: [validate:types:fast, validate:imports, validate:architecture:critical, validate:entities]
+    cmds:
+      - |
+        echo "✅ Development validation passed!"
+        echo "   No critical issues blocking development."
   
   validate:types:
-    desc: "Fast type checking for critical issues (BLOCKS development on critical type errors)"
+    desc: "COMPREHENSIVE type checking with mypy on ENTIRE codebase"
     cmds:
       - |
-        echo "🔬 Running type safety checks..."
-        # Use fast type check for development speed
-        # Full mypy check can be run with 'task check:types'
+        echo "🔬 Running COMPREHENSIVE type checking with mypy..."
+        echo "   This checks the ENTIRE codebase, not just modified files."
+        echo ""
+        
+        # Run full mypy check on entire codebase
+        ./venv/bin/mypy api_gateway core_platform --ignore-missing-imports --show-error-codes --pretty
+        EXIT_CODE=$?
+        
+        if [ $EXIT_CODE -eq 0 ]; then
+          echo ""
+          echo "✅ Type checking passed - NO type errors in entire codebase!"
+        else
+          echo ""
+          echo "❌ TYPE ERRORS DETECTED in codebase!"
+          echo "   These type errors need to be fixed."
+          echo "   The codebase has accumulated type issues that should be resolved."
+          exit 1
+        fi
+    silent: false
+  
+  validate:types:fast:
+    desc: "Fast type checking for critical issues only (used by dev task)"
+    cmds:
+      - |
+        echo "🔬 Running fast type safety checks (critical only)..."
         ./venv/bin/python type_check_fast.py
         EXIT_CODE=$?
         
         if [ $EXIT_CODE -eq 0 ]; then
-          echo "✅ Type checking passed!"
+          echo "✅ Fast type check passed!"
         else
-          echo ""
-          echo "❌ CRITICAL TYPE ERRORS - BLOCKING development server!"
-          echo "   Found type issues that will cause runtime failures."
-          echo "   Fix these type errors before continuing."
-          echo "   Run 'task check:types' for full mypy analysis"
+          echo "❌ CRITICAL TYPE ERRORS - BLOCKING development!"
           exit 1
         fi
     silent: false
@@ -96,20 +131,82 @@ tasks:
     silent: false
   
   validate:architecture:
-    desc: "Critical architecture compliance checks (blocks development on violations)"
+    desc: "COMPREHENSIVE architecture compliance checks on ENTIRE codebase"
     cmds:
       - |
-        echo "🏗️  Running critical architecture compliance checks..."
-        if python3 scripts/check_architecture.py --critical; then
-          echo "✅ Critical architecture compliance verified!"
+        echo "🏗️  Running COMPREHENSIVE architecture compliance checks..."
+        echo "   This checks the ENTIRE codebase for ALL violations, not just critical ones."
+        echo ""
+        
+        # Run full architecture check without --critical flag to catch ALL issues
+        if python3 scripts/check_architecture.py; then
+          echo "✅ Architecture compliance verified - NO violations in entire codebase!"
         else
-          echo "❌ Critical architecture violations detected!"
-          echo "   Development server startup blocked."
-          echo "   See output above for details."
+          echo "❌ Architecture violations detected in codebase!"
+          echo "   These violations should be fixed to maintain clean architecture."
           exit 1
         fi
     silent: false
   
+  validate:architecture:critical:
+    desc: "Critical architecture checks only (used by dev task)"
+    cmds:
+      - |
+        echo "🏗️  Running critical architecture checks..."
+        if python3 scripts/check_architecture.py --critical; then
+          echo "✅ No critical architecture violations!"
+        else
+          echo "❌ CRITICAL architecture violations - BLOCKING development!"
+          exit 1
+        fi
+    silent: false
+
+  validate:entities:
+    desc: "Validate entity field usage to prevent AttributeError at runtime"
+    cmds:
+      - |
+        echo "🔍 Validating entity field usage..."
+        if python3 scripts/validate_entity_usage.py; then
+          echo "✅ Entity field validation passed!"
+        else
+          echo "❌ Entity field errors detected!"
+          echo "   These will cause AttributeError at runtime."
+          echo "   Fix immediately!"
+          exit 1
+        fi
+    silent: false
+  
+  validate:serviceresults:
+    desc: "Check ServiceResult handling patterns (blocks on critical violations)"
+    cmds:
+      - |
+        echo "🔍 Checking ServiceResult handling patterns..."
+        if python3 scripts/check_service_results.py; then
+          echo "✅ ServiceResult patterns verified!"
+        else
+          echo "❌ ServiceResult violations detected!"
+          echo "   These will cause runtime errors like:"
+          echo "   'ServiceResult object is not subscriptable'"
+          echo "   Fix the violations above before continuing."
+          exit 1
+        fi
+    silent: false
+  
+  check:all:
+    desc: "Run ALL checks comprehensively (for CI/CD)"
+    deps: [validate:full]
+    cmds:
+      - echo "🎯 All comprehensive checks completed successfully!"
+  
+  report:debt:
+    desc: "Generate technical debt report - shows health metrics"
+    cmds:
+      - |
+        echo "📊 Generating technical debt report..."
+        python scripts/technical_debt_report.py
+        echo ""
+        echo "Use this report to track and prevent debt accumulation!"
+
   check:architecture:
     desc: "Comprehensive architecture analysis (all violations and recommendations)"
     cmds:

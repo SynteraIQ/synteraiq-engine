@@ -309,13 +309,21 @@ class AOPUploadService:
                 mode='create_or_update'
             )
             
-            projects_created = result['created']
-            projects_updated = result['updated']
-            projects_skipped = result['skipped']
-            
-            # Add any errors from bulk operation
-            if result.get('errors'):
-                errors.extend(result['errors'])
+            # Extract data from ServiceResult
+            if result.success and result.data:
+                projects_created = result.data.get('created', 0)
+                projects_updated = result.data.get('updated', 0)  
+                projects_skipped = result.data.get('skipped', 0)
+                
+                # Add any errors from bulk operation
+                if result.data.get('errors'):
+                    errors.extend(result.data['errors'])
+            else:
+                # Handle failed ServiceResult
+                if result.message:
+                    errors.append(f"Bulk operation failed: {result.message}")
+                if result.errors:
+                    errors.extend(result.errors)
         elif len(errors) > 0 and projects_created == 0:
             # If no projects were validated and we have errors, provide helpful message
             logger.warning(f"No valid projects found. Total errors: {len(errors)}")
@@ -713,7 +721,7 @@ class AOPUploadService:
 
         return result
 
-    def _get_field(self, row: Dict, field_names: List[str]) -> Optional[str]:
+    def _get_field(self, row: Dict[str, Any], field_names: list) -> Optional[str]:
         """Get field value trying multiple column name variations."""
         for name in field_names:
             value = row.get(name)
@@ -784,7 +792,7 @@ class AOPUploadService:
         
         return priority_map.get(value_lower, default)
 
-    def _map_enum_with_config(self, value: str, config: Dict, field_key: str):
+    def _map_enum_with_config(self, value: str, config: Dict[str, Any], field_key: str):
         """Map enum value using configuration mapping."""
         if not value:
             return config.get('default', '')
@@ -824,7 +832,7 @@ class AOPUploadService:
                              ['true', 'yes', 'y', '1', 'ok', 'done', 'issued', '✓', 'x', 'complete'])
         return str_value in true_values
 
-    def _extract_year_allocations(self, row: Dict, total_budget: Decimal) -> List[Dict]:
+    def _extract_year_allocations(self, row: Dict[str, Any], total_budget: Decimal) -> List[Dict[str, Any]]:
         """
         Extract year allocations from row.
         If no year columns found, create default allocation for current year.

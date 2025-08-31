@@ -7,7 +7,7 @@ Clean architecture implementation:
 - Handles field formatting and transformations
 """
 
-from typing import Dict, Any, List
+from typing import Any, Dict, List, Type
 from datetime import datetime, timezone
 
 
@@ -25,7 +25,7 @@ class ChatMapper:
         
         Args:
             response_data: Response data from chat service
-            agent_type: Type of agent used
+            agent_type: Type[Any]of agent used
             session_id: Session ID if provided
             
         Returns:

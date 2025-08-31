@@ -14,7 +14,7 @@ class ChatValidator:
     """Validates chat-related requests using contracts"""
     
     @staticmethod
-    def validate_chat_message(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+    def validate_chat_message(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
         """
         Validate chat message request
         
@@ -46,7 +46,7 @@ class ChatValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_agent_type(agent_type: str) -> Tuple[bool, str]:
+    def validate_agent_type(agent_type: str) -> Tuple[ str]:
         """
         Validate agent type
         

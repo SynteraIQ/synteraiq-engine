@@ -218,5 +218,5 @@ class StepRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
             return self.result.get('comments')
         return None
     
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<StepRun(id={self.id}, step={self.step_name}, status={self.status})>"

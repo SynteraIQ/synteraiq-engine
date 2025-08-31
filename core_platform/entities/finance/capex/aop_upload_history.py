@@ -10,6 +10,7 @@ from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
 from core_platform.entities.mixins import WorkspaceEntityMixin
+from typing import Any
 
 
 class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
@@ -58,7 +59,7 @@ class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
     # Relationships
     user = relationship("User", foreign_keys=[uploaded_by])
 
-    def __repr__(self):
+    def __repr__(self) -> Any:
         return f"<AOPUploadHistory(id={self.id}, filename={self.filename}, status={self.status})>"
 
     @property

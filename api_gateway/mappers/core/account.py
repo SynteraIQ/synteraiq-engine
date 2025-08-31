@@ -96,7 +96,7 @@ class AccountMapper:
         with additional computed fields.
         
         Args:
-            result: Dictionary from service layer
+            result: Dict[str, Any]ionary from service layer
             
         Returns:
             Formatted response dictionary

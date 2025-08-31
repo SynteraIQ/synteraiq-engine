@@ -10,6 +10,13 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 warn_unreachable = true
 strict_equality = true
+# Additional strict checks for entity access
+disallow_any_expr = false  # Too strict for existing code
+disallow_any_generics = true
+disallow_subclassing_any = true
+warn_incomplete_stub = true
+# SQLAlchemy plugin for better ORM type checking
+plugins = ["sqlalchemy.ext.mypy.plugin"]
 
 [[tool.mypy.overrides]]
 module = "third_party.*"

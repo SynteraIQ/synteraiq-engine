@@ -3,7 +3,7 @@ Platform configuration settings.
 """
 
 import os
-from typing import Optional
+from typing import Any, List, Optional
 from pydantic_settings import BaseSettings
 from pydantic import Field
 
@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # Set to True for local development without proxy
     ENABLE_CORS_MIDDLEWARE: bool = os.getenv("ENABLE_CORS_MIDDLEWARE", "false").lower() == "true"
     @property
-    def BACKEND_CORS_ORIGINS(self) -> list[str]:
+    def BACKEND_CORS_ORIGINS(self) -> List[str]:
         """Get CORS origins from environment or use defaults."""
         origins = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000", "http://localhost:8000"]')
         if isinstance(origins, str):
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
         return origins
     
     @property
-    def CORS_ALLOW_ORIGINS(self) -> list[str]:
+    def CORS_ALLOW_ORIGINS(self) -> List[str]:
         """Get CORS origins from environment or use defaults."""
         origins = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000", "http://localhost:8000"]')
         if isinstance(origins, str):
@@ -61,7 +61,7 @@ class Settings(BaseSettings):
         return origins
     
     @property
-    def TRUSTED_HOSTS(self) -> list[str]:
+    def TRUSTED_HOSTS(self) -> List[str]:
         """Get trusted hosts from environment or use defaults."""
         hosts = os.getenv("TRUSTED_HOSTS", '["localhost", "127.0.0.1"]')
         if isinstance(hosts, str):
