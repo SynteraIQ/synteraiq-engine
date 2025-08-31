@@ -1246,7 +1246,89 @@ class CapExProposalService(BaseService):
                 return datetime.now(timezone.utc) > sla_deadline
             
             return False
+
+    # ========================================
+    # Lightweight Internal Methods for Service-to-Service Calls
+    # ========================================
+    
+    async def _get_proposals_by_status_internal(
+        self,
+        workspace_id: UUID,
+        statuses: List[str],
+        limit: Optional[int] = None
+    ) -> List[CapExProposal]:
+        """
+        Internal method: Get proposals by status(es) - lightweight for service calls.
+        Returns basic proposal entities without heavy enrichment.
+
+        Args:
+            workspace_id: Workspace ID to filter by
+            statuses: List of statuses to filter by
+            limit: Optional limit on results
+
+        Returns:
+            List of CapExProposal entities (lightweight, no enrichment)
+        """
+        try:
+            stmt = select(CapExProposal).where(
+                and_(
+                    CapExProposal.workspace_id == workspace_id,
+                    CapExProposal.status.in_(statuses),
+                    CapExProposal.deleted_at.is_(None)
+                )
+            ).order_by(CapExProposal.created_at.desc())
+            
+            if limit:
+                stmt = stmt.limit(limit)
+                
+            result = await self.session.execute(stmt)
+            return result.scalars().all()
             
         except Exception as e:
-            logger.warning(f"Error checking if proposal is overdue: {e}")
-            return False
+            logger.error(f"Failed to get proposals by status: {e}", exc_info=True)
+            return []
+
+    async def _get_proposals_for_approval_internal(
+        self,
+        workspace_id: UUID,
+        category: Optional[str] = None,
+        limit: Optional[int] = None
+    ) -> List[CapExProposal]:
+        """
+        Internal method: Get proposals that need approval - lightweight for approval service.
+        Returns basic proposal entities for approval workflow.
+
+        Args:
+            workspace_id: Workspace ID to filter by  
+            category: Optional category filter
+            limit: Optional limit on results
+
+        Returns:
+            List of CapExProposal entities that need approval
+        """
+        try:
+            # Statuses that indicate approval is needed
+            approval_statuses = ['submitted', 'pending_approval', 'under_review']
+            
+            conditions = [
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.status.in_(approval_statuses),
+                CapExProposal.deleted_at.is_(None)
+            ]
+            
+            if category:
+                conditions.append(CapExProposal.category == category)
+                
+            stmt = select(CapExProposal).where(and_(*conditions)).order_by(
+                CapExProposal.created_at.desc()
+            )
+            
+            if limit:
+                stmt = stmt.limit(limit)
+                
+            result = await self.session.execute(stmt)
+            return result.scalars().all()
+            
+        except Exception as e:
+            logger.error(f"Failed to get proposals for approval: {e}", exc_info=True)
+            return []

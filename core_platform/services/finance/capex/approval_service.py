@@ -112,57 +112,25 @@ class ApprovalService:
                 'category': category
             }
             
-            # For pending, we need to get multiple statuses separately
-            all_proposals = []
+            # Use lightweight internal method instead of heavy list_proposals
             if status == "pending":
-                # Get submitted proposals
-                filters['status'] = "submitted"
-                result1 = await self.proposal_service.list_proposals(**filters)
-                # Handle ServiceResult object
-                if hasattr(result1, 'data') and result1.data:
-                    submitted = result1.data.get('proposals', [])
-                elif isinstance(result1, dict):
-                    submitted = result1.get('proposals', [])
-                else:
-                    submitted = []
-                
-                # Get pending_approval proposals
-                filters['status'] = "pending_approval"
-                result2 = await self.proposal_service.list_proposals(**filters)
-                # Handle ServiceResult object
-                if hasattr(result2, 'data') and result2.data:
-                    pending = result2.data.get('proposals', [])
-                elif isinstance(result2, dict):
-                    pending = result2.get('proposals', [])
-                else:
-                    pending = []
-                
-                all_proposals = submitted + pending
+                # Get proposals that need approval using lightweight method
+                all_proposals = await self.proposal_service._get_proposals_for_approval_internal(
+                    workspace_id=workspace_id,
+                    category=category
+                )
             else:
-                # Apply single status filter
-                if status:
-                    filters['status'] = status
-                
-                # Get all proposals from service
-                result = await self.proposal_service.list_proposals(**filters)
-                # Handle ServiceResult object
-                if hasattr(result, 'data') and result.data:
-                    all_proposals = result.data.get('proposals', [])
-                elif isinstance(result, dict):
-                    all_proposals = result.get('proposals', [])
-                else:
-                    all_proposals = []
+                # Get proposals by specific status using lightweight method
+                all_proposals = await self.proposal_service._get_proposals_by_status_internal(
+                    workspace_id=workspace_id,
+                    statuses=[status] if status else None,
+                    limit=50  # Reasonable limit for approval view
+                )
             
-            # Filter proposals based on user permissions
+            # Filter proposals based on user permissions  
             visible_proposals = []
-            for proposal_data in all_proposals:
-                # Extract the actual proposal entity from the enriched data
-                if isinstance(proposal_data, dict) and 'proposal' in proposal_data:
-                    proposal = proposal_data['proposal']
-                    enrichment_data = proposal_data  # Keep enrichment data for later use
-                else:
-                    proposal = proposal_data  # Fallback for backward compatibility
-                    enrichment_data = {}
+            for proposal in all_proposals:
+                # all_proposals now contains CapExProposal entities directly (lightweight)
                 
                 # Determine current step (simplified logic)
                 current_step = "Pending Approval"
@@ -183,37 +151,15 @@ class ApprovalService:
             total_count = len(visible_proposals)
             paginated_proposals = visible_proposals[offset:offset + limit]
             
-            # Format response with enhanced fields
+            # Format response - now working with lightweight proposal entities
             formatted_approvals = []
-            for proposal_item in paginated_proposals:
-                # Extract proposal and enrichment data
-                if isinstance(proposal_item, dict):
-                    proposal = proposal_item.get('proposal')
-                    enrichment = proposal_item.get('enrichment', {})
-                else:
-                    proposal = proposal_item
-                    enrichment = {}
+            for proposal in paginated_proposals:
+                # Get basic workflow and user information (lightweight)
+                workflow_info = await self._get_workflow_info(proposal)
+                user_info = await self._get_user_info(proposal.created_by if hasattr(proposal, 'created_by') else None)
                 
-                # Get workflow progress information (use enriched data if available)
-                if enrichment and 'workflow_progress' in enrichment:
-                    workflow_info = enrichment['workflow_progress'] or {}
-                else:
-                    workflow_info = await self._get_workflow_info(proposal)
-                
-                # Get user information (use enriched data if available)
-                if enrichment and 'requester_name' in enrichment:
-                    user_info = {
-                        "name": enrichment.get('requester_name') or enrichment.get('submitter_name'),
-                        "email": None  # Email not in enrichment data
-                    }
-                else:
-                    user_info = await self._get_user_info(proposal.created_by if hasattr(proposal, 'created_by') else None)
-                
-                # Get department information (use enriched data if available)
-                if enrichment and 'department_name' in enrichment:
-                    department_info = {"name": enrichment.get('department_name')}
-                else:
-                    department_info = await self._get_department_info(proposal.department_id if hasattr(proposal, 'department_id') else None)
+                # Get department information (lightweight)
+                department_info = await self._get_department_info(proposal.department_id if hasattr(proposal, 'department_id') else None)
                 
                 approval_data = {
                     "id": str(proposal.id),
