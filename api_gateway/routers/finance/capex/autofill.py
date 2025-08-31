@@ -1,325 +1,391 @@
 """
-CapEx Autofill Router - Clean Architecture Implementation
+CapEx Autofill Router - Migrated to UnifiedHandler
 
-Clean architecture pattern:
-Router → Service → AI Processing
-- No Pydantic models in router signatures
-- All business logic in service layer
-- Uses Dict[str, Any] for request/response
-- Validator handles contract validation
-- Mapper transforms service results
+AI-powered document extraction with complete UnifiedHandler integration.
 """
 
-import time
-import logging
-from typing import Dict, Any, List, Optional, Union
+from typing import Dict, Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, File, UploadFile, Form, Query
 
-from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.common import get_request_id
-from api_gateway.utils.security import validate_file_upload, sanitize_html
-from api_gateway.validators.finance.capex import AutofillValidator
-from api_gateway.mappers.finance.capex.autofill import AutofillMapper
-from api_gateway.constants import MAX_FILES_PER_REQUEST
-
-from core_platform.db import get_async_db as get_async_session
-from core_platform.services.finance.capex import CapExAutofillService
-from api_gateway.middleware.authorization import (
-    PermissionChecker,
-    require_permission
+from api_gateway.dependencies.unified_handler import (
+    UnifiedHandler,
+    PaginationParams,
+    OperationMode,
+    IsolationLevel,
+    get_handler,
+    readonly_handler,
+    transactional_handler,
+    cached_handler,
+    bulk_handler,
+    get_pagination
 )
+from api_gateway.validators.finance.capex.autofill import AutofillValidator
+from api_gateway.mappers.finance.capex.autofill import AutofillMapper
+from api_gateway.middleware.authorization import PermissionChecker
 
-logger = logging.getLogger(__name__)
+from core_platform.services.finance.capex import CapExAutofillService
 
 router = APIRouter(tags=["autofill"])
 
 
+# ============================================================================
+# AI Document Autofill
+# ============================================================================
 @router.post(
     "/autofill",
     summary="AI Document Autofill",
     description="Extract and structure information from documents using AI"
 )
-async def autofill(
+async def autofill_documents(
     files: List[UploadFile] = File(...),
     proposal_type: str = Form(...),
     aop_id: Optional[str] = Form(None),
     category: Optional[str] = Form(None),
     priority: Optional[str] = Form("medium"),
-    additional_context: Optional[str] = Form(None),
-    field: Optional[str] = Form(None),
-    request_id: str = Depends(get_request_id),
-    
-    # Authorization handled by dependency
+    extract_mode: str = Form("comprehensive", regex="^(quick|comprehensive|detailed)$"),
     _: bool = Depends(PermissionChecker("proposal.create")),
-    
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
-    """
-    AI-powered document autofill for CapEx proposals.
+    """Extract proposal information from uploaded documents using AI."""
     
-    Clean architecture implementation:
-    - Router handles HTTP concerns only
-    - Validator validates input
-    - Service processes documents
-    - Mapper transforms results
-    """
-    start_time = time.time()
-    
-    logger.info(
-        f"Autofill request from {current_user.email} with {len(files)} files",
-        extra={"request_id": request_id, "user_id": str(current_user.id)}
-    )
-    
-    # Validate number of files
-    if len(files) > MAX_FILES_PER_REQUEST:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "message": f"Too many files. Maximum {MAX_FILES_PER_REQUEST} allowed",
-                "code": "TOO_MANY_FILES",
-                "max_files": MAX_FILES_PER_REQUEST
-            }
+    # Validate file uploads
+    if len(files) > 10:  # MAX_FILES_PER_REQUEST
+        return handler.error(
+            "Too many files. Maximum 10 files allowed per request.",
+            "TOO_MANY_FILES",
+            400
         )
     
-    # Validate each uploaded file
-    validated_files = []
-    for file in files:
-        validated_file = await validate_file_upload(file, required=True)
-        if validated_file:
-            validated_files.append(validated_file)
-            logger.info(
-                f"Processing file: {validated_file.filename}",
-                extra={"request_id": request_id}
-            )
-    
-    # Sanitize additional context if provided
-    if additional_context:
-        additional_context = sanitize_html(additional_context)
-    
-    
-    # Validate file constraints (already validated above, but check business rules)
-    is_valid, error_msg = AutofillValidator.validate_file_constraints(validated_files)
-    if not is_valid:
-        logger.warning(
-            f"File validation failed: {error_msg}",
-            extra={"request_id": request_id}
-        )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "message": error_msg,
-                "code": "FILE_VALIDATION_ERROR"
-            }
-        )
-    
-    # Validate request data
-    request_data = {
+    # Validate form data
+    form_data = {
         "proposal_type": proposal_type,
         "aop_id": aop_id,
         "category": category,
         "priority": priority,
-        "additional_context": additional_context,
-        "field": field
+        "extract_mode": extract_mode
     }
     
-    is_valid, validated_data, error_msg = AutofillValidator.validate_autofill_request(request_data)
+    is_valid, validated_data, errors = handler.validate(
+        data=form_data,
+        validator=AutofillValidator.validate_autofill_request
+    )
+    
     if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={
-                "message": f"Validation error: {error_msg}",
-                "code": "VALIDATION_ERROR"
-            }
-        )
+        return handler.error("Invalid form data", "VALIDATION_ERROR", 422)
     
-    # Build user context
-    user_context = {
-        "user_id": str(current_user.id),
-        "account_id": str(current_user.account_id),
-        "workspace_id": str(current_user.workspace_id),
-        "department": getattr(current_user, 'department', None),
-        "role": getattr(current_user, 'role', None)
-    }
+    # Process files
+    file_data = []
+    total_size = 0
     
-    try:
-        logger.info(f"🔍 Autofill Request Started - Processing {len(files)} files")
-        logger.info(f"📋 Request context: proposal_type={proposal_type}, category={category}, priority={priority}, field={field}")
+    for file in files:
+        # Validate each file
+        if not file.filename:
+            return handler.error("File must have a name", "INVALID_FILE", 400)
         
-        # Process documents through service
-        service = CapExAutofillService()
-        
-        # Convert files to service format
-        documents = await _prepare_documents_for_service(files, additional_context)
-        
-        # Determine target fields
-        target_fields = [field] if field else None
-        
-        # Process through service
-        result = await service.autofill_with_confidence(
-            documents=documents,
-            existing_data=validated_data,
-            target_fields=target_fields,
-            user_context=user_context
-        )
-        
-        # Calculate processing time
-        processing_time_ms = int((time.time() - start_time) * 1000)
-        
-        # Transform result using mapper
-        if field:
-            response_data = AutofillMapper.to_field_specific_response(
-                extracted_fields=result,
-                metadata=result.get('metadata', {}),
-                processing_time_ms=processing_time_ms,
-                requested_field=field
+        # Check file extension
+        allowed_extensions = {'.pdf', '.docx', '.doc', '.txt', '.xlsx', '.xls', '.png', '.jpg', '.jpeg'}
+        if not any(file.filename.lower().endswith(ext) for ext in allowed_extensions):
+            return handler.error(
+                f"Unsupported file type: {file.filename}. Allowed: PDF, Word, Excel, Text, Images",
+                "UNSUPPORTED_FILE_TYPE",
+                400
             )
-        else:
-            response_data = AutofillMapper.to_autofill_response(
-                extracted_fields=result,
-                metadata=result.get('metadata', {}),
-                processing_time_ms=processing_time_ms
-            )
-        
-        logger.info(f"📊 Extraction completed in {processing_time_ms}ms")
-        logger.info(f"📈 Overall confidence: {response_data.get('overall_confidence', 0)}%")
-        
-        return response_data
-        
-    except Exception as e:
-        logger.error(f"Autofill processing error: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to process documents",
-                "code": "PROCESSING_ERROR"
-            }
-        )
-
-
-# Private helper functions
-
-async def _prepare_documents_for_service(
-    files: List[UploadFile],
-    additional_context: Optional[str] = None
-) -> List[Dict[str, Any]]:
-    """
-    Prepare uploaded files for service processing.
-    
-    Args:
-        files: List of uploaded files
-        additional_context: Optional additional context
-        
-    Returns:
-        List of document dictionaries for service
-    """
-    documents = []
-    
-    for i, file in enumerate(files, 1):
-        logger.info(f"📄 Processing file {i}/{len(files)}: {file.filename} (type: {file.content_type}, size: {file.size} bytes)")
         
         # Read file content
         content = await file.read()
-        await file.seek(0)  # Reset file pointer
+        total_size += len(content)
         
-        # Process content based on file type
-        decoded_content = await _process_file_content(content, file)
+        # Check total size limit (50MB)
+        if total_size > 50 * 1024 * 1024:
+            return handler.error(
+                "Total file size exceeds 50MB limit",
+                "FILE_SIZE_EXCEEDED",
+                400
+            )
         
-        documents.append({
-            'content': decoded_content,
-            'filename': file.filename,
-            'content_type': file.content_type or 'application/octet-stream'
+        file_data.append({
+            "filename": file.filename,
+            "content": content,
+            "content_type": file.content_type or "application/octet-stream"
         })
     
-    # Add additional context as document if provided
-    if additional_context:
-        logger.info(f"📝 Adding additional_context as document for processing")
-        documents.append({
-            'content': f"User provided context:\n{additional_context}",
-            'filename': 'additional_context.txt',
-            'content_type': 'text/plain'
+    # Process with autofill service
+    result = await handler.execute(
+        operation=handler.service(CapExAutofillService).extract_from_documents,
+        operation_name="autofill_documents",
+        with_transaction=True,
+        files=file_data,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=AutofillMapper.to_extraction_result_dict(result),
+        message="Document extraction completed successfully"
+    )
+
+
+# ============================================================================
+# Get Autofill History
+# ============================================================================
+@router.get(
+    "/autofill/history",
+    summary="Get autofill history",
+    description="Get paginated list of previous autofill extractions"
+)
+async def get_autofill_history(
+    proposal_type: Optional[str] = Query(None, description="Filter by proposal type"),
+    date_from: Optional[str] = Query(None, description="Filter from date (YYYY-MM-DD)"),
+    date_to: Optional[str] = Query(None, description="Filter to date (YYYY-MM-DD)"),
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
+) -> Dict[str, Any]:
+    """Get autofill extraction history."""
+    
+    filters = {}
+    if proposal_type:
+        filters["proposal_type"] = proposal_type
+    if date_from:
+        filters["date_from"] = date_from
+    if date_to:
+        filters["date_to"] = date_to
+    
+    return await handler.paginate(
+        operation=handler.service(CapExAutofillService).get_extraction_history,
+        pagination=pagination,
+        mapper=AutofillMapper.to_history_item_dict,
+        workspace_id=handler.current_user.workspace_id,
+        **filters
+    )
+
+
+# ============================================================================
+# Get Autofill Details
+# ============================================================================
+@router.get(
+    "/autofill/{extraction_id}",
+    summary="Get autofill extraction details",
+    description="Get detailed information about a specific extraction"
+)
+async def get_autofill_details(
+    extraction_id: UUID,
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get detailed extraction information."""
+    
+    result = await handler.execute(
+        operation=handler.service(CapExAutofillService).get_extraction_details,
+        operation_name="get_autofill_details",
+        with_cache=True,
+        extraction_id=extraction_id
+    )
+    
+    if not result:
+        return handler.not_found("Extraction", extraction_id)
+    
+    return AutofillMapper.to_extraction_detail_dict(result)
+
+
+# ============================================================================
+# Re-process Extraction
+# ============================================================================
+@router.post(
+    "/autofill/{extraction_id}/reprocess",
+    summary="Re-process extraction",
+    description="Re-run AI extraction with different parameters"
+)
+async def reprocess_extraction(
+    extraction_id: UUID,
+    extract_mode: str = Form("comprehensive", regex="^(quick|comprehensive|detailed)$"),
+    focus_areas: Optional[List[str]] = Form(None, description="Specific areas to focus on"),
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Re-process an existing extraction with different parameters."""
+    
+    form_data = {
+        "extract_mode": extract_mode,
+        "focus_areas": focus_areas or []
+    }
+    
+    is_valid, validated_data, errors = handler.validate(
+        data=form_data,
+        validator=AutofillValidator.validate_reprocess_request
+    )
+    
+    if not is_valid:
+        return handler.error("Invalid parameters", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(CapExAutofillService).reprocess_extraction,
+        operation_name="reprocess_extraction",
+        with_transaction=True,
+        extraction_id=extraction_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("Extraction", extraction_id)
+    
+    return handler.success(
+        data=AutofillMapper.to_extraction_result_dict(result),
+        message="Extraction reprocessed successfully"
+    )
+
+
+# ============================================================================
+# Validate Extracted Data
+# ============================================================================
+@router.post(
+    "/autofill/validate",
+    summary="Validate extracted data",
+    description="Validate extracted proposal data before creating proposal"
+)
+async def validate_extracted_data(
+    request_data: Dict[str, Any],
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    handler: UnifiedHandler = Depends(readonly_handler)
+) -> Dict[str, Any]:
+    """Validate extracted data for proposal creation."""
+    
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=AutofillValidator.validate_extracted_proposal_data
+    )
+    
+    if not is_valid:
+        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(CapExAutofillService).validate_proposal_data,
+        operation_name="validate_extracted_data",
+        **validated_data
+    )
+    
+    return handler.success(
+        data=result,
+        message="Data validation completed"
+    )
+
+
+# ============================================================================
+# Get Extraction Templates
+# ============================================================================
+@router.get(
+    "/autofill/templates",
+    summary="Get extraction templates",
+    description="Get available templates for different proposal types"
+)
+async def get_extraction_templates(
+    proposal_type: Optional[str] = Query(None, description="Filter by proposal type"),
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get available extraction templates."""
+    
+    result = await handler.execute(
+        operation=handler.service(CapExAutofillService).get_extraction_templates,
+        operation_name="get_templates",
+        with_cache=True,
+        proposal_type=proposal_type
+    )
+    
+    return handler.success(
+        data=result,
+        message="Templates retrieved successfully"
+    )
+
+
+# ============================================================================
+# Update Extraction Confidence
+# ============================================================================
+@router.patch(
+    "/autofill/{extraction_id}/feedback",
+    summary="Provide extraction feedback",
+    description="Provide feedback to improve AI extraction accuracy"
+)
+async def provide_extraction_feedback(
+    extraction_id: UUID,
+    feedback_data: Dict[str, Any],
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Provide feedback on extraction quality."""
+    
+    is_valid, validated_data, errors = handler.validate(
+        data=feedback_data,
+        validator=AutofillValidator.validate_extraction_feedback
+    )
+    
+    if not is_valid:
+        return handler.error("Invalid feedback data", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(CapExAutofillService).update_extraction_feedback,
+        operation_name="update_feedback",
+        with_transaction=True,
+        extraction_id=extraction_id,
+        **validated_data
+    )
+    
+    if not result:
+        return handler.not_found("Extraction", extraction_id)
+    
+    return handler.success(
+        message="Feedback recorded successfully"
+    )
+
+
+# ============================================================================
+# Batch Process Documents
+# ============================================================================
+@router.post(
+    "/autofill/batch",
+    summary="Batch process documents",
+    description="Process multiple documents in batch for similar proposal types"
+)
+async def batch_process_documents(
+    files: List[UploadFile] = File(...),
+    proposal_type: str = Form(...),
+    processing_mode: str = Form("parallel", regex="^(parallel|sequential)$"),
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    handler: UnifiedHandler = Depends(bulk_handler())
+) -> Dict[str, Any]:
+    """Batch process multiple documents."""
+    
+    if len(files) > 50:  # Batch limit
+        return handler.error(
+            "Too many files for batch processing. Maximum 50 files allowed.",
+            "BATCH_LIMIT_EXCEEDED",
+            400
+        )
+    
+    # Process files
+    file_data = []
+    for file in files:
+        content = await file.read()
+        file_data.append({
+            "filename": file.filename,
+            "content": content,
+            "content_type": file.content_type
         })
     
-    return documents
-
-
-async def _process_file_content(content: Union[bytes, str], file: UploadFile) -> str:
-    """
-    Process file content based on file type.
+    result = await handler.bulk_execute(
+        items=file_data,
+        operation=handler.service(CapExAutofillService).extract_from_single_document,
+        batch_size=10 if processing_mode == "parallel" else 1,
+        parallel=processing_mode == "parallel"
+    )
     
-    Args:
-        content: Raw file content
-        file: UploadFile object
-        
-    Returns:
-        Processed content as string
-    """
-    if not isinstance(content, bytes):
-        return str(content)
-    
-    # Check if it's a DOCX file
-    is_docx = False
-    if file.content_type and 'wordprocessingml' in file.content_type.lower():
-        is_docx = True
-    elif file.filename and file.filename.lower().endswith('.docx'):
-        is_docx = True
-    
-    filename = file.filename or "unknown"
-    if is_docx:
-        return await _extract_docx_content(content, filename)
-    else:
-        return await _extract_text_content(content, filename)
-
-
-async def _extract_docx_content(content: bytes, filename: str) -> str:
-    """Extract text content from DOCX files"""
-    try:
-        from io import BytesIO
-        import docx  # type: ignore[import-untyped]
-        
-        # Load DOCX from bytes
-        doc = docx.Document(BytesIO(content))
-        
-        # Extract all text from paragraphs
-        texts = []
-        for paragraph in doc.paragraphs:
-            if paragraph.text.strip():
-                texts.append(paragraph.text.strip())
-        
-        # Also extract text from tables
-        for table in doc.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    if cell.text.strip():
-                        texts.append(cell.text.strip())
-        
-        decoded_content = '\n'.join(texts)
-        logger.info(f"✅ Extracted {len(decoded_content)} chars from DOCX file using python-docx")
-        return decoded_content
-        
-    except Exception as e:
-        logger.error(f"Failed to extract text from DOCX: {e}")
-        
-        # Fallback to base64 for binary files
-        import base64
-        logger.warning(f"📦 Falling back to base64 encoding for {filename}")
-        return base64.b64encode(content).decode('ascii')
-
-
-async def _extract_text_content(content: bytes, filename: str) -> str:
-    """Extract text content from non-DOCX files"""
-    try:
-        # Try UTF-8 decoding for text files
-        decoded_content = content.decode('utf-8')
-        logger.info(f"✅ Successfully decoded {filename} as UTF-8 text ({len(decoded_content)} chars)")
-        return decoded_content
-        
-    except UnicodeDecodeError:
-        # For binary files, use base64 encoding
-        import base64
-        decoded_content = base64.b64encode(content).decode('ascii')
-        logger.info(f"📦 Encoded {filename} as base64 (binary file)")
-        return decoded_content
+    return handler.success(
+        data={
+            "total_processed": len(result),
+            "successful": sum(1 for r in result if r.get("success")),
+            "failed": sum(1 for r in result if not r.get("success")),
+            "results": [AutofillMapper.to_extraction_result_dict(r) for r in result]
+        },
+        message="Batch processing completed"
+    )

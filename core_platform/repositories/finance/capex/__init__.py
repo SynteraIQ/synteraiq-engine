@@ -11,7 +11,7 @@ from .attachment_repository import AttachmentRepository
 
 __all__ = [
     "AOPProjectRepository",
-    "AOPProjectYearRepository",
+    "AOPProjectYearRepository", 
     "CapExProposalRepository",
     "AttachmentRepository"
 ]

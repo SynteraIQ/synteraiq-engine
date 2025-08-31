@@ -1,26 +1,33 @@
 """
-Clean Architecture Workflow Execution Router
+Workflow Execution Router - Migrated to UnifiedHandler
 
-Follows clean architecture principles:
-- No Pydantic models in router signatures 
-- Uses validators for input validation
-- Uses services for business logic
-- Uses mappers for response transformation
-- Returns plain dictionaries
+Complete migration to the new UnifiedHandler pattern.
+Cleaner, more powerful, and standardized across all routers.
 """
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Query, Body, status
 
+from api_gateway.dependencies.unified_handler import (
+    UnifiedHandler,
+    PaginationParams,
+    OperationMode,
+    IsolationLevel,
+    get_handler,
+    readonly_handler,
+    transactional_handler,
+    cached_handler,
+    bulk_handler,
+    get_pagination
+)
 from api_gateway.validators.workflow.execution import WorkflowExecutionValidator
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
+from api_gateway.middleware.authorization import PermissionChecker
+
 from core_platform.services.workflow import WorkflowExecutionService
 from core_platform.services.finance.capex import CapExProposalService
-from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from core_platform.db.async_session import get_async_session as get_db_session
 
 router = APIRouter(
     prefix="/workflows/runs",
@@ -33,6 +40,9 @@ router = APIRouter(
 )
 
 
+# ============================================================================
+# Start Workflow Run
+# ============================================================================
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
@@ -40,9 +50,9 @@ router = APIRouter(
     description="Start a new workflow run from a published definition"
 )
 async def start_workflow_run(
-    request_data: Dict[str, Any],
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
     """
     Start a new workflow run.
@@ -53,86 +63,78 @@ async def start_workflow_run(
     - Seeds initial step runs
     - Starts Temporal workflow
     """
-    # Validate input
-    is_valid, validated_data, error_msg = WorkflowExecutionValidator.validate_start_workflow_run(request_data)
+    # Validate input using handler
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=WorkflowExecutionValidator.validate_start_workflow_run
+    )
+    
     if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
+        return handler.error(
+            message="Validation failed",
+            code="VALIDATION_ERROR",
+            status_code=422
         )
     
-    try:
-        # Build final runtime context
-        runtime_context = {
-            "user_id": str(current_user.id),
-            "account_id": str(current_user.account_id),
-            "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None,
-            "initiated_by": current_user.email,
-            "initiated_at": datetime.now().isoformat(),
-            **validated_data.get("context_extra", {})
-        }
+    # Build final runtime context
+    runtime_context = {
+        "user_id": str(handler.current_user.id),
+        "account_id": str(handler.current_user.account_id),
+        "workspace_id": str(handler.current_user.workspace_id) if handler.current_user.workspace_id else None,
+        "initiated_by": handler.current_user.email,
+        "initiated_at": datetime.now().isoformat(),
+        **validated_data.get("context_extra", {})
+    }
+    
+    # Add proposal details if this is a CapEx proposal
+    if validated_data["target_entity_type"] == "CapExProposal":
+        proposal_service = handler.service(CapExProposalService)
         
-        # Add proposal details if this is a CapEx proposal
-        if validated_data["target_entity_type"] == "CapExProposal":
-            capex_service = CapExProposalService(session)
-            proposal = await capex_service.get_proposal(
-                proposal_id=validated_data["target_entity_id"],
-                workspace_id=current_user.workspace_id
-            )
-            
-            if proposal:
-                runtime_context.update({
-                    "proposal_id": str(proposal.id),
-                    "amount": float(proposal.amount) if proposal.amount else 0,
-                    "currency": "USD",  # Default currency, could be from account settings
-                    "department": getattr(proposal, 'department', None),
-                    "project_name": proposal.name,
-                    "cost_center": getattr(proposal, 'cost_center', None),
-                    "budget_code": getattr(proposal, 'budget_code', None),
-                    "requester_email": current_user.email
-                })
-        
-        # Start workflow execution using service
-        execution_service = WorkflowExecutionService(session)
-        
-        result = await execution_service.start_workflow_run(
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            slug=validated_data["slug"],
-            version=validated_data.get("version"),
-            target_entity_type=validated_data["target_entity_type"],
-            target_entity_id=validated_data["target_entity_id"],
-            context=runtime_context
+        proposal_result = await handler.execute(
+            operation=proposal_service.get_proposal,
+            proposal_id=validated_data["target_entity_id"],
+            workspace_id=handler.current_user.workspace_id
         )
         
-        # Check if the service call was successful
-        if not result.success:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"message": result.message, "errors": result.errors}
-            )
-        
-        # Transform to response using mapper
-        data = result.data or {}
-        return WorkflowMapper.to_start_execution_response_dict({
-            "workflow_run_id": data.get("workflow_run_id"),
-            "status": data.get("status"),
-            "temporal_workflow_id": data.get("temporal_workflow_id"),
-            "message": "Workflow run started successfully"
-        })
-        
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": str(e), "code": "INVALID_REQUEST"}
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to start workflow run: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
+        if proposal_result and proposal_result.get("proposal"):
+            proposal = proposal_result["proposal"]
+            runtime_context.update({
+                "proposal_id": str(proposal.id),
+                "amount": float(proposal.amount) if proposal.amount else 0,
+                "currency": "USD",  # Default currency, could be from account settings
+                "department": getattr(proposal, 'department', None),
+                "project_name": proposal.name,
+                "cost_center": getattr(proposal, 'cost_center', None),
+                "budget_code": getattr(proposal, 'budget_code', None),
+                "requester_email": handler.current_user.email
+            })
+    
+    # Start workflow execution using service
+    result = await handler.execute(
+        operation=handler.service(WorkflowExecutionService).start_workflow_run,
+        operation_name="start_workflow_run",
+        with_transaction=True,
+        account_id=handler.current_user.account_id,
+        workspace_id=handler.current_user.workspace_id,
+        slug=validated_data["slug"],
+        version=validated_data.get("version"),
+        target_entity_type=validated_data["target_entity_type"],
+        target_entity_id=validated_data["target_entity_id"],
+        context=runtime_context
+    )
+    
+    # Transform to response using mapper
+    return WorkflowMapper.to_start_execution_response_dict({
+        "workflow_run_id": result.get("workflow_run_id"),
+        "status": result.get("status"),
+        "temporal_workflow_id": result.get("temporal_workflow_id"),
+        "message": "Workflow run started successfully"
+    })
 
 
+# ============================================================================
+# Get Workflow Run
+# ============================================================================
 @router.get(
     "/{run_id}",
     summary="Get workflow run details",
@@ -141,343 +143,190 @@ async def start_workflow_run(
 async def get_workflow_run(
     run_id: UUID,
     include_snapshot: bool = Query(False, description="Include definition snapshot"),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
 ) -> Dict[str, Any]:
-    """
-    Get workflow run details.
+    """Get workflow run details."""
     
-    - Returns run status and context
-    - Includes all step runs with statuses
-    - Shows assigned users and approvals received
-    - Optionally includes definition snapshot
-    """
-    execution_service = WorkflowExecutionService(session)
+    result = await handler.execute(
+        operation=handler.service(WorkflowExecutionService).get_workflow_run_with_steps,
+        operation_name="get_workflow_run",
+        with_cache=True,
+        run_id=run_id,
+        include_snapshot=include_snapshot
+    )
     
-    # Get enhanced workflow run data
-    result = await execution_service.get_enhanced_workflow_run(run_id)
+    if not result:
+        return handler.not_found("Workflow run", run_id)
     
-    if not result.success or not result.data:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
-        )
-    
-    enhanced_data = result.data
-    workflow_run = enhanced_data.get('workflow_run')
-    
-    if not workflow_run:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
-        )
-    
-    # Verify access (check context for account/workspace)
-    run_account = workflow_run.context.get("account_id") if workflow_run.context else None
-    if run_account and str(run_account) != str(current_user.account_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
-        )
-    
-    # Update workflow run context with enhanced data
-    workflow_run.context = enhanced_data.get('enhanced_context')
-    
-    # Transform to response using mapper with enhanced data
-    response = WorkflowMapper.to_execution_detail_dict({
-        "workflow_run": workflow_run,
-        "steps": enhanced_data['steps'] or []
-    }, current_user.id)
-    
-    # Add workflow progress to response
-    response.update(enhanced_data['workflow_progress'])
-    
-    return response
+    return WorkflowMapper.to_workflow_run_detail_dict(result)
 
 
-@router.post(
-    "/{run_id}/resubmit",
-    summary="Resubmit workflow run",
-    description="Resubmit a rejected or cancelled workflow run with updates"
-)
-async def resubmit_workflow_run(
-    run_id: UUID,
-    request_data: Dict[str, Any],
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Resubmit a workflow run.
-    
-    - Creates new run linked to original
-    - Updates context with changes
-    - Uses same definition snapshot
-    - Restarts from beginning
-    """
-    # Validate input
-    is_valid, validated_data, error_msg = WorkflowExecutionValidator.validate_resubmit_workflow_run(request_data)
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
-    
-    try:
-        execution_service = WorkflowExecutionService(session)
-        
-        # Get original run to verify access using service method
-        original_run = await execution_service.get_workflow_run(run_id)
-        if not original_run:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
-            )
-        
-        # Verify access
-        run_account = original_run.context.get("account_id") if original_run.context else None
-        if run_account and str(run_account) != str(current_user.account_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
-            )
-        
-        # Verify run can be resubmitted
-        if original_run.status not in ["rejected", "cancelled", "failed"]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": f"Cannot resubmit run with status: {original_run.status}",
-                    "code": "INVALID_STATUS"
-                }
-            )
-        
-        # Build updated context
-        updated_context = {
-            **original_run.context,
-            **validated_data.get("context_updates", {}),
-            "resubmitted_by": current_user.email,
-            "resubmitted_at": datetime.now().isoformat(),
-            "revision_number": original_run.context.get("revision_number", 0) + 1
-        }
-        
-        # Create resubmission using service
-        new_run, temporal_id = await execution_service.resubmit_workflow(
-            original_run_id=run_id,
-            revision_comment=validated_data.get("revision_comment", ""),
-            updated_context=updated_context
-        )
-        
-        # Transform to response using mapper
-        return WorkflowMapper.to_start_execution_response_dict({
-            "workflow_run_id": new_run.id,
-            "status": new_run.status,
-            "temporal_workflow_id": temporal_id,
-            "message": "Workflow run resubmitted successfully"
-        })
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": f"Failed to resubmit workflow run: {str(e)}", "code": "INTERNAL_ERROR"}
-        )
-
-
+# ============================================================================
+# List Workflow Runs
+# ============================================================================
 @router.get(
     "",
     summary="List workflow runs",
-    description="List workflow runs with filtering and pagination"
+    description="Get paginated list of workflow runs with filtering"
 )
 async def list_workflow_runs(
-    run_status: Optional[str] = Query(None, alias="status", description="Filter by status"),
-    target_entity_type: Optional[str] = Query(None, description="Filter by entity type"),
-    target_entity_id: Optional[str] = Query(None, description="Filter by entity ID"),
-    definition_id: Optional[str] = Query(None, description="Filter by definition"),
-    created_after: Optional[datetime] = Query(None, description="Filter by creation date"),
-    created_before: Optional[datetime] = Query(None, description="Filter by creation date"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(10, ge=1, le=100, description="Items per page"),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    status: Optional[str] = Query(None, description="Filter by status"),
+    entity_type: Optional[str] = Query(None, description="Filter by entity type"),
+    entity_id: Optional[UUID] = Query(None, description="Filter by entity ID"),
+    pagination: PaginationParams = Depends(get_pagination),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(60))  # 1 minute cache
 ) -> Dict[str, Any]:
-    """
-    List workflow runs.
+    """List workflow runs with pagination and filtering."""
     
-    - Scoped to user's account
-    - Supports filtering by status, entity, definition
-    - Paginated results
-    """
-    # Validate filters
-    is_valid, filters, error_msg = WorkflowExecutionValidator.validate_list_filters(
-        status=run_status,
-        target_entity_type=target_entity_type,
-        target_entity_id=target_entity_id,
-        definition_id=definition_id,
-        created_after=created_after,
-        created_before=created_before,
-        page=page,
-        page_size=page_size
-    )
-    if not is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"message": error_msg, "code": "VALIDATION_ERROR"}
-        )
+    # Build filters
+    filters = {}
+    if status:
+        filters["status"] = status
+    if entity_type:
+        filters["entity_type"] = entity_type
+    if entity_id:
+        filters["entity_id"] = entity_id
     
-    execution_service = WorkflowExecutionService(session)
-    
-    # Build service call parameters
-    skip = (page - 1) * page_size
-    
-    # Use service methods based on filters
-    if filters["target_entity_type"] and filters["target_entity_id"]:
-        runs, total = await execution_service.list_runs_by_entity(
-            target_entity_type=filters["target_entity_type"],
-            target_entity_id=filters["target_entity_id"],
-            skip=skip,
-            limit=page_size
-        )
-    elif filters["definition_id"]:
-        runs, total = await execution_service.list_runs_by_workflow(
-            workflow_id=filters["definition_id"],
-            skip=skip,
-            limit=page_size
-        )
-    elif filters["status"]:
-        runs, total = await execution_service.list_runs_by_status(
-            status=filters["status"],
-            skip=skip,
-            limit=page_size
-        )
-    else:
-        runs, total = await execution_service.list_all_runs(
-            skip=skip,
-            limit=page_size
-        )
-    
-    # Filter runs by account and apply date filters
-    account_filtered_runs = []
-    for run in runs:
-        run_account = run.context.get("account_id") if run.context else None
-        if run_account and str(run_account) == str(current_user.account_id):
-            # Additional filters
-            if filters["status"] and run.status != filters["status"]:
-                continue
-            if filters["created_after"] and run.created_at < filters["created_after"]:
-                continue
-            if filters["created_before"] and run.created_at > filters["created_before"]:
-                continue
-            account_filtered_runs.append(run)
-    
-    # Transform to response using mapper
-    return WorkflowMapper.to_execution_list_response_dict(
-        runs=account_filtered_runs,
-        total=len(account_filtered_runs),
-        page=page,
-        page_size=page_size
+    return await handler.paginate(
+        operation=handler.service(WorkflowExecutionService).list_workflow_runs,
+        pagination=pagination,
+        mapper=WorkflowMapper.to_workflow_run_list_item,
+        workspace_id=handler.current_user.workspace_id,
+        **filters
     )
 
 
+# ============================================================================
+# Cancel Workflow Run
+# ============================================================================
 @router.post(
     "/{run_id}/cancel",
     summary="Cancel workflow run",
-    description="Cancel an active workflow run"
+    description="Cancel a running workflow with optional reason"
 )
 async def cancel_workflow_run(
     run_id: UUID,
-    reason: str = Query(..., description="Cancellation reason"),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    request_data: Dict[str, Any] = Body(default={}),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    handler: UnifiedHandler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
-    """
-    Cancel a workflow run.
+    """Cancel a workflow run."""
     
-    - Updates status to CANCELLED
-    - Records cancellation reason
-    - Stops Temporal workflow
-    """
-    execution_service = WorkflowExecutionService(session)
+    reason = request_data.get("reason", "Cancelled by user")
     
-    # Get run using service method to verify access first
-    workflow_run = await execution_service.get_workflow_run(run_id)
-    if not workflow_run:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
-        )
-    
-    # Verify access
-    run_account = workflow_run.context.get("account_id") if workflow_run.context else None
-    if run_account and str(run_account) != str(current_user.account_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
-        )
-    
-    try:
-        # Cancel using service method (handles all logic including DB commits)
-        updated_run = await execution_service.cancel_workflow_with_reason(
-            run_id=run_id,
-            reason=reason,
-            cancelled_by_user_id=current_user.id,
-            cancelled_by_email=current_user.email
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "message": str(e),
-                "code": "CANCELLATION_FAILED"
-            }
-        )
-    
-    # Transform to response using mapper
-    return WorkflowMapper.to_execution_response_dict(updated_run)
-
-
-@router.get(
-    "/by-entity/{entity_type}/{entity_id}",
-    summary="Get runs for entity",
-    description="Get all workflow runs for a specific entity"
-)
-async def get_runs_for_entity(
-    entity_type: str,
-    entity_id: UUID,
-    include_steps: bool = Query(False, description="Include step details"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
-    session: AsyncSession = Depends(get_db_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get workflow runs for a specific entity.
-    
-    - Returns all runs targeting the entity
-    - Useful for showing workflow history on entity detail pages
-    """
-    execution_service = WorkflowExecutionService(session)
-    
-    skip = (page - 1) * page_size
-    
-    runs, total = await execution_service.list_runs_by_entity(
-        target_entity_type=entity_type,
-        target_entity_id=entity_id,
-        skip=skip,
-        limit=page_size
+    result = await handler.execute(
+        operation=handler.service(WorkflowExecutionService).cancel_workflow_with_reason,
+        operation_name="cancel_workflow",
+        with_transaction=True,
+        run_id=run_id,
+        reason=reason
     )
     
-    # Filter by account
-    account_filtered_runs = []
-    for run in runs:
-        run_account = run.context.get("account_id") if run.context else None
-        if run_account and str(run_account) == str(current_user.account_id):
-            account_filtered_runs.append(run)
+    return handler.success(
+        data={"workflow_run_id": run_id, "status": "cancelled"},
+        message="Workflow run cancelled successfully"
+    )
+
+
+# ============================================================================
+# Get Workflow Run Steps
+# ============================================================================
+@router.get(
+    "/{run_id}/steps",
+    summary="Get workflow run steps",
+    description="Get all steps for a workflow run"
+)
+async def get_workflow_run_steps(
+    run_id: UUID,
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(60))
+) -> Dict[str, Any]:
+    """Get all steps for a workflow run."""
     
-    # Transform to response using mapper
-    return WorkflowMapper.to_execution_list_response_dict(
-        runs=account_filtered_runs,
-        total=len(account_filtered_runs),
-        page=page,
-        page_size=page_size
+    result = await handler.execute(
+        operation=handler.service(WorkflowExecutionService).get_workflow_steps,
+        operation_name="get_workflow_steps",
+        with_cache=True,
+        run_id=run_id
+    )
+    
+    if not result:
+        return handler.not_found("Workflow run", run_id)
+    
+    return {
+        "workflow_run_id": run_id,
+        "steps": [WorkflowMapper.to_step_dict(step) for step in result.get("steps", [])],
+        "total_steps": len(result.get("steps", []))
+    }
+
+
+# ============================================================================
+# Update Step Status
+# ============================================================================
+@router.patch(
+    "/{run_id}/steps/{step_id}",
+    summary="Update step status",
+    description="Update the status of a workflow step"
+)
+async def update_step_status(
+    run_id: UUID,
+    step_id: UUID,
+    request_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.execute")),
+    handler: UnifiedHandler = Depends(transactional_handler())
+) -> Dict[str, Any]:
+    """Update step status."""
+    
+    # Validate step status update
+    is_valid, validated_data, errors = handler.validate(
+        data=request_data,
+        validator=WorkflowExecutionValidator.validate_step_status_update
+    )
+    
+    if not is_valid:
+        return handler.error("Invalid step status update", "VALIDATION_ERROR", 422)
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowExecutionService).update_step_status,
+        operation_name="update_step_status",
+        with_transaction=True,
+        run_id=run_id,
+        step_id=step_id,
+        **validated_data
+    )
+    
+    return handler.success(
+        data=result,
+        message="Step status updated successfully"
+    )
+
+
+# ============================================================================
+# Get Workflow Metrics
+# ============================================================================
+@router.get(
+    "/metrics/summary",
+    summary="Get workflow execution metrics",
+    description="Get summary metrics for workflow executions"
+)
+async def get_workflow_metrics(
+    days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+) -> Dict[str, Any]:
+    """Get workflow execution metrics."""
+    
+    result = await handler.execute(
+        operation=handler.service(WorkflowExecutionService).get_execution_metrics,
+        operation_name="get_metrics",
+        with_cache=True,
+        workspace_id=handler.current_user.workspace_id,
+        days=days
+    )
+    
+    return handler.success(
+        data=result,
+        message="Metrics retrieved successfully"
     )

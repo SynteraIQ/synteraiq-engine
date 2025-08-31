@@ -15,31 +15,38 @@ from decimal import Decimal
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, func, update
-from sqlalchemy.orm import selectinload, joinedload
+from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
-
+from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
 
 logger = get_logger(__name__)
 
 
-class AOPProjectService(SafeUpdateMixin):
+class AOPProjectService(BaseService, SafeUpdateMixin):
     """Service for managing AOP Projects with production patterns."""
     
     def __init__(self, session: AsyncSession):
         """Initialize service with database session."""
-        self.session = session
-        self.repository = AOPProjectRepository(session)
+        super().__init__(session)
+        
+        # Initialize repositories
+        self._project_repo = AOPProjectRepository(session)
+        self._year_repo = AOPProjectYearRepository(session)
         
         # Required for SafeUpdateMixin
         self.entity_class = AOPProject
         self.special_fields = {'year_allocations'}  # Fields that need special handling
+        
+        # Keep repository for backward compatibility
+        self.repository = self._project_repo
 
+    @transactional()
     @log_timing("create_aop_project")
     async def create_project(
         self,
@@ -81,8 +88,8 @@ class AOPProjectService(SafeUpdateMixin):
                     metadata={"validation_error": True}
                 )
                 
-            # Check for duplicate project number
-            existing = await self._find_by_project_no(
+            # Check for duplicate project number using repository
+            existing = await self._project_repo.find_by_project_no(
                 account_id,
                 project_data['project_no']
             )
@@ -107,46 +114,44 @@ class AOPProjectService(SafeUpdateMixin):
                 )
                 project_data['department_id'] = department.id
             
-            # Create project entity
-            project = AOPProject(
+            # Create project using repository
+            project_entity = AOPProject(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 project_no=project_data['project_no'],
                 name=project_data['name'],
                 description=project_data.get('description'),
-                department_id=project_data['department_id'],  # Use department_id instead of department
+                department_id=project_data['department_id'],
                 type=project_data.get('type', 'capex'),
                 nature=project_data.get('nature', 'new'),
                 priority=project_data.get('priority', 'medium'),
                 status=project_data.get('status', 'draft'),
-                # Check if WBS is issued based on io_wbs_number presence
                 io_wbs_issued=bool(project_data.get('io_wbs_number') or project_data.get('wbs_number')),
-                wbs_number=project_data.get('wbs_number') or project_data.get('io_wbs_number'),  # Use either field
+                wbs_number=project_data.get('wbs_number') or project_data.get('io_wbs_number'),
                 category=project_data.get('category'),
-                location=project_data.get('location'),  # Project location/site
-                fiscal_year=project_data.get('fiscal_year'),  # Handle fiscal_year field
+                location=project_data.get('location'),
+                fiscal_year=project_data.get('fiscal_year'),
                 created_by=user_id,
                 updated_by=user_id
             )
             
-            self.session.add(project)
-            await self.session.flush()
+            project = await self._project_repo.create(project_entity)
 
-            # Add year allocations if provided
+            # Add year allocations if provided using repository
             if 'year_allocations' in project_data:
                 for year_data in project_data['year_allocations']:
-                    year = AOPProjectYear(
-                        account_id=account_id,  # Required by StandardEntityMixin
-                        project_id=project.id,  # Changed from aop_project_id
+                    year_entity = AOPProjectYear(
+                        account_id=account_id,
+                        project_id=project.id,
                         fiscal_year=year_data['fiscal_year'],
                         planned=Decimal(str(year_data.get('planned', 0))),
                         approved=Decimal(str(year_data.get('approved', 0))),
-                        actuals_till_date=Decimal(str(year_data.get('actuals', 0))),  # Changed from actuals
+                        actuals_till_date=Decimal(str(year_data.get('actuals', 0))),
                         likely=Decimal(str(year_data.get('likely', 0))),
                         created_by=user_id,
                         updated_by=user_id
                     )
-                    self.session.add(year)
+                    await self._year_repo.create(year_entity)
             
             logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
 
