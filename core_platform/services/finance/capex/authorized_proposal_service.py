@@ -20,6 +20,13 @@ from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.exceptions.business import ValidationException
 from core_platform.utils.logging import get_logger
+from core_platform.utils.transaction import transactional
+
+# Configuration constants
+BULK_UPDATE_BATCH_SIZE = 50
+MAX_PROPOSALS_PER_USER = 1000
+APPROVAL_COMMENT_MIN_LENGTH = 10
+DEFAULT_LIST_LIMIT = 100
 
 logger = get_logger(__name__)
 
@@ -112,10 +119,11 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
                     metadata={"access_type": "admin"}
                 )
             
-            # Get the proposal
-            proposal = await self.proposal_service.repository.get_by_id(
+            # Get the proposal using service method
+            proposal_result = await self.proposal_service.get_proposal_internal(
                 auth_context.resource_id
             )
+            proposal = proposal_result if proposal_result else None
             
             if not proposal:
                 return ServiceResult.error_result(
@@ -194,6 +202,7 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     # ---------- Authorized Methods ----------
     
     @BaseAuthorizedService.authorized_method(["proposal.create"])
+    @transactional()
     async def create_proposal(
         self,
         data: Dict[str, Any],
@@ -225,6 +234,7 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         return await self.proposal_service.create_proposal_data(data)
     
     @BaseAuthorizedService.authorized_method(["proposal.update"])
+    @transactional()
     async def update_proposal(
         self,
         proposal_id: UUID,
@@ -260,6 +270,7 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         return await self.proposal_service.update_proposal(proposal_id, updates)
     
     @BaseAuthorizedService.authorized_method(["proposal.approve"])
+    @transactional()
     async def approve_proposal(
         self,
         proposal_id: UUID,
@@ -287,16 +298,25 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             )
         
         # Additional validation for approval
-        if not approval_data.get("comment"):
+        comment = approval_data.get("comment", "")
+        if not comment or len(comment.strip()) < APPROVAL_COMMENT_MIN_LENGTH:
             return ServiceResult.error_result(
-                message="Approval comment is required",
-                errors=["Missing required field: comment"]
+                message=f"Approval comment must be at least {APPROVAL_COMMENT_MIN_LENGTH} characters",
+                errors=[f"Comment too short (minimum {APPROVAL_COMMENT_MIN_LENGTH} characters)"]
+            )
+        
+        # Get proposal using service method
+        proposal = await self.proposal_service.get_proposal_internal(proposal_id)
+        if not proposal:
+            return ServiceResult.error_result(
+                message="Proposal not found",
+                errors=["Proposal does not exist"]
             )
         
         # Check if user is assigned approver
         is_approver = await self._check_if_approver(
             self.current_user_id,
-            await self.proposal_service.repository.get_by_id(proposal_id)
+            proposal
         )
         
         if not is_approver:
@@ -324,6 +344,7 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     
     # ---------- Bulk Operations with Special Permissions ----------
     
+    @transactional()
     async def bulk_update_proposals(
         self,
         proposal_ids: List[UUID],
@@ -360,6 +381,13 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
                     errors=["Missing permission: proposal.bulk_update"],
                     metadata={"proposal_count": len(proposal_ids)}
                 )
+        
+        # Check batch size limit
+        if len(proposal_ids) > BULK_UPDATE_BATCH_SIZE:
+            return ServiceResult.error_result(
+                message=f"Batch size too large (max {BULK_UPDATE_BATCH_SIZE})",
+                errors=[f"Cannot update more than {BULK_UPDATE_BATCH_SIZE} proposals at once"]
+            )
         
         # Perform bulk update
         results = {
@@ -414,7 +442,8 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     
     async def list_user_proposals(
         self,
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        limit: int = DEFAULT_LIST_LIMIT
     ) -> ServiceResult[List[Dict[str, Any]]]:
         """
         List proposals user has access to.
@@ -431,6 +460,7 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         permissions = await self.get_user_permissions()
         
         base_filters = filters or {}
+        base_filters['limit'] = min(limit, MAX_PROPOSALS_PER_USER)  # Apply limit
         
         # Apply permission-based filtering
         if "proposal.admin" in permissions:
