@@ -1064,19 +1064,22 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """Approve a proposal (high-level wrapper)."""
         try:
+            # Convert proposal_id to step_id format for approve_step
+            # The approve_step method handles both formats
+            step_id = f"STEP-{proposal_id}"
+            
             # Use existing approve_step method
             result = await self.approve_step(
-                proposal_id=proposal_id,
+                step_id=step_id,
                 user_id=user_id,
-                reason=reason or "Approved",
-                metadata=metadata or {}
+                comment=reason or "Approved"
             )
             
-            if not result:
-                return ServiceResult.error_result(
-                    message="Failed to approve proposal",
-                    errors=["Approval step failed"]
-                )
+            if result.status != ServiceResultStatus.SUCCESS:
+                return result  # Return the error result from approve_step
+            
+            # Extract data from the result
+            result_data = result.data or {}
             
             return ServiceResult.success_result(
                 message="Proposal approved successfully",
@@ -1085,8 +1088,8 @@ class ApprovalService:
                     "approved_by": str(user_id),
                     "approved_at": datetime.now().isoformat(),
                     "reason": reason,
-                    "next_step": result.get("next_step"),
-                    "is_complete": result.get("workflow_complete", False)
+                    "next_step": result_data.get("next_step"),
+                    "is_complete": result_data.get("workflow_complete", False)
                 }
             )
             
@@ -1107,19 +1110,21 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """Reject a proposal (high-level wrapper)."""
         try:
+            # Convert proposal_id to step_id format for reject_step
+            step_id = f"STEP-{proposal_id}"
+            
             # Use existing reject_step method
             result = await self.reject_step(
-                proposal_id=proposal_id,
+                step_id=step_id,
                 user_id=user_id,
-                reason=reason,
-                metadata=metadata or {}
+                reason=reason
             )
             
-            if not result:
-                return ServiceResult.error_result(
-                    message="Failed to reject proposal",
-                    errors=["Rejection step failed"]
-                )
+            if result.status != ServiceResultStatus.SUCCESS:
+                return result  # Return the error result from reject_step
+            
+            # Extract data from the result
+            result_data = result.data or {}
             
             return ServiceResult.success_result(
                 message="Proposal rejected successfully",
@@ -1129,8 +1134,8 @@ class ApprovalService:
                     "rejected_at": datetime.now().isoformat(),
                     "reason": reason,
                     "return_to_step": return_to_step,
-                    "next_step": result.get("next_step"),
-                    "workflow_status": result.get("workflow_status", "rejected")
+                    "next_step": result_data.get("next_step"),
+                    "workflow_status": result_data.get("workflow_status", "rejected")
                 }
             )
             
@@ -1152,20 +1157,17 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """Return a proposal for changes (high-level wrapper)."""
         try:
+            # Convert proposal_id to step_id format
+            step_id = f"STEP-{proposal_id}"
+            
             # For now, treat as rejection with return reason
             result = await self.reject_step(
-                proposal_id=proposal_id,
+                step_id=step_id,
                 user_id=user_id,
-                reason=f"Returned for changes: {reason}",
-                metadata={
-                    **(metadata or {}),
-                    "return_action": True,
-                    "return_to_user_id": str(return_to_user_id) if return_to_user_id else None,
-                    "required_changes": required_changes or []
-                }
+                reason=f"Returned for changes: {reason}"
             )
             
-            if not result:
+            if result.status != ServiceResultStatus.SUCCESS:
                 return ServiceResult.error_result(
                     message="Failed to return proposal",
                     errors=["Return step failed"]

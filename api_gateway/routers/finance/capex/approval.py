@@ -26,6 +26,8 @@ from core_platform.services.finance.capex.approval_service import ApprovalServic
 from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
 from core_platform.services.workflow import WorkflowQueryService
 from core_platform.services.finance.capex import CapExProposalService
+from core_platform.services.core.workspace_service import WorkspaceService
+from core_platform.services.interfaces.service_protocols import ServiceResultStatus
 from api_gateway.middleware.authorization import (
     PermissionChecker,
     require_permission
@@ -278,11 +280,58 @@ async def get_approval_details(
         logger.info(f"Getting approval details for proposal: {proposal_id}")
         
         
-        # TODO: Implement get_approval_details in ApprovalService
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail={"message": "Get approval details not yet implemented", "code": "NOT_IMPLEMENTED"}
+        # Get approval details through service
+        approval_service = ApprovalService(session)
+        
+        # Get workspace from current user
+        workspace_id = current_user.workspace_id
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": "User not associated with a workspace",
+                    "code": "NO_WORKSPACE"
+                }
+            )
+        
+        # Get account from workspace
+        workspace_service = WorkspaceService(session)
+        workspace = await workspace_service.get_workspace(workspace_id)
+        
+        if not workspace:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "message": "Workspace not found",
+                    "code": "WORKSPACE_NOT_FOUND"
+                }
+            )
+        
+        # Call the get_approval_details method
+        result = await approval_service.get_approval_details(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            account_id=workspace.account_id
         )
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "GET_DETAILS_FAILED",
+                    "errors": result.errors
+                }
+            )
         
     except HTTPException:
         raise
@@ -337,11 +386,33 @@ async def approve_proposal(
         
         # Approve through service
         approval_service = ApprovalService(session)
-        # TODO: Implement approve_proposal in ApprovalService
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail={"message": "Approve proposal not yet implemented", "code": "NOT_IMPLEMENTED"}
+        
+        # Call the approve_proposal method
+        result = await approval_service.approve_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data.get("reason", "Approved"),
+            metadata=validated_data.get("metadata", {})
         )
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "APPROVAL_FAILED",
+                    "errors": result.errors
+                }
+            )
         
     except HTTPException:
         raise
@@ -405,11 +476,34 @@ async def reject_proposal(
         
         # Reject through service
         approval_service = ApprovalService(session)
-        # TODO: Implement reject_proposal in ApprovalService
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail={"message": "Reject proposal not yet implemented", "code": "NOT_IMPLEMENTED"}
+        
+        # Call the reject_proposal method
+        result = await approval_service.reject_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data.get("reason", "Rejected"),
+            return_to_step=validated_data.get("return_to_step"),
+            metadata=validated_data.get("metadata", {})
         )
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "REJECTION_FAILED",
+                    "errors": result.errors
+                }
+            )
         
     except HTTPException:
         raise
@@ -473,11 +567,35 @@ async def return_proposal(
         
         # Return through service
         approval_service = ApprovalService(session)
-        # TODO: Implement return_proposal in ApprovalService
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail={"message": "Return proposal not yet implemented", "code": "NOT_IMPLEMENTED"}
+        
+        # Call the return_proposal method
+        result = await approval_service.return_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data.get("reason", "Returned for revision"),
+            return_to_user_id=validated_data.get("return_to_user_id"),
+            required_changes=validated_data.get("required_changes"),
+            metadata=validated_data.get("metadata", {})
         )
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "RETURN_FAILED",
+                    "errors": result.errors
+                }
+            )
         
     except HTTPException:
         raise
@@ -525,11 +643,35 @@ async def delegate_approval(
         
         # Delegate through service
         approval_service = ApprovalService(session)
-        # TODO: Implement delegate_approval in ApprovalService
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail={"message": "Delegate approval not yet implemented", "code": "NOT_IMPLEMENTED"}
+        
+        # Call the delegate_approval method
+        result = await approval_service.delegate_approval(
+            proposal_id=proposal_id,
+            from_user_id=current_user.id,
+            to_user_id=UUID(validated_data.get("to_user_id")),
+            reason=validated_data.get("reason"),
+            expires_at=validated_data.get("expires_at"),
+            metadata=validated_data.get("metadata", {})
         )
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "DELEGATION_FAILED",
+                    "errors": result.errors
+                }
+            )
         
     except HTTPException:
         raise
