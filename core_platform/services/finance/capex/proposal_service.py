@@ -4,14 +4,25 @@ CapEx Proposal Service
 Service for managing Capital Expenditure proposals.
 """
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Union
 from uuid import UUID
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, func
+from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+from core_platform.entities.finance.capex import AOPProject
+from core_platform.entities.core.user import User
+from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.workflow.workflow_run import WorkflowRun
+from core_platform.entities.workflow.step_run import StepRun
+
+from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.workflow import WorkflowRunRepository
+
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
@@ -25,6 +36,11 @@ from core_platform.exceptions.business import (
 logger = get_logger(__name__)
 
 
+# Configuration constants (should move to settings)
+DEFAULT_SLA_HOURS = 72  # Default 3 days SLA
+MAX_PROPOSAL_AMOUNT = Decimal('10000000')  # 10 million max
+MIN_PROPOSAL_AMOUNT = Decimal('0.01')  # Minimum amount
+
 class CapExProposalService(BaseService):
     """
     Service for managing CapEx proposals.
@@ -35,10 +51,116 @@ class CapExProposalService(BaseService):
     
     def __init__(self, session: AsyncSession):
         super().__init__(session)
+        # Initialize repositories for clean architecture
+        self._proposal_repo = CapExProposalRepository(session)
+        self._aop_repo = AOPProjectRepository(session)
+        self._workflow_repo = WorkflowRunRepository(session)
     
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "CapExProposalService"
+    
+    # ========================================
+    # Validation Methods
+    # ========================================
+    
+    async def _validate_proposal_amount(
+        self,
+        amount: Decimal,
+        category: str,
+        aop_project_id: Optional[UUID] = None
+    ) -> None:
+        """
+        Validate proposal amount against business rules.
+        
+        Args:
+            amount: Proposal amount
+            category: Proposal category (budgeted/unbudgeted)
+            aop_project_id: Optional AOP project for budgeted proposals
+            
+        Raises:
+            ValidationException: If amount validation fails
+        """
+        if amount < MIN_PROPOSAL_AMOUNT:
+            raise ValidationException(f"Amount must be at least {MIN_PROPOSAL_AMOUNT}")
+        
+        if amount > MAX_PROPOSAL_AMOUNT:
+            raise ValidationException(f"Amount exceeds maximum of {MAX_PROPOSAL_AMOUNT}")
+        
+        # For budgeted proposals, check against AOP budget if available
+        if category == "budgeted" and aop_project_id:
+            aop_project = await self._aop_repo.get_by_id(aop_project_id)
+            if aop_project and hasattr(aop_project, 'total_allocated'):
+                available_budget = aop_project.total_allocated - (aop_project.total_current_plan or 0)
+                if amount > available_budget:
+                    raise ValidationException(
+                        f"Amount exceeds available AOP budget of {available_budget}"
+                    )
+    
+    async def _validate_proposal_number_unique(
+        self,
+        proposal_no: str,
+        workspace_id: UUID,
+        exclude_id: Optional[UUID] = None
+    ) -> None:
+        """
+        Validate that proposal number is unique within workspace.
+        
+        Args:
+            proposal_no: Proposal number to check
+            workspace_id: Workspace to check within
+            exclude_id: Proposal ID to exclude (for updates)
+            
+        Raises:
+            DuplicateResourceException: If proposal number exists
+        """
+        stmt = select(CapExProposal).where(
+            and_(
+                CapExProposal.proposal_no == proposal_no,
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.deleted_at.is_(None)
+            )
+        )
+        
+        if exclude_id:
+            stmt = stmt.where(CapExProposal.id != exclude_id)
+        
+        result = await self.session.execute(stmt)
+        existing = result.scalar_one_or_none()
+        
+        if existing:
+            raise DuplicateResourceException(
+                f"Proposal number {proposal_no} already exists in this workspace"
+            )
+    
+    async def _validate_required_fields(
+        self,
+        data: Dict[str, Any],
+        for_submission: bool = False
+    ) -> None:
+        """
+        Validate required fields for proposal.
+        
+        Args:
+            data: Proposal data
+            for_submission: If True, validates for submission requirements
+            
+        Raises:
+            ValidationException: If required fields are missing
+        """
+        # Basic required fields
+        required = ['name', 'amount']
+        
+        if for_submission:
+            # Additional fields required for submission
+            required.extend(['description', 'justification', 'category', 'priority'])
+        
+        missing_fields = [field for field in required if not data.get(field)]
+        
+        if missing_fields:
+            raise ValidationException(
+                f"Missing required fields: {', '.join(missing_fields)}"
+            )
     
     @log_timing("create_proposal_clean")
     async def create_proposal_data(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
@@ -63,12 +185,17 @@ class CapExProposalService(BaseService):
         
         try:
             # Validate required fields
-            if not data.get('name'):
-                raise ValidationException("Proposal name is required")
+            await self._validate_required_fields(data)
+            
             if not data.get('workspace_id'):
                 raise ValidationException("Workspace ID is required")
-            if not data.get('amount') or data['amount'] <= 0:
-                raise ValidationException("Valid amount is required")
+            
+            # Validate amount
+            await self._validate_proposal_amount(
+                amount=Decimal(str(data['amount'])),
+                category=data.get('category', 'unbudgeted'),
+                aop_project_id=data.get('aop_project_id')
+            )
             
             # Call existing create_proposal method
             proposal = await self.create_proposal(
@@ -312,12 +439,35 @@ class CapExProposalService(BaseService):
         workspace_id: Optional[UUID] = None,
         session: Optional[AsyncSession] = None
     ) -> Optional[CapExProposal]:
-        """Get a CapEx proposal by ID"""
+        """
+        Get a CapEx proposal by ID.
         
+        This is the main method for getting proposals. 
+        The get_proposal_by_id method is kept for backward compatibility.
+        
+        Args:
+            proposal_id: Proposal ID
+            workspace_id: Optional workspace filter for security
+            session: Optional session override
+            
+        Returns:
+            CapExProposal entity or None
+        """
         # Use provided session or fall back to instance session
         db_session = session if session else self.session
         
-        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
+        # Use repository pattern when no custom session
+        if not session:
+            proposal = await self._proposal_repo.get_by_id(proposal_id)
+            if proposal and workspace_id and proposal.workspace_id != workspace_id:
+                return None  # Security check
+            return proposal
+        
+        # Fallback for custom session
+        stmt = select(CapExProposal).where(
+            CapExProposal.id == proposal_id,
+            CapExProposal.deleted_at.is_(None)
+        )
         
         if workspace_id:
             stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
@@ -443,63 +593,10 @@ class CapExProposalService(BaseService):
             proposal_ids = [p.id for p in proposals]
             workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids) if proposal_ids else {}
             
-            # Enrich each proposal with comprehensive data
-            enriched_proposals = []
-            logger.info(f"Starting comprehensive enrichment for {len(proposals)} proposals")
-            
-            for i, proposal in enumerate(proposals):
-                logger.info(f"Enriching proposal {i+1}/{len(proposals)}: {proposal.proposal_no}")
-                
-                # Get department name - from proposal directly or from AOP project
-                department_name = None
-                if proposal.department:
-                    department_name = proposal.department.name
-                elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
-                    department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
-                
-                # Get workflow progress and current approver
-                workflow_progress = None
-                current_approver_name = None
-                tat_days = None
-                
-                workflow_run = workflow_runs_map.get(proposal.id)
-                if workflow_run:
-                    workflow_progress = await self._calculate_workflow_progress(workflow_run)
-                    current_approver_name = await self._get_current_approver_name(workflow_run)
-                    tat_days = await self._calculate_tat_days(workflow_run)
-                
-                # Calculate attachment count
-                attachment_count = len(proposal.attachments) if proposal.attachments else 0
-                
-                # Detect SOW (Statement of Work) from attachments
-                has_sow = self._detect_sow_in_attachments(proposal.attachments) if proposal.attachments else False
-                
-                # Get user names
-                submitter_name = self._get_user_display_name(proposal.submitter) if proposal.submitter else None
-                requester_name = self._get_user_display_name(proposal.created_by_user) if hasattr(proposal, 'created_by_user') and proposal.created_by_user else None
-                
-                enriched = {
-                    'proposal': proposal,
-                    'workspace_name': workspace.name if workspace else None,
-                    'department_name': department_name,
-                    'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
-                    'submitter_name': submitter_name,
-                    'requester_name': requester_name,
-                    'approver_name': current_approver_name,
-                    'workflow_progress': workflow_progress,
-                    'tat_days': tat_days,
-                    'capex_amount': proposal.amount,
-                    'opex_amount': proposal.opex_amount if hasattr(proposal, 'opex_amount') and proposal.opex_amount else 0,
-                    'attachment_count': attachment_count,
-                    'has_sow': has_sow,
-                    'priority_level': proposal.priority if proposal.priority else 'medium',
-                    'is_overdue': self._is_proposal_overdue(workflow_run) if workflow_run else False
-                }
-                
-                enriched_proposals.append(enriched)
-                logger.info(f"Successfully enriched proposal {proposal.proposal_no}")
-            
-            logger.info(f"Comprehensive enrichment complete: {len(enriched_proposals)} proposals enriched")
+            # Use batch enrichment for better performance
+            logger.info(f"Starting batch enrichment for {len(proposals)} proposals")
+            enriched_proposals = await self._enrich_proposals_batch(proposals, workspace)
+            logger.info(f"Batch enrichment complete: {len(enriched_proposals)} proposals enriched")
             
             # Get total count for pagination
             count_stmt = select(func.count()).select_from(CapExProposal).where(
@@ -549,9 +646,6 @@ class CapExProposalService(BaseService):
         **updates
     ) -> Optional[CapExProposal]:
         """Update a CapEx proposal"""
-        
-        import logging
-        logger = logging.getLogger(__name__)
         logger.info("="*80)
         logger.info(f"[UPDATE_PROPOSAL] Starting update for proposal {proposal_id}")
         logger.info(f"Updated by: {updated_by}")
@@ -691,23 +785,23 @@ class CapExProposalService(BaseService):
                     }
                 )
             
-            # Validate required fields
-            if not all([proposal.name, proposal.description, proposal.amount]):
-                missing_fields = []
-                if not proposal.name:
-                    missing_fields.append("name")
-                if not proposal.description:
-                    missing_fields.append("description")
-                if not proposal.amount:
-                    missing_fields.append("amount")
-                
+            # Validate required fields for submission
+            proposal_data = {
+                'name': proposal.name,
+                'description': proposal.description,
+                'amount': proposal.amount,
+                'justification': proposal.justification,
+                'category': proposal.category,
+                'priority': proposal.priority
+            }
+            
+            try:
+                await self._validate_required_fields(proposal_data, for_submission=True)
+            except ValidationException as e:
                 return ServiceResult.error_result(
-                    message="Missing required fields for submission",
+                    message=str(e),
                     errors=["MISSING_REQUIRED_FIELDS"],
-                    metadata={
-                        "missing_fields": missing_fields,
-                        "proposal_id": str(proposal_id)
-                    }
+                    metadata={"proposal_id": str(proposal_id)}
                 )
             
             # Update proposal status and submission details
@@ -843,10 +937,8 @@ class CapExProposalService(BaseService):
         Returns:
             Dictionary with validation result and project details
         """
-        from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
-        
-        aop_repo = AOPProjectRepository(self.session)
-        aop_project = await aop_repo.get_by_id(aop_project_id)
+        # Use the repository instance
+        aop_project = await self._aop_repo.get_by_id(aop_project_id)
         
         if not aop_project:
             return {
@@ -992,18 +1084,16 @@ class CapExProposalService(BaseService):
         """
         Get a proposal by ID.
         
+        DEPRECATED: Use get_proposal() instead.
+        Kept for backward compatibility.
+        
         Args:
             proposal_id: Proposal ID
             
         Returns:
             CapExProposal entity or None
         """
-        stmt = select(CapExProposal).where(
-            CapExProposal.id == proposal_id,
-            CapExProposal.deleted_at.is_(None)
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        return await self.get_proposal(proposal_id)
     
     @transactional()
     async def update_proposal_status(
@@ -1031,7 +1121,7 @@ class CapExProposalService(BaseService):
         Returns:
             True if updated successfully
         """
-        proposal = await self.get_proposal_by_id(proposal_id)
+        proposal = await self.get_proposal(proposal_id)
         
         if not proposal:
             return False
@@ -1052,12 +1142,120 @@ class CapExProposalService(BaseService):
                 proposal.workflow_state = proposal.workflow_state or {}
                 proposal.workflow_state.update(workflow_state)
         
-        await self.session.commit()
+        await self.session.flush()  # Use flush instead of commit - let transaction decorator handle commit
         return True
+    
+    # ========================================
+    # Batch Operations for Performance
+    # ========================================
+    
+    async def _enrich_proposals_batch(
+        self,
+        proposals: List[CapExProposal],
+        workspace: Optional[Workspace] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Batch enrich proposals to avoid N+1 queries.
+        
+        Args:
+            proposals: List of proposal entities
+            workspace: Optional workspace entity
+            
+        Returns:
+            List of enriched proposal dictionaries
+        """
+        if not proposals:
+            return []
+        
+        # Collect all IDs for batch operations
+        proposal_ids = [p.id for p in proposals]
+        user_ids = set()
+        for p in proposals:
+            if p.created_by:
+                user_ids.add(p.created_by)
+            if hasattr(p, 'submitted_by') and p.submitted_by:
+                user_ids.add(p.submitted_by)
+            if hasattr(p, 'approved_by') and p.approved_by:
+                user_ids.add(p.approved_by)
+        
+        # Batch fetch all required data
+        workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids)
+        users_map = await self._get_users_batch(list(user_ids)) if user_ids else {}
+        
+        # Process workflow progress for all runs
+        workflow_progress_map = {}
+        current_approvers_map = {}
+        tat_days_map = {}
+        
+        for prop_id, workflow_run in workflow_runs_map.items():
+            workflow_progress_map[prop_id] = await self._calculate_workflow_progress(workflow_run)
+            current_approvers_map[prop_id] = await self._get_current_approver_name(workflow_run)
+            tat_days_map[prop_id] = await self._calculate_tat_days(workflow_run)
+        
+        # Build enriched results without additional queries
+        enriched_proposals = []
+        for proposal in proposals:
+            # Get pre-fetched data
+            workflow_run = workflow_runs_map.get(proposal.id)
+            submitter = users_map.get(proposal.created_by) if proposal.created_by else None
+            
+            # Get department name
+            department_name = None
+            if proposal.department:
+                department_name = proposal.department.name
+            elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
+                department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
+            
+            # Build enriched data
+            enriched = {
+                'proposal': proposal,
+                'workspace_name': workspace.name if workspace else None,
+                'department_name': department_name,
+                'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
+                'submitter_name': self._get_user_display_name(submitter),
+                'requester_name': self._get_user_display_name(submitter),  # Same as submitter for now
+                'approver_name': current_approvers_map.get(proposal.id),
+                'workflow_progress': workflow_progress_map.get(proposal.id),
+                'tat_days': tat_days_map.get(proposal.id),
+                'capex_amount': proposal.amount,
+                'opex_amount': proposal.opex_amount if hasattr(proposal, 'opex_amount') and proposal.opex_amount else 0,
+                'attachment_count': len(proposal.attachments) if proposal.attachments else 0,
+                'has_sow': self._detect_sow_in_attachments(proposal.attachments) if proposal.attachments else False,
+                'priority_level': proposal.priority if proposal.priority else 'medium',
+                'is_overdue': self._is_proposal_overdue(workflow_run) if workflow_run else False
+            }
+            
+            enriched_proposals.append(enriched)
+        
+        return enriched_proposals
+    
+    async def _get_users_batch(self, user_ids: List[UUID]) -> Dict[UUID, User]:
+        """
+        Batch fetch users by IDs.
+        
+        Args:
+            user_ids: List of user IDs to fetch
+            
+        Returns:
+            Dictionary mapping user ID to User entity
+        """
+        if not user_ids:
+            return {}
+        
+        try:
+            stmt = select(User).where(User.id.in_(user_ids))
+            result = await self.session.execute(stmt)
+            users = result.scalars().all()
+            
+            return {user.id: user for user in users}
+            
+        except Exception as e:
+            logger.warning(f"Error fetching users batch: {e}")
+            return {}
     
     # Helper methods for list_proposals enrichment
     
-    async def _get_workflow_runs_batch(self, proposal_ids: List[UUID]) -> Dict[UUID, 'WorkflowRun']:
+    async def _get_workflow_runs_batch(self, proposal_ids: List[UUID]) -> Dict[UUID, WorkflowRun]:
         """Get workflow runs for multiple proposals in a single query for performance."""
         if not proposal_ids:
             return {}
@@ -1088,7 +1286,7 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error getting workflow runs batch: {e}")
             return {}
     
-    async def _calculate_workflow_progress(self, workflow_run) -> Optional[Dict[str, Any]]:
+    async def _calculate_workflow_progress(self, workflow_run: Optional[WorkflowRun]) -> Optional[Dict[str, Any]]:
         """Calculate workflow progress percentage and current step."""
         if not workflow_run or not workflow_run.steps:
             return None
@@ -1126,7 +1324,7 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error calculating workflow progress: {e}")
             return None
     
-    async def _get_current_approver_name(self, workflow_run) -> Optional[str]:
+    async def _get_current_approver_name(self, workflow_run: Optional[WorkflowRun]) -> Optional[str]:
         """Get the name of the current approver (person who needs to take action)."""
         if not workflow_run or not workflow_run.steps:
             return None
@@ -1150,7 +1348,7 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error getting current approver: {e}")
             return None
     
-    async def _calculate_tat_days(self, workflow_run) -> Optional[int]:
+    async def _calculate_tat_days(self, workflow_run: Optional[WorkflowRun]) -> Optional[int]:
         """Calculate Turn Around Time in days since submission."""
         if not workflow_run:
             return None
@@ -1176,7 +1374,7 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error calculating TAT: {e}")
             return None
     
-    def _detect_sow_in_attachments(self, attachments) -> bool:
+    def _detect_sow_in_attachments(self, attachments: Optional[List[Any]]) -> bool:
         """Detect if any attachment is likely a Statement of Work (SOW)."""
         if not attachments:
             return False
@@ -1199,7 +1397,7 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error detecting SOW: {e}")
             return False
     
-    def _get_user_display_name(self, user) -> Optional[str]:
+    def _get_user_display_name(self, user: Optional[User]) -> Optional[str]:
         """Get user display name (full name or email fallback)."""
         if not user:
             return None
@@ -1226,7 +1424,7 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error getting user display name: {e}")
             return None
     
-    def _is_proposal_overdue(self, workflow_run) -> bool:
+    def _is_proposal_overdue(self, workflow_run: Optional[WorkflowRun]) -> bool:
         """Check if proposal is overdue based on workflow SLA."""
         if not workflow_run:
             return False
@@ -1235,8 +1433,8 @@ class CapExProposalService(BaseService):
             from datetime import datetime, timezone, timedelta
             
             # Define SLA based on proposal amount or status
-            # This is a simple implementation - could be more sophisticated
-            sla_hours = 72  # Default 3 days SLA
+            # TODO: Move to configuration or database settings
+            sla_hours = DEFAULT_SLA_HOURS  # Use configuration constant
             
             if workflow_run.status in ['completed', 'approved', 'rejected']:
                 return False  # Not overdue if completed

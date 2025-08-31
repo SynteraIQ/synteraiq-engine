@@ -1,7 +1,8 @@
 """
-Approval Router - Clean Architecture Implementation
+Approval Router - Clean Architecture Implementation with Unified Handler
 
 Clean architecture pattern:
+- Uses RouteHandler for unified error handling and logging
 - No Pydantic models in router signatures
 - All business logic in service layer
 - Uses Dict[str, Any] for request/response
@@ -18,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.handlers import RouteHandler
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.approval import ApprovalValidator
 from api_gateway.mappers.finance.capex.approval import ApprovalMapper
@@ -56,125 +58,43 @@ async def list_all_approvals(
     # Authorization handled by dependency
     _: bool = Depends(PermissionChecker("approval.read")),
     
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    # Use RouteHandler for unified handling
+    handler: RouteHandler = Depends()
 ) -> Dict[str, Any]:
     """List all approvals for the current user's workspace with optional filters."""
     
-    logger.info(
-        f"📋 LIST APPROVALS REQUEST: user={current_user.email}, page={page}, "
-        f"page_size={page_size}, status={status_filter}, category={category}, "
-        f"workspace_id={current_user.workspace_id}",
-        extra={
-            "user_id": str(current_user.id),
-            "action": "list_approvals",
-            "filters": {
-                "status": status_filter,
-                "category": category,
-                "page": page,
-                "page_size": page_size
-            }
-        }
+    # Execute service method with automatic error handling
+    result = await handler.execute(
+        operation_name="list_user_approvals",
+        service_method=handler.get_service(ApprovalService).list_user_approvals,
+        user_id=handler.current_user.id,
+        workspace_id=handler.current_user.workspace_id,
+        status=status_filter,
+        category=category,
+        limit=page_size,
+        offset=(page - 1) * page_size,
+        extract_data=False  # We want the full ServiceResult to process pagination
     )
     
-    try:
-        # Get approvals from service
-        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
-        approval_service = ApprovalService(session)
-        
-        logger.info(
-            f"🚀 Calling approval_service.list_user_approvals with: "
-            f"user_id={current_user.id}, workspace_id={current_user.workspace_id}, "
-            f"status={status_filter}, category={category}, limit={page_size}, offset={page - 1} * {page_size}"
-        )
-        result = await approval_service.list_user_approvals(
-            user_id=current_user.id,
-            workspace_id=current_user.workspace_id,
-            status=status_filter,
-            category=category,
-            limit=page_size,
-            offset=(page - 1) * page_size
-        )
-        
-        logger.info(f"📋 Service result: success={result.success}, message={result.message}")
-        
-        # Handle ServiceResult
-        if not result.success:
-            logger.error(
-                f"❌ LIST APPROVALS SERVICE ERROR: {result.message}",
-                extra={
-                    "user_id": str(current_user.id),
-                    "action": "list_approvals",
-                    "errors": result.errors,
-                    "service_result": result.success
-                }
-            )
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={
-                    "message": result.message,
-                    "errors": result.errors,
-                    "code": "SERVICE_ERROR"
-                }
-            )
-        
-        # Transform to response format using ApprovalMapper
-        # The service already returns enhanced approval data with all fields
-        data = result.data or {}
-        approvals = data.get("approvals", [])
-        logger.info(f"📦 Processing {len(approvals)} approvals from service")
-        
-        items = []
-        for i, approval in enumerate(approvals):
-            logger.debug(f"🔄 Mapping approval {i+1}/{len(approvals)}: {approval.get('id', 'unknown')}")
-            # Use the ApprovalMapper to ensure consistent formatting
-            mapped_approval = ApprovalMapper.to_approval_request_dict(approval)
-            items.append(mapped_approval)
-        
-        response_data = {
-            "items": items,
-            "total": data.get("total_count", 0),
-            "page": page,
-            "page_size": page_size,
-            "has_next": data.get("has_next", False),
-            "has_prev": data.get("has_prev", False)
-        }
-        
-        logger.info(
-            f"✅ LIST APPROVALS SUCCESS: returned {len(items)} items out of {data.get('total_count', 0)} total",
-            extra={
-                "user_id": str(current_user.id),
-                "action": "list_approvals",
-                "items_count": len(items),
-                "total_count": data.get("total_count", 0),
-                "success": True
-            }
-        )
-        
-        return response_data
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(
-            f"💥 UNEXPECTED ERROR listing approvals: {str(e)}",
-            extra={
-                "user_id": str(current_user.id),
-                "action": "list_approvals",
-                "error_type": type(e).__name__,
-                "filters": {
-                    "status": status_filter,
-                    "category": category,
-                    "page": page,
-                    "page_size": page_size
-                }
-            },
-            exc_info=True
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": "Failed to list approvals", "code": "INTERNAL_ERROR"}
-        )
+    # Process the result data
+    data = result.get("data", {})
+    approvals = data.get("approvals", [])
+    
+    # Map approvals using ApprovalMapper
+    items = [
+        ApprovalMapper.to_approval_request_dict(approval)
+        for approval in approvals
+    ]
+    
+    # Return paginated response
+    return {
+        "items": items,
+        "total": data.get("total_count", 0),
+        "page": page,
+        "page_size": page_size,
+        "has_next": data.get("has_next", False),
+        "has_prev": data.get("has_prev", False)
+    }
 
 
 # ============================================================================
@@ -193,74 +113,54 @@ async def list_pending_approvals(
     # Authorization handled by dependency
     _: bool = Depends(PermissionChecker("approval.read")),
     
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    # Use RouteHandler for unified handling
+    handler: RouteHandler = Depends()
 ) -> Dict[str, Any]:
     """
     List pending approvals for the current user.
     
     Returns proposals that are waiting for the user's approval based on their role.
     """
-    try:
-        logger.info(f"Listing pending approvals for user: {current_user.email}")
-        
-        # Validate filters
-        is_valid, validated_filters, error_msg = ApprovalValidator.validate_list_filters(
-            status=status_filter,
-            category=category,
-            amount_min=amount_min,
-            amount_max=amount_max,
-            page=page,
-            page_size=page_size
-        )
-        
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": error_msg,
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        # Get pending approvals through service
-        approval_service = ApprovalService(session)
-        result = await approval_service.get_approval_requests(
-            account_id=current_user.account_id,
-            user_id=current_user.id,
-            status=validated_filters.get("status"),
-            limit=validated_filters["page_size"],
-            offset=(validated_filters["page"] - 1) * validated_filters["page_size"]
-        )
-        
-        # Transform to response using mapper
-        items = []
-        # result is a List[Dict[str, Any]], not a dict with "approvals" key
-        for approval_data in result:
-            items.append(ApprovalMapper.to_approval_request_dict(approval_data))
-        
-        total = len(items)  # For now, use the returned items count
-        return {
-            "items": items,
-            "total": total,
-            "page": page,
-            "page_size": page_size,
-            "total_pages": (total + page_size - 1) // page_size if total > 0 else 1,
-            "has_next": page < ((total + page_size - 1) // page_size),
-            "has_prev": page > 1
-        }
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error listing pending approvals: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to list pending approvals",
-                "code": "LIST_ERROR"
-            }
-        )
+    # Validate filters
+    is_valid, validated_filters, error_msg = ApprovalValidator.validate_list_filters(
+        status=status_filter,
+        category=category,
+        amount_min=amount_min,
+        amount_max=amount_max,
+        page=page,
+        page_size=page_size
+    )
+    
+    if not is_valid:
+        handler.validation_error(error_msg)
+    
+    # Get pending approvals through service with automatic error handling
+    result = await handler.execute(
+        operation_name="get_approval_requests",
+        service_method=handler.get_service(ApprovalService).get_approval_requests,
+        account_id=handler.current_user.account_id,
+        user_id=handler.current_user.id,
+        status=validated_filters.get("status"),
+        limit=validated_filters["page_size"],
+        offset=(validated_filters["page"] - 1) * validated_filters["page_size"]
+    )
+    
+    # Transform to response using mapper
+    items = [
+        ApprovalMapper.to_approval_request_dict(approval_data)
+        for approval_data in result
+    ]
+    
+    total = len(items)  # For now, use the returned items count
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size if total > 0 else 1,
+        "has_next": page < ((total + page_size - 1) // page_size),
+        "has_prev": page > 1
+    }
 
 
 # ============================================================================
@@ -428,139 +328,33 @@ async def approve_proposal(
     # Authorization handled by dependency
     _: bool = Depends(PermissionChecker("proposal.approve")),
     
-    current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    # Use RouteHandler for unified handling
+    handler: RouteHandler = Depends()
 ) -> Dict[str, Any]:
     """Approve a proposal."""
-    try:
-        logger.info(
-            f"🔵 APPROVE REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
-            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
-            extra={
-                "proposal_id": str(proposal_id),
-                "user_id": str(current_user.id),
-                "action": "approve",
-                "request_body": request_body
-            }
-        )
-        
-        # Validate request
-        logger.info(f"🔍 Validating approval request data: {request_body}")
-        is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
-        if not is_valid:
-            logger.warning(
-                f"❌ VALIDATION FAILED: {error_msg}",
-                extra={
-                    "proposal_id": str(proposal_id),
-                    "user_id": str(current_user.id),
-                    "error": error_msg,
-                    "request_body": request_body
-                }
-            )
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": f"Validation error: {error_msg}",
-                    "code": "VALIDATION_ERROR"
-                }
-            )
-        
-        logger.info(f"✅ Validation successful, validated_data: {validated_data}")
-        
-        # Approve through service
-        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
-        approval_service = ApprovalService(session)
-        
-        # Call the approve_proposal method
-        logger.info(
-            f"🚀 Calling approval_service.approve_proposal with: "
-            f"proposal_id={proposal_id}, user_id={current_user.id}, "
-            f"reason={validated_data.get('reason', 'Approved')}"
-        )
-        result = await approval_service.approve_proposal(
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=validated_data.get("reason", "Approved"),
-            metadata=validated_data.get("metadata", {})
-        )
-        
-        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
-        
-        # Check result and return appropriate response
-        if result.status == ServiceResultStatus.SUCCESS:
-            logger.info(
-                f"✅ APPROVAL SUCCESS: proposal_id={proposal_id}, user={current_user.email}",
-                extra={
-                    "proposal_id": str(proposal_id),
-                    "user_id": str(current_user.id),
-                    "action": "approve",
-                    "success": True
-                }
-            )
-            return {
-                "success": True,
-                "message": result.message,
-                "data": result.data,
-                "metadata": result.metadata
-            }
-        else:
-            # Handle failure
-            logger.error(
-                f"❌ APPROVAL FAILED: {result.message}",
-                extra={
-                    "proposal_id": str(proposal_id),
-                    "user_id": str(current_user.id),
-                    "action": "approve",
-                    "errors": result.errors,
-                    "service_status": result.status
-                }
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": result.message,
-                    "code": "APPROVAL_FAILED",
-                    "errors": result.errors
-                }
-            )
-        
-    except HTTPException:
-        raise
-    except UnauthorizedException as e:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": str(e),
-                "code": "UNAUTHORIZED"
-            }
-        )
-    except ResourceNotFoundException as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "message": str(e),
-                "code": "NOT_FOUND"
-            }
-        )
-    except Exception as e:
-        logger.error(
-            f"💥 UNEXPECTED ERROR approving proposal: {str(e)}",
-            extra={
-                "proposal_id": str(proposal_id),
-                "user_id": str(current_user.id),
-                "action": "approve",
-                "error_type": type(e).__name__,
-                "request_body": request_body
-            },
-            exc_info=True
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to approve proposal",
-                "code": "APPROVE_ERROR"
-            }
-        )
+    # Validate request
+    is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
+    if not is_valid:
+        handler.validation_error(f"Validation error: {error_msg}")
+    
+    # Approve through service with automatic error handling
+    result = await handler.execute(
+        operation_name="approve_proposal",
+        service_method=handler.get_service(ApprovalService).approve_proposal,
+        proposal_id=proposal_id,
+        user_id=handler.current_user.id,
+        reason=validated_data.get("reason", "Approved"),
+        metadata=validated_data.get("metadata", {}),
+        extract_data=False  # We want the full result with success/message
+    )
+    
+    # The RouteHandler already handles success/failure, so we just return the result
+    return {
+        "success": result.get("success", True),
+        "message": result.get("message", "Proposal approved successfully"),
+        "data": result.get("data"),
+        "metadata": result.get("metadata")
+    }
 
 
 # ============================================================================
