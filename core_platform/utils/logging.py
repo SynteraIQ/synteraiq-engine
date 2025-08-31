@@ -7,15 +7,60 @@ Provides structured logging with request context, timing, and tracing.
 import logging
 import time
 import traceback
+import json
 from contextvars import ContextVar
 from functools import wraps
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Union
 from uuid import UUID, uuid4
+from datetime import datetime, timezone
+from enum import Enum
 
 # Context variables for request-scoped data
 request_id_context: ContextVar[Optional[str]] = ContextVar('request_id', default=None)
 user_id_context: ContextVar[Optional[UUID]] = ContextVar('user_id', default=None)
 account_id_context: ContextVar[Optional[UUID]] = ContextVar('account_id', default=None)
+workspace_id_context: ContextVar[Optional[UUID]] = ContextVar('workspace_id', default=None)
+operation_context: ContextVar[Optional[str]] = ContextVar('operation', default=None)
+
+
+class LogLevel(str, Enum):
+    """Standard log levels."""
+    DEBUG = "DEBUG"
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+    CRITICAL = "CRITICAL"
+
+
+class LogEvent(str, Enum):
+    """Standardized log event types for consistent monitoring."""
+    # Authentication events
+    USER_LOGIN = "USER_LOGIN"
+    USER_LOGOUT = "USER_LOGOUT"
+    AUTH_FAILED = "AUTH_FAILED"
+    TOKEN_EXPIRED = "TOKEN_EXPIRED"
+    
+    # Business operations
+    PROPOSAL_CREATED = "PROPOSAL_CREATED"
+    PROPOSAL_SUBMITTED = "PROPOSAL_SUBMITTED"
+    PROPOSAL_APPROVED = "PROPOSAL_APPROVED"
+    PROPOSAL_REJECTED = "PROPOSAL_REJECTED"
+    WORKFLOW_STARTED = "WORKFLOW_STARTED"
+    WORKFLOW_COMPLETED = "WORKFLOW_COMPLETED"
+    WORKFLOW_FAILED = "WORKFLOW_FAILED"
+    
+    # System events
+    SERVICE_STARTED = "SERVICE_STARTED"
+    SERVICE_STOPPED = "SERVICE_STOPPED"
+    DATABASE_ERROR = "DATABASE_ERROR"
+    EXTERNAL_API_CALL = "EXTERNAL_API_CALL"
+    PERFORMANCE_ALERT = "PERFORMANCE_ALERT"
+    
+    # Security events
+    PERMISSION_DENIED = "PERMISSION_DENIED"
+    RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
+    SUSPICIOUS_ACTIVITY = "SUSPICIOUS_ACTIVITY"
+    DATA_BREACH_ATTEMPT = "DATA_BREACH_ATTEMPT"
 
 
 class StructuredLogger:
@@ -37,6 +82,7 @@ class StructuredLogger:
         """Add request context to log extra data."""
         extra = extra or {}
         extra['request_id'] = request_id_context.get() or 'no-request-id'
+        extra['timestamp'] = datetime.now(timezone.utc).isoformat()
         
         if user_id := user_id_context.get():
             extra['user_id'] = str(user_id)
@@ -44,26 +90,40 @@ class StructuredLogger:
         if account_id := account_id_context.get():
             extra['account_id'] = str(account_id)
         
+        if workspace_id := workspace_id_context.get():
+            extra['workspace_id'] = str(workspace_id)
+        
+        if operation := operation_context.get():
+            extra['operation'] = operation
+        
         return extra
     
-    def debug(self, msg: str, **kwargs):
+    def debug(self, msg: str, event: Optional[str] = None, **kwargs):
         """Debug level logging with context."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        if event:
+            extra['event'] = event
         self.logger.debug(msg, extra=extra, **kwargs)
     
-    def info(self, msg: str, **kwargs):
+    def info(self, msg: str, event: Optional[str] = None, **kwargs):
         """Info level logging with context."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        if event:
+            extra['event'] = event
         self.logger.info(msg, extra=extra, **kwargs)
     
-    def warning(self, msg: str, **kwargs):
+    def warning(self, msg: str, event: Optional[str] = None, **kwargs):
         """Warning level logging with context."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        if event:
+            extra['event'] = event
         self.logger.warning(msg, extra=extra, **kwargs)
     
-    def error(self, msg: str, exc_info: bool = True, **kwargs):
+    def error(self, msg: str, event: Optional[str] = None, exc_info: bool = True, **kwargs):
         """Error level logging with context and traceback."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        if event:
+            extra['event'] = event
         
         # Add traceback if exception info requested
         if exc_info and 'traceback' not in extra:
@@ -71,14 +131,84 @@ class StructuredLogger:
         
         self.logger.error(msg, exc_info=exc_info, extra=extra, **kwargs)
     
-    def critical(self, msg: str, exc_info: bool = True, **kwargs):
+    def critical(self, msg: str, event: Optional[str] = None, exc_info: bool = True, **kwargs):
         """Critical level logging with context."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        if event:
+            extra['event'] = event
         
         if exc_info and 'traceback' not in extra:
             extra['traceback'] = traceback.format_exc()
         
         self.logger.critical(msg, exc_info=exc_info, extra=extra, **kwargs)
+    
+    def security_event(
+        self,
+        event: Union[LogEvent, str],
+        message: str,
+        level: LogLevel = LogLevel.WARNING,
+        user_id: Optional[UUID] = None,
+        ip_address: Optional[str] = None,
+        **kwargs
+    ):
+        """Log security-related events with special handling."""
+        extra = self._add_context(kwargs.pop('extra', {}))
+        extra.update({
+            'event_type': 'SECURITY',
+            'security_event': str(event),
+            'ip_address': ip_address,
+            'flagged_user_id': str(user_id) if user_id else None
+        })
+        
+        # Security events are always logged regardless of level
+        getattr(self.logger, level.lower())(
+            f"SECURITY: {message}",
+            extra=extra,
+            **kwargs
+        )
+    
+    def business_event(
+        self,
+        event: Union[LogEvent, str],
+        message: str,
+        entity_type: Optional[str] = None,
+        entity_id: Optional[UUID] = None,
+        **kwargs
+    ):
+        """Log business events for audit trail."""
+        extra = self._add_context(kwargs.pop('extra', {}))
+        extra.update({
+            'event_type': 'BUSINESS',
+            'business_event': str(event),
+            'entity_type': entity_type,
+            'entity_id': str(entity_id) if entity_id else None
+        })
+        
+        self.logger.info(f"BUSINESS: {message}", extra=extra, **kwargs)
+    
+    def performance_alert(
+        self,
+        operation: str,
+        duration_ms: int,
+        threshold_ms: int = 5000,
+        **kwargs
+    ):
+        """Log performance alerts when operations exceed thresholds."""
+        if duration_ms > threshold_ms:
+            extra = self._add_context(kwargs.pop('extra', {}))
+            extra.update({
+                'event_type': 'PERFORMANCE',
+                'operation': operation,
+                'duration_ms': duration_ms,
+                'threshold_ms': threshold_ms,
+                'performance_ratio': round(duration_ms / threshold_ms, 2)
+            })
+            
+            self.logger.warning(
+                f"PERFORMANCE ALERT: {operation} took {duration_ms}ms (threshold: {threshold_ms}ms)",
+                extra=extra,
+                **kwargs
+            )
 
 
 def get_logger(name: str) -> StructuredLogger:
@@ -86,52 +216,94 @@ def get_logger(name: str) -> StructuredLogger:
     return StructuredLogger(name)
 
 
-def log_timing(operation: str):
-    """Decorator to log operation timing."""
+def log_timing(operation: str, performance_threshold_ms: int = 5000):
+    """
+    Decorator to log operation timing with performance alerts.
+    
+    Args:
+        operation: Operation name for logging
+        performance_threshold_ms: Threshold for performance alerts (default 5s)
+    """
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def async_wrapper(*args, **kwargs):
             logger = get_logger(func.__module__)
             start_time = time.time()
             
-            logger.debug(f"Starting {operation}")
+            # Set operation context
+            token = operation_context.set(operation)
+            
             try:
+                logger.debug(f"Starting {operation}")
                 result = await func(*args, **kwargs)
                 duration = time.time() - start_time
+                duration_ms = int(duration * 1000)
+                
                 logger.info(
                     f"Completed {operation}",
-                    extra={'duration_ms': int(duration * 1000)}
+                    extra={'duration_ms': duration_ms}
                 )
+                
+                # Check for performance issues
+                logger.performance_alert(operation, duration_ms, performance_threshold_ms)
+                
                 return result
             except Exception as e:
                 duration = time.time() - start_time
+                duration_ms = int(duration * 1000)
+                
                 logger.error(
                     f"Failed {operation} after {duration:.2f}s: {str(e)}",
-                    extra={'duration_ms': int(duration * 1000)}
+                    extra={
+                        'duration_ms': duration_ms,
+                        'exception_type': type(e).__name__,
+                        'error_details': str(e)
+                    }
                 )
                 raise
+            finally:
+                # Reset operation context
+                operation_context.reset(token)
         
         @wraps(func)
         def sync_wrapper(*args, **kwargs):
             logger = get_logger(func.__module__)
             start_time = time.time()
             
-            logger.debug(f"Starting {operation}")
+            # Set operation context
+            token = operation_context.set(operation)
+            
             try:
+                logger.debug(f"Starting {operation}")
                 result = func(*args, **kwargs)
                 duration = time.time() - start_time
+                duration_ms = int(duration * 1000)
+                
                 logger.info(
                     f"Completed {operation}",
-                    extra={'duration_ms': int(duration * 1000)}
+                    extra={'duration_ms': duration_ms}
                 )
+                
+                # Check for performance issues
+                logger.performance_alert(operation, duration_ms, performance_threshold_ms)
+                
                 return result
             except Exception as e:
                 duration = time.time() - start_time
+                duration_ms = int(duration * 1000)
+                
                 logger.error(
                     f"Failed {operation} after {duration:.2f}s: {str(e)}",
-                    extra={'duration_ms': int(duration * 1000)}
+                    extra={
+                        'duration_ms': duration_ms,
+                        'exception_type': type(e).__name__,
+                        'error_details': str(e)
+                    }
                 )
                 raise
+            finally:
+                # Reset operation context
+                operation_context.reset(token)
         
         # Return appropriate wrapper based on function type
         import asyncio
@@ -145,7 +317,9 @@ def log_timing(operation: str):
 def set_request_context(
     request_id: Optional[str] = None,
     user_id: Optional[UUID] = None,
-    account_id: Optional[UUID] = None
+    account_id: Optional[UUID] = None,
+    workspace_id: Optional[UUID] = None,
+    operation: Optional[str] = None
 ):
     """Set request context for logging."""
     if request_id:
@@ -154,6 +328,10 @@ def set_request_context(
         user_id_context.set(user_id)
     if account_id:
         account_id_context.set(account_id)
+    if workspace_id:
+        workspace_id_context.set(workspace_id)
+    if operation:
+        operation_context.set(operation)
 
 
 def generate_request_id() -> str:
@@ -176,6 +354,10 @@ class LogContext:
             self.tokens['user_id'] = user_id_context.set(self.kwargs['user_id'])
         if 'account_id' in self.kwargs:
             self.tokens['account_id'] = account_id_context.set(self.kwargs['account_id'])
+        if 'workspace_id' in self.kwargs:
+            self.tokens['workspace_id'] = workspace_id_context.set(self.kwargs['workspace_id'])
+        if 'operation' in self.kwargs:
+            self.tokens['operation'] = operation_context.set(self.kwargs['operation'])
         return self
     
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -187,3 +369,93 @@ class LogContext:
                 user_id_context.reset(token)
             elif key == 'account_id':
                 account_id_context.reset(token)
+            elif key == 'workspace_id':
+                workspace_id_context.reset(token)
+            elif key == 'operation':
+                operation_context.reset(token)
+
+
+# Business event logging helpers
+def log_user_event(event: LogEvent, message: str, user_id: UUID, **kwargs):
+    """Log user-related business events."""
+    logger = get_logger("business.user")
+    logger.business_event(
+        event=event,
+        message=message,
+        entity_type="User",
+        entity_id=user_id,
+        **kwargs
+    )
+
+
+def log_proposal_event(event: LogEvent, message: str, proposal_id: UUID, **kwargs):
+    """Log proposal-related business events."""
+    logger = get_logger("business.proposal")
+    logger.business_event(
+        event=event,
+        message=message,
+        entity_type="CapExProposal",
+        entity_id=proposal_id,
+        **kwargs
+    )
+
+
+def log_workflow_event(event: LogEvent, message: str, workflow_run_id: UUID, **kwargs):
+    """Log workflow-related business events."""
+    logger = get_logger("business.workflow")
+    logger.business_event(
+        event=event,
+        message=message,
+        entity_type="WorkflowRun",
+        entity_id=workflow_run_id,
+        **kwargs
+    )
+
+
+# Security logging helpers
+def log_security_event(
+    event: LogEvent,
+    message: str,
+    level: LogLevel = LogLevel.WARNING,
+    user_id: Optional[UUID] = None,
+    ip_address: Optional[str] = None,
+    **kwargs
+):
+    """Log security events with consistent format."""
+    logger = get_logger("security")
+    logger.security_event(
+        event=event,
+        message=message,
+        level=level,
+        user_id=user_id,
+        ip_address=ip_address,
+        **kwargs
+    )
+
+
+def log_audit_trail(
+    action: str,
+    entity_type: str,
+    entity_id: UUID,
+    changes: Optional[Dict[str, Any]] = None,
+    user_id: Optional[UUID] = None,
+    **kwargs
+):
+    """Log audit trail for entity changes."""
+    logger = get_logger("audit")
+    extra = {
+        'audit_action': action,
+        'entity_type': entity_type,
+        'entity_id': str(entity_id),
+        'performed_by': str(user_id) if user_id else None
+    }
+    
+    if changes:
+        extra['changes'] = json.dumps(changes, default=str)
+    
+    extra.update(kwargs)
+    
+    logger.info(
+        f"AUDIT: {action} performed on {entity_type} {entity_id}",
+        extra=extra
+    )
