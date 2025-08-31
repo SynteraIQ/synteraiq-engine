@@ -14,6 +14,18 @@ from temporalio.client import Client as TemporalClient
 
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.exceptions.business import ValidationException, BusinessException
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    log_service_operation,
+    logged_service_method
+)
+from core_platform.utils.logging import (
+    get_logger,
+    LogEvent,
+    log_workflow_event,
+    log_audit_trail
+)
 from core_platform.entities.workflow import (
     WorkflowDefinition,
     WorkflowRun
@@ -25,6 +37,20 @@ from core_platform.repositories import (
 from core_platform.repositories.workflow.step_run import StepRunRepository
 from flow.core.models import WorkflowDefinition as WorkflowModel
 from flow.temporal.workflows.conductor_workflow import ConductorWorkflow
+
+# Constants
+DEFAULT_TIMEOUT_MINUTES = 10080  # 7 days
+DEFAULT_TAT_HOURS = 48
+DEFAULT_STEP_TIMEOUT_HOURS = 72
+SLA_ALERT_THRESHOLD = 0.8
+TEMPORAL_TASK_QUEUE = "workflow-execution-queue"
+APPROVAL_AMOUNT_THRESHOLDS = [100000, 1000000, 10000000]  # 1 Lac, 10 Lacs, 1 Crore
+DOP_THRESHOLDS = {
+    'L1': 100000,   # 1 Lac
+    'L2': 1000000,  # 10 Lacs  
+    'L3': 10000000, # 1 Crore
+    'Board': float('inf')
+}
 
 
 class WorkflowExecutionService:
@@ -40,11 +66,22 @@ class WorkflowExecutionService:
         self._definition_repo = WorkflowDefinitionRepository(session)
         self._run_repo = WorkflowRunRepository(session)
         self._step_repo = StepRunRepository(session)
+        
+        # Initialize service logger
+        self.service_logger = create_service_logger("workflow_execution")
+        self.logger = get_logger(__name__)
     
     def get_service_name(self) -> str:
         """Required by BaseService"""
         return "WorkflowExecutionService"
 
+    @logged_service_method(
+        operation=ServiceOperation.EXECUTE,
+        entity_type="WorkflowRun",
+        with_retry_on_failure=False,
+        capture_input=True,
+        performance_threshold_ms=5000
+    )
     async def start_workflow_run(
         self,
         account_id: UUID,
@@ -82,6 +119,20 @@ class WorkflowExecutionService:
             ValueError: If definition not found or not published
         """
         try:
+            # Log workflow start attempt
+            self.logger.info(
+                f"Starting workflow run",
+                extra={
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id) if workspace_id else None,
+                    'definition_id': str(definition_id) if definition_id else None,
+                    'slug': slug,
+                    'version': version,
+                    'target_entity_type': target_entity_type,
+                    'target_entity_id': str(target_entity_id) if target_entity_id else None
+                }
+            )
+            
             # Resolve the canonical definition
             definition = await self._resolve_definition(
                 account_id=account_id,
@@ -90,8 +141,26 @@ class WorkflowExecutionService:
                 slug=slug,
                 version=version
             )
+            
+            if definition:
+                self.logger.debug(
+                    f"Successfully resolved workflow definition",
+                    extra={
+                        'definition_id': str(definition.id),
+                        'slug': definition.slug,
+                        'version': definition.version,
+                        'status': definition.status
+                    }
+                )
 
             if not definition:
+                self.service_logger.log_validation_error(
+                    field="workflow_definition",
+                    value=f"definition_id={definition_id}, slug={slug}, version={version}",
+                    rule="definition_not_found",
+                    entity_type="WorkflowDefinition"
+                )
+                
                 return ServiceResult.error_result(
                     message="Workflow definition not found",
                     errors=["No workflow definition matches the provided criteria"],
@@ -103,6 +172,13 @@ class WorkflowExecutionService:
                 )
 
             if not definition.is_active:
+                self.service_logger.log_business_rule_violation(
+                    rule="workflow_definition_must_be_published",
+                    entity_type="WorkflowDefinition",
+                    entity_id=definition.id,
+                    context={"current_status": definition.status, "required_status": "published"}
+                )
+                
                 return ServiceResult.error_result(
                     message=f"Workflow definition is not published",
                     errors=[f"Workflow definition status: {definition.status}"],
@@ -144,6 +220,37 @@ class WorkflowExecutionService:
                 context=context
             )
 
+            # Log successful workflow start
+            log_workflow_event(
+                event=LogEvent.WORKFLOW_STARTED,
+                message=f"Workflow run {workflow_run.id} started for {target_entity_type} {target_entity_id}",
+                workflow_id=workflow_run.id,
+                extra={
+                    'definition_id': str(definition.id),
+                    'definition_version': definition.version,
+                    'target_entity_type': target_entity_type,
+                    'target_entity_id': str(target_entity_id) if target_entity_id else None,
+                    'temporal_workflow_id': temporal_workflow_id,
+                    'steps_count': len(first_steps)
+                }
+            )
+            
+            # Log audit trail
+            log_audit_trail(
+                action="START",
+                entity_type="WorkflowRun",
+                entity_id=workflow_run.id,
+                user_id=context.get('user_id') if context else None,
+                changes={
+                    "initial_data": {
+                        "definition_id": str(definition.id),
+                        "target_entity_type": target_entity_type,
+                        "target_entity_id": str(target_entity_id) if target_entity_id else None,
+                        "status": "running"
+                    }
+                }
+            )
+            
             # Transaction committed automatically by @transactional decorator
 
             result_data = {
@@ -180,8 +287,18 @@ class WorkflowExecutionService:
                 metadata={"business_error": True}
             )
         except Exception as e:
-            import logging
-            logging.error(f"Failed to start workflow run: {e}", exc_info=True)
+            self.logger.error(
+                f"Failed to start workflow run: {e}",
+                exc_info=True,
+                extra={
+                    'account_id': str(account_id),
+                    'definition_id': str(definition_id) if definition_id else None,
+                    'slug': slug,
+                    'target_entity_type': target_entity_type,
+                    'target_entity_id': str(target_entity_id) if target_entity_id else None,
+                    'error_type': type(e).__name__
+                }
+            )
             return ServiceResult.error_result(
                 message="Failed to start workflow run",
                 errors=[f"System error: {str(e)}"],
@@ -430,6 +547,11 @@ class WorkflowExecutionService:
         """Get Delegation of Power threshold for a level."""
         return DOP_THRESHOLDS.get(dop_level, 0)
     
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="WorkflowRun",
+        performance_threshold_ms=2000
+    )
     async def pause_workflow(
         self,
         workflow_run_id: UUID,
@@ -450,9 +572,21 @@ class WorkflowExecutionService:
         workflow_run = await self._run_repo.get_by_id(workflow_run_id)
         
         if not workflow_run:
+            self.service_logger.log_validation_error(
+                field="workflow_run_id",
+                value=str(workflow_run_id),
+                rule="workflow_run_exists",
+                entity_type="WorkflowRun"
+            )
             raise ValueError(f"Workflow run {workflow_run_id} not found")
         
         if workflow_run.status not in ['running', 'pending']:
+            self.service_logger.log_business_rule_violation(
+                rule="workflow_must_be_running_or_pending_to_pause",
+                entity_type="WorkflowRun",
+                entity_id=workflow_run_id,
+                context={"current_status": workflow_run.status, "allowed_statuses": ["running", "pending"]}
+            )
             raise ValueError(f"Cannot pause workflow in {workflow_run.status} status")
         
         # Update workflow run status
@@ -466,6 +600,19 @@ class WorkflowExecutionService:
         
         await self.session.flush()
         
+        # Log workflow pause event
+        log_workflow_event(
+            event=LogEvent.WORKFLOW_PAUSED,
+            message=f"Workflow run {workflow_run_id} paused by user {user_id}: {reason or 'No reason provided'}",
+            workflow_id=workflow_run_id,
+            user_id=str(user_id),
+            extra={
+                'pause_reason': reason,
+                'previous_status': workflow_run.status,
+                'new_status': 'paused'
+            }
+        )
+        
         # If using Temporal, send pause signal
         if self.temporal_client:
             try:
@@ -475,11 +622,20 @@ class WorkflowExecutionService:
                 await handle.signal("pause_workflow", {"reason": reason})
             except Exception as e:
                 # Log but don't fail - workflow might not be in Temporal
-                import logging
-                logging.warning(f"Could not pause Temporal workflow: {e}")
+                self.service_logger.log_external_service_call(
+                    service_name="temporal",
+                    operation="pause_workflow",
+                    success=False,
+                    error=str(e)
+                )
         
         return True
     
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="WorkflowRun",
+        performance_threshold_ms=2000
+    )
     async def resume_workflow(
         self,
         workflow_run_id: UUID,
@@ -498,9 +654,21 @@ class WorkflowExecutionService:
         workflow_run = await self._run_repo.get_by_id(workflow_run_id)
         
         if not workflow_run:
+            self.service_logger.log_validation_error(
+                field="workflow_run_id",
+                value=str(workflow_run_id),
+                rule="workflow_run_exists",
+                entity_type="WorkflowRun"
+            )
             raise ValueError(f"Workflow run {workflow_run_id} not found")
         
         if workflow_run.status != 'paused':
+            self.service_logger.log_business_rule_violation(
+                rule="workflow_must_be_paused_to_resume",
+                entity_type="WorkflowRun",
+                entity_id=workflow_run_id,
+                context={"current_status": workflow_run.status, "required_status": "paused"}
+            )
             raise ValueError(f"Workflow is not paused (status: {workflow_run.status})")
         
         # Update workflow run status
@@ -513,6 +681,18 @@ class WorkflowExecutionService:
         
         await self.session.flush()
         
+        # Log workflow resume event
+        log_workflow_event(
+            event=LogEvent.WORKFLOW_RESUMED,
+            message=f"Workflow run {workflow_run_id} resumed by user {user_id}",
+            workflow_id=workflow_run_id,
+            user_id=str(user_id),
+            extra={
+                'previous_status': 'paused',
+                'new_status': 'running'
+            }
+        )
+        
         # If using Temporal, send resume signal
         if self.temporal_client:
             try:
@@ -522,8 +702,12 @@ class WorkflowExecutionService:
                 await handle.signal("resume_workflow", {})
             except Exception as e:
                 # Log but don't fail - workflow might not be in Temporal
-                import logging
-                logging.warning(f"Could not resume Temporal workflow: {e}")
+                self.service_logger.log_external_service_call(
+                    service_name="temporal",
+                    operation="resume_workflow",
+                    success=False,
+                    error=str(e)
+                )
         
         return True
     
@@ -575,6 +759,11 @@ class WorkflowExecutionService:
         """
         return await self._step_repo.get_by_id(step_run_id)
     
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="WorkflowRun",
+        performance_threshold_ms=3000
+    )
     async def get_enhanced_workflow_run(self, run_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get enhanced workflow run with user details and calculated fields.
@@ -648,8 +837,14 @@ class WorkflowExecutionService:
             )
             
         except Exception as e:
-            import logging
-            logging.error(f"Failed to get enhanced workflow run: {e}", exc_info=True)
+            self.logger.error(
+                f"Failed to get enhanced workflow run: {e}",
+                exc_info=True,
+                extra={
+                    'run_id': str(run_id),
+                    'error_type': type(e).__name__
+                }
+            )
             return ServiceResult.error_result(
                 message="Failed to get enhanced workflow run",
                 errors=[f"System error: {str(e)}"],
@@ -856,6 +1051,11 @@ class WorkflowExecutionService:
             error=error
         )
     
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="WorkflowRun",
+        performance_threshold_ms=2000
+    )
     async def cancel_workflow_with_reason(
         self,
         run_id: UUID,
@@ -878,10 +1078,25 @@ class WorkflowExecutionService:
         # Get the workflow run
         workflow_run = await self.get_workflow_run(run_id)
         if not workflow_run:
+            self.service_logger.log_validation_error(
+                field="workflow_run_id",
+                value=str(run_id),
+                rule="workflow_run_exists",
+                entity_type="WorkflowRun"
+            )
             return None
         
         # Verify run can be cancelled
         if workflow_run.status not in ["pending", "running", "paused"]:
+            self.service_logger.log_business_rule_violation(
+                rule="workflow_must_be_active_to_cancel",
+                entity_type="WorkflowRun",
+                entity_id=run_id,
+                context={
+                    "current_status": workflow_run.status,
+                    "allowed_statuses": ["pending", "running", "paused"]
+                }
+            )
             raise ValidationException(
                 f"Cannot cancel run with status: {workflow_run.status}"
             )
@@ -903,6 +1118,33 @@ class WorkflowExecutionService:
                 "cancelled_at": datetime.now().isoformat(),
                 "reason": reason
             }
+            
+            # Log workflow cancellation event
+            log_workflow_event(
+                event=LogEvent.WORKFLOW_CANCELLED,
+                message=f"Workflow run {run_id} cancelled by {cancelled_by_email}: {reason}",
+                workflow_id=run_id,
+                user_id=str(cancelled_by_user_id),
+                extra={
+                    'cancellation_reason': reason,
+                    'cancelled_by_email': cancelled_by_email,
+                    'previous_status': workflow_run.status,
+                    'new_status': 'cancelled'
+                }
+            )
+            
+            # Log audit trail for cancellation
+            log_audit_trail(
+                action="CANCEL",
+                entity_type="WorkflowRun",
+                entity_id=run_id,
+                user_id=cancelled_by_user_id,
+                changes={
+                    "status": {"old": workflow_run.status, "new": "cancelled"},
+                    "cancellation_reason": reason,
+                    "cancelled_by": cancelled_by_email
+                }
+            )
             
             # Context update committed with service transaction
         

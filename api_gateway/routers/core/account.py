@@ -6,7 +6,7 @@ Account management with complete UnifiedHandler integration.
 
 from typing import Dict, Any, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, Request
+from fastapi import APIRouter, Query, Body, Request, Depends
 
 from api_gateway.dependencies.unified_handler import (
     UnifiedHandler,

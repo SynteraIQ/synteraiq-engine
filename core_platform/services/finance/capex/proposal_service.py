@@ -26,14 +26,42 @@ from core_platform.repositories.workflow import WorkflowRunRepository
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
-from core_platform.utils.logging import get_logger, log_timing
+from core_platform.utils.logging import (
+    get_logger, 
+    log_timing,
+    LogEvent,
+    log_proposal_event,
+    log_audit_trail,
+    log_security_event,
+    LogLevel
+)
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    log_service_operation,
+    logged_service_method
+)
 from core_platform.exceptions.business import (
     ValidationException,
     ResourceNotFoundException,
     DuplicateResourceException
 )
+from core_platform.exceptions.enhanced import (
+    EnhancedException,
+    ErrorContext,
+    with_error_context,
+    with_retry
+)
 
 logger = get_logger(__name__)
+
+
+class CapExProposalBusinessEvents:
+    """Standardized business events for CapEx proposals."""
+    PROPOSAL_CREATED = LogEvent.PROPOSAL_CREATED
+    PROPOSAL_SUBMITTED = LogEvent.PROPOSAL_SUBMITTED
+    PROPOSAL_APPROVED = LogEvent.PROPOSAL_APPROVED
+    PROPOSAL_REJECTED = LogEvent.PROPOSAL_REJECTED
 
 
 # Configuration constants (should move to settings)
@@ -55,6 +83,9 @@ class CapExProposalService(BaseService):
         self._proposal_repo = CapExProposalRepository(session)
         self._aop_repo = AOPProjectRepository(session)
         self._workflow_repo = WorkflowRunRepository(session)
+        
+        # Initialize service-specific logger
+        self.service_logger = create_service_logger("capex_proposal")
     
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -64,38 +95,114 @@ class CapExProposalService(BaseService):
     # Validation Methods
     # ========================================
     
+    @with_error_context(
+        operation="validate_proposal_amount",
+        capture_input=True,
+        capture_performance=True
+    )
     async def _validate_proposal_amount(
         self,
         amount: Decimal,
         category: str,
-        aop_project_id: Optional[UUID] = None
+        aop_project_id: Optional[UUID] = None,
+        user_id: Optional[UUID] = None
     ) -> None:
         """
-        Validate proposal amount against business rules.
+        Validate proposal amount against business rules with comprehensive logging.
         
         Args:
             amount: Proposal amount
             category: Proposal category (budgeted/unbudgeted)
             aop_project_id: Optional AOP project for budgeted proposals
+            user_id: User performing the validation (for logging)
             
         Raises:
             ValidationException: If amount validation fails
         """
+        # Log validation attempt
+        self.service_logger.logger.debug(
+            f"Validating proposal amount: {amount} for category {category}",
+            extra={
+                'amount': float(amount),
+                'category': category,
+                'aop_project_id': str(aop_project_id) if aop_project_id else None,
+                'user_id': str(user_id) if user_id else None
+            }
+        )
+        
+        # Basic amount validation
         if amount < MIN_PROPOSAL_AMOUNT:
-            raise ValidationException(f"Amount must be at least {MIN_PROPOSAL_AMOUNT}")
+            self.service_logger.log_validation_error(
+                field='amount',
+                value=amount,
+                rule=f'minimum_amount_{MIN_PROPOSAL_AMOUNT}',
+                entity_type='CapExProposal'
+            )
+            raise ValidationException(f"Amount must be at least {MIN_PROPOSAL_AMOUNT}", field='amount')
         
         if amount > MAX_PROPOSAL_AMOUNT:
-            raise ValidationException(f"Amount exceeds maximum of {MAX_PROPOSAL_AMOUNT}")
+            self.service_logger.log_validation_error(
+                field='amount',
+                value=amount,
+                rule=f'maximum_amount_{MAX_PROPOSAL_AMOUNT}',
+                entity_type='CapExProposal'
+            )
+            raise ValidationException(f"Amount exceeds maximum of {MAX_PROPOSAL_AMOUNT}", field='amount')
         
         # For budgeted proposals, check against AOP budget if available
         if category == "budgeted" and aop_project_id:
-            aop_project = await self._aop_repo.get_by_id(aop_project_id)
-            if aop_project and hasattr(aop_project, 'total_allocated'):
-                available_budget = aop_project.total_allocated - (aop_project.total_current_plan or 0)
-                if amount > available_budget:
-                    raise ValidationException(
-                        f"Amount exceeds available AOP budget of {available_budget}"
+            try:
+                aop_project = await self._aop_repo.get_by_id(aop_project_id)
+                if aop_project and hasattr(aop_project, 'total_allocated'):
+                    available_budget = aop_project.total_allocated - (aop_project.total_current_plan or 0)
+                    
+                    if amount > available_budget:
+                        self.service_logger.log_business_rule_violation(
+                            rule="aop_budget_limit",
+                            entity_type="CapExProposal",
+                            context={
+                                'requested_amount': float(amount),
+                                'available_budget': float(available_budget),
+                                'aop_project_id': str(aop_project_id),
+                                'total_allocated': float(aop_project.total_allocated),
+                                'current_plan': float(aop_project.total_current_plan or 0)
+                            }
+                        )
+                        raise ValidationException(
+                            f"Amount exceeds available AOP budget of {available_budget}",
+                            field='amount'
+                        )
+                    
+                    # Log successful budget validation
+                    self.service_logger.logger.info(
+                        f"AOP budget validation passed: {amount} <= {available_budget}",
+                        extra={
+                            'aop_project_id': str(aop_project_id),
+                            'requested_amount': float(amount),
+                            'available_budget': float(available_budget)
+                        }
                     )
+                    
+            except Exception as e:
+                # Log AOP validation error but don't fail the entire validation
+                self.service_logger.logger.error(
+                    f"Failed to validate against AOP budget: {str(e)}",
+                    extra={
+                        'aop_project_id': str(aop_project_id),
+                        'error_type': type(e).__name__
+                    }
+                )
+                # Continue without AOP validation for now
+        
+        # Log successful validation
+        self.service_logger.logger.debug(
+            f"Proposal amount validation successful: {amount}",
+            extra={
+                'amount': float(amount),
+                'category': category,
+                'validation_passed': True
+            }
+        )
     
     async def _validate_proposal_number_unique(
         self,
@@ -354,6 +461,13 @@ class CapExProposalService(BaseService):
         self.logger.info("No department resolved, allowing None for maximum flexibility")
         return None
 
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="CapExProposal",
+        with_retry_on_failure=False,
+        capture_input=False,  # Already captured in create_proposal_data
+        performance_threshold_ms=5000
+    )
     @transactional()
     async def create_proposal(
         self,
@@ -371,7 +485,7 @@ class CapExProposalService(BaseService):
         department_name: Optional[str] = None,
         **additional_data
     ) -> CapExProposal:
-        """Create a new CapEx proposal"""
+        """Create a new CapEx proposal with comprehensive logging and error handling."""
         
         # Generate proposal number if not provided
         proposal_no = additional_data.get('proposal_no')
@@ -379,6 +493,15 @@ class CapExProposalService(BaseService):
             # Simple generation: CPX-YYYY-MM-XXXX
             now = datetime.now()
             proposal_no = f"CPX-{now.year}-{now.month:02d}-{now.microsecond % 10000:04d}"
+            
+            self.service_logger.logger.debug(
+                f"Generated proposal number: {proposal_no}",
+                extra={
+                    'generated_proposal_no': proposal_no,
+                    'workspace_id': str(workspace_id),
+                    'created_by': str(created_by)
+                }
+            )
         
         # Filter out fields that don't exist in the entity or are passed explicitly
         invalid_fields = {
@@ -400,7 +523,17 @@ class CapExProposalService(BaseService):
         result = await session.execute(stmt)
         account_id = result.scalar_one()
         
-        # Smart department resolution
+        # Smart department resolution with logging
+        self.service_logger.logger.debug(
+            "Resolving department for proposal",
+            extra={
+                'provided_department_id': str(department_id) if department_id else None,
+                'provided_department_name': department_name,
+                'category': category,
+                'aop_project_id': str(aop_project_id) if aop_project_id else None
+            }
+        )
+        
         resolved_department_id = await self.resolve_department_id(
             session=session,
             account_id=account_id,
@@ -410,6 +543,16 @@ class CapExProposalService(BaseService):
             category=category,
             aop_project_id=aop_project_id
         )
+        
+        if resolved_department_id != department_id:
+            self.service_logger.logger.info(
+                f"Department resolution: {department_id} -> {resolved_department_id}",
+                extra={
+                    'original_department_id': str(department_id) if department_id else None,
+                    'resolved_department_id': str(resolved_department_id) if resolved_department_id else None,
+                    'resolution_method': 'smart_resolution'
+                }
+            )
         
         proposal = CapExProposal(
             name=name,  # Correct field name
@@ -737,7 +880,13 @@ class CapExProposalService(BaseService):
         
         return proposal
     
-    @log_timing("submit_proposal")
+    @logged_service_method(
+        operation=ServiceOperation.SUBMIT,
+        entity_type="CapExProposal",
+        with_retry_on_failure=False,  # Don't retry submissions
+        capture_input=True,
+        performance_threshold_ms=8000  # Submissions can be complex
+    )
     async def submit_proposal(
         self,
         proposal_id: UUID,
@@ -745,7 +894,7 @@ class CapExProposalService(BaseService):
         notes: Optional[str] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Submit a proposal for approval workflow.
+        Submit a proposal for approval workflow with comprehensive logging.
         
         Args:
             proposal_id: UUID of the proposal to submit
@@ -755,12 +904,15 @@ class CapExProposalService(BaseService):
         Returns:
             ServiceResult with submission status and data
         """
-        logger.info(
-            f"Submitting proposal for approval",
+        # Enhanced logging for proposal submission
+        self.service_logger.logger.info(
+            f"Submitting proposal {proposal_id} for approval",
+            event=CapExProposalBusinessEvents.PROPOSAL_SUBMITTED,
             extra={
                 'proposal_id': str(proposal_id),
                 'user_id': str(user_id),
-                'has_notes': bool(notes)
+                'has_notes': bool(notes),
+                'notes_length': len(notes) if notes else 0
             }
         )
         
@@ -774,8 +926,20 @@ class CapExProposalService(BaseService):
                     metadata={"proposal_id": str(proposal_id)}
                 )
             
-            # Validate proposal can be submitted
+            # Validate proposal can be submitted with detailed logging
             if proposal.status != "draft":
+                self.service_logger.log_business_rule_violation(
+                    rule="proposal_must_be_draft_for_submission",
+                    entity_type="CapExProposal",
+                    entity_id=proposal_id,
+                    context={
+                        'current_status': proposal.status,
+                        'expected_status': 'draft',
+                        'user_id': str(user_id),
+                        'submission_attempt_count': proposal.submission_count or 0
+                    }
+                )
+                
                 return ServiceResult.error_result(
                     message=f"Can only submit draft proposals. Current status: {proposal.status}",
                     errors=["INVALID_STATUS"],
@@ -798,11 +962,25 @@ class CapExProposalService(BaseService):
             try:
                 await self._validate_required_fields(proposal_data, for_submission=True)
             except ValidationException as e:
+                self.service_logger.log_validation_error(
+                    field='required_fields_for_submission',
+                    value=proposal_data,
+                    rule='complete_submission_data',
+                    entity_type='CapExProposal'
+                )
+                
                 return ServiceResult.error_result(
                     message=str(e),
                     errors=["MISSING_REQUIRED_FIELDS"],
                     metadata={"proposal_id": str(proposal_id)}
                 )
+            
+            # Capture original state for audit
+            original_state = {
+                'status': proposal.status,
+                'is_locked': proposal.is_locked,
+                'submission_count': proposal.submission_count or 0
+            }
             
             # Update proposal status and submission details
             proposal.status = "pending_approval"
@@ -821,7 +999,51 @@ class CapExProposalService(BaseService):
             proposal.locked_at = datetime.now()
             proposal.lock_reason = "Submitted for approval"
             
+            # Log state changes before flush
+            self.service_logger.logger.info(
+                f"Updating proposal status: {original_state['status']} -> pending_approval",
+                extra={
+                    'proposal_id': str(proposal_id),
+                    'original_status': original_state['status'],
+                    'new_status': 'pending_approval',
+                    'submission_count': proposal.submission_count,
+                    'locked': True
+                }
+            )
+            
             await self.session.flush()
+            
+            # Log business event and audit trail
+            log_proposal_event(
+                event=CapExProposalBusinessEvents.PROPOSAL_SUBMITTED,
+                message=f"Proposal {proposal.proposal_no} submitted for approval",
+                proposal_id=proposal.id,
+                user_id=user_id,
+                extra={
+                    'proposal_no': proposal.proposal_no,
+                    'amount': float(proposal.amount),
+                    'category': proposal.category,
+                    'submission_count': proposal.submission_count,
+                    'has_notes': bool(notes)
+                }
+            )
+            
+            log_audit_trail(
+                action="SUBMIT",
+                entity_type="CapExProposal",
+                entity_id=proposal.id,
+                user_id=user_id,
+                changes={
+                    'status': {'old': original_state['status'], 'new': 'pending_approval'},
+                    'is_locked': {'old': original_state['is_locked'], 'new': True},
+                    'submission_count': {'old': original_state['submission_count'], 'new': proposal.submission_count},
+                    'submitted_at': {'old': None, 'new': proposal.submitted_at.isoformat()}
+                },
+                extra={
+                    'submission_notes': bool(notes),
+                    'lock_reason': proposal.lock_reason
+                }
+            )
             
             # Prepare response data
             result_data = {
@@ -836,12 +1058,16 @@ class CapExProposalService(BaseService):
                 }
             }
             
-            logger.info(
+            # Final success logging
+            self.service_logger.logger.info(
                 f"Proposal submitted successfully: {proposal.proposal_no}",
                 extra={
                     'proposal_id': str(proposal_id),
                     'proposal_no': proposal.proposal_no,
-                    'status': proposal.status
+                    'status': proposal.status,
+                    'submission_count': proposal.submission_count,
+                    'is_locked': proposal.is_locked,
+                    'operation_success': True
                 }
             )
             
@@ -856,7 +1082,19 @@ class CapExProposalService(BaseService):
             )
             
         except Exception as e:
+            # Enhanced error logging with context
+            self.service_logger.logger.error(
+                f"Error submitting proposal {proposal_id}: {str(e)}",
+                extra={
+                    'proposal_id': str(proposal_id),
+                    'user_id': str(user_id),
+                    'error_type': type(e).__name__,
+                    'operation': 'submit_proposal',
+                    'has_notes': bool(notes)
+                }
+            )
             logger.error(f"Error submitting proposal: {e}", exc_info=True)
+            
             return ServiceResult.error_result(
                 message="Failed to submit proposal",
                 errors=["SYSTEM_ERROR"],
@@ -866,6 +1104,13 @@ class CapExProposalService(BaseService):
                 }
             )
     
+    @logged_service_method(
+        operation=ServiceOperation.APPROVE,
+        entity_type="CapExProposal",
+        with_retry_on_failure=False,  # Don't retry approvals
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     @transactional()
     async def approve_proposal(
         self,
@@ -895,6 +1140,13 @@ class CapExProposalService(BaseService):
         
         return proposal
     
+    @logged_service_method(
+        operation=ServiceOperation.REJECT,
+        entity_type="CapExProposal",
+        with_retry_on_failure=False,  # Don't retry rejections
+        capture_input=True,
+        performance_threshold_ms=2000
+    )
     @transactional()
     async def reject_proposal(
         self,
@@ -903,22 +1155,97 @@ class CapExProposalService(BaseService):
         rejection_reason: str,
         rejected_by: UUID
     ) -> Optional[CapExProposal]:
-        """Reject a CapEx proposal"""
+        """Reject a CapEx proposal with comprehensive logging and validation."""
+        
+        # Log rejection attempt
+        self.service_logger.logger.info(
+            f"Attempting to reject proposal {proposal_id}",
+            extra={
+                'proposal_id': str(proposal_id),
+                'rejected_by': str(rejected_by),
+                'rejection_reason_length': len(rejection_reason)
+            }
+        )
         
         stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
         result = await session.execute(stmt)
         proposal = result.scalar_one_or_none()
         
         if not proposal:
+            self.service_logger.logger.warning(
+                f"Rejection failed - proposal not found: {proposal_id}",
+                extra={'proposal_id': str(proposal_id), 'rejected_by': str(rejected_by)}
+            )
             return None
         
+        # Validate proposal status
         if proposal.status not in ["submitted", "under_review"]:
+            self.service_logger.log_business_rule_violation(
+                rule="proposal_rejection_status_validation",
+                entity_type="CapExProposal",
+                entity_id=proposal_id,
+                context={
+                    'current_status': proposal.status,
+                    'expected_statuses': ["submitted", "under_review"],
+                    'rejected_by': str(rejected_by)
+                }
+            )
             raise ValueError(f"Cannot reject proposal in {proposal.status} status")
         
+        # Capture original status for audit
+        original_status = proposal.status
+        
+        # Update proposal with rejection details
         proposal.status = "rejected"
         proposal.rejection_reason = rejection_reason
-        proposal.rejected_at = None  # Will be set by database trigger
+        proposal.rejected_at = datetime.now(timezone.utc)
+        proposal.rejected_by = rejected_by
         proposal.updated_by = rejected_by
+        
+        # Unlock the proposal
+        proposal.is_locked = False
+        proposal.locked_by = None
+        proposal.locked_at = None
+        proposal.lock_reason = None
+        
+        # Log business event
+        log_proposal_event(
+            event=CapExProposalBusinessEvents.PROPOSAL_REJECTED,
+            message=f"Proposal {proposal.proposal_no} rejected",
+            proposal_id=proposal.id,
+            user_id=rejected_by,
+            extra={
+                'proposal_no': proposal.proposal_no,
+                'amount': float(proposal.amount),
+                'rejection_reason_length': len(rejection_reason)
+            }
+        )
+        
+        # Log audit trail
+        log_audit_trail(
+            action="REJECT",
+            entity_type="CapExProposal",
+            entity_id=proposal.id,
+            user_id=rejected_by,
+            changes={
+                'status': {'old': original_status, 'new': 'rejected'},
+                'is_locked': {'old': True, 'new': False},
+                'rejected_at': {'old': None, 'new': proposal.rejected_at.isoformat()}
+            },
+            extra={
+                'rejection_reason_provided': bool(rejection_reason),
+                'rejection_reason_length': len(rejection_reason)
+            }
+        )
+        
+        self.service_logger.logger.info(
+            f"Proposal {proposal.proposal_no} rejected successfully",
+            extra={
+                'proposal_id': str(proposal_id),
+                'proposal_no': proposal.proposal_no,
+                'rejected_by': str(rejected_by)
+            }
+        )
         
         return proposal
     

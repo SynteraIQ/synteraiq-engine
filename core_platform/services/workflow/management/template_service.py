@@ -5,7 +5,7 @@ Manages versioned, reusable workflow templates.
 Templates define the structure, definitions use them with specific configurations.
 """
 
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
 from datetime import datetime
 import logging
@@ -15,12 +15,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
 from core_platform.entities.workflow import WorkflowTemplate
+from core_platform.repositories import WorkflowTemplateRepository
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.transaction import transactional
+from core_platform.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+# Configuration constants
+DEFAULT_TEMPLATE_VERSION = "1.0.0"
+MAX_TEMPLATE_NAME_LENGTH = 100
+MAX_TEMPLATE_DESCRIPTION_LENGTH = 500
+VALID_VERSION_TYPES = ["major", "minor", "patch"]
+VALID_TEMPLATE_CATEGORIES = ["finance/capex", "finance/budget", "hr/approval", "legal/contract"]
+MAX_APPROVAL_TIMEOUT_HOURS = 240  # 10 days
+DEFAULT_APPROVAL_TIMEOUT_HOURS = 48
+MAX_REALLOCATION_PROJECTS = 5
+MAX_DONATION_PERCENTAGE = 50
+MAX_REVISIONS_ALLOWED = 2
+JUSTIFICATION_MIN_LENGTH = 500
 
 
-class WorkflowTemplateService:
+class WorkflowTemplateService(BaseService):
     """
     Service for managing workflow templates.
     
@@ -31,15 +48,19 @@ class WorkflowTemplateService:
     """
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session)
+        self._repository = WorkflowTemplateRepository(session)
+    
+    def get_service_name(self) -> str:
+        """Required by BaseService"""
+        return "WorkflowTemplateService"
     
     @transactional()
     async def create_core_templates(
         self,
         account_id: UUID,
-        created_by: UUID,
-        session: Optional[AsyncSession] = None
-    ) -> List[WorkflowTemplate]:
+        created_by: UUID
+    ) -> ServiceResult[List[WorkflowTemplate]]:
         """
         Create core workflow templates for CapEx approvals.
         
@@ -69,7 +90,15 @@ class WorkflowTemplateService:
         )
         templates.append(xutil)
         
-        return templates
+        return ServiceResult.success_result(
+            message=f"Created {len(templates)} core workflow templates",
+            data=templates,
+            metadata={
+                "account_id": str(account_id),
+                "templates_created": len(templates),
+                "template_types": ["budgeted_capex", "unbudgeted_capex", "cross_utilization"]
+            }
+        )
     
     async def create_budgeted_capex_template(
         self,
@@ -90,7 +119,7 @@ class WorkflowTemplateService:
             "template_code": "WF_CAPEX_BUDGETED",
             "name": "Budgeted CapEx Approval Workflow",
             "description": "Approval workflow for budgeted projects with automatic cross-utilization",
-            "version": "1.0.0",
+            "version": DEFAULT_TEMPLATE_VERSION,
             "category": "finance/capex",
             
             # Workflow structure
@@ -251,11 +280,17 @@ class WorkflowTemplateService:
             is_published=True  # Mark as published so it can be found
         )
         
-        self.session.add(template)
-        # Commit handled by transaction decorator
+        created_template = await self._repository.create(template)
         
-        logger.info(f"Created WF_CAPEX_BUDGETED template: {template.slug}")
-        return template
+        logger.info(
+            "Created WF_CAPEX_BUDGETED template",
+            extra={
+                "template_id": str(created_template.id),
+                "template_slug": created_template.slug,
+                "account_id": str(account_id)
+            }
+        )
+        return created_template
     
     async def create_unbudgeted_capex_template(
         self,
@@ -276,7 +311,7 @@ class WorkflowTemplateService:
             "template_code": "WF_CAPEX_UNBUDGETED",
             "name": "Unbudgeted CapEx Approval Workflow",
             "description": "Stricter approval workflow for unbudgeted projects",
-            "version": "1.0.0",
+            "version": DEFAULT_TEMPLATE_VERSION,
             "category": "finance/capex",
             
             "workflow": {
@@ -289,7 +324,7 @@ class WorkflowTemplateService:
                         "name": "Validate Business Justification",
                         "description": "Ensure strong justification for unbudgeted expense",
                         "validations": [
-                            {"field": "justification", "required": True, "min_length": 500},
+                            {"field": "justification", "required": True, "min_length": JUSTIFICATION_MIN_LENGTH},
                             {"field": "roi_analysis", "required": True},
                             {"field": "attachments", "required": True, "min_count": 1}
                         ],
@@ -380,7 +415,7 @@ class WorkflowTemplateService:
                 "strict_mode": True,
                 "require_unanimous": False,
                 "allow_revision": True,
-                "max_revisions": 2,
+                "max_revisions": MAX_REVISIONS_ALLOWED,
                 "highlight_unbudgeted": True,
                 "escalate_on_timeout": True
             },
@@ -406,11 +441,17 @@ class WorkflowTemplateService:
             is_published=True  # Mark as published so it can be found
         )
         
-        self.session.add(template)
-        # Commit handled by transaction decorator
+        created_template = await self._repository.create(template)
         
-        logger.info(f"Created WF_CAPEX_UNBUDGETED template: {template.slug}")
-        return template
+        logger.info(
+            "Created WF_CAPEX_UNBUDGETED template",
+            extra={
+                "template_id": str(created_template.id),
+                "template_slug": created_template.slug,
+                "account_id": str(account_id)
+            }
+        )
+        return created_template
     
     async def create_cross_utilization_activity(
         self,
@@ -432,7 +473,7 @@ class WorkflowTemplateService:
             "template_code": "ACT_XUTIL",
             "name": "Cross-Utilization Activity",
             "description": "Reusable activity for budget reallocation",
-            "version": "1.0.0",
+            "version": DEFAULT_TEMPLATE_VERSION,
             "category": "finance/budget",
             "type": "subprocess",  # This is a subprocess, not a full workflow
             
@@ -457,13 +498,13 @@ class WorkflowTemplateService:
                         "assignee": "department_hod",
                         "ui_component": "ProjectReallocationSelector",
                         "constraints": {
-                            "max_projects": 5,
+                            "max_projects": MAX_REALLOCATION_PROJECTS,
                             "department_filter": "same_as_requester",
                             "exclude_critical": True,
                             "show_available_budget": True,
-                            "max_donation_percentage": 50
+                            "max_donation_percentage": MAX_DONATION_PERCENTAGE
                         },
-                        "timeout": 48,
+                        "timeout": DEFAULT_APPROVAL_TIMEOUT_HOURS,
                         "on_complete": "validate_phase1",
                         "on_timeout": "escalate_to_phase2"
                     },
@@ -516,7 +557,7 @@ class WorkflowTemplateService:
                         "assignee": "finance_controller",
                         "ui_component": "CrossDepartmentReallocationSelector",
                         "constraints": {
-                            "max_projects": 5,
+                            "max_projects": MAX_REALLOCATION_PROJECTS,
                             "department_filter": "different_from_requester",
                             "require_justification": True,
                             "show_department_impact": True
@@ -625,18 +666,24 @@ class WorkflowTemplateService:
             is_published=True  # Mark as published so it can be found
         )
         
-        self.session.add(template)
-        # Commit handled by transaction decorator
+        created_template = await self._repository.create(template)
         
-        logger.info(f"Created ACT_XUTIL activity template: {template.slug}")
-        return template
+        logger.info(
+            "Created ACT_XUTIL activity template",
+            extra={
+                "template_id": str(created_template.id),
+                "template_slug": created_template.slug,
+                "account_id": str(account_id)
+            }
+        )
+        return created_template
     
     async def get_template_by_code(
         self,
         template_code: str,
         account_id: UUID,
         version: Optional[str] = None
-    ) -> Optional[WorkflowTemplate]:
+    ) -> ServiceResult[Optional[WorkflowTemplate]]:
         """Get workflow template by code and optional version."""
         stmt = select(WorkflowTemplate).where(
             and_(
@@ -652,16 +699,42 @@ class WorkflowTemplateService:
             # Get latest version
             stmt = stmt.order_by(WorkflowTemplate.created_at.desc())
         
-        result = await self.session.execute(stmt.limit(1))
-        return result.scalar_one_or_none()
+        try:
+            result = await self.session.execute(stmt.limit(1))
+            template = result.scalar_one_or_none()
+            
+            if template:
+                return ServiceResult.success_result(
+                    message="Template found",
+                    data=template,
+                    metadata={"template_code": template_code, "version": version or "latest"}
+                )
+            else:
+                return ServiceResult.error_result(
+                    message="Template not found",
+                    errors=[f"No template found with code '{template_code}'"],
+                    metadata={"template_code": template_code, "account_id": str(account_id)}
+                )
+        except Exception as e:
+            logger.error(
+                "Error retrieving template by code",
+                extra={"template_code": template_code, "account_id": str(account_id), "error": str(e)},
+                exc_info=True
+            )
+            return ServiceResult.error_result(
+                message="Failed to retrieve template",
+                errors=[str(e)],
+                metadata={"template_code": template_code}
+            )
     
+    @transactional()
     async def create_new_version(
         self,
         template_id: UUID,
         changes: Dict[str, Any],
         created_by: UUID,
-        version_type: str = "minor"  # major, minor, patch
-    ) -> WorkflowTemplate:
+        version_type: str = "minor"
+    ) -> ServiceResult[WorkflowTemplate]:
         """
         Create a new version of an existing template.
         
@@ -674,57 +747,97 @@ class WorkflowTemplateService:
         Returns:
             New template version
         """
-        # Get existing template
-        stmt = select(WorkflowTemplate).where(WorkflowTemplate.id == template_id)
-        result = await self.session.execute(stmt)
-        existing = result.scalar_one_or_none()
+        try:
+            # Validate version type
+            if version_type not in VALID_VERSION_TYPES:
+                return ServiceResult.error_result(
+                    message="Invalid version type",
+                    errors=[f"Version type must be one of: {VALID_VERSION_TYPES}"],
+                    metadata={"provided_version_type": version_type}
+                )
+            
+            # Get existing template
+            existing = await self._repository.get_by_id(template_id)
+            if not existing:
+                return ServiceResult.error_result(
+                    message="Template not found",
+                    errors=[f"Template {template_id} not found"],
+                    metadata={"template_id": str(template_id)}
+                )
+            
+            # Parse and increment version
+            version_parts = existing.version.split('.')
+            major = int(version_parts[0])
+            minor = int(version_parts[1]) if len(version_parts) > 1 else 0
+            patch = int(version_parts[2]) if len(version_parts) > 2 else 0
+            
+            if version_type == "major":
+                major += 1
+                minor = 0
+                patch = 0
+            elif version_type == "minor":
+                minor += 1
+                patch = 0
+            else:  # patch
+                patch += 1
+            
+            new_version = f"{major}.{minor}.{patch}"
+            
+            # Create new template version
+            new_template = WorkflowTemplate(
+                id=uuid4(),
+                account_id=existing.account_id,
+                slug=existing.slug,
+                name=existing.name,
+                description=changes.get('description', existing.description),
+                domain=existing.domain,
+                category=existing.category,
+                template_schema={**existing.template_schema, **changes.get('schema_changes', {})},
+                version=new_version,
+                created_by=created_by,
+                is_published=False  # New versions start as draft
+            )
         
-        if not existing:
-            raise ValueError(f"Template {template_id} not found")
-        
-        # Parse and increment version
-        version_parts = existing.version.split('.')
-        major = int(version_parts[0])
-        minor = int(version_parts[1]) if len(version_parts) > 1 else 0
-        patch = int(version_parts[2]) if len(version_parts) > 2 else 0
-        
-        if version_type == "major":
-            major += 1
-            minor = 0
-            patch = 0
-        elif version_type == "minor":
-            minor += 1
-            patch = 0
-        else:  # patch
-            patch += 1
-        
-        new_version = f"{major}.{minor}.{patch}"
-        
-        # Create new template version
-        new_template = WorkflowTemplate(
-            id=uuid4(),
-            account_id=existing.account_id,
-            slug=existing.slug,
-            name=existing.name,
-            description=changes.get('description', existing.description),
-            domain=existing.domain,
-            category=existing.category,
-            template_schema={**existing.template_schema, **changes.get('schema_changes', {})},
-            version=new_version,
-            created_by=created_by,
-            is_published=False  # New versions start as draft
-        )
-        
-        self.session.add(new_template)
-        # Commit handled by caller
-        
-        logger.info(f"Created new version {new_version} of template {existing.name}")
-        return new_template
+            created_template = await self._repository.create(new_template)
+            
+            logger.info(
+                "Created new template version",
+                extra={
+                    "original_template_id": str(template_id),
+                    "new_template_id": str(created_template.id),
+                    "old_version": existing.version,
+                    "new_version": new_version,
+                    "version_type": version_type
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message=f"Created new version {new_version} of template {existing.name}",
+                data=created_template,
+                metadata={
+                    "original_version": existing.version,
+                    "new_version": new_version,
+                    "version_type": version_type,
+                    "changes_applied": len(changes)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(
+                "Error creating template version",
+                extra={"template_id": str(template_id), "version_type": version_type, "error": str(e)},
+                exc_info=True
+            )
+            return ServiceResult.error_result(
+                message="Failed to create new template version",
+                errors=[str(e)],
+                metadata={"template_id": str(template_id)}
+            )
     
     async def get_published_templates(
         self,
         account_id: UUID
-    ) -> List[WorkflowTemplate]:
+    ) -> ServiceResult[List[WorkflowTemplate]]:
         """
         Get all published templates for an account.
         
@@ -742,5 +855,27 @@ class WorkflowTemplateService:
             )
         )
         
-        result = await self.session.execute(stmt)
-        return result.scalars().all()
+        try:
+            result = await self.session.execute(stmt)
+            templates = result.scalars().all()
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(templates)} published templates",
+                data=templates,
+                metadata={
+                    "account_id": str(account_id),
+                    "template_count": len(templates)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(
+                "Error retrieving published templates",
+                extra={"account_id": str(account_id), "error": str(e)},
+                exc_info=True
+            )
+            return ServiceResult.error_result(
+                message="Failed to retrieve published templates",
+                errors=[str(e)],
+                metadata={"account_id": str(account_id)}
+            )

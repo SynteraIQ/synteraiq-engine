@@ -60,14 +60,17 @@ class WorkflowInitializationService:
         
         try:
             # Step 1: Create workflow templates for the account
-            templates = await self.template_service.create_core_templates(
+            templates_result = await self.template_service.create_core_templates(
                 account_id=account_id,
-                created_by=created_by,
-                session=self.session
+                created_by=created_by
             )
-            created_templates = templates
             
-            logger.info(f"Created {len(templates)} workflow templates for account {account_id}")
+            if not templates_result.success:
+                logger.error(f"Failed to create templates: {templates_result.errors}")
+                raise Exception(f"Template creation failed: {templates_result.message}")
+            
+            created_templates = templates_result.data
+            logger.info(f"Created {len(created_templates)} workflow templates for account {account_id}")
             
             # Note: Definitions will be created when workspace is set up
             
@@ -111,59 +114,35 @@ class WorkflowInitializationService:
         
         try:
             # Get account templates
-            templates = await self.template_service.get_published_templates(account_id)
+            templates_result = await self.template_service.get_published_templates(account_id)
             
-            if not templates:
+            if not templates_result.success or not templates_result.data:
                 # Create default templates if none exist
                 logger.warning(f"No templates found for account {account_id}, creating defaults")
-                templates = await self.template_service.create_core_templates(
+                create_result = await self.template_service.create_core_templates(
                     account_id=account_id,
-                    created_by=created_by,
-                    session=self.session
+                    created_by=created_by
                 )
+                if not create_result.success:
+                    raise Exception(f"Failed to create templates: {create_result.message}")
+                templates = create_result.data
+            else:
+                templates = templates_result.data
             
-            # Create workflow definitions from templates
-            for template in templates:
-                if template.domain == "finance" or workspace_type == "default":
-                    # Create a workflow definition from this template
-                    definition = await self.definition_service.create_from_template(
-                        template=template,
-                        workspace_id=workspace_id,
-                        created_by=created_by,
-                        config_overrides=self._get_workspace_config(workspace_type)
-                    )
-                    created_definitions.append(definition)
-                    logger.info(f"Created workflow definition {definition.name} for workspace")
-            
-            # Also create the standard workflows
-            # 1. Budgeted CapEx Workflow
-            budgeted_wf = await self.definition_service.create_budgeted_workflow(
+            # Create default workflow definitions using the available method
+            definitions_result = await self.definition_service.create_default_definitions(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 created_by=created_by
             )
-            if budgeted_wf:
-                created_definitions.append(budgeted_wf)
             
-            # 2. Unbudgeted CapEx Workflow  
-            unbudgeted_wf = await self.definition_service.create_unbudgeted_workflow(
-                account_id=account_id,
-                workspace_id=workspace_id,
-                created_by=created_by
-            )
-            if unbudgeted_wf:
-                created_definitions.append(unbudgeted_wf)
-            
-            # 3. Cross-utilization Workflow
-            cross_util_wf = await self.definition_service.create_cross_utilization_workflow(
-                account_id=account_id,
-                workspace_id=workspace_id,
-                created_by=created_by
-            )
-            if cross_util_wf:
-                created_definitions.append(cross_util_wf)
-            
-            logger.info(f"Created {len(created_definitions)} workflow definitions for workspace")
+            if definitions_result.success:
+                created_definitions = definitions_result.data
+                logger.info(f"Created {len(created_definitions)} workflow definitions for workspace {workspace_id}")
+            else:
+                logger.error(f"Failed to create workflow definitions: {definitions_result.message}")
+                # Don't raise exception - workspace can still function without workflows
+                created_definitions = []
             
             return {
                 "success": True,

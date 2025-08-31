@@ -36,6 +36,7 @@ from .finance.capex.capex_proposal import CapExProposalRepository
 from .workflow.definition import WorkflowDefinitionRepository
 from .workflow.run import WorkflowRunRepository
 from .workflow.step_run import StepRunRepository
+from .workflow.template import WorkflowTemplateRepository
 
 __all__ = [
     # Base classes
@@ -67,4 +68,5 @@ __all__ = [
     "WorkflowDefinitionRepository",
     "WorkflowRunRepository",
     "StepRunRepository",
+    "WorkflowTemplateRepository",
 ]
