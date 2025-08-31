@@ -387,12 +387,12 @@ async def create_proposal(
                             value,
                             required=False
                         )
-                    if validated_file:
-                        files.append(validated_file)
-                        logger.info(
-                            f"File attached: {validated_file.filename}",
-                            extra={"request_id": request_id}
-                        )
+                        if validated_file:
+                            files.append(validated_file)
+                            logger.info(
+                                f"File attached: {validated_file.filename}",
+                                extra={"request_id": request_id}
+                            )
         else:
             # Parse JSON body directly
             try:
