@@ -855,11 +855,11 @@ class CapExProposalService(BaseService):
             "project": {
                 "id": str(aop_project.id),
                 "name": aop_project.name,
-                "budget_total": float(aop_project.budget_total) if aop_project.budget_total else 0,
-                "budget_utilized": float(aop_project.budget_utilized) if aop_project.budget_utilized else 0,
-                "budget_available": float(aop_project.budget_allocated - aop_project.budget_utilized) 
-                    if aop_project.budget_allocated and aop_project.budget_utilized 
-                    else float(aop_project.budget_allocated) if aop_project.budget_allocated else 0
+                "budget_total": float(aop_project.total_allocated) if aop_project.total_allocated else 0,
+                "budget_utilized": float(aop_project.actuals_till_date) if aop_project.actuals_till_date else 0,
+                "budget_available": float(aop_project.total_allocated - aop_project.actuals_till_date) 
+                    if aop_project.total_allocated and aop_project.actuals_till_date 
+                    else float(aop_project.total_allocated) if aop_project.total_allocated else 0
             }
         }
     
