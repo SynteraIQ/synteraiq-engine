@@ -31,8 +31,12 @@ from api_gateway.middleware.cache import add_cache_headers, CacheControl
 
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.capex import CapExProposalService
-from core_platform.services.workflow.workflow_submission_service import WorkflowSubmissionService
-from core_platform.services.core.rbac_service import RbacService
+from core_platform.services.workflow.execution.submission_service import WorkflowSubmissionService
+from core_platform.services.interfaces.service_protocols import ServiceResultStatus
+from api_gateway.middleware.authorization import (
+    PermissionChecker,
+    require_permission
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/proposals", tags=["proposals"])
@@ -50,10 +54,14 @@ router = APIRouter(prefix="/proposals", tags=["proposals"])
 async def list_proposals(
     pagination: PaginationParams = Depends(),
     sort: SortParams = Depends(),
-    status: Optional[str] = Query(None, description="Filter by status"),
+    status_filter: Optional[str] = Query(None, description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
     priority: Optional[str] = Query(None, description="Filter by priority"),
     workspace_id: Optional[str] = Query(None, description="Filter by workspace"),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    
     request_id: str = Depends(get_request_id),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -65,24 +73,11 @@ async def list_proposals(
         extra={"request_id": request_id, "user_id": str(current_user.id)}
     )
     
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.read"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
-    
     # Validate filters
     is_valid, validated_filters, error_msg = ProposalValidator.validate_list_filters(
         page=pagination.page,
         page_size=pagination.page_size,
-        status=status,
+        status=status_filter,
         category=category,
         priority=priority
     )
@@ -116,18 +111,32 @@ async def list_proposals(
         # TODO: Add sort_by and sort_order support to service
     )
     
+    # Handle ServiceResult
+    if not result.success:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": result.message,
+                "errors": result.errors,
+                "code": "SYSTEM_ERROR"
+            }
+        )
+    
+    # Extract data from ServiceResult
+    result_data = result.data
+    
     logger.info(
-        f"Retrieved {len(result.get('proposals', []))} proposals",
+        f"Retrieved {len(result_data.get('proposals', []))} proposals",
         extra={"request_id": request_id}
     )
     
     # Map to response format
     items = []
-    for proposal_data in result['proposals']:
+    for proposal_data in result_data['proposals']:
         items.append(CapExProposalMapper.to_list_item_dict(proposal_data))
     
     # Calculate pagination
-    total_items = result['total_count']
+    total_items = result_data['total_count']
     total_pages = (total_items + pagination.page_size - 1) // pagination.page_size if total_items > 0 else 1
     
     return {
@@ -152,24 +161,14 @@ async def list_proposals(
 )
 async def get_dashboard_metrics(
     workspace_id: Optional[str] = None,
-    response: Response = None,
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get dashboard metrics for proposals."""
-    
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.read"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     ws_id = UUID(workspace_id) if workspace_id else current_user.workspace_id
     
@@ -213,24 +212,14 @@ async def validate_aop_project(
 )
 async def get_proposal(
     proposal_id: UUID,
-    response: Response = None,
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get a specific proposal by ID."""
-    
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.read"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     service = CapExProposalService(session)
     proposal = await service.get_proposal(proposal_id, current_user.workspace_id)
@@ -243,7 +232,7 @@ async def get_proposal(
     
     # Add cache headers with ETag
     # if response:
-        from api_gateway.middleware.cache import generate_etag
+        # from api_gateway.middleware.cache import generate_etag
         # add_cache_headers(
         #     response,
         #     cache_control=CacheControl.private(300),  # Cache for 5 minutes
@@ -268,6 +257,10 @@ async def create_proposal(
     request: Request,
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -284,18 +277,6 @@ async def create_proposal(
         extra={"request_id": request_id, "user_id": str(current_user.id)}
     )
     
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.create"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     try:
         # Parse request based on content type
@@ -322,7 +303,15 @@ async def create_proposal(
             else:
                 # Parse JSON from data field
                 try:
-                    proposal_data = json.loads(data)
+                    # Ensure data is a string before parsing
+                    if hasattr(data, 'read'):
+                        # If it's a file-like object, read it
+                        data_str = await data.read() if hasattr(data.read, '__call__') else str(data)
+                        if isinstance(data_str, bytes):
+                            data_str = data_str.decode('utf-8')
+                    else:
+                        data_str = str(data)
+                    proposal_data = json.loads(data_str)
                 except json.JSONDecodeError as e:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
@@ -331,12 +320,14 @@ async def create_proposal(
             
             # Validate and get files if any
             for key, value in form_data.items():
-                if hasattr(value, "read"):
-                    # Validate each file
-                    validated_file = await validate_file_upload(
-                        value,
-                        required=False
-                    )
+                if hasattr(value, "read") and hasattr(value, "filename"):
+                    # Ensure it's a proper UploadFile before validation
+                    if isinstance(value, UploadFile):
+                        # Validate each file
+                        validated_file = await validate_file_upload(
+                            value,
+                            required=False
+                        )
                     if validated_file:
                         files.append(validated_file)
                         logger.info(
@@ -416,47 +407,72 @@ async def create_proposal(
                     }
                 )
         
-        # Create proposal through service
-        service = CapExProposalService(session)
-        proposal = await service.create_proposal(
-            session=session,
-            name=validated_data['name'],
-            description=validated_data.get('description', ''),
-            requested_amount=validated_data['amount'],
-            category=validated_data['category'],
-            priority=validated_data.get('priority', 'medium'),
-            justification=validated_data.get('justification', ''),
-            workspace_id=workspace_uuid,
-            created_by=current_user.id,
-            aop_project_id=UUID(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
-            department_id=UUID(validated_data['department_id']) if validated_data.get('department_id') else None,
-            department_name=validated_data.get('department_name'),
-            proposal_no=validated_data.get('proposal_no'),
-            payback_roi=validated_data.get('payback_roi'),
-            notes_for_approval=validated_data.get('notes_for_approval'),
-            expected_completion_date=validated_data.get('expected_completion_date'),
-            cost_breakdown=validated_data.get('cost_breakdown')
-        )
+        # Prepare data for service
+        service_data = {
+            'name': validated_data['name'],
+            'description': validated_data.get('description', ''),
+            'amount': validated_data['amount'],
+            'category': validated_data['category'],
+            'priority': validated_data.get('priority', 'medium'),
+            'justification': validated_data.get('justification', ''),
+            'workspace_id': workspace_uuid,
+            'created_by': current_user.id,
+            'aop_project_id': UUID(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
+            'department_id': UUID(validated_data['department_id']) if validated_data.get('department_id') else None,
+            'department_name': validated_data.get('department_name'),
+            'proposal_no': validated_data.get('proposal_no'),
+            'payback_roi': validated_data.get('payback_roi'),
+            'notes_for_approval': validated_data.get('notes_for_approval'),
+            'expected_completion_date': validated_data.get('expected_completion_date'),
+            'cost_breakdown': validated_data.get('cost_breakdown')
+        }
         
-        await session.commit()
+        # Call service with clean architecture pattern
+        service = CapExProposalService(session)
+        result = await service.create_proposal_data(service_data)
+        
+        # Handle ServiceResult
+        if not result.success:
+            # Handle different error types
+            if result.metadata and result.metadata.get("validation_error"):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "message": result.message,
+                        "errors": result.errors,
+                        "code": "VALIDATION_ERROR"
+                    }
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail={
+                        "message": result.message,
+                        "errors": result.errors,
+                        "code": "SYSTEM_ERROR"
+                    }
+                )
+        
+        # Extract proposal data from ServiceResult
+        proposal_data = result.data['proposal']
         logger.info(
-            f"Proposal created with ID: {proposal.id}",
+            f"Proposal created with ID: {proposal_data['id']}",
             extra={"request_id": request_id, "user_id": str(current_user.id)}
         )
         
-        # Audit log the proposal creation
+        # Audit log the proposal creation  
         audit_logger.log(
             action=AuditAction.PROPOSAL_CREATE,
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="proposal",
-            entity_id=proposal.id,
+            entity_id=UUID(str(proposal_data['id'])),
             ip_address=client_ip,
             request_id=request_id,
             details={
-                "name": proposal.name,
-                "amount": float(proposal.amount) if proposal.amount else 0,
-                "category": proposal.category,
+                "name": proposal_data['name'],
+                "amount": proposal_data.get('amount', 0),
+                "category": proposal_data['category'],
                 "workspace_id": str(workspace_uuid)
             }
         )
@@ -466,16 +482,22 @@ async def create_proposal(
             # Process files asynchronously to avoid timeout
             task_id = await run_in_background(
                 _handle_file_uploads,
-                files, proposal.id, current_user, session, proposal_data,
+                files, UUID(proposal_data['id']), current_user, session, validated_data,
                 task_name="proposal_file_upload",
                 user_id=current_user.id
             )
             logger.info(
                 f"File upload task started: {task_id}",
-                extra={"request_id": request_id, "proposal_id": str(proposal.id)}
+                extra={"request_id": request_id, "proposal_id": proposal_data['id']}
             )
         
-        return CapExProposalMapper.to_response_dict(proposal)
+        # Return ServiceResult data directly (already formatted)
+        return {
+            "success": True,
+            "message": result.message,
+            "data": result.data,
+            "metadata": result.metadata
+        }
         
     except HTTPException:
         raise
@@ -499,23 +521,14 @@ async def create_proposal(
 async def update_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.update")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update an existing proposal (only unlocked draft proposals can be updated)."""
-    
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.update"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     # Validate request data
     is_valid, validated_data, error_msg = ProposalValidator.validate_update_proposal(request_body)
@@ -571,23 +584,14 @@ async def update_proposal(
 @router.delete("/{proposal_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_proposal(
     proposal_id: UUID,
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.delete")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
-):
+) -> None:
     """Delete a proposal (only draft proposals can be deleted)."""
-    
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.delete"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     service = CapExProposalService(session)
     
@@ -625,23 +629,14 @@ async def delete_proposal(
 @router.get("/{proposal_id}/is-editable")
 async def check_proposal_editable(
     proposal_id: UUID,
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Check if a proposal can be edited."""
-    
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.read"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     service = CapExProposalService(session)
     return await service.check_proposal_editable(proposal_id, current_user.workspace_id)
@@ -655,23 +650,14 @@ async def check_proposal_editable(
 async def submit_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.submit")),
+    
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Submit a proposal for approval workflow."""
-    
-    # Check permission
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, _, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.submit"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-        )
     
     # Validate submission request
     notes = request_body.get('notes')
@@ -702,7 +688,7 @@ async def submit_proposal(
         notes=validated_data['notes']
     )
     
-    if not result['success']:
+    if not result.success:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": "Failed to submit proposal", "code": "SUBMISSION_FAILED"}
@@ -772,8 +758,8 @@ async def reject_proposal(
     """Reject a proposal."""
     
     # Validate request
-    reason = request_body.get('reason')
-    is_valid, validated_data, error_msg = ProposalValidator.validate_reject_proposal(reason)
+    reason = request_body.get('reason', '')
+    is_valid, validated_data, error_msg = ProposalValidator.validate_reject_proposal(reason or '')
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -815,7 +801,7 @@ async def _handle_file_uploads(
     current_user: CurrentUser,
     session: AsyncSession,
     proposal_data: Dict[str, Any]
-):
+) -> None:
     """Handle file uploads for a proposal."""
     
     valid_files = [f for f in files if f and f.filename and f.size and f.size > 0]
@@ -830,32 +816,22 @@ async def _handle_file_uploads(
         attachment_service = AttachmentService(session)
         
         context = proposal_data.get('context', 'Uploaded with proposal creation')
-        uploaded_attachments = []
         
-        for file in valid_files:
-            try:
-                logger.info(f"Uploading file: {file.filename} ({file.size} bytes)")
-                
-                attachment = await attachment_service.upload_attachment(
-                    file=file,
-                    proposal_id=proposal_id,
-                    uploaded_by=current_user.id,
-                    account_id=current_user.account_id,
-                    workspace_id=current_user.workspace_id,
-                    description=context,
-                    attachment_type="proposal_document"
-                )
-                
-                uploaded_attachments.append(attachment)
-                logger.info(f"File uploaded successfully: {attachment.file_name}")
-                
-            except Exception as e:
-                logger.error(f"Failed to upload file {file.filename}: {e}")
-                # Continue with other files
+        # Use bulk upload method that handles transactions
+        result = await attachment_service.upload_multiple_attachments(
+            files=valid_files,
+            proposal_id=proposal_id,
+            uploaded_by=current_user.id,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            description=context,
+            attachment_type="proposal_document"
+        )
         
-        if uploaded_attachments:
-            await session.commit()
-            logger.info(f"All {len(uploaded_attachments)} attachments uploaded successfully")
+        if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(f"Bulk upload completed: {result.message}")
+        else:
+            logger.error(f"Bulk upload failed: {result.message}")
             
     except Exception as e:
         logger.error(f"Failed to initialize attachment service: {e}")

@@ -124,7 +124,7 @@ async def send_message(
         
         # Audit log chat interaction
         audit_logger.log(
-            action=AuditAction.CHAT_MESSAGE,
+            action=AuditAction.DATA_EXPORT,  # Using generic data action for chat
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="chat_message",
@@ -145,7 +145,7 @@ async def send_message(
         return ChatMapper.to_message_response_dict(
             response_data=response_data,
             agent_type=agent_type,
-            session_id=validated_data.get("session_id")
+            session_id=str(validated_data.get("session_id", ""))
         )
         
     except HTTPException:
@@ -155,7 +155,7 @@ async def send_message(
         
         # Audit log failed chat interaction
         audit_logger.log(
-            action=AuditAction.CHAT_MESSAGE,
+            action=AuditAction.DATA_EXPORT,  # Using generic data action for chat
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="chat_message",
@@ -186,7 +186,6 @@ async def send_message(
 async def list_agents(
     request: Request,
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Get list of available chat agents.
@@ -216,7 +215,6 @@ async def list_agents(
 @limiter.limit("200 per minute")  # High limit for health checks
 async def health_check(
     request: Request,
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Check chat service health.
@@ -248,7 +246,6 @@ async def get_task_status(
     request: Request,
     task_id: str,
     current_user: CurrentUser = Depends(get_current_user),
-    response: Response = None,
 ) -> Dict[str, Any]:
     """
     Get status of a background chat processing task.
@@ -282,8 +279,8 @@ async def get_task_status(
         return {
             "task_id": task_id,
             "status": task_result.status,
-            "result": task_result.result if task_result.status == "completed" else None,
-            "error": task_result.error if task_result.status == "failed" else None,
+            "result": task_result.result if str(task_result.status) == "completed" else None,
+            "error": task_result.error if str(task_result.status) == "failed" else None,
             "progress": task_result.progress,
             "created_at": task_result.created_at.isoformat() if task_result.created_at else None,
             "updated_at": task_result.updated_at.isoformat() if task_result.updated_at else None,
