@@ -911,7 +911,7 @@ def normal_handler() -> UnifiedHandler:
     return get_handler(mode=OperationMode.NORMAL)
 
 
-def readonly_handler() -> UnifiedHandler:
+def readonly_handler():
     """Read-only optimized handler."""
     return get_handler(mode=OperationMode.READ_ONLY)
 
@@ -934,9 +934,21 @@ def transactional_handler(isolation: IsolationLevel = IsolationLevel.READ_COMMIT
     return _handler
 
 
-def bulk_handler() -> UnifiedHandler:
+def bulk_handler():
     """Handler for bulk operations."""
-    return get_handler(mode=OperationMode.BULK)
+    def _handler(
+        session: AsyncSession = Depends(get_async_session),
+        current_user: CurrentUser = Depends(get_current_user),
+        request: Request = None
+    ) -> UnifiedHandler:
+        request_id = getattr(request, "state", {}).get("request_id", str(uuid4())) if request else str(uuid4())
+        return UnifiedHandler(
+            session=session,
+            current_user=current_user,
+            request_id=request_id,
+            mode=OperationMode.BULK
+        )
+    return _handler
 
 
 def cached_handler(ttl: int = 300):

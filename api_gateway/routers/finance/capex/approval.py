@@ -27,7 +27,6 @@ from api_gateway.mappers.finance.capex.approval import ApprovalMapper
 from api_gateway.middleware.authorization import PermissionChecker
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
-from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
 from core_platform.services.workflow import WorkflowQueryService
 from core_platform.services.finance.capex import CapExProposalService
 
@@ -109,7 +108,7 @@ async def list_pending_approvals(
 @router.get("/metadata")
 async def get_approval_metadata(
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(cached_handler(ttl=300))
+    handler: UnifiedHandler = Depends(cached_handler(300))
 ) -> Dict[str, Any]:
     """Get approval metadata and configuration with caching."""
     
@@ -438,78 +437,12 @@ async def bulk_reject_proposals(
 
 # ============================================================================
 # Approval Matrix Management
-# ============================================================================
-@router.get("/matrix")
-async def get_approval_matrix(
-    category: Optional[str] = Query(None),
-    _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(cached_handler(ttl=3600))
-) -> Dict[str, Any]:
-    """Get approval matrix configuration with heavy caching."""
-    
-    result = await handler.execute(
-        operation=handler.service(ApprovalMatrixService).get_matrix,
-        operation_name="get_approval_matrix",
-        with_cache=True,
-        cache_key=f"matrix_{handler.current_user.workspace_id}_{category}",
-        workspace_id=handler.current_user.workspace_id,
-        category=category
-    )
-    
-    return handler.success(
-        data=result,
-        message="Approval matrix retrieved",
-        cached=handler.get_metrics()["cache_hits"] > 0,
-        cache_ttl=3600
-    )
+# Note: Approval matrix is now managed through WorkflowDefinitionService
+# The workflow templates define the approval levels dynamically
 
 
-@router.put("/matrix")
-async def update_approval_matrix(
-    matrix_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("approval.admin")),
-    handler: UnifiedHandler = Depends(transactional_handler())
-) -> Dict[str, Any]:
-    """Update approval matrix configuration."""
-    
-    is_valid, validated_data, errors = handler.validate(
-        data=matrix_data,
-        validator=ApprovalValidator.validate_matrix_update
-    )
-    
-    result = await handler.execute(
-        operation=handler.service(ApprovalMatrixService).update_matrix,
-        operation_name="update_approval_matrix",
-        with_transaction=True,
-        workspace_id=handler.current_user.workspace_id,
-        updated_by=handler.current_user.id,
-        **validated_data
-    )
-    
-    return handler.success(
-        data=result,
-        message="Approval matrix updated successfully"
-    )
 
 
-@router.delete("/matrix/{matrix_id}")
-async def delete_approval_matrix(
-    matrix_id: UUID,
-    _: bool = Depends(PermissionChecker("approval.admin")),
-    handler: UnifiedHandler = Depends(transactional_handler())
-) -> Dict[str, Any]:
-    """Delete approval matrix configuration."""
-    
-    await handler.execute(
-        operation=handler.service(ApprovalMatrixService).delete_matrix,
-        matrix_id=matrix_id,
-        workspace_id=handler.current_user.workspace_id
-    )
-    
-    return handler.success(
-        message="Approval matrix deleted successfully",
-        matrix_id=str(matrix_id)
-    )
 
 
 # ============================================================================

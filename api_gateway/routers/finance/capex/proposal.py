@@ -23,6 +23,7 @@ from api_gateway.dependencies.unified_handler import (
     readonly_handler,
     transactional_handler,
     cached_handler,
+    bulk_handler,
     get_pagination
 )
 from api_gateway.validators.finance.capex import ProposalValidator
@@ -69,7 +70,7 @@ async def list_proposals(
 async def get_proposal(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(cached_handler(ttl=60))
+    handler: UnifiedHandler = Depends(cached_handler(60))
 ) -> Dict[str, Any]:
     """Get detailed proposal information with caching."""
     
@@ -420,7 +421,7 @@ async def unlink_from_aop(
 async def bulk_create_proposals(
     proposals: List[Dict[str, Any]] = Body(...),
     _: bool = Depends(PermissionChecker("proposal.create")),
-    handler: UnifiedHandler = Depends(get_handler(mode=OperationMode.BULK))
+    handler: UnifiedHandler = Depends(bulk_handler())
 ) -> Dict[str, Any]:
     """Create multiple proposals at once."""
     
@@ -485,7 +486,7 @@ async def bulk_update_status(
     status: str = Body(...),
     reason: Optional[str] = Body(None),
     _: bool = Depends(PermissionChecker("proposal.update")),
-    handler: UnifiedHandler = Depends(get_handler(mode=OperationMode.BULK))
+    handler: UnifiedHandler = Depends(bulk_handler())
 ) -> Dict[str, Any]:
     """Update status for multiple proposals."""
     
@@ -525,7 +526,7 @@ async def search_proposals(
     q: str = Query(..., min_length=3, description="Search query"),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(cached_handler(ttl=30))
+    handler: UnifiedHandler = Depends(cached_handler(30))
 ) -> Dict[str, Any]:
     """Search proposals by text."""
     
@@ -546,7 +547,7 @@ async def search_proposals(
 async def get_proposal_analytics(
     period: str = Query("month", regex="^(day|week|month|quarter|year)$"),
     _: bool = Depends(PermissionChecker("proposal.analytics")),
-    handler: UnifiedHandler = Depends(cached_handler(ttl=300))
+    handler: UnifiedHandler = Depends(cached_handler(300))
 ) -> Dict[str, Any]:
     """Get proposal analytics and summary statistics."""
     
@@ -722,7 +723,7 @@ async def export_proposals(
 async def import_proposals(
     file: UploadFile = File(...),
     _: bool = Depends(PermissionChecker("proposal.import")),
-    handler: UnifiedHandler = Depends(get_handler(mode=OperationMode.BULK))
+    handler: UnifiedHandler = Depends(bulk_handler())
 ) -> Dict[str, Any]:
     """Import proposals from file."""
     
@@ -802,7 +803,7 @@ async def import_proposals(
 async def list_templates(
     category: Optional[str] = Query(None),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(cached_handler(ttl=3600))
+    handler: UnifiedHandler = Depends(cached_handler(3600))
 ) -> Dict[str, Any]:
     """List available proposal templates."""
     

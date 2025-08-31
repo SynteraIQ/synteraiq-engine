@@ -8,7 +8,6 @@ from .autofill_service import CapExAutofillService
 from .aop_project_service import AOPProjectService
 from .aop_upload_service import AOPUploadService
 from .approval_service import ApprovalService
-from .approval_matrix_service import ApprovalMatrixService
 
 __all__ = [
     "CapExProposalService", 
@@ -16,6 +15,5 @@ __all__ = [
     "CapExAutofillService",
     "AOPProjectService", 
     "AOPUploadService",
-    "ApprovalService",
-    "ApprovalMatrixService"
+    "ApprovalService"
 ]

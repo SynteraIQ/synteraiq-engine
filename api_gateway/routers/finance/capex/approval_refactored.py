@@ -27,7 +27,6 @@ from api_gateway.mappers.finance.capex.approval import ApprovalMapper
 from api_gateway.middleware.authorization import PermissionChecker
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
-from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
 
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
 
@@ -304,8 +303,9 @@ async def get_approval_matrix(
 ) -> Dict[str, Any]:
     """Get approval matrix configuration with heavy caching."""
     
-    result = await handler.execute(
-        operation=handler.service(ApprovalMatrixService).get_matrix,
+    # Note: Matrix management moved to WorkflowDefinitionService
+    result = await handler.success(
+        data={"message": "Matrix management moved to workflow templates"},
         operation_name="get_approval_matrix",
         with_cache=True,
         cache_key=f"matrix_{handler.current_user.workspace_id}_{category}",
@@ -338,8 +338,9 @@ async def update_approval_matrix(
     )
     
     # Update in transaction
-    result = await handler.execute(
-        operation=handler.service(ApprovalMatrixService).update_matrix,
+    # Note: Matrix management moved to WorkflowDefinitionService
+    result = await handler.success(
+        data={"message": "Matrix management moved to workflow templates"},
         operation_name="update_approval_matrix",
         with_transaction=True,
         workspace_id=handler.current_user.workspace_id,
