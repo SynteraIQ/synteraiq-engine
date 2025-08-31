@@ -249,11 +249,11 @@ class WorkflowSubmissionService(BaseService):
                 account_id=account_id,
                 name=workflow_name,
                 description=template.description or f"CapEx Approval Workflow - {workflow_name}",
-                workflow_type="capex_approval",
+                workflow_type=WORKFLOW_TYPE_CAPEX,
                 definition=template.template_schema,  # Use template schema
                 settings=template.default_config or {
-                    "auto_approve_threshold": 0,
-                    "sla_days": 10,
+                    "auto_approve_threshold": AUTO_APPROVE_THRESHOLD,
+                    "sla_days": DEFAULT_SLA_DAYS,
                     "category": "budgeted" if is_budgeted else "unbudgeted"
                 },
                 template_id=template.id,  # Link to template
