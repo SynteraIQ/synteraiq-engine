@@ -282,7 +282,20 @@ class ApprovalService:
                 proposal_id = UUID(step_id.replace("STEP-", ""))
 
                 # Get proposal using service
-                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+                proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
+                
+                # Handle ServiceResult return type
+                if hasattr(proposal_result, 'status'):
+                    # It's a ServiceResult
+                    if proposal_result.status != ServiceResultStatus.SUCCESS:
+                        return ServiceResult.error_result(
+                            message="Failed to get proposal",
+                            errors=proposal_result.errors or ["Proposal not found"]
+                        )
+                    proposal = proposal_result.data
+                else:
+                    # Direct entity return
+                    proposal = proposal_result
 
                 if not proposal or not proposal.workflow_run_id:
                     return ServiceResult.error_result(
@@ -398,7 +411,20 @@ class ApprovalService:
                 proposal_id = UUID(step_id.replace("STEP-", ""))
 
                 # Get proposal using service
-                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+                proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
+                
+                # Handle ServiceResult return type
+                if hasattr(proposal_result, 'status'):
+                    # It's a ServiceResult
+                    if proposal_result.status != ServiceResultStatus.SUCCESS:
+                        return ServiceResult.error_result(
+                            message="Failed to get proposal",
+                            errors=proposal_result.errors or ["Proposal not found"]
+                        )
+                    proposal = proposal_result.data
+                else:
+                    # Direct entity return
+                    proposal = proposal_result
 
                 if not proposal or not proposal.workflow_run_id:
                     return ServiceResult.error_result(
@@ -1019,7 +1045,21 @@ class ApprovalService:
         """Get detailed approval information for a specific proposal."""
         try:
             # Get proposal
-            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
+            
+            # Handle ServiceResult return type
+            if hasattr(proposal_result, 'status'):
+                # It's a ServiceResult
+                if proposal_result.status != ServiceResultStatus.SUCCESS:
+                    return ServiceResult.error_result(
+                        message="Proposal not found",
+                        errors=proposal_result.errors or ["Proposal does not exist"]
+                    )
+                proposal = proposal_result.data
+            else:
+                # Direct entity return
+                proposal = proposal_result
+            
             if not proposal:
                 return ServiceResult.error_result(
                     message="Proposal not found",
@@ -1235,7 +1275,21 @@ class ApprovalService:
         """Get approval history for a proposal."""
         try:
             # Get proposal first
-            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
+            
+            # Handle ServiceResult return type
+            if hasattr(proposal_result, 'status'):
+                # It's a ServiceResult
+                if proposal_result.status != ServiceResultStatus.SUCCESS:
+                    return ServiceResult.error_result(
+                        message="Proposal not found",
+                        errors=proposal_result.errors or ["Proposal does not exist"]
+                    )
+                proposal = proposal_result.data
+            else:
+                # Direct entity return
+                proposal = proposal_result
+            
             if not proposal:
                 return ServiceResult.error_result(
                     message="Proposal not found",
