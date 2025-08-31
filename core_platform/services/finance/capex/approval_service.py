@@ -21,7 +21,7 @@ from core_platform.services.finance.capex.proposal_service import CapExProposalS
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.core.workspace_service import WorkspaceService
-from core_platform.services.core.rbac_service import RbacService
+from core_platform.services.auth.permission_service import PermissionService
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class ApprovalService:
         self.user_service = UserService(session)
         self.department_service = DepartmentService(session)
         self.workspace_service = WorkspaceService(session)
-        self.rbac_service = RbacService(session)
+        self.permission_service = PermissionService(session)
 
     # DEPRECATED: This method has been replaced by list_user_approvals
     # Kept only for backward compatibility
@@ -105,7 +105,8 @@ class ApprovalService:
                 )
             
             # Get user roles and permissions using RBAC service
-            user_roles, user_permissions = await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
+            # Check user permissions
+            has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             
             # Get proposals using proposal service
             filters = {
@@ -733,7 +734,8 @@ class ApprovalService:
         Returns:
             Tuple of (user_roles, user_permissions)
         """
-        return await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
+        # Check if user has approve permission
+        return await self.permission_service.check_permission(user_id, "approval.approve", account_id)
 
     # ========================================
     # Validation Methods
@@ -758,7 +760,8 @@ class ApprovalService:
         """
         try:
             # Get user roles and permissions
-            user_roles, user_permissions = await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
+            # Check user permissions
+            has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             
             # Check if user has general approval permission
             if "proposal.approve" in user_permissions or "capex.approve" in user_permissions:
@@ -914,7 +917,8 @@ class ApprovalService:
             workflow_info = await self._get_workflow_info(proposal)
             
             # Get user permissions (fix incorrect parameters)
-            user_roles, user_permissions = await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
+            # Check user permissions
+            has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             can_approve = await self.should_user_see_approval(
                 proposal,
                 user_roles,
