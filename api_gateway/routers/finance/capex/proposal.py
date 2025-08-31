@@ -16,6 +16,14 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 
+def safe_uuid(value):
+    """Safely convert to UUID, handling both string and UUID inputs."""
+    if value is None:
+        return None
+    if isinstance(value, UUID):
+        return value
+    return UUID(str(value))
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, Response, File, UploadFile, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -522,7 +530,7 @@ async def create_proposal(
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="proposal",
-            entity_id=UUID(str(proposal_data['id'])),
+            entity_id=safe_uuid(proposal_data['id']),
             ip_address=client_ip,
             request_id=request_id,
             details={
@@ -538,7 +546,7 @@ async def create_proposal(
             # Process files asynchronously to avoid timeout
             task_id = await run_in_background(
                 _handle_file_uploads,
-                files, UUID(proposal_data['id']), current_user, session, validated_data,
+                files, safe_uuid(proposal_data['id']), current_user, session, validated_data,
                 task_name="proposal_file_upload",
                 user_id=current_user.id
             )
