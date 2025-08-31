@@ -487,59 +487,6 @@ class WorkflowDefinitionService:
         
         return await self.repository.create(definition)
     
-    def extract_approval_levels(self, workflow_def: WorkflowDefinition, amount: Decimal) -> List[Dict[str, Any]]:
-        """
-        Extract approval levels from workflow definition based on amount thresholds.
-        
-        Args:
-            workflow_def: The workflow definition containing approval steps
-            amount: The proposal amount to filter approval levels
-            
-        Returns:
-            List of approval levels that apply to the given amount
-        """
-        if not workflow_def or not workflow_def.definition:
-            return []
-        
-        steps = workflow_def.definition.get("steps", [])
-        approval_levels = []
-        
-        for step in steps:
-            # Skip non-approval steps
-            if step.get("type") != "approval":
-                continue
-            
-            # Check threshold - include step if amount meets or exceeds threshold
-            threshold = step.get("threshold", {})
-            threshold_amount = threshold.get("amount", 0)
-            
-            if amount >= Decimal(str(threshold_amount)):
-                approval_level = {
-                    "role": step.get("role_requirements", ["unknown"])[0] if step.get("role_requirements") else "unknown",
-                    "name": step.get("name", "Unknown Approval"),
-                    "id": step.get("id", "unknown"),
-                    "timeout_hours": step.get("timeout_hours", 48),
-                    "threshold_amount": threshold_amount,
-                    "currency": threshold.get("currency", "USD"),
-                    "required": step.get("required", True)
-                }
-                approval_levels.append(approval_level)
-        
-        # Sort by threshold amount to ensure proper order
-        approval_levels.sort(key=lambda x: x["threshold_amount"])
-        
-        logger.info(
-            f"Extracted {len(approval_levels)} approval levels for amount {amount}",
-            extra={
-                "workflow_id": str(workflow_def.id),
-                "workflow_name": workflow_def.name,
-                "amount": float(amount),
-                "levels": [level["name"] for level in approval_levels]
-            }
-        )
-        
-        return approval_levels
-    
     async def get_appropriate_workflow(
         self,
         account_id: UUID,
