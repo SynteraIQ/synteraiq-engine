@@ -15,7 +15,7 @@ class WorkflowTemplateRepository(BaseRepository[WorkflowTemplate]):
     """Repository for workflow template operations."""
     
     def __init__(self, session: AsyncSession):
-        super().__init__(session, WorkflowTemplate)
+        super().__init__(WorkflowTemplate, session)
     
     async def get_by_code(
         self, 

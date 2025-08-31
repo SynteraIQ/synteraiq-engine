@@ -19,7 +19,18 @@ from core_platform.services.finance.capex.proposal_service import CapExProposalS
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance.capex import CapExProposal
 from core_platform.exceptions.business import ValidationException
-from core_platform.utils.logging import get_logger
+from core_platform.utils.logging import (
+    get_logger,
+    LogEvent,
+    log_proposal_event,
+    log_audit_trail,
+    log_security_event
+)
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
 from core_platform.utils.transaction import transactional
 
 # Configuration constants
@@ -29,6 +40,9 @@ APPROVAL_COMMENT_MIN_LENGTH = 10
 DEFAULT_LIST_LIMIT = 100
 
 logger = get_logger(__name__)
+
+# Enhanced logging capabilities
+service_logger = create_service_logger("authorized_capex_proposal")
 
 
 class AuthorizedCapExProposalService(BaseAuthorizedService):
@@ -82,9 +96,17 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         
         # Wrap the actual proposal service
         self.proposal_service = CapExProposalService(session)
+        
+        # Initialize service-specific logger
+        self.service_logger = create_service_logger("authorized_capex_proposal")
     
     # ---------- Resource-Level Authorization ----------
     
+    @logged_service_method(
+        operation=ServiceOperation.AUTHORIZE,
+        entity_type="CapExProposal",
+        performance_threshold_ms=1000
+    )
     async def check_resource_permission(
         self,
         auth_context: AuthorizationContext
@@ -113,6 +135,15 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             has_admin = admin_result.success and admin_result.data
             
             if has_admin:
+                # Log admin access granted
+                self.service_logger.log_permission_check(
+                    permission="proposal.admin",
+                    user_id=auth_context.user_id,
+                    resource_type="CapExProposal",
+                    resource_id=auth_context.resource_id,
+                    granted=True
+                )
+                
                 return ServiceResult.success_result(
                     message="Admin access granted",
                     data=True,
@@ -126,6 +157,13 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             proposal = proposal_result if proposal_result else None
             
             if not proposal:
+                self.service_logger.log_validation_error(
+                    field="proposal_id",
+                    value=str(auth_context.resource_id),
+                    rule="proposal_exists",
+                    entity_type="CapExProposal"
+                )
+                
                 return ServiceResult.error_result(
                     message="Proposal not found",
                     errors=["Resource does not exist"],
@@ -134,6 +172,14 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             
             # Check if user is owner
             if proposal.created_by == auth_context.user_id:
+                self.service_logger.log_permission_check(
+                    permission="proposal.owner",
+                    user_id=auth_context.user_id,
+                    resource_type="CapExProposal",
+                    resource_id=auth_context.resource_id,
+                    granted=True
+                )
+                
                 return ServiceResult.success_result(
                     message="Owner access granted",
                     data=True,
@@ -150,6 +196,14 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
                 )
                 
                 if is_approver:
+                    self.service_logger.log_permission_check(
+                        permission="proposal.approver",
+                        user_id=auth_context.user_id,
+                        resource_type="CapExProposal",
+                        resource_id=auth_context.resource_id,
+                        granted=True
+                    )
+                    
                     return ServiceResult.success_result(
                         message="Approver access granted",
                         data=True,
@@ -167,11 +221,28 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
                     has_read = read_result.success and read_result.data
                     
                     if has_read:
+                        self.service_logger.log_permission_check(
+                            permission="proposal.read",
+                            user_id=auth_context.user_id,
+                            resource_type="CapExProposal",
+                            resource_id=auth_context.resource_id,
+                            granted=True
+                        )
+                        
                         return ServiceResult.success_result(
                             message="Workspace member access granted",
                             data=True,
                             metadata={"access_type": "workspace_member"}
                         )
+            
+            # Log access denied
+            self.service_logger.log_permission_check(
+                permission="proposal.access",
+                user_id=auth_context.user_id,
+                resource_type="CapExProposal",
+                resource_id=auth_context.resource_id,
+                granted=False
+            )
             
             return ServiceResult.error_result(
                 message="Access denied to proposal",
@@ -183,7 +254,16 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             )
             
         except Exception as e:
-            logger.error(f"Error checking resource permission: {e}")
+            logger.error(
+                f"Error checking resource permission: {e}",
+                exc_info=True,
+                extra={
+                    'user_id': str(auth_context.user_id),
+                    'resource_id': str(auth_context.resource_id) if auth_context.resource_id else None,
+                    'action': auth_context.action,
+                    'error_type': type(e).__name__
+                }
+            )
             return ServiceResult.error_result(
                 message="Failed to check resource permission",
                 errors=[str(e)]
@@ -202,6 +282,12 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     # ---------- Authorized Methods ----------
     
     @BaseAuthorizedService.authorized_method(["proposal.create"])
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="CapExProposal",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     @transactional()
     async def create_proposal(
         self,
@@ -222,6 +308,13 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         
         # Validate data
         if not data.get("name"):
+            self.service_logger.log_validation_error(
+                field="name",
+                value="<empty>",
+                rule="required_field",
+                entity_type="CapExProposal"
+            )
+            
             return ServiceResult.error_result(
                 message="Proposal name is required",
                 errors=["Missing required field: name"]
@@ -230,10 +323,44 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         # Set created_by to current user
         data["created_by"] = self.current_user_id
         
+        # Log proposal creation attempt
+        logger.info(
+            f"Authorized proposal creation initiated",
+            extra={
+                'user_id': str(self.current_user_id),
+                'proposal_name': data.get('name'),
+                'amount': data.get('amount'),
+                'category': data.get('category')
+            }
+        )
+        
         # Call the actual service
-        return await self.proposal_service.create_proposal_data(data)
+        result = await self.proposal_service.create_proposal_data(data)
+        
+        if result.success:
+            # Log successful creation with audit trail
+            proposal_id = result.data.get('proposal', {}).get('id') if result.data else None
+            if proposal_id:
+                log_audit_trail(
+                    action="CREATE_AUTHORIZED",
+                    entity_type="CapExProposal",
+                    entity_id=proposal_id,
+                    user_id=self.current_user_id,
+                    changes={
+                        "authorized_creation": True,
+                        "created_by": str(self.current_user_id)
+                    }
+                )
+        
+        return result
     
     @BaseAuthorizedService.authorized_method(["proposal.update"])
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="CapExProposal",
+        capture_input=True,
+        performance_threshold_ms=2000
+    )
     @transactional()
     async def update_proposal(
         self,
@@ -266,10 +393,42 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         # Set updated_by
         updates["updated_by"] = self.current_user_id
         
+        # Log authorized update attempt
+        logger.info(
+            f"Authorized proposal update initiated",
+            extra={
+                'user_id': str(self.current_user_id),
+                'proposal_id': str(proposal_id),
+                'update_fields': list(updates.keys())
+            }
+        )
+        
         # Call the actual service
-        return await self.proposal_service.update_proposal(proposal_id, updates)
+        result = await self.proposal_service.update_proposal(proposal_id, updates)
+        
+        if result.success:
+            # Log successful update with audit trail
+            log_audit_trail(
+                action="UPDATE_AUTHORIZED",
+                entity_type="CapExProposal",
+                entity_id=proposal_id,
+                user_id=self.current_user_id,
+                changes={
+                    "authorized_update": True,
+                    "updated_fields": list(updates.keys()),
+                    "updated_by": str(self.current_user_id)
+                }
+            )
+        
+        return result
     
     @BaseAuthorizedService.authorized_method(["proposal.approve"])
+    @logged_service_method(
+        operation=ServiceOperation.APPROVE,
+        entity_type="CapExProposal",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     @transactional()
     async def approve_proposal(
         self,
@@ -300,6 +459,13 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         # Additional validation for approval
         comment = approval_data.get("comment", "")
         if not comment or len(comment.strip()) < APPROVAL_COMMENT_MIN_LENGTH:
+            self.service_logger.log_validation_error(
+                field="comment",
+                value=f"<{len(comment)} chars>",
+                rule=f"minimum_length_{APPROVAL_COMMENT_MIN_LENGTH}",
+                entity_type="CapExProposal"
+            )
+            
             return ServiceResult.error_result(
                 message=f"Approval comment must be at least {APPROVAL_COMMENT_MIN_LENGTH} characters",
                 errors=[f"Comment too short (minimum {APPROVAL_COMMENT_MIN_LENGTH} characters)"]
@@ -308,6 +474,13 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         # Get proposal using service method
         proposal = await self.proposal_service.get_proposal_internal(proposal_id)
         if not proposal:
+            self.service_logger.log_validation_error(
+                field="proposal_id",
+                value=str(proposal_id),
+                rule="proposal_exists_for_approval",
+                entity_type="CapExProposal"
+            )
+            
             return ServiceResult.error_result(
                 message="Proposal not found",
                 errors=["Proposal does not exist"]
@@ -328,11 +501,60 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             has_override = override_result.success and override_result.data
             
             if not has_override:
+                self.service_logger.log_business_rule_violation(
+                    rule="user_must_be_assigned_approver",
+                    entity_type="CapExProposal",
+                    entity_id=proposal_id,
+                    context={
+                        "user_id": str(self.current_user_id),
+                        "is_assigned_approver": is_approver,
+                        "has_override_permission": has_override
+                    }
+                )
+                
                 return ServiceResult.error_result(
                     message="You are not assigned to approve this proposal",
                     errors=["Not an assigned approver"],
                     metadata={"proposal_id": str(proposal_id)}
                 )
+        
+        # Log approval attempt
+        logger.info(
+            f"Proposal approval initiated",
+            extra={
+                'user_id': str(self.current_user_id),
+                'proposal_id': str(proposal_id),
+                'approval_amount': approval_data.get('approved_amount'),
+                'has_comments': bool(comment.strip())
+            }
+        )
+        
+        # Log business event for approval
+        log_proposal_event(
+            event=LogEvent.PROPOSAL_APPROVED,
+            message=f"Proposal {proposal_id} approved by authorized user {self.current_user_id}",
+            proposal_id=proposal_id,
+            user_id=str(self.current_user_id),
+            extra={
+                'approval_comment_length': len(comment.strip()),
+                'approved_amount': approval_data.get('approved_amount'),
+                'authorization_type': 'assigned_approver' if is_approver else 'override_permission'
+            }
+        )
+        
+        # Log audit trail for approval
+        log_audit_trail(
+            action="APPROVE_AUTHORIZED",
+            entity_type="CapExProposal",
+            entity_id=proposal_id,
+            user_id=self.current_user_id,
+            changes={
+                "status": {"old": "pending_approval", "new": "approved"},
+                "approved_by": str(self.current_user_id),
+                "approval_comment": comment,
+                "authorization_check_passed": True
+            }
+        )
         
         # Perform approval
         # This would call workflow service
@@ -344,6 +566,12 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     
     # ---------- Bulk Operations with Special Permissions ----------
     
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="CapExProposal",
+        capture_input=True,
+        performance_threshold_ms=10000  # Higher threshold for bulk operations
+    )
     @transactional()
     async def bulk_update_proposals(
         self,
@@ -376,6 +604,13 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
             has_admin = admin_result.success and admin_result.data
             
             if not has_admin:
+                self.service_logger.log_permission_check(
+                    permission="proposal.bulk_update",
+                    user_id=self.current_user_id,
+                    resource_type="CapExProposal",
+                    granted=False
+                )
+                
                 return ServiceResult.error_result(
                     message="Bulk update permission required",
                     errors=["Missing permission: proposal.bulk_update"],
@@ -384,10 +619,28 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         
         # Check batch size limit
         if len(proposal_ids) > BULK_UPDATE_BATCH_SIZE:
+            self.service_logger.log_validation_error(
+                field="proposal_ids",
+                value=f"count={len(proposal_ids)}",
+                rule=f"max_batch_size_{BULK_UPDATE_BATCH_SIZE}",
+                entity_type="CapExProposal"
+            )
+            
             return ServiceResult.error_result(
                 message=f"Batch size too large (max {BULK_UPDATE_BATCH_SIZE})",
                 errors=[f"Cannot update more than {BULK_UPDATE_BATCH_SIZE} proposals at once"]
             )
+        
+        # Log bulk update attempt
+        logger.info(
+            f"Bulk update operation initiated",
+            extra={
+                'user_id': str(self.current_user_id),
+                'proposal_count': len(proposal_ids),
+                'update_fields': list(updates.keys()),
+                'batch_size': len(proposal_ids)
+            }
+        )
         
         # Perform bulk update
         results = {
@@ -426,6 +679,37 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
                     "id": str(proposal_id),
                     "reason": "No access"
                 })
+        
+        # Log bulk update completion
+        logger.info(
+            f"Bulk update operation completed",
+            extra={
+                'user_id': str(self.current_user_id),
+                'total_proposals': len(proposal_ids),
+                'updated_count': len(results["updated"]),
+                'failed_count': len(results["failed"]),
+                'skipped_count': len(results["skipped"]),
+                'success_rate': len(results["updated"]) / len(proposal_ids) * 100 if proposal_ids else 0
+            }
+        )
+        
+        # Log audit trail for bulk operation
+        log_audit_trail(
+            action="BULK_UPDATE_AUTHORIZED",
+            entity_type="CapExProposal",
+            entity_id=None,  # Bulk operation doesn't have single entity ID
+            user_id=self.current_user_id,
+            changes={
+                "bulk_operation": True,
+                "total_proposals": len(proposal_ids),
+                "update_fields": list(updates.keys()),
+                "results": {
+                    "updated": len(results["updated"]),
+                    "failed": len(results["failed"]),
+                    "skipped": len(results["skipped"])
+                }
+            }
+        )
         
         return ServiceResult.success_result(
             message=f"Bulk update completed: {len(results['updated'])} updated",

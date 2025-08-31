@@ -280,7 +280,18 @@ class WorkflowTemplateService(BaseService):
             is_published=True  # Mark as published so it can be found
         )
         
-        created_template = await self._repository.create(template)
+        created_template = await self._repository.create(
+            account_id=template.account_id,
+            slug=template.slug,
+            name=template.name,
+            description=template.description,
+            domain=template.domain,
+            category=template.category,
+            template_schema=template.template_schema,
+            version=template.version,
+            created_by=template.created_by,
+            is_published=template.is_published
+        )
         
         logger.info(
             "Created WF_CAPEX_BUDGETED template",
@@ -441,7 +452,18 @@ class WorkflowTemplateService(BaseService):
             is_published=True  # Mark as published so it can be found
         )
         
-        created_template = await self._repository.create(template)
+        created_template = await self._repository.create(
+            account_id=template.account_id,
+            slug=template.slug,
+            name=template.name,
+            description=template.description,
+            domain=template.domain,
+            category=template.category,
+            template_schema=template.template_schema,
+            version=template.version,
+            created_by=template.created_by,
+            is_published=template.is_published
+        )
         
         logger.info(
             "Created WF_CAPEX_UNBUDGETED template",
@@ -666,7 +688,18 @@ class WorkflowTemplateService(BaseService):
             is_published=True  # Mark as published so it can be found
         )
         
-        created_template = await self._repository.create(template)
+        created_template = await self._repository.create(
+            account_id=template.account_id,
+            slug=template.slug,
+            name=template.name,
+            description=template.description,
+            domain=template.domain,
+            category=template.category,
+            template_schema=template.template_schema,
+            version=template.version,
+            created_by=template.created_by,
+            is_published=template.is_published
+        )
         
         logger.info(
             "Created ACT_XUTIL activity template",
@@ -798,7 +831,18 @@ class WorkflowTemplateService(BaseService):
                 is_published=False  # New versions start as draft
             )
         
-            created_template = await self._repository.create(new_template)
+            created_template = await self._repository.create(
+                account_id=new_template.account_id,
+                slug=new_template.slug,
+                name=new_template.name,
+                description=new_template.description,
+                domain=new_template.domain,
+                category=new_template.category,
+                template_schema=new_template.template_schema,
+                version=new_template.version,
+                created_by=new_template.created_by,
+                is_published=new_template.is_published
+            )
             
             logger.info(
                 "Created new template version",
