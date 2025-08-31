@@ -40,6 +40,10 @@ class WorkflowExecutionService:
         self._definition_repo = WorkflowDefinitionRepository(session)
         self._run_repo = WorkflowRunRepository(session)
         self._step_repo = StepRunRepository(session)
+    
+    def get_service_name(self) -> str:
+        """Required by BaseService"""
+        return "WorkflowExecutionService"
 
     async def start_workflow_run(
         self,
@@ -123,7 +127,7 @@ class WorkflowExecutionService:
                 target_entity_type=target_entity_type,
                 target_entity_id=target_entity_id,
                 context=context,
-                timeout_minutes=definition.sla_days * 24 * 60 if definition.sla_days else 1440
+                timeout_minutes=definition.sla_days * 24 * 60 if definition.sla_days else DEFAULT_TIMEOUT_MINUTES
             )
 
             # Seed initial step runs
@@ -140,7 +144,7 @@ class WorkflowExecutionService:
                 context=context
             )
 
-            await self.session.commit()
+            # Transaction committed automatically by @transactional decorator
 
             result_data = {
                 "workflow_run": workflow_run,
@@ -225,7 +229,7 @@ class WorkflowExecutionService:
             context=updated_context
         )
 
-        await self.session.commit()
+        # Transaction committed automatically by @transactional decorator
 
         return new_run, temporal_workflow_id
 
@@ -315,7 +319,7 @@ class WorkflowExecutionService:
                 snapshot['_sla'] = {
                     'sla_days': definition.sla_days,
                     'tat_hours': definition.tat_hours,
-                    'alert_threshold_hours': (definition.tat_hours or 24) * 0.8  # 80% threshold
+                    'alert_threshold_hours': (definition.tat_hours or DEFAULT_TAT_HOURS) * SLA_ALERT_THRESHOLD
                 }
 
         return snapshot
@@ -385,7 +389,7 @@ class WorkflowExecutionService:
                     }
                 ],
                 id=temporal_workflow_id,
-                task_queue="synteraiq-workflows"
+                task_queue=TEMPORAL_TASK_QUEUE
             )
             return handle.id
         else:
@@ -402,19 +406,19 @@ class WorkflowExecutionService:
         """Apply approval matrix rules based on context."""
         applied_matrix = matrix.copy()
 
-        # Example dynamic rules (amounts are in Lacs)
-        if amount > 100:  # > 100 Lacs (1 Crore)
+        # Dynamic rules based on amount thresholds (amounts are in Lacs)
+        if amount > APPROVAL_AMOUNT_THRESHOLDS[2]:  # > 100 Lacs (1 Crore)
             applied_matrix['required_levels'] = ['L1', 'L2', 'L3', 'Board']
-        elif amount > 10:  # > 10 Lacs
+        elif amount > APPROVAL_AMOUNT_THRESHOLDS[1]:  # > 10 Lacs
             applied_matrix['required_levels'] = ['L1', 'L2', 'L3']
-        elif amount > 1:  # > 1 Lac
+        elif amount > APPROVAL_AMOUNT_THRESHOLDS[0]:  # > 1 Lac
             applied_matrix['required_levels'] = ['L1', 'L2']
         else:
             applied_matrix['required_levels'] = ['L1']
 
         # Department-specific rules (amounts are in Lacs)
         if department in ['IT', 'Technology']:
-            applied_matrix['cto_approval_required'] = amount > 5  # > 5 Lacs
+            applied_matrix['cto_approval_required'] = amount > (APPROVAL_AMOUNT_THRESHOLDS[1] / 2)  # > 5 Lacs
 
         # Currency adjustments
         if currency != 'USD':
@@ -424,15 +428,7 @@ class WorkflowExecutionService:
 
     def _get_dop_threshold(self, dop_level: str, amount: float) -> float:
         """Get Delegation of Power threshold for a level."""
-        dop_thresholds = {
-            'L1': 10000,
-            'L2': 50000,
-            'L3': 100000,
-            'L4': 500000,
-            'L5': 1000000,
-            'Board': float('inf')
-        }
-        return dop_thresholds.get(dop_level, 0)
+        return DOP_THRESHOLDS.get(dop_level, 0)
     
     async def pause_workflow(
         self,
@@ -696,7 +692,7 @@ class WorkflowExecutionService:
             # Calculate due date based on timeout
             due_date = None
             if step.status in ['pending', 'in_progress'] and hasattr(step, 'context') and step.context:
-                timeout_hours = step.context.get('step_config', {}).get('timeout_hours', 48)
+                timeout_hours = step.context.get('step_config', {}).get('timeout_hours', DEFAULT_STEP_TIMEOUT_HOURS)
                 if step.created_at:
                     due_date = step.created_at + timedelta(hours=timeout_hours)
             
@@ -748,7 +744,7 @@ class WorkflowExecutionService:
         target_entity_id: UUID,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[ int]:
+    ) -> Tuple[List[WorkflowRun], int]:
         """
         List workflow runs by target entity.
         
@@ -773,7 +769,7 @@ class WorkflowExecutionService:
         workflow_id: UUID,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[ int]:
+    ) -> Tuple[List[WorkflowRun], int]:
         """
         List workflow runs by workflow ID.
         
@@ -796,7 +792,7 @@ class WorkflowExecutionService:
         status: str,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[ int]:
+    ) -> Tuple[List[WorkflowRun], int]:
         """
         List workflow runs by status.
         
@@ -818,7 +814,7 @@ class WorkflowExecutionService:
         self,
         skip: int = 0,
         limit: int = 10
-    ) -> Tuple[ int]:
+    ) -> Tuple[List[WorkflowRun], int]:
         """
         List all workflow runs.
         
@@ -908,7 +904,6 @@ class WorkflowExecutionService:
                 "reason": reason
             }
             
-            # Commit the context update
-            await self.session.commit()
+            # Context update committed with service transaction
         
         return updated_run
