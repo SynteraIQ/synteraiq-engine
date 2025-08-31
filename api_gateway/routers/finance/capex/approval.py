@@ -61,12 +61,32 @@ async def list_all_approvals(
 ) -> Dict[str, Any]:
     """List all approvals for the current user's workspace with optional filters."""
     
-    logger.info(f"Listing approvals for user {current_user.email}")
+    logger.info(
+        f"📋 LIST APPROVALS REQUEST: user={current_user.email}, page={page}, "
+        f"page_size={page_size}, status={status_filter}, category={category}, "
+        f"workspace_id={current_user.workspace_id}",
+        extra={
+            "user_id": str(current_user.id),
+            "action": "list_approvals",
+            "filters": {
+                "status": status_filter,
+                "category": category,
+                "page": page,
+                "page_size": page_size
+            }
+        }
+    )
     
     try:
-        
         # Get approvals from service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
         approval_service = ApprovalService(session)
+        
+        logger.info(
+            f"🚀 Calling approval_service.list_user_approvals with: "
+            f"user_id={current_user.id}, workspace_id={current_user.workspace_id}, "
+            f"status={status_filter}, category={category}, limit={page_size}, offset={page - 1} * {page_size}"
+        )
         result = await approval_service.list_user_approvals(
             user_id=current_user.id,
             workspace_id=current_user.workspace_id,
@@ -76,8 +96,19 @@ async def list_all_approvals(
             offset=(page - 1) * page_size
         )
         
+        logger.info(f"📋 Service result: success={result.success}, message={result.message}")
+        
         # Handle ServiceResult
         if not result.success:
+            logger.error(
+                f"❌ LIST APPROVALS SERVICE ERROR: {result.message}",
+                extra={
+                    "user_id": str(current_user.id),
+                    "action": "list_approvals",
+                    "errors": result.errors,
+                    "service_result": result.success
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail={
@@ -90,13 +121,17 @@ async def list_all_approvals(
         # Transform to response format using ApprovalMapper
         # The service already returns enhanced approval data with all fields
         data = result.data or {}
+        approvals = data.get("approvals", [])
+        logger.info(f"📦 Processing {len(approvals)} approvals from service")
+        
         items = []
-        for approval in data.get("approvals", []):
+        for i, approval in enumerate(approvals):
+            logger.debug(f"🔄 Mapping approval {i+1}/{len(approvals)}: {approval.get('id', 'unknown')}")
             # Use the ApprovalMapper to ensure consistent formatting
             mapped_approval = ApprovalMapper.to_approval_request_dict(approval)
             items.append(mapped_approval)
         
-        return {
+        response_data = {
             "items": items,
             "total": data.get("total_count", 0),
             "page": page,
@@ -105,10 +140,37 @@ async def list_all_approvals(
             "has_prev": data.get("has_prev", False)
         }
         
+        logger.info(
+            f"✅ LIST APPROVALS SUCCESS: returned {len(items)} items out of {data.get('total_count', 0)} total",
+            extra={
+                "user_id": str(current_user.id),
+                "action": "list_approvals",
+                "items_count": len(items),
+                "total_count": data.get("total_count", 0),
+                "success": True
+            }
+        )
+        
+        return response_data
+        
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error listing approvals: {e}")
+        logger.error(
+            f"💥 UNEXPECTED ERROR listing approvals: {str(e)}",
+            extra={
+                "user_id": str(current_user.id),
+                "action": "list_approvals",
+                "error_type": type(e).__name__,
+                "filters": {
+                    "status": status_filter,
+                    "category": category,
+                    "page": page,
+                    "page_size": page_size
+                }
+            },
+            exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": "Failed to list approvals", "code": "INTERNAL_ERROR"}
@@ -371,11 +433,30 @@ async def approve_proposal(
 ) -> Dict[str, Any]:
     """Approve a proposal."""
     try:
-        logger.info(f"Approving proposal {proposal_id} by user {current_user.email}")
+        logger.info(
+            f"🔵 APPROVE REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "approve",
+                "request_body": request_body
+            }
+        )
         
         # Validate request
+        logger.info(f"🔍 Validating approval request data: {request_body}")
         is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
         if not is_valid:
+            logger.warning(
+                f"❌ VALIDATION FAILED: {error_msg}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "error": error_msg,
+                    "request_body": request_body
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={
@@ -384,10 +465,18 @@ async def approve_proposal(
                 }
             )
         
+        logger.info(f"✅ Validation successful, validated_data: {validated_data}")
+        
         # Approve through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
         approval_service = ApprovalService(session)
         
         # Call the approve_proposal method
+        logger.info(
+            f"🚀 Calling approval_service.approve_proposal with: "
+            f"proposal_id={proposal_id}, user_id={current_user.id}, "
+            f"reason={validated_data.get('reason', 'Approved')}"
+        )
         result = await approval_service.approve_proposal(
             proposal_id=proposal_id,
             user_id=current_user.id,
@@ -395,8 +484,19 @@ async def approve_proposal(
             metadata=validated_data.get("metadata", {})
         )
         
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
         # Check result and return appropriate response
         if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ APPROVAL SUCCESS: proposal_id={proposal_id}, user={current_user.email}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "approve",
+                    "success": True
+                }
+            )
             return {
                 "success": True,
                 "message": result.message,
@@ -405,6 +505,16 @@ async def approve_proposal(
             }
         else:
             # Handle failure
+            logger.error(
+                f"❌ APPROVAL FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "approve",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -433,7 +543,17 @@ async def approve_proposal(
             }
         )
     except Exception as e:
-        logger.error(f"Error approving proposal: {str(e)}", exc_info=True)
+        logger.error(
+            f"💥 UNEXPECTED ERROR approving proposal: {str(e)}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "approve",
+                "error_type": type(e).__name__,
+                "request_body": request_body
+            },
+            exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
@@ -460,12 +580,30 @@ async def reject_proposal(
 ) -> Dict[str, Any]:
     """Reject a proposal."""
     try:
-        logger.info(f"Rejecting proposal {proposal_id} by user {current_user.email}")
-        
+        logger.info(
+            f"🔴 REJECT REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "reject",
+                "request_body": request_body
+            }
+        )
         
         # Validate request
+        logger.info(f"🔍 Validating rejection request data: {request_body}")
         is_valid, validated_data, error_msg = ApprovalValidator.validate_reject_proposal(request_body)
         if not is_valid:
+            logger.warning(
+                f"❌ VALIDATION FAILED: {error_msg}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "error": error_msg,
+                    "request_body": request_body
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={
@@ -474,20 +612,41 @@ async def reject_proposal(
                 }
             )
         
+        logger.info(f"✅ Rejection validation successful, validated_data: {validated_data}")
+        
         # Reject through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
         approval_service = ApprovalService(session)
         
         # Call the reject_proposal method
+        reason = validated_data.get("reason", "Rejected")
+        return_to_step = validated_data.get("return_to_step")
+        logger.info(
+            f"🚀 Calling approval_service.reject_proposal with: "
+            f"proposal_id={proposal_id}, user_id={current_user.id}, "
+            f"reason='{reason}', return_to_step={return_to_step}"
+        )
         result = await approval_service.reject_proposal(
             proposal_id=proposal_id,
             user_id=current_user.id,
-            reason=validated_data.get("reason", "Rejected"),
-            return_to_step=validated_data.get("return_to_step"),
+            reason=reason,
+            return_to_step=return_to_step,
             metadata=validated_data.get("metadata", {})
         )
         
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
         # Check result and return appropriate response
         if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ REJECTION SUCCESS: proposal_id={proposal_id}, user={current_user.email}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "reject",
+                    "success": True
+                }
+            )
             return {
                 "success": True,
                 "message": result.message,
@@ -496,6 +655,16 @@ async def reject_proposal(
             }
         else:
             # Handle failure
+            logger.error(
+                f"❌ REJECTION FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "reject",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -524,7 +693,17 @@ async def reject_proposal(
             }
         )
     except Exception as e:
-        logger.error(f"Error rejecting proposal: {str(e)}", exc_info=True)
+        logger.error(
+            f"💥 UNEXPECTED ERROR rejecting proposal: {str(e)}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "reject",
+                "error_type": type(e).__name__,
+                "request_body": request_body
+            },
+            exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
@@ -551,12 +730,30 @@ async def return_proposal(
 ) -> Dict[str, Any]:
     """Return a proposal for revision."""
     try:
-        logger.info(f"Returning proposal {proposal_id} by user {current_user.email}")
-        
+        logger.info(
+            f"🟡 RETURN REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "return",
+                "request_body": request_body
+            }
+        )
         
         # Validate request
+        logger.info(f"🔍 Validating return request data: {request_body}")
         is_valid, validated_data, error_msg = ApprovalValidator.validate_return_proposal(request_body)
         if not is_valid:
+            logger.warning(
+                f"❌ VALIDATION FAILED: {error_msg}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "error": error_msg,
+                    "request_body": request_body
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={
@@ -565,21 +762,44 @@ async def return_proposal(
                 }
             )
         
+        logger.info(f"✅ Return validation successful, validated_data: {validated_data}")
+        
         # Return through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
         approval_service = ApprovalService(session)
         
         # Call the return_proposal method
+        reason = validated_data.get("reason", "Returned for revision")
+        return_to_user_id = validated_data.get("return_to_user_id")
+        required_changes = validated_data.get("required_changes")
+        logger.info(
+            f"🚀 Calling approval_service.return_proposal with: "
+            f"proposal_id={proposal_id}, user_id={current_user.id}, "
+            f"reason='{reason}', return_to_user_id={return_to_user_id}, "
+            f"required_changes={required_changes}"
+        )
         result = await approval_service.return_proposal(
             proposal_id=proposal_id,
             user_id=current_user.id,
-            reason=validated_data.get("reason", "Returned for revision"),
-            return_to_user_id=validated_data.get("return_to_user_id"),
-            required_changes=validated_data.get("required_changes"),
+            reason=reason,
+            return_to_user_id=return_to_user_id,
+            required_changes=required_changes,
             metadata=validated_data.get("metadata", {})
         )
         
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
         # Check result and return appropriate response
         if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ RETURN SUCCESS: proposal_id={proposal_id}, user={current_user.email}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "return",
+                    "success": True
+                }
+            )
             return {
                 "success": True,
                 "message": result.message,
@@ -588,6 +808,16 @@ async def return_proposal(
             }
         else:
             # Handle failure
+            logger.error(
+                f"❌ RETURN FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "return",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
