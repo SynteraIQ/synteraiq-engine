@@ -18,18 +18,34 @@ tasks:
         ./venv/bin/python run_api_gateway.py
   
   compile:
-    desc: "Compile-time checks that BLOCK on critical errors (types, imports, architecture)"
+    desc: "Smart compile-time checks on modified files only (types, imports, architecture)"
+    cmds:
+      - |
+        echo "🧠 Running smart validation (modified files only)..."
+        if python3 scripts/smart_validation.py; then
+          echo ""
+          echo "✅ All critical compile-time checks passed!"
+          echo ""
+          echo "📊 Validation Summary:"
+          echo "  ✅ Type Safety: No critical errors in modified files"
+          echo "  ✅ Imports: All imports valid in modified files"
+          echo "  ✅ Architecture: No violations in modified files"
+          echo ""
+          echo "🚀 Safe to start development server!"
+        else
+          echo ""
+          echo "❌ Validation failed! Fix issues before continuing."
+          echo "   Run 'task validate:full' for complete validation"
+          exit 1
+        fi
+  
+  validate:full:
+    desc: "Full validation of entire codebase (types, imports, architecture)"
     deps: [validate:types, validate:imports, validate:architecture]
     cmds:
       - |
-        echo "✅ All critical compile-time checks passed!"
-        echo ""
-        echo "📊 Validation Summary:"
-        echo "  ✅ Type Safety: No critical mypy errors"
-        echo "  ✅ Imports: All runtime imports valid"
-        echo "  ✅ Architecture: No violations (DB ops, Response params, etc.)"
-        echo ""
-        echo "🚀 Safe to start development server!"
+        echo "✅ Full validation completed!"
+        echo "   All checks passed on entire codebase."
   
   validate:types:
     desc: "Fast type checking for critical issues (BLOCKS development on critical type errors)"
