@@ -32,12 +32,13 @@ tasks:
         echo "🚀 Safe to start development server!"
   
   validate:types:
-    desc: "Type checking and static analysis (BLOCKS development on critical type errors)"
+    desc: "Fast type checking for critical issues (BLOCKS development on critical type errors)"
     cmds:
       - |
         echo "🔬 Running type safety checks..."
-        # Run type checking - it will exit 1 only for critical (mypy) errors
-        ./venv/bin/python type_check.py
+        # Use fast type check for development speed
+        # Full mypy check can be run with 'task check:types'
+        ./venv/bin/python type_check_fast.py
         EXIT_CODE=$?
         
         if [ $EXIT_CODE -eq 0 ]; then
@@ -45,9 +46,9 @@ tasks:
         else
           echo ""
           echo "❌ CRITICAL TYPE ERRORS - BLOCKING development server!"
-          echo "   Mypy found type errors that will cause runtime failures."
+          echo "   Found type issues that will cause runtime failures."
           echo "   Fix these type errors before continuing."
-          echo "   Run 'task check:types' for full analysis"
+          echo "   Run 'task check:types' for full mypy analysis"
           exit 1
         fi
     silent: false

@@ -1,19 +1,46 @@
 #!/usr/bin/env python3
-"""
-Import Validation Script
-Ensures all imports work at startup, not runtime.
-Run this to catch import errors early!
-"""
+"""Validate that all Python imports work correctly at startup."""
 
 import sys
 import importlib
 import os
 from pathlib import Path
+import ast
+
+def find_python_modules(base_path, package_prefix):
+    """Dynamically find all Python modules in a directory."""
+    modules = []
+    base_dir = Path(base_path).resolve()
+    
+    if not base_dir.exists():
+        return modules
+    
+    for py_file in base_dir.rglob("*.py"):
+        # Skip test files and __pycache__
+        if "__pycache__" in str(py_file) or "test_" in py_file.name:
+            continue
+        
+        # Skip __init__.py files as they're imported with their package
+        if py_file.name == "__init__.py":
+            continue
+            
+        # Convert file path to module path
+        # Start from project root
+        project_root = Path.cwd()
+        relative_path = py_file.relative_to(project_root)
+        module_path = str(relative_path)[:-3].replace(os.sep, ".")
+        
+        # Skip migration files
+        if "migrations" in module_path or "alembic" in module_path:
+            continue
+            
+        modules.append(module_path)
+    
+    return modules
 
 def validate_service_imports():
-    """Validate all service imports work at startup."""
-    
-    print("=" * 60)
+    """Dynamically validate all service imports based on actual files."""
+    print("\n" + "=" * 60)
     print("🔍 Validating Service Imports at Startup")
     print("=" * 60)
     
@@ -24,103 +51,86 @@ def validate_service_imports():
     failed_imports = []
     runtime_imports = []
     
-    # Core services that should import cleanly
-    services_to_validate = [
-        # Core services
-        "core_platform.services.core.account_service",
-        "core_platform.services.core.department_service",
-        "core_platform.services.core.user_service",
-        "core_platform.services.core.workspace_service",
-        "core_platform.services.core.role_service",
-        "core_platform.services.core.permission_service",
-        "core_platform.services.core.membership_service",
-        "core_platform.services.core.rbac_service",
-        
-        # Infrastructure services
-        "core_platform.services.auth_service",
-        "core_platform.services.audit_service",
-        "core_platform.services.token_service",
-        "core_platform.services.chat_service",
-        
-        # Finance services
-        "core_platform.services.finance.capex.proposal_service",
-        "core_platform.services.finance.capex.aop_project_service",
-        "core_platform.services.finance.capex.approval_service",
-        "core_platform.services.finance.capex.autofill_service",
-        
-        # Workflow services
-        "core_platform.services.workflow.workflow_service",
-        "core_platform.services.workflow.execution_service",
-        
-        # Repositories
-        "core_platform.repositories.user",
-        "core_platform.repositories.account",
-        "core_platform.repositories.workspace",
-        
-        # Key routers
-        "api_gateway.routers.core.auth_router",
-        "api_gateway.routers.finance.capex.proposal",
-        "api_gateway.routers.finance.capex.aop",
-    ]
+    print("\n📦 Discovering Python modules...")
     
-    print("\n📦 Checking imports...\n")
+    # Dynamically find all modules to validate
+    modules_to_validate = []
     
-    for module_name in services_to_validate:
+    # Find all services
+    modules_to_validate.extend(find_python_modules("core_platform/services", "core_platform.services"))
+    
+    # Find all routers
+    modules_to_validate.extend(find_python_modules("api_gateway/routers", "api_gateway.routers"))
+    
+    # Find all repositories
+    modules_to_validate.extend(find_python_modules("core_platform/repositories", "core_platform.repositories"))
+    
+    # Find all contracts
+    modules_to_validate.extend(find_python_modules("api_gateway/contracts", "api_gateway.contracts"))
+    
+    print(f"  Found {len(modules_to_validate)} modules to validate")
+    
+    print("\n📦 Checking imports...")
+    
+    # Try importing each module
+    for module_name in sorted(modules_to_validate):
         try:
-            # Try to import the module
-            module = importlib.import_module(module_name)
+            importlib.import_module(module_name)
             print(f"✅ {module_name}")
-            
-            # Check for runtime imports (imports inside functions)
-            module_file = module.__file__
-            if module_file and module_file.endswith('.py'):
-                with open(module_file, 'r') as f:
-                    lines = f.readlines()
-                    in_function = False
-                    indent_level = 0
-                    
-                    for i, line in enumerate(lines, 1):
-                        # Track if we're inside a function
-                        if line.strip().startswith('def ') or line.strip().startswith('async def '):
-                            in_function = True
-                            indent_level = len(line) - len(line.lstrip())
-                        elif in_function and line.strip() and len(line) - len(line.lstrip()) <= indent_level:
-                            in_function = False
-                        
-                        # Check for imports inside functions
-                        if in_function and ('import ' in line or 'from ' in line) and not line.strip().startswith('#'):
-                            if 'from ' in line and 'import' in line:
-                                runtime_imports.append(f"  ⚠️  {module_name}:{i} - {line.strip()}")
-                        
         except ImportError as e:
-            failed_imports.append(f"❌ {module_name}: {str(e)}")
-            print(f"❌ {module_name}: {str(e)}")
+            failed_imports.append((module_name, str(e)))
+            print(f"❌ {module_name}: {e}")
         except Exception as e:
-            failed_imports.append(f"❌ {module_name}: Unexpected error - {str(e)}")
-            print(f"❌ {module_name}: Unexpected error - {str(e)}")
+            # Other exceptions like syntax errors
+            failed_imports.append((module_name, f"Unexpected error - {e}"))
+            print(f"❌ {module_name}: Unexpected error - {e}")
+    
+    # Check for runtime imports (imports inside functions)
+    print("\n🔍 Checking for runtime imports...")
+    for root, dirs, files in os.walk("core_platform"):
+        # Skip test directories
+        if "test" in root or "__pycache__" in root:
+            continue
+            
+        for file in files:
+            if file.endswith(".py"):
+                filepath = os.path.join(root, file)
+                try:
+                    with open(filepath, 'r') as f:
+                        tree = ast.parse(f.read())
+                    
+                    for node in ast.walk(tree):
+                        # Check for imports inside functions
+                        if isinstance(node, ast.FunctionDef):
+                            for child in ast.walk(node):
+                                if isinstance(child, (ast.Import, ast.ImportFrom)):
+                                    line_no = child.lineno
+                                    if isinstance(child, ast.Import):
+                                        module = child.names[0].name
+                                    else:
+                                        module = child.module or ""
+                                    runtime_imports.append(f"{filepath}:{line_no} - {module}")
+                except:
+                    pass  # Skip files with syntax errors
     
     print("\n" + "=" * 60)
     
-    # Report results
     if failed_imports:
         print("❌ FAILED IMPORTS (Fix these!):")
-        for error in failed_imports:
-            print(error)
-        print()
+        for module, error in failed_imports[:10]:  # Show first 10
+            print(f"❌ {module}: {error}")
+        if len(failed_imports) > 10:
+            print(f"... and {len(failed_imports) - 10} more failed imports")
     
     if runtime_imports:
-        print("⚠️  RUNTIME IMPORTS FOUND (Move to top of file!):")
+        print("\n⚠️  RUNTIME IMPORTS FOUND (Move to top of file!):")
         print("These imports happen at runtime, not startup:")
-        for warning in runtime_imports[:20]:  # Show first 20
-            print(warning)
-        if len(runtime_imports) > 20:
-            print(f"  ... and {len(runtime_imports) - 20} more")
-        print()
-    
-    if not failed_imports and not runtime_imports:
-        print("✅ All imports are clean and load at startup!")
-    else:
-        print("🔧 HOW TO FIX:")
+        for imp in runtime_imports[:5]:  # Show first 5
+            print(f"  ⚠️  {imp}")
+        if len(runtime_imports) > 5:
+            print(f"  ... and {len(runtime_imports) - 5} more runtime imports")
+        
+        print("\n🔧 HOW TO FIX:")
         print("1. Move all imports to the top of the file")
         print("2. Never import inside functions")
         print("3. Use absolute imports: from core_platform.services.core.user_service import UserService")
@@ -128,38 +138,43 @@ def validate_service_imports():
     
     print("=" * 60)
     
-    return len(failed_imports) == 0
+    # Check for circular imports
+    print("\n🔄 Checking for circular imports...")
+    circular_found = check_circular_imports()
+    
+    success = len(failed_imports) == 0
+    
+    return success
 
 def check_circular_imports():
-    """Check for circular import issues."""
-    print("\n🔄 Checking for circular imports...")
+    """Basic check for potential circular imports."""
+    # This is a simple check - just looks for patterns that often cause circular imports
+    circular_patterns = []
     
-    # Common circular import patterns to check
-    test_imports = [
-        ("core_platform.services", "from core_platform.repositories import *"),
-        ("core_platform.repositories", "from core_platform.services import *"),
-        ("api_gateway.routers", "from core_platform.repositories import *"),
-    ]
+    # Check if services import from routers (should never happen)
+    for root, dirs, files in os.walk("core_platform/services"):
+        for file in files:
+            if file.endswith(".py"):
+                filepath = os.path.join(root, file)
+                try:
+                    with open(filepath, 'r') as f:
+                        content = f.read()
+                        if "from api_gateway.routers" in content:
+                            circular_patterns.append(f"{filepath}: Service importing from routers")
+                except:
+                    pass
     
-    circular_found = False
-    
-    for module, bad_pattern in test_imports:
-        try:
-            exec(f"import {module}")
-            if bad_pattern in str(dir()):
-                print(f"⚠️  Potential circular import in {module}")
-                circular_found = True
-        except:
-            pass
-    
-    if not circular_found:
+    if circular_patterns:
+        print("⚠️  Potential circular import patterns found:")
+        for pattern in circular_patterns:
+            print(f"  - {pattern}")
+        return True
+    else:
         print("✅ No obvious circular imports detected")
-    
-    return not circular_found
+        return False
 
 if __name__ == "__main__":
     success = validate_service_imports()
-    check_circular_imports()
     
     if not success:
         print("\n❌ Import validation failed! Fix the issues above.")
