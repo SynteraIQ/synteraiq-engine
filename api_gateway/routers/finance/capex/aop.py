@@ -185,6 +185,14 @@ async def list_projects(
     # Check permissions using centralized handler
     await perms.require("aop.read")
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     # Get service
     service = AOPProjectService(session)
     
