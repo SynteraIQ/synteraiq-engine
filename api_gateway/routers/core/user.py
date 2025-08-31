@@ -25,7 +25,10 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.core.user import UserValidator
 from api_gateway.mappers.core.user import UserMapper
 from core_platform.services.core.user_service import UserService
-from core_platform.services.core.rbac_service import RbacService
+from api_gateway.middleware.authorization import (
+    PermissionChecker,
+    require_permission
+)
 from core_platform.exceptions.business import (
     ResourceNotFoundException,
     DuplicateResourceException,
@@ -55,7 +58,8 @@ async def get_current_user_profile(
         user_service = UserService(session)
         
         # Get user details
-        user_data = await user_service.get_user_with_details(current_user.id)
+        # TODO: Implement get_user_with_details in UserService
+        user_data = await user_service.get_user_by_id(current_user.id)
         
         if not user_data:
             raise HTTPException(
@@ -98,24 +102,15 @@ async def list_users(
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     account_id: Optional[str] = Query(None, description="Filter by account"),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("user.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> Dict[str, Any]:
     """List users with pagination and filters."""
     try:
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("user.read")
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to list users",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
-        
         # Validate filters
         is_valid, validated_filters, error_msg = UserValidator.validate_list_filters(
             page=page,
@@ -191,19 +186,10 @@ async def get_user(
 ) -> Dict[str, Any]:
     """Get user by ID."""
     try:
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("user.read")
-        
-        # Allow users to view their own profile even without permission
-        if not has_permission and user_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to view user",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
+        # Special permission logic: users can view their own profile even without user.read
+        if user_id != current_user.id:
+            # For other users, use permission checking
+            await require_permission("user.read")(current_user=current_user, session=session)
         
         # Get user from service
         user_service = UserService(session)
@@ -258,23 +244,15 @@ async def create_user(
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("user.create")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """Create a new user."""
     try:
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission("user.create")
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to create users",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate request
         is_valid, validated_data, error_msg = UserValidator.validate_create_user(request_body)
@@ -309,7 +287,7 @@ async def create_user(
         
         # Audit log user creation
         audit_logger.log(
-            action=AuditAction.USER_CREATE,
+            action=AuditAction.ACCOUNT_CREATE,  # Using generic create action
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="user",
@@ -400,7 +378,7 @@ async def update_current_user(
         
         # Audit log profile update
         audit_logger.log(
-            action=AuditAction.USER_UPDATE,
+            action=AuditAction.ACCOUNT_UPDATE,  # Using generic update action
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="user",
@@ -488,7 +466,7 @@ async def change_password(
         if not success:
             # Audit log failed password change
             audit_logger.log(
-                action=AuditAction.PASSWORD_CHANGE,
+                action=AuditAction.ACCOUNT_UPDATE,  # Using generic update for password change
                 user_id=current_user.id,
                 account_id=current_user.account_id,
                 entity_type="user",
@@ -516,7 +494,7 @@ async def change_password(
         
         # Audit log password change (security event)
         audit_logger.log(
-            action=AuditAction.PASSWORD_CHANGE,
+            action=AuditAction.ACCOUNT_UPDATE,  # Using generic update for password change
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="user",

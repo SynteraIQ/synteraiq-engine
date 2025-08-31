@@ -859,22 +859,23 @@ class UserService(BaseService):
                 
                 # Assign role if specified
                 if role_slug:
-                    from .rbac_service import RbacService
-                    rbac_service = RbacService(
+                    from core_platform.services.auth.user_role_service import UserRoleService
+                    user_role_service = UserRoleService(
                         session=session,
                         current_user_id=current_user_id,
                         request_id=request_id
                     )
                     
                     try:
-                        await rbac_service.assign_role_to_user(
+                        result = await user_role_service.assign_role_to_user(
                             user_id=user.id,
                             role_slug=role_slug,
-                            account_id=account_id,
-                            reason="Initial role assignment",
-                            current_user_id=current_user_id
+                            account_id=account_id
                         )
-                        logger.debug(f"Assigned role {role_slug} to user")
+                        if result.success:
+                            logger.debug(f"Assigned role {role_slug} to user")
+                        else:
+                            logger.warning(f"Failed to assign role: {result.message}")
                     except Exception as e:
                         logger.warning(f"Failed to assign role: {e}")
                 

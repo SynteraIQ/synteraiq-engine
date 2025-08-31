@@ -38,7 +38,6 @@ Usage:
 from .base_service import BaseService
 from .auth_service import AuthService
 from .core.account_service import AccountService
-from .core.rbac_service import RbacService
 from .core.user_service import UserService
 from .core.workspace_service import WorkspaceService
 from .core.membership_service import MembershipService
@@ -57,7 +56,6 @@ from .service_config import (
     Environment,
     ServiceConfigBase,
     UserServiceConfig,
-    RbacServiceConfig,
     WorkspaceServiceConfig,
     AuditServiceConfig,
     DatabaseConfig,
@@ -76,7 +74,6 @@ __all__ = [
     "WorkspaceService",
     
     # RBAC services
-    "RbacService",
     "PermissionService",
     
     # Membership management
@@ -102,7 +99,6 @@ __all__ = [
     # Configuration classes
     "ServiceConfigBase",
     "UserServiceConfig",
-    "RbacServiceConfig",
     "WorkspaceServiceConfig",
     "AuditServiceConfig",
     "DatabaseConfig",

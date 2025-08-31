@@ -5,7 +5,7 @@ Handles AOP project management endpoints with year allocations.
 """
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
@@ -26,7 +26,10 @@ from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectMetadataResponse
 )
 from api_gateway.mappers.finance.capex.aop import AOPMapper
-from core_platform.services.core.rbac_service import RbacService
+from api_gateway.middleware.authorization import (
+    PermissionChecker,
+    require_permission
+)
 from core_platform.exceptions import (
     ValidationException,
     ResourceNotFoundException,
@@ -45,35 +48,6 @@ security = HTTPBearer()
 # Use the common get_current_user from dependencies
 get_current_user = get_current_user_from_deps
 
-def require_aop_permission(permission_key: str):
-    """Helper dependency to check AOP permissions using new RBAC system"""
-    async def permission_checker(
-        current_user: CurrentUser = Depends(get_current_user),
-        session: AsyncSession = Depends(get_async_session)
-    ):
-        rbac_service = RbacService(
-            session=session,
-            current_user_id=current_user.id
-        )
-        
-        has_permission, role_names, message = await rbac_service.check_user_permission(
-            user_id=current_user.id,
-            permission_key=permission_key
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": f"Access denied. Required permission: {permission_key}",
-                    "code": "INSUFFICIENT_PERMISSION",
-                    "required_permission": permission_key,
-                    "user_roles": role_names
-                }
-            )
-        return True
-    
-    return permission_checker
 
 # ============================================================================
 # Project Endpoints
@@ -85,13 +59,13 @@ def require_aop_permission(permission_key: str):
     status_code=status.HTTP_201_CREATED,
     summary="Create AOP Project",
     description="Create a new AOP project with optional year allocations. Requires AOP create permission.",
-    dependencies=[Depends(require_aop_permission("aop.create"))]
+    dependencies=[Depends(PermissionChecker("aop.create"))]
 )
 async def create_project(
     request: AOPProjectWithYearsCreate,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Create a new AOP project with year allocations.
 
@@ -118,13 +92,28 @@ async def create_project(
                 year.model_dump(exclude_unset=True) for year in request.years
             ]
         
-        project = await service.create_project(
+        # Call service and get ServiceResult
+        result = await service.create_project(
             account_id=current_user.account_id,
             workspace_id=current_user.workspace_id,
             project_data=project_data,
             user_id=current_user.id
         )
-
+        
+        # Handle ServiceResult properly
+        if not result.success:
+            logger.error(f"Failed to create project: {result.message}")
+            raise HTTPException(
+                status_code=400 if result.errors and any("validation" in str(e).lower() for e in result.errors) else 500,
+                detail={
+                    "message": result.message,
+                    "errors": result.errors
+                }
+            )
+        
+        # Extract the actual project from ServiceResult
+        project = result.data
+        
         return AOPMapper.to_project_response(project)
 
     except ValidationException as e:
@@ -154,13 +143,13 @@ async def create_project(
     response_model=AOPProjectResponse,
     summary="Get AOP Project",
     description="Get a project by ID with all year data and computed fields. Requires AOP read permission.",
-    dependencies=[Depends(require_aop_permission("aop.read"))]
+    dependencies=[Depends(PermissionChecker("aop.read"))]
 )
 async def get_project(
     project_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Get a project by ID with all year allocations.
 
@@ -181,8 +170,24 @@ async def get_project(
         403: If no account associated
     """
     service = AOPProjectService(session)
-    project = await service.get_project(project_id, current_user.account_id)
-
+    
+    # Call service and get ServiceResult
+    result = await service.get_project(project_id, current_user.account_id)
+    
+    # Handle ServiceResult properly
+    if not result.success:
+        logger.error(f"Failed to get project: {result.message}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": result.message,
+                "errors": result.errors
+            }
+        )
+    
+    # Extract the actual project from ServiceResult
+    project = result.data
+    
     if not project:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -196,7 +201,7 @@ async def get_project(
     response_model=List[AOPProjectResponse],
     summary="List AOP Projects",
     description="List all projects for the account with optional filters. Shows department-specific data based on user role.",
-    dependencies=[Depends(require_aop_permission("aop.read"))]
+    dependencies=[Depends(PermissionChecker("aop.read"))]
 )
 async def list_projects(
     dept_id: Optional[UUID] = Query(None, description="Filter by department ID"),
@@ -209,7 +214,7 @@ async def list_projects(
     offset: int = Query(0, ge=0, description="Result offset"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> List[Dict[str, Any]]:
     """
     List projects for the account with optional filtering including budget range.
 
@@ -232,10 +237,10 @@ async def list_projects(
         401: If not authenticated
         403: If no account associated
     """
-    from decimal import Decimal
-
     service = AOPProjectService(session)
-    projects = await service.list_projects(
+    
+    # Call service and get ServiceResult
+    result = await service.list_projects(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         department=None,  # dept_id needs to be converted to department name
@@ -244,7 +249,22 @@ async def list_projects(
         limit=limit,
         offset=offset
     )
-
+    
+    # Handle ServiceResult properly
+    if not result.success:
+        logger.error(f"Failed to list projects: {result.message}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": result.message,
+                "errors": result.errors
+            }
+        )
+    
+    # Extract the actual projects list from ServiceResult
+    projects = result.data if result.data else []
+    
+    # Now pass the actual list to the mapper
     return AOPMapper.to_project_list_response(projects)
 
 @router.patch(
@@ -252,14 +272,14 @@ async def list_projects(
     response_model=AOPProjectResponse,
     summary="Update AOP Project",
     description="Update project and/or year allocations. Requires AOP update permission.",
-    dependencies=[Depends(require_aop_permission("aop.update"))]
+    dependencies=[Depends(PermissionChecker("aop.update"))]
 )
 async def update_project(
     project_id: UUID,
     request: AOPProjectWithYearsUpdate,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Update project and/or its year allocations.
 
@@ -311,13 +331,13 @@ async def update_project(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete AOP Project",
     description="Soft delete a project and its year allocations. Requires AOP delete permission.",
-    dependencies=[Depends(require_aop_permission("aop.delete"))]
+    dependencies=[Depends(PermissionChecker("aop.delete"))]
 )
 async def delete_project(
     project_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> None:
     """
     Soft delete a project and all its year allocations.
 
@@ -354,14 +374,14 @@ async def delete_project(
     response_model=AOPProjectResponse,
     summary="Upload/Import Project Data",
     description="Upload new project data and increment version. Requires AOP update permission.",
-    dependencies=[Depends(require_aop_permission("aop.update"))]
+    dependencies=[Depends(PermissionChecker("aop.update"))]
 )
 async def upload_project_data(
     project_id: UUID,
     request: AOPProjectWithYearsUpdate,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Upload/import new project data with automatic version increment.
 
@@ -422,10 +442,10 @@ async def upload_project_data(
 )
 async def update_project_status(
     project_id: UUID,
-    status: str,
+    project_status: str,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Update project approval status.
 
@@ -447,7 +467,7 @@ async def update_project_status(
     project = await service.update_project_status(
         project_id=project_id,
         account_id=current_user.account_id,
-        status=status,
+        status=project_status,
         user_id=current_user.id
     )
 
@@ -465,13 +485,13 @@ async def update_project_status(
     status_code=status.HTTP_201_CREATED,
     summary="Bulk Create AOP Projects",
     description="Create multiple AOP projects with their year allocations. Requires AOP create permission.",
-    dependencies=[Depends(require_aop_permission("aop.create"))]
+    dependencies=[Depends(PermissionChecker("aop.create"))]
 )
 async def bulk_create_projects(
     projects_data: List[AOPProjectWithYearsCreate],
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> List[Dict[str, Any]]:
     """
     Bulk create multiple AOP projects.
 
@@ -508,7 +528,7 @@ async def bulk_create_projects(
     )
     
     # Return created projects (fetch them if needed)
-    projects = []  # Would need to fetch the created projects
+    projects: List[Dict[str, Any]] = []  # Would need to fetch the created projects
 
     return AOPMapper.to_project_list_response(projects)
 
@@ -516,12 +536,12 @@ async def bulk_create_projects(
     "/projects/version/latest",
     summary="Get Latest Version",
     description="Get the highest version number for projects in the account. Requires AOP read permission.",
-    dependencies=[Depends(require_aop_permission("aop.read"))]
+    dependencies=[Depends(PermissionChecker("aop.read"))]
 )
 async def get_latest_version(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Get the latest version number used in the account.
 
@@ -549,13 +569,13 @@ async def get_latest_version(
     "/stats/summary",
     summary="Get Project Statistics",
     description="Get statistics for projects in the account. Requires AOP read permission.",
-    dependencies=[Depends(require_aop_permission("aop.read"))]
+    dependencies=[Depends(PermissionChecker("aop.read"))]
 )
 async def get_project_statistics(
     dept_id: Optional[UUID] = Query(None, description="Filter by department"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Get project statistics for the account.
 
@@ -583,12 +603,12 @@ async def get_project_statistics(
     "/metadata/filters",
     summary="Get Filter Options",
     description="Get available filter options for projects list (departments, statuses, etc.). Requires AOP read permission.",
-    dependencies=[Depends(require_aop_permission("aop.read"))]
+    dependencies=[Depends(PermissionChecker("aop.read"))]
 )
 async def get_filter_metadata(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Get metadata for filtering projects including available departments and statuses.
 
@@ -617,12 +637,12 @@ async def get_filter_metadata(
     response_model=AOPProjectMetadataResponse,
     summary="Get Project Metadata",
     description="Get comprehensive metadata for project filtering and display. Requires AOP read permission.",
-    dependencies=[Depends(require_aop_permission("aop.read"))]
+    dependencies=[Depends(PermissionChecker("aop.read"))]
 )
 async def get_project_metadata(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> AOPProjectMetadataResponse:
     """
     Get comprehensive metadata for project filtering including departments, 
     statuses, types, natures, priorities, budget ranges, and summary statistics.
@@ -638,134 +658,40 @@ async def get_project_metadata(
         401: If not authenticated
         403: If no account associated
     """
-    from decimal import Decimal
-    
+    # Initialize service
     service = AOPProjectService(session)
     
-    # Get all projects to calculate metadata
-    projects = await service.list_projects(
+    # Call service method to get metadata (all business logic is in the service)
+    result = await service.get_project_metadata(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        limit=1000  # Get all for metadata calculation
+        workspace_id=current_user.workspace_id
     )
     
-    # Extract unique departments
-    departments = list(set(
-        p.department_entity.name if hasattr(p, 'department_entity') and p.department_entity else 'Unknown'
-        for p in projects
-    ))
-    departments.sort()
+    # Handle service result
+    if not result.success:
+        logger.error(f"Failed to get project metadata: {result.message}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": result.message,
+                "errors": result.errors
+            }
+        )
     
-    # Count by status
-    status_counts = {}
-    for project in projects:
-        status = project.status or 'unknown'
-        if status not in status_counts:
-            status_counts[status] = 0
-        status_counts[status] += 1
+    # Extract data from ServiceResult
+    metadata = result.data
     
-    # Add "All Status" option at the beginning
-    statuses = [
-        {"value": "all", "label": "All Status", "count": len(projects)}
-    ]
-    statuses.extend([
-        {"value": status, "label": status.replace('_', ' ').title(), "count": count}
-        for status, count in status_counts.items()
-    ])
-    
-    # Count by type
-    type_counts = {}
-    for project in projects:
-        proj_type = project.type or 'unknown'
-        if proj_type not in type_counts:
-            type_counts[proj_type] = 0
-        type_counts[proj_type] += 1
-    
-    types = [
-        {"value": t, "label": t.replace('_', ' ').title(), "count": count}
-        for t, count in type_counts.items()
-    ]
-    
-    # Count by nature
-    nature_counts = {}
-    for project in projects:
-        nature = project.nature or 'unknown'
-        if nature not in nature_counts:
-            nature_counts[nature] = 0
-        nature_counts[nature] += 1
-    
-    natures = [
-        {"value": n, "label": n.replace('_', ' ').title(), "count": count}
-        for n, count in nature_counts.items()
-    ]
-    
-    # Count by priority
-    priority_counts = {}
-    for project in projects:
-        priority = project.priority or 'unknown'
-        if priority not in priority_counts:
-            priority_counts[priority] = 0
-        priority_counts[priority] += 1
-    
-    priorities = [
-        {"value": p, "label": p.replace('_', ' ').title(), "count": count}
-        for p, count in priority_counts.items()
-    ]
-    
-    # Calculate budget range and totals
-    total_planned = Decimal("0")
-    total_actuals = Decimal("0")
-    min_budget = None
-    max_budget = None
-    fiscal_years = set()
-    
-    for project in projects:
-        # Sum up year allocations
-        for year in project.years:
-            fiscal_years.add(year.fiscal_year)
-            total_planned += year.planned or Decimal("0")
-            total_actuals += year.actuals_till_date or Decimal("0")
-            
-            # Track min/max
-            if year.planned:
-                if min_budget is None or year.planned < min_budget:
-                    min_budget = year.planned
-                if max_budget is None or year.planned > max_budget:
-                    max_budget = year.planned
-    
-    # Time ranges
-    time_ranges = [
-        {"value": "last7", "label": "Last 7 days"},
-        {"value": "last30", "label": "Last 30 days"},
-        {"value": "last90", "label": "Last 90 days"},
-        {"value": "quarter", "label": "This Quarter"},
-        {"value": "year", "label": "This Year"},
-        {"value": "all", "label": "All Time"}
-    ]
-    
-    # Summary statistics
-    summary = {
-        "total_projects": len(projects),
-        "total_planned": float(total_planned),
-        "total_actuals": float(total_actuals),
-        "total_balance": float(total_planned - total_actuals),
-        "avg_completion_rate": float(total_actuals / total_planned * 100) if total_planned > 0 else 0,
-        "projects_by_status": status_counts
-    }
-    
+    # Return response using the contract model
     return AOPProjectMetadataResponse(
-        departments=departments,
-        statuses=statuses,
-        types=types,
-        natures=natures,
-        priorities=priorities,
-        budget_range={
-            "min": float(min_budget) if min_budget else 0,
-            "max": float(max_budget) if max_budget else 0
-        },
-        fiscal_years=sorted(list(fiscal_years)),
-        time_ranges=time_ranges,
-        summary=summary
+        departments=metadata.get("departments", []),
+        statuses=metadata.get("statuses", []),
+        types=metadata.get("types", []),
+        natures=metadata.get("natures", []),
+        priorities=metadata.get("priorities", []),
+        budget_range=metadata.get("budget_range", {"min": 0, "max": 0}),
+        fiscal_years=metadata.get("fiscal_years", []),
+        time_ranges=metadata.get("time_ranges", []),
+        summary=metadata.get("summary", {})
     )
 
 # ============================================================================
@@ -776,7 +702,7 @@ async def get_project_metadata(
     "/upload",
     summary="Upload AOP Projects",
     description="Upload AOP projects from Excel/CSV file with automatic validation and processing. Requires AOP create permission.",
-    dependencies=[Depends(require_aop_permission("aop.create"))]
+    dependencies=[Depends(PermissionChecker("aop.create"))]
 )
 async def upload_excel(
     file: UploadFile = File(...),
@@ -785,7 +711,7 @@ async def upload_excel(
     version_note: Optional[str] = Form(None),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-):
+) -> Dict[str, Any]:
     """
     Upload AOP projects from Excel/CSV file.
 
@@ -884,7 +810,7 @@ async def upload_excel(
     response_model=AOPUploadHistoryListResponse,
     summary="Get AOP Upload History",
     description="Get history of AOP file uploads with statistics. Requires AOP viewing permission.",
-    dependencies=[Depends(require_aop_permission("aop.read"))],
+    dependencies=[Depends(PermissionChecker("aop.read"))],
     responses={
         200: {"description": "Upload history retrieved successfully"},
         500: {"description": "Server error"}
@@ -931,9 +857,10 @@ async def get_upload_history(
         )
         
         # Transform entities to response models (Entity -> Response Model)
+        data = result.data or {}
         history_responses = [
             AOPMapper.to_upload_history_response(record)
-            for record in result['history']
+            for record in data.get('history', [])
         ]
         
         logger.info(f"Found {len(history_responses)} upload history records")
@@ -942,10 +869,10 @@ async def get_upload_history(
         return AOPUploadHistoryListResponse(
             success=True,
             history=history_responses,
-            total=result['total'],
-            limit=result['limit'],
-            offset=result['offset'],
-            stats=result['stats']
+            total=data.get('total', 0),
+            limit=data.get('limit', limit),
+            offset=data.get('offset', offset),
+            stats=data.get('stats', {})
         )
         
     except Exception as e:

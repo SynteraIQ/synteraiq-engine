@@ -16,7 +16,6 @@ from .base_service import BaseService
 from .core.account_service import AccountService
 from .core.user_service import UserService
 from .core.workspace_service import WorkspaceService
-from .core.rbac_service import RbacService
 from .core.permission_service import PermissionService
 from .core.membership_service import MembershipService
 from .audit_service import AuditService
@@ -59,7 +58,6 @@ class ServiceFactory:
         'AccountService': AccountService,
         'UserService': UserService,
         'WorkspaceService': WorkspaceService,
-        'RbacService': RbacService,
         'PermissionService': PermissionService,
         'MembershipService': MembershipService,
         'AuditService': AuditService,
@@ -72,9 +70,6 @@ class ServiceFactory:
         'UserService': {
             'max_login_attempts': 5,
             'lockout_duration_minutes': 30,
-        },
-        'RbacService': {
-            'cache_ttl_seconds': 300,
         },
         'HealthCheckService': {
             'check_interval_seconds': 60,

@@ -27,6 +27,7 @@ from core_platform.utils.logging import get_logger, LogContext, log_timing
 from core_platform.utils.transaction import TransactionMode
 from ..base_service import BaseService
 from ..audit_service import AuditService, AuditSeverity
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
 
@@ -58,6 +59,7 @@ class PermissionService(BaseService):
             current_user_id: ID of the current user
             request_id: Request ID for tracing
         """
+        super().__init__(session, current_user_id, request_id)
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
@@ -70,7 +72,330 @@ class PermissionService(BaseService):
         # Cache for permission checks (cleared on updates)
         self._permission_cache: Dict[str, bool] = {}
     
-    @log_timing("check_permission")
+    def get_service_name(self) -> str:
+        """Return service name for logging and identification."""
+        return "PermissionService"
+    
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+    
+    @log_timing("check_permission_clean")
+    async def check(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Check permission using clean architecture patterns.
+        
+        Args:
+            data: Permission check data (permission_key, user_id, account_id, workspace_id, raise_on_denied)
+            
+        Returns:
+            ServiceResult with permission check result
+        """
+        logger.info(
+            "Checking permission",
+            extra={
+                'permission_key': data.get('permission_key'),
+                'user_id': data.get('user_id'),
+                'operation': 'check_permission'
+            }
+        )
+        
+        try:
+            if not data.get('permission_key'):
+                raise ValidationException("Permission key is required")
+            
+            has_permission = await self.check_permission(
+                permission_key=data['permission_key'],
+                user_id=data.get('user_id') or self.current_user_id,
+                account_id=data.get('account_id'),
+                workspace_id=data.get('workspace_id'),
+                raise_on_denied=data.get('raise_on_denied', False)
+            )
+            
+            permission_data = {
+                "has_permission": has_permission,
+                "permission_key": data['permission_key'],
+                "user_id": str(data.get('user_id') or self.current_user_id),
+                "checked_at": datetime.now(timezone.utc).isoformat()
+            }
+            
+            if has_permission:
+                return ServiceResult.success_result(
+                    message="Permission granted",
+                    data=permission_data,
+                    metadata={"permission_granted": True}
+                )
+            else:
+                return ServiceResult.warning_result(
+                    message="Permission denied",
+                    data=permission_data,
+                    warnings=["PERMISSION_DENIED"],
+                    metadata={"permission_denied": True}
+                )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except UnauthorizedException as e:
+            logger.warning(f"Unauthorized: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["UNAUTHORIZED"],
+                metadata={"authorization_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error checking permission: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to check permission",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("create_permission_clean")
+    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create permission using clean architecture patterns.
+        
+        Args:
+            data: Permission data (key, name, description, category, metadata)
+            
+        Returns:
+            ServiceResult with created permission data
+        """
+        logger.info(
+            "Creating permission",
+            extra={
+                'permission_key': data.get('key'),
+                'operation': 'create_permission'
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('key'):
+                raise ValidationException("Permission key is required")
+            if not data.get('name'):
+                raise ValidationException("Permission name is required")
+            
+            permission = await self.create_permission(
+                key=data['key'],
+                name=data['name'],
+                description=data.get('description'),
+                category=data.get('category'),
+                metadata=data.get('metadata')
+            )
+            
+            permission_data = {
+                "id": str(permission.id),
+                "key": permission.key,
+                "name": permission.name,
+                "description": permission.description,
+                "category": permission.category,
+                "metadata": permission.metadata,
+                "created_at": permission.created_at.isoformat() if permission.created_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Permission created successfully",
+                data={"permission": permission_data},
+                metadata={"permission_id": str(permission.id)}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error creating permission: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create permission",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_user_permissions_clean")
+    async def get_user_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get user permissions using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            filters: Optional filters (account_id, workspace_id, include_inherited)
+            
+        Returns:
+            ServiceResult with user permissions data
+        """
+        logger.info(
+            f"Getting user permissions: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'filters': filters,
+                'operation': 'get_user_permissions'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            permissions = await self.get_user_permissions(
+                user_id=user_id,
+                account_id=filters.get('account_id'),
+                workspace_id=filters.get('workspace_id'),
+                include_inherited=filters.get('include_inherited', True)
+            )
+            
+            permissions_data = []
+            for perm in permissions:
+                permissions_data.append({
+                    "id": str(perm.id),
+                    "key": perm.key,
+                    "name": perm.name,
+                    "description": perm.description,
+                    "category": perm.category
+                })
+            
+            return ServiceResult.success_result(
+                message="User permissions retrieved successfully",
+                data={
+                    "permissions": permissions_data,
+                    "total": len(permissions_data)
+                },
+                metadata={"user_id": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting user permissions: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user permissions",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_user_roles_clean")
+    async def get_user_roles_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get user roles using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            filters: Optional filters (account_id, workspace_id, include_inherited)
+            
+        Returns:
+            ServiceResult with user roles data
+        """
+        logger.info(
+            f"Getting user roles: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'filters': filters,
+                'operation': 'get_user_roles'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            roles = await self.get_user_roles(
+                user_id=user_id,
+                account_id=filters.get('account_id'),
+                workspace_id=filters.get('workspace_id'),
+                include_inherited=filters.get('include_inherited', True)
+            )
+            
+            roles_data = []
+            for role in roles:
+                roles_data.append({
+                    "id": str(role.id),
+                    "name": role.name,
+                    "slug": role.slug,
+                    "description": role.description,
+                    "is_system_role": role.is_system_role
+                })
+            
+            return ServiceResult.success_result(
+                message="User roles retrieved successfully",
+                data={
+                    "roles": roles_data,
+                    "total": len(roles_data)
+                },
+                metadata={"user_id": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting user roles: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user roles",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_effective_permissions_clean")
+    async def get_effective_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get effective permissions using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            filters: Optional filters (account_id, workspace_id)
+            
+        Returns:
+            ServiceResult with effective permissions data
+        """
+        logger.info(
+            f"Getting effective permissions: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'filters': filters,
+                'operation': 'get_effective_permissions'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            effective_permissions = await self.get_effective_permissions(
+                user_id=user_id,
+                account_id=filters.get('account_id'),
+                workspace_id=filters.get('workspace_id')
+            )
+            
+            granted_permissions = [key for key, granted in effective_permissions.items() if granted]
+            denied_permissions = [key for key, granted in effective_permissions.items() if not granted]
+            
+            permissions_data = {
+                "granted": granted_permissions,
+                "denied": denied_permissions,
+                "total_granted": len(granted_permissions),
+                "total_denied": len(denied_permissions),
+                "total_permissions": len(effective_permissions)
+            }
+            
+            return ServiceResult.success_result(
+                message="Effective permissions retrieved successfully",
+                data=permissions_data,
+                metadata={"user_id": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting effective permissions: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get effective permissions",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id), "error_type": type(e).__name__}
+            )
+    
+    # ========================================================================
+    # Original Methods (kept for backward compatibility)
+    # ========================================================================
+    
+    @log_timing("check_permission_original")
     async def check_permission(
         self,
         permission_key: str,

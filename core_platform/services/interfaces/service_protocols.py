@@ -31,6 +31,10 @@ class ServiceResultStatus(str, Enum):
     WARNING = "warning" 
     ERROR = "error"
     PARTIAL = "partial"
+    VALIDATION_ERROR = "validation_error"
+    SERVER_ERROR = "server_error"
+    CREATED = "created"
+    UNAUTHORIZED = "unauthorized"
 
 
 @dataclass
@@ -239,19 +243,19 @@ class LoggingServiceMixin:
     Mixin for consistent service logging.
     """
     
-    def log_operation_start(self, operation: str, **context):
+    def log_operation_start(self, operation: str, **context: Any) -> None:
         """Log operation start with context"""
         from core_platform.utils.logging import get_logger
         logger = get_logger(self.__class__.__name__)
         logger.info(f"Starting {operation}", extra=context)
     
-    def log_operation_success(self, operation: str, **context):
+    def log_operation_success(self, operation: str, **context: Any) -> None:
         """Log operation success with context"""
         from core_platform.utils.logging import get_logger
         logger = get_logger(self.__class__.__name__)
         logger.info(f"Completed {operation}", extra=context)
     
-    def log_operation_error(self, operation: str, error: Exception, **context):
+    def log_operation_error(self, operation: str, error: Exception, **context: Any) -> None:
         """Log operation error with context"""
         from core_platform.utils.logging import get_logger
         logger = get_logger(self.__class__.__name__)
@@ -344,7 +348,7 @@ class ServiceFactory(Protocol):
     Factory for creating service instances.
     """
     
-    def create_service(self, service_type: type, **kwargs) -> Any:
+    def create_service(self, service_type: type, **kwargs: Any) -> Any:
         """Create service instance with dependencies"""
         ...
 

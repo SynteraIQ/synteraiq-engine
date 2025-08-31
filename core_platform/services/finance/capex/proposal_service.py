@@ -40,7 +40,6 @@ class CapExProposalService(BaseService):
         return "CapExProposalService"
     
     @log_timing("create_proposal_clean")
-    @transactional()
     async def create_proposal_data(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new CapEx proposal using clean architecture patterns.

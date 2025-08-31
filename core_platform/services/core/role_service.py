@@ -18,27 +18,424 @@ from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.database import DatabaseContext
+from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.core.rbac import Role, UserRole, Permission, RolePermission
 from core_platform.repositories.core.role import RoleRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
 from core_platform.repositories.core.permission import PermissionRepository
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.exceptions import (
     ResourceNotFoundException,
     DuplicateResourceException,
     ValidationException
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
-class RoleService:
-    """Service for managing roles and permissions - manages its own database sessions"""
+class RoleService(BaseService):
+    """Service for managing roles and permissions with clean architecture patterns."""
     
-    def __init__(self):
-        """Initialize service without requiring a session"""
-        pass
+    def __init__(self, session=None, current_user_id=None, request_id=None, session_id=None):
+        """Initialize service with optional context."""
+        super().__init__(session, current_user_id, request_id, session_id)
     
-    # ==================== Role Management ====================
+    def get_service_name(self) -> str:
+        """Return service name for logging and identification."""
+        return "RoleService"
+    
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+    
+    @log_timing("create_role_clean")
+    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create a new role using clean architecture patterns.
+        
+        Args:
+            data: Validated input data from router/contract
+            
+        Returns:
+            ServiceResult with created role data
+        """
+        logger.info(
+            "Creating role",
+            extra={
+                'role_name': data.get('name'),
+                'account_id': data.get('account_id'),
+                'operation': 'create_role'
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('name'):
+                raise ValidationException("Role name is required")
+            if not data.get('account_id'):
+                raise ValidationException("Account ID is required")
+            
+            role = await self.create_role(
+                name=data['name'],
+                account_id=data['account_id'],
+                description=data.get('description'),
+                permissions=data.get('permissions', []),
+                created_by=data.get('created_by') or self.current_user_id
+            )
+            
+            role_data = {
+                "id": str(role.id),
+                "name": role.name,
+                "slug": role.slug,
+                "description": role.description,
+                "account_id": str(role.account_id),
+                "is_system_role": role.is_system_role,
+                "created_at": role.created_at.isoformat() if role.created_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Role created successfully",
+                data={"role": role_data},
+                metadata={"role_id": str(role.id)}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except DuplicateResourceException as e:
+            logger.warning(f"Duplicate resource error: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["DUPLICATE_ROLE"],
+                metadata={"duplicate_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Unexpected error creating role: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create role",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_role_clean")
+    async def get_by_id(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get role by ID using clean architecture patterns.
+        
+        Args:
+            role_id: Role UUID
+            
+        Returns:
+            ServiceResult with role data
+        """
+        logger.info(
+            f"Retrieving role: {role_id}",
+            extra={
+                'role_id': str(role_id),
+                'operation': 'get_role_by_id'
+            }
+        )
+        
+        try:
+            role = await self.get_role(role_id)
+            
+            if not role:
+                return ServiceResult.error_result(
+                    message="Role not found",
+                    errors=["ROLE_NOT_FOUND"],
+                    metadata={"role_id": str(role_id)}
+                )
+            
+            role_data = {
+                "id": str(role.id),
+                "name": role.name,
+                "slug": role.slug,
+                "description": role.description,
+                "account_id": str(role.account_id) if role.account_id else None,
+                "is_system_role": role.is_system_role,
+                "permissions": [p.key for p in (role.permissions or [])],
+                "created_at": role.created_at.isoformat() if role.created_at else None,
+                "updated_at": role.updated_at.isoformat() if role.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Role retrieved successfully",
+                data={"role": role_data},
+                metadata={"role_id": str(role_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving role {role_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve role",
+                errors=["SYSTEM_ERROR"],
+                metadata={"role_id": str(role_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("list_roles_clean")
+    async def list(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        List roles using clean architecture patterns.
+        
+        Args:
+            filters: Optional filters (account_id, include_system)
+            
+        Returns:
+            ServiceResult with list of roles
+        """
+        logger.info(
+            "Listing roles",
+            extra={
+                'filters': filters,
+                'operation': 'list_roles'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            roles = await self.list_roles(
+                account_id=filters.get('account_id'),
+                include_system=filters.get('include_system', True)
+            )
+            
+            roles_data = []
+            for role in roles:
+                roles_data.append({
+                    "id": str(role.id),
+                    "name": role.name,
+                    "slug": role.slug,
+                    "description": role.description,
+                    "account_id": str(role.account_id) if role.account_id else None,
+                    "is_system_role": role.is_system_role,
+                    "created_at": role.created_at.isoformat() if role.created_at else None
+                })
+            
+            return ServiceResult.success_result(
+                message="Roles retrieved successfully",
+                data={
+                    "roles": roles_data,
+                    "total": len(roles_data)
+                },
+                metadata={
+                    "filters_applied": list(filters.keys())
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing roles: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list roles",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("assign_role_clean")
+    async def assign_to_user(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Assign role to user using clean architecture patterns.
+        
+        Args:
+            data: Assignment data (user_id, role_id, scope, workspace_id)
+            
+        Returns:
+            ServiceResult with assignment data
+        """
+        logger.info(
+            "Assigning role to user",
+            extra={
+                'user_id': data.get('user_id'),
+                'role_id': data.get('role_id'),
+                'operation': 'assign_role_to_user'
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('user_id'):
+                raise ValidationException("User ID is required")
+            if not data.get('role_id'):
+                raise ValidationException("Role ID is required")
+            
+            user_role = await self.assign_role_to_user(
+                user_id=data['user_id'],
+                role_id=data['role_id'],
+                scope=data.get('scope', 'account'),
+                workspace_id=data.get('workspace_id'),
+                assigned_by=data.get('assigned_by') or self.current_user_id
+            )
+            
+            assignment_data = {
+                "id": str(user_role.id),
+                "user_id": str(user_role.user_id),
+                "role_id": str(user_role.role_id),
+                "scope": user_role.scope,
+                "workspace_id": str(user_role.workspace_id) if user_role.workspace_id else None,
+                "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Role assigned to user successfully",
+                data={"assignment": assignment_data},
+                metadata={"user_id": str(data['user_id']), "role_id": str(data['role_id'])}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except DuplicateResourceException as e:
+            logger.warning(f"Role already assigned: {e}")
+            return ServiceResult.warning_result(
+                message="Role is already assigned to user",
+                warnings=["ROLE_ALREADY_ASSIGNED"],
+                metadata={"duplicate_assignment": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error assigning role: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to assign role",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("check_permission_clean")
+    async def check_permission(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Check user permission using clean architecture patterns.
+        
+        Args:
+            data: Permission check data (user_id, permission_key, resource_type, resource_id)
+            
+        Returns:
+            ServiceResult with permission check result
+        """
+        logger.info(
+            "Checking user permission",
+            extra={
+                'user_id': data.get('user_id'),
+                'permission_key': data.get('permission_key'),
+                'operation': 'check_user_permission'
+            }
+        )
+        
+        try:
+            if not data.get('user_id'):
+                raise ValidationException("User ID is required")
+            if not data.get('permission_key'):
+                raise ValidationException("Permission key is required")
+            
+            has_permission, role_names, message = await self.check_user_permission(
+                user_id=data['user_id'],
+                permission_key=data['permission_key'],
+                resource_type=data.get('resource_type'),
+                resource_id=data.get('resource_id')
+            )
+            
+            permission_data = {
+                "has_permission": has_permission,
+                "role_names": role_names,
+                "message": message,
+                "permission_key": data['permission_key'],
+                "user_id": str(data['user_id'])
+            }
+            
+            if has_permission:
+                return ServiceResult.success_result(
+                    message="Permission granted",
+                    data=permission_data,
+                    metadata={"permission_granted": True}
+                )
+            else:
+                return ServiceResult.warning_result(
+                    message="Permission denied",
+                    data=permission_data,
+                    warnings=["PERMISSION_DENIED"],
+                    metadata={"permission_denied": True}
+                )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error checking permission: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to check permission",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_user_roles_clean")
+    async def get_user_roles_data(self, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get user roles using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            
+        Returns:
+            ServiceResult with user roles data
+        """
+        logger.info(
+            f"Getting user roles: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'operation': 'get_user_roles'
+            }
+        )
+        
+        try:
+            roles = await self.get_user_roles(user_id)
+            
+            roles_data = []
+            for role in roles:
+                roles_data.append({
+                    "id": str(role.id),
+                    "name": role.name,
+                    "slug": role.slug,
+                    "description": role.description,
+                    "is_system_role": role.is_system_role,
+                    "permissions": [p.key for p in (role.permissions or [])]
+                })
+            
+            return ServiceResult.success_result(
+                message="User roles retrieved successfully",
+                data={
+                    "roles": roles_data,
+                    "total": len(roles_data)
+                },
+                metadata={"user_id": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting user roles: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user roles",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id), "error_type": type(e).__name__}
+            )
+    
+    # ========================================================================
+    # Original Methods (kept for backward compatibility)
+    # ========================================================================
+    
+    # ==================== Original Role Management ====================
     
     async def list_roles(
         self,

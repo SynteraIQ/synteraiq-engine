@@ -191,7 +191,7 @@ async def create_proposal(
 ):
     api_version = request.headers.get("API-Version", "1.0")
     if api_version == "2.0":
-        return await create_proposal_v2(...)
+        return await create_proposal_enhanced(...)
 ```
 
 ### 11. **Timeout Configuration**

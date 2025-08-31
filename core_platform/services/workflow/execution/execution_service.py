@@ -12,6 +12,8 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client as TemporalClient
 
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.exceptions.business import ValidationException, BusinessException
 from core_platform.entities.workflow import (
     WorkflowDefinition,
     WorkflowRun
@@ -35,9 +37,9 @@ class WorkflowExecutionService:
     ):
         self.session = session
         self.temporal_client = temporal_client
-        self.definition_repo = WorkflowDefinitionRepository(session)
-        self.run_repo = WorkflowRunRepository(session)
-        self.step_repo = StepRunRepository(session)
+        self._definition_repo = WorkflowDefinitionRepository(session)
+        self._run_repo = WorkflowRunRepository(session)
+        self._step_repo = StepRunRepository(session)
 
     async def start_workflow_run(
         self,
@@ -49,7 +51,7 @@ class WorkflowExecutionService:
         target_entity_type: str = "CapExProposal",
         target_entity_id: UUID = None,
         context: Dict[str, Any] = None
-    ) -> Tuple[WorkflowRun, str]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Start a new workflow run with proper snapshot and Temporal execution.
 
@@ -70,61 +72,117 @@ class WorkflowExecutionService:
                 - Additional dynamic data
 
         Returns:
-            Tuple of (WorkflowRun, temporal_workflow_id)
+            ServiceResult containing workflow run and temporal workflow ID
 
         Raises:
             ValueError: If definition not found or not published
         """
-        # Resolve the canonical definition
-        definition = await self._resolve_definition(
-            account_id=account_id,
-            workspace_id=workspace_id,
-            definition_id=definition_id,
-            slug=slug,
-            version=version
-        )
+        try:
+            # Resolve the canonical definition
+            definition = await self._resolve_definition(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                definition_id=definition_id,
+                slug=slug,
+                version=version
+            )
 
-        if not definition:
-            raise ValueError(f"Workflow definition not found")
+            if not definition:
+                return ServiceResult.error_result(
+                    message="Workflow definition not found",
+                    errors=["No workflow definition matches the provided criteria"],
+                    metadata={
+                        "definition_id": str(definition_id) if definition_id else None,
+                        "slug": slug,
+                        "version": version
+                    }
+                )
 
-        if not definition.is_active:
-            raise ValueError(f"Workflow definition is not published (status: {definition.status})")
+            if not definition.is_active:
+                return ServiceResult.error_result(
+                    message=f"Workflow definition is not published",
+                    errors=[f"Workflow definition status: {definition.status}"],
+                    metadata={
+                        "definition_id": str(definition.id),
+                        "status": definition.status
+                    }
+                )
 
-        # Apply dynamic tweaks based on context
-        snapshot = await self._compute_dynamic_snapshot(
-            definition=definition,
-            context=context
-        )
+            # Apply dynamic tweaks based on context
+            snapshot = await self._compute_dynamic_snapshot(
+                definition=definition,
+                context=context
+            )
 
-        # Create the workflow run with snapshot (using definition.id directly)
-        workflow_run = await self.run_repo.create_run_with_snapshot(
-            workflow_id=definition.id,
-            definition_id=definition.id,
-            definition_version=definition.version,
-            definition_snapshot=snapshot,
-            target_entity_type=target_entity_type,
-            target_entity_id=target_entity_id,
-            context=context,
-            timeout_minutes=definition.sla_days * 24 * 60 if definition.sla_days else 1440
-        )
+            # Create the workflow run with snapshot (using definition.id directly)
+            workflow_run = await self._run_repo.create_run_with_snapshot(
+                workflow_id=definition.id,
+                definition_id=definition.id,
+                definition_version=definition.version,
+                definition_snapshot=snapshot,
+                target_entity_type=target_entity_type,
+                target_entity_id=target_entity_id,
+                context=context,
+                timeout_minutes=definition.sla_days * 24 * 60 if definition.sla_days else 1440
+            )
 
-        # Seed initial step runs
-        first_steps = await self._get_first_executable_steps(snapshot)
-        await self.run_repo.seed_initial_step_runs(
-            workflow_run_id=workflow_run.id,
-            first_group_steps=first_steps
-        )
+            # Seed initial step runs
+            first_steps = await self._get_first_executable_steps(snapshot)
+            await self._run_repo.seed_initial_step_runs(
+                workflow_run_id=workflow_run.id,
+                first_group_steps=first_steps
+            )
 
-        # Start Temporal workflow
-        temporal_workflow_id = await self._start_temporal_workflow(
-            workflow_run_id=workflow_run.id,
-            workflow_definition=snapshot,
-            context=context
-        )
+            # Start Temporal workflow
+            temporal_workflow_id = await self._start_temporal_workflow(
+                workflow_run_id=workflow_run.id,
+                workflow_definition=snapshot,
+                context=context
+            )
 
-        await self.session.commit()
+            await self.session.commit()
 
-        return workflow_run, temporal_workflow_id
+            result_data = {
+                "workflow_run": workflow_run,
+                "workflow_run_id": workflow_run.id,
+                "temporal_workflow_id": temporal_workflow_id,
+                "definition_id": definition.id,
+                "definition_version": definition.version,
+                "steps_count": len(first_steps)
+            }
+
+            return ServiceResult.success_result(
+                message=f"Workflow run started successfully",
+                data=result_data,
+                metadata={
+                    "workflow_run_id": str(workflow_run.id),
+                    "temporal_workflow_id": temporal_workflow_id,
+                    "target_entity_type": target_entity_type,
+                    "target_entity_id": str(target_entity_id) if target_entity_id else None,
+                    "definition_version": definition.version
+                }
+            )
+
+        except ValidationException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[f"Validation error: {str(e)}"],
+                metadata={"validation_error": True}
+            )
+        except BusinessException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[f"Business error: {str(e)}"],
+                metadata={"business_error": True}
+            )
+        except Exception as e:
+            import logging
+            logging.error(f"Failed to start workflow run: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to start workflow run",
+                errors=[f"System error: {str(e)}"],
+                metadata={"error_type": type(e).__name__}
+            )
 
     async def resubmit_workflow(
         self,
@@ -147,7 +205,7 @@ class WorkflowExecutionService:
             ValueError: If original run not found
         """
         # Create resubmission
-        new_run = await self.run_repo.create_resubmission(
+        new_run = await self._run_repo.create_resubmission(
             original_run_id=original_run_id,
             revision_comment=revision_comment,
             updated_context=updated_context
@@ -155,7 +213,7 @@ class WorkflowExecutionService:
 
         # Seed initial step runs
         first_steps = await self._get_first_executable_steps(new_run.definition_snapshot)
-        await self.run_repo.seed_initial_step_runs(
+        await self._run_repo.seed_initial_step_runs(
             workflow_run_id=new_run.id,
             first_group_steps=first_steps
         )
@@ -182,7 +240,7 @@ class WorkflowExecutionService:
         """Resolve the workflow definition from various inputs."""
         if definition_id:
             # Direct ID lookup
-            definition = await self.definition_repo.get(definition_id)
+            definition = await self._definition_repo.get(definition_id)
             # Verify account access
             if definition and definition.account_id != account_id:
                 return None
@@ -190,7 +248,7 @@ class WorkflowExecutionService:
 
         elif slug:
             # Lookup by slug and version
-            return await self.definition_repo.get_by_slug_and_version(
+            return await self._definition_repo.get_by_slug_and_version(
                 account_id=account_id,
                 slug=slug,
                 version=version,
@@ -393,7 +451,7 @@ class WorkflowExecutionService:
         Returns:
             True if successfully paused
         """
-        workflow_run = await self.run_repo.get_by_id(workflow_run_id)
+        workflow_run = await self._run_repo.get_by_id(workflow_run_id)
         
         if not workflow_run:
             raise ValueError(f"Workflow run {workflow_run_id} not found")
@@ -441,7 +499,7 @@ class WorkflowExecutionService:
         Returns:
             True if successfully resumed
         """
-        workflow_run = await self.run_repo.get_by_id(workflow_run_id)
+        workflow_run = await self._run_repo.get_by_id(workflow_run_id)
         
         if not workflow_run:
             raise ValueError(f"Workflow run {workflow_run_id} not found")
@@ -483,7 +541,7 @@ class WorkflowExecutionService:
         Returns:
             WorkflowRun or None if not found
         """
-        return await self.run_repo.get_by_id(run_id)
+        return await self._run_repo.get_by_id(run_id)
     
     async def get_workflow_run(self, run_id: UUID) -> Optional[WorkflowRun]:
         """
@@ -495,7 +553,7 @@ class WorkflowExecutionService:
         Returns:
             WorkflowRun or None if not found
         """
-        return await self.run_repo.get(run_id)
+        return await self._run_repo.get(run_id)
     
     async def get_steps_for_run(self, run_id: UUID) -> List[Any]:
         """
@@ -507,7 +565,7 @@ class WorkflowExecutionService:
         Returns:
             List of step runs
         """
-        return await self.step_repo.find_by_workflow_run(run_id)
+        return await self._step_repo.find_by_workflow_run(run_id)
     
     async def get_step_run_by_id(self, step_run_id: UUID) -> Optional[Any]:
         """
@@ -519,9 +577,9 @@ class WorkflowExecutionService:
         Returns:
             Step run entity or None
         """
-        return await self.step_repo.get_by_id(step_run_id)
+        return await self._step_repo.get_by_id(step_run_id)
     
-    async def get_enhanced_workflow_run(self, run_id: UUID) -> Dict[str, Any]:
+    async def get_enhanced_workflow_run(self, run_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get enhanced workflow run with user details and calculated fields.
         
@@ -529,53 +587,78 @@ class WorkflowExecutionService:
             run_id: The workflow run ID
             
         Returns:
-            Dictionary with enhanced workflow run data
+            ServiceResult containing enhanced workflow run data
         """
-        from sqlalchemy import select
-        from core_platform.entities.core.user import User
-        
-        # Get the workflow run
-        workflow_run = await self.get_workflow_run_by_id(run_id)
-        if not workflow_run:
-            return None
-        
-        # Get steps
-        steps = await self.get_steps_for_run(run_id)
-        
-        # Enhance context with user information
-        enhanced_context = workflow_run.context.copy() if workflow_run.context else {}
-        
-        # Get submitter details
-        if enhanced_context.get('submitter_id'):
-            try:
-                submitter_id = enhanced_context.get('submitter_id')
-                # Handle both string and UUID types
-                if isinstance(submitter_id, str):
-                    submitter_id = UUID(submitter_id)
-                
-                stmt = select(User).where(User.id == submitter_id)
-                result = await self.session.execute(stmt)
-                submitter = result.scalar_one_or_none()
-                
-                if submitter:
-                    enhanced_context['submitter_name'] = f"{submitter.first_name or ''} {submitter.last_name or ''}".strip() or "Unknown"
-                    enhanced_context['submitter_email'] = submitter.email
-            except Exception as e:
-                # If we can't get user details, just continue without them
-                pass
-        
-        # Calculate SLA and progress
-        workflow_progress = self._calculate_workflow_progress(workflow_run, steps)
-        
-        # Enhance steps with assignee details and due dates
-        enhanced_steps = await self._enhance_steps(steps)
-        
-        return {
-            'workflow_run': workflow_run,
-            'enhanced_context': enhanced_context,
-            'steps': enhanced_steps,
-            'workflow_progress': workflow_progress
-        }
+        try:
+            from sqlalchemy import select
+            from core_platform.entities.core.user import User
+            
+            # Get the workflow run
+            workflow_run = await self.get_workflow_run_by_id(run_id)
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=[f"No workflow run with ID {run_id}"],
+                    metadata={"run_id": str(run_id)}
+                )
+            
+            # Get steps
+            steps = await self.get_steps_for_run(run_id)
+            
+            # Enhance context with user information
+            enhanced_context = workflow_run.context.copy() if workflow_run.context else {}
+            
+            # Get submitter details
+            if enhanced_context.get('submitter_id'):
+                try:
+                    submitter_id = enhanced_context.get('submitter_id')
+                    # Handle both string and UUID types
+                    if isinstance(submitter_id, str):
+                        submitter_id = UUID(submitter_id)
+                    
+                    stmt = select(User).where(User.id == submitter_id)
+                    result = await self.session.execute(stmt)
+                    submitter = result.scalar_one_or_none()
+                    
+                    if submitter:
+                        enhanced_context['submitter_name'] = f"{submitter.first_name or ''} {submitter.last_name or ''}".strip() or "Unknown"
+                        enhanced_context['submitter_email'] = submitter.email
+                except Exception as e:
+                    # If we can't get user details, just continue without them
+                    pass
+            
+            # Calculate SLA and progress
+            workflow_progress = self._calculate_workflow_progress(workflow_run, steps)
+            
+            # Enhance steps with assignee details and due dates
+            enhanced_steps = await self._enhance_steps(steps)
+            
+            result_data = {
+                'workflow_run': workflow_run,
+                'enhanced_context': enhanced_context,
+                'steps': enhanced_steps,
+                'workflow_progress': workflow_progress
+            }
+            
+            return ServiceResult.success_result(
+                message="Enhanced workflow run retrieved successfully",
+                data=result_data,
+                metadata={
+                    "run_id": str(run_id),
+                    "status": workflow_run.status,
+                    "steps_count": len(steps),
+                    "progress_percentage": workflow_progress.get('progress_percentage', 0)
+                }
+            )
+            
+        except Exception as e:
+            import logging
+            logging.error(f"Failed to get enhanced workflow run: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get enhanced workflow run",
+                errors=[f"System error: {str(e)}"],
+                metadata={"run_id": str(run_id), "error_type": type(e).__name__}
+            )
     
     def _calculate_workflow_progress(self, workflow_run: WorkflowRun, steps: List[Any]) -> Dict[str, Any]:
         """Calculate workflow progress metrics."""
@@ -678,7 +761,7 @@ class WorkflowExecutionService:
         Returns:
             Tuple of (runs, total_count)
         """
-        return await self.run_repo.list_runs_by_target(
+        return await self._run_repo.list_runs_by_target(
             target_entity_type=target_entity_type,
             target_entity_id=target_entity_id,
             skip=skip,
@@ -702,7 +785,7 @@ class WorkflowExecutionService:
         Returns:
             Tuple of (runs, total_count)
         """
-        return await self.run_repo.list_runs_by_workflow(
+        return await self._run_repo.list_runs_by_workflow(
             workflow_id=workflow_id,
             skip=skip,
             limit=limit
@@ -725,7 +808,7 @@ class WorkflowExecutionService:
         Returns:
             Tuple of (runs, total_count)
         """
-        return await self.run_repo.list_runs_by_status(
+        return await self._run_repo.list_runs_by_status(
             status=status,
             skip=skip,
             limit=limit
@@ -746,7 +829,7 @@ class WorkflowExecutionService:
         Returns:
             Tuple of (runs, total_count)
         """
-        return await self.run_repo.list_all(
+        return await self._run_repo.list_all(
             skip=skip,
             limit=limit
         )
@@ -770,9 +853,62 @@ class WorkflowExecutionService:
         Returns:
             True if updated successfully
         """
-        return await self.run_repo.update_run_status(
+        return await self._run_repo.update_run_status(
             run_id=run_id,
             status=status,
             result=result,
             error=error
         )
+    
+    async def cancel_workflow_with_reason(
+        self,
+        run_id: UUID,
+        reason: str,
+        cancelled_by_user_id: UUID,
+        cancelled_by_email: str
+    ) -> Optional[WorkflowRun]:
+        """
+        Cancel a workflow run with proper reason tracking.
+        
+        Args:
+            run_id: Workflow run ID to cancel
+            reason: Cancellation reason
+            cancelled_by_user_id: User ID who cancelled
+            cancelled_by_email: Email of user who cancelled
+            
+        Returns:
+            Updated workflow run or None if not found
+        """
+        # Get the workflow run
+        workflow_run = await self.get_workflow_run(run_id)
+        if not workflow_run:
+            return None
+        
+        # Verify run can be cancelled
+        if workflow_run.status not in ["pending", "running", "paused"]:
+            raise ValidationException(
+                f"Cannot cancel run with status: {workflow_run.status}"
+            )
+        
+        # Update status with cancellation info
+        await self.update_run_status(
+            run_id=run_id,
+            status="cancelled",
+            error=f"Cancelled by {cancelled_by_email}: {reason}"
+        )
+        
+        # Get updated run and add cancellation context
+        updated_run = await self.get_workflow_run(run_id)
+        if updated_run:
+            if not updated_run.context:
+                updated_run.context = {}
+            updated_run.context["cancellation"] = {
+                "cancelled_by": cancelled_by_email,
+                "cancelled_at": datetime.now().isoformat(),
+                "reason": reason
+            }
+            
+            # Commit the context update
+            await self.session.commit()
+        
+        return updated_run

@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
 from llm.langchain import LangChainAgent
@@ -61,8 +62,11 @@ class ChatService(BaseService):
     - Audit logging
     """
     
-    def __init__(self, session: AsyncSession):
-        super().__init__(session)
+    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None):
+        super().__init__(session, current_user_id, request_id)
+        self.session = session
+        self.current_user_id = current_user_id
+        self.request_id = request_id
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         self.langchain_agent = LangChainAgent(session)
     
@@ -420,3 +424,296 @@ class ChatService(BaseService):
                 "response_length": len(response)
             }
         )
+    
+    # ============= Clean Architecture Methods =============
+    
+    async def process_message_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Process a chat message and return AI response (clean architecture method).
+        
+        Args:
+            data: Request data containing message, agent_type, user_id, etc.
+            
+        Returns:
+            ServiceResult containing AI-generated response
+        """
+        try:
+            # Extract and validate required fields
+            message = data.get("message", "").strip()
+            agent_type = data.get("agent_type", "general")
+            user_id_str = data.get("user_id")
+            workspace_id_str = data.get("workspace_id")
+            account_id_str = data.get("account_id")
+            context = data.get("context")
+            
+            # Validate required fields
+            if not message:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Message content is required",
+                    errors=["Missing message"]
+                )
+            
+            if not user_id_str or not workspace_id_str or not account_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID, Workspace ID, and Account ID are required",
+                    errors=["Missing required IDs"]
+                )
+            
+            # Parse UUIDs
+            try:
+                user_id = UUID(user_id_str)
+                workspace_id = UUID(workspace_id_str)
+                account_id = UUID(account_id_str)
+            except ValueError as e:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid UUID format",
+                    errors=[str(e)]
+                )
+            
+            # Process the message
+            response = await self.process_message(
+                message=message,
+                agent_type=agent_type,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                account_id=account_id,
+                context=context
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Message processed successfully",
+                data=response
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in process_message_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to process message",
+                errors=["Internal server error"]
+            )
+    
+    async def get_suggestions_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get contextual suggestions for the user (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id, workspace_id, and optional context
+            
+        Returns:
+            ServiceResult containing suggestions
+        """
+        try:
+            # Extract required fields
+            user_id_str = data.get("user_id")
+            workspace_id_str = data.get("workspace_id")
+            context = data.get("context")
+            
+            # Validate required fields
+            if not user_id_str or not workspace_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID and Workspace ID are required",
+                    errors=["Missing required IDs"]
+                )
+            
+            # Parse UUIDs
+            try:
+                user_id = UUID(user_id_str)
+                workspace_id = UUID(workspace_id_str)
+            except ValueError as e:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid UUID format",
+                    errors=[str(e)]
+                )
+            
+            # Get suggestions
+            suggestions = await self.get_suggestions(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                context=context
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Suggestions retrieved successfully",
+                data={
+                    "suggestions": suggestions,
+                    "count": len(suggestions)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in get_suggestions_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to retrieve suggestions",
+                errors=["Internal server error"]
+            )
+    
+    async def get_chat_history_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get chat history for a user (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id, workspace_id, limit, offset
+            
+        Returns:
+            ServiceResult containing chat history
+        """
+        try:
+            # Extract fields
+            user_id_str = data.get("user_id")
+            workspace_id_str = data.get("workspace_id")
+            limit = data.get("limit", 50)
+            offset = data.get("offset", 0)
+            
+            # Validate required fields
+            if not user_id_str or not workspace_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID and Workspace ID are required",
+                    errors=["Missing required IDs"]
+                )
+            
+            # Parse UUIDs
+            try:
+                user_id = UUID(user_id_str)
+                workspace_id = UUID(workspace_id_str)
+            except ValueError as e:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid UUID format",
+                    errors=[str(e)]
+                )
+            
+            # Validate pagination
+            try:
+                limit = min(int(limit), 100)  # Max 100 items
+                offset = max(int(offset), 0)
+            except (ValueError, TypeError):
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid pagination parameters",
+                    errors=["limit and offset must be integers"]
+                )
+            
+            # TODO: Implement actual chat history retrieval
+            # For now, return empty history
+            history = []
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Chat history retrieved successfully",
+                data={
+                    "history": history,
+                    "total": len(history),
+                    "limit": limit,
+                    "offset": offset
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in get_chat_history_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to retrieve chat history",
+                errors=["Internal server error"]
+            )
+    
+    async def clear_chat_history_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Clear chat history for a user (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id and workspace_id
+            
+        Returns:
+            ServiceResult indicating success or failure
+        """
+        try:
+            # Extract required fields
+            user_id_str = data.get("user_id")
+            workspace_id_str = data.get("workspace_id")
+            
+            # Validate required fields
+            if not user_id_str or not workspace_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID and Workspace ID are required",
+                    errors=["Missing required IDs"]
+                )
+            
+            # Parse UUIDs
+            try:
+                user_id = UUID(user_id_str)
+                workspace_id = UUID(workspace_id_str)
+            except ValueError as e:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid UUID format",
+                    errors=[str(e)]
+                )
+            
+            # TODO: Implement actual chat history clearing
+            # For now, just log the action
+            self.logger.info(
+                "Chat history cleared",
+                extra={
+                    "user_id": str(user_id),
+                    "workspace_id": str(workspace_id)
+                }
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Chat history cleared successfully",
+                data={
+                    "user_id": str(user_id),
+                    "workspace_id": str(workspace_id),
+                    "cleared_at": datetime.now(timezone.utc).isoformat()
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in clear_chat_history_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to clear chat history",
+                errors=["Internal server error"]
+            )

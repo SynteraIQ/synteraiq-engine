@@ -17,7 +17,9 @@ import aiofiles
 from fastapi import UploadFile, HTTPException, status
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from core_platform.exceptions.business import ValidationException, ResourceNotFoundException, DatabaseException
 from sqlalchemy import select
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 from core_platform.entities.finance.capex.capex_attachment import CapExAttachment
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
@@ -109,7 +111,7 @@ class AttachmentService:
         workspace_id: UUID,
         description: Optional[str] = None,
         attachment_type: Optional[str] = None
-    ) -> CapExAttachment:
+    ) -> ServiceResult[CapExAttachment]:
         """
         Upload and process an attachment for a CapEx proposal.
         
@@ -192,13 +194,29 @@ class AttachmentService:
             )
             
             logger.info(f"Attachment uploaded successfully: {attachment.id}")
-            return attachment
+            return ServiceResult.success_result(
+                message="Attachment uploaded successfully",
+                data=attachment,
+                metadata={
+                    "attachment_id": str(attachment.id),
+                    "file_name": file_name,
+                    "file_size": file.size,
+                    "ai_processed": self.enable_ai_processing,
+                    "encrypted": self.enable_encryption
+                }
+            )
             
+        except HTTPException:
+            # Re-raise HTTP exceptions (validation errors)
+            raise
         except Exception as e:
             logger.error(f"Failed to upload attachment: {e}", exc_info=True)
             # Clean up any partially created files
             await self._cleanup_failed_upload(file_path if 'file_path' in locals() else None)
-            raise
+            return ServiceResult.error_result(
+                message="Failed to upload attachment",
+                errors=[f"Upload error: {str(e)}"]
+            )
     
     async def _validate_upload(
         self, 
@@ -210,29 +228,20 @@ class AttachmentService:
         """Validate the upload request and file"""
         # Check file size
         if file.size and file.size > self.max_file_size:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"File size {file.size} exceeds maximum allowed size {self.max_file_size}"
-            )
+            raise ValidationException(f"File size {file.size} exceeds maximum allowed size {self.max_file_size}", "file")
         
         # Check file type
         if not is_safe_file_type(file.filename, self.allowed_extensions):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}"
-            )
+            raise ValidationException(f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}", "file")
         
         # Verify proposal exists and belongs to workspace
         proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
         if not proposal:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Proposal not found or access denied"
-            )
+            raise ResourceNotFoundException("Proposal not found or access denied", "proposal")
         
         # Check if proposal is in editable state
         if proposal.status not in ['draft', 'returned']:
-            raise HTTPException(
+            raise ValidationException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot add attachments to proposal in {proposal.status} status"
             )
@@ -277,10 +286,7 @@ class AttachmentService:
             logger.info(f"File saved to: {file_path}")
         except Exception as e:
             logger.error(f"Failed to save file: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to save file"
-            )
+            raise DatabaseException("Failed to save file", "file_save")
     
     async def _generate_checksum(self, file: UploadFile) -> str:
         """Generate SHA-256 checksum for file integrity"""
@@ -321,10 +327,7 @@ class AttachmentService:
             logger.error(f"Virus scan failed: {e}")
             # Decide whether to fail the upload or continue
             if os.environ.get("STRICT_VIRUS_SCAN", "true").lower() == "true":
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="File failed virus scan"
-                )
+                raise ValidationException("File failed virus scan", "file")
     
     async def _encrypt_file(self, file_path: str):
         """Encrypt file at rest for security"""
@@ -345,10 +348,7 @@ class AttachmentService:
             logger.info("File encrypted successfully")
         except Exception as e:
             logger.error(f"File encryption failed: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to encrypt file"
-            )
+            raise DatabaseException("Failed to encrypt file", "file_encryption")
     
     async def _extract_text(self, file_path: str) -> Optional[str]:
         """Extract text content from document for AI processing"""
@@ -621,10 +621,7 @@ class AttachmentService:
             
         except Exception as e:
             logger.error(f"Failed to create attachment record: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to create attachment record"
-            )
+            raise DatabaseException("Failed to create attachment record", "attachment_create")
     
     async def _get_proposal(
         self, 
@@ -652,7 +649,7 @@ class AttachmentService:
             except Exception as e:
                 logger.error(f"Failed to cleanup file: {e}")
     
-    async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> Optional[CapExAttachment]:
+    async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> ServiceResult[Optional[CapExAttachment]]:
         """Get attachment with access control"""
         stmt = select(CapExAttachment).where(
             CapExAttachment.id == attachment_id,
@@ -661,15 +658,33 @@ class AttachmentService:
             CapExAttachment.deleted_at.is_(None)
         )
         
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        try:
+            result = await self.session.execute(stmt)
+            attachment = result.scalar_one_or_none()
+            
+            if attachment:
+                return ServiceResult.success_result(
+                    message="Attachment found",
+                    data=attachment
+                )
+            else:
+                return ServiceResult.success_result(
+                    message="Attachment not found",
+                    data=None
+                )
+        except Exception as e:
+            logger.error(f"Error getting attachment: {e}")
+            return ServiceResult.error_result(
+                message="Failed to retrieve attachment",
+                errors=[f"Database error: {str(e)}"]
+            )
     
     async def list_attachments(
         self, 
         proposal_id: UUID, 
         account_id: UUID, 
         workspace_id: UUID
-    ) -> List[CapExAttachment]:
+    ) -> ServiceResult[List[CapExAttachment]]:
         """List all attachments for a proposal"""
         stmt = select(CapExAttachment).where(
             CapExAttachment.proposal_id == proposal_id,
@@ -678,8 +693,24 @@ class AttachmentService:
             CapExAttachment.deleted_at.is_(None)
         ).order_by(CapExAttachment.uploaded_at.desc())
         
-        result = await self.session.execute(stmt)
-        return result.scalars().all()
+        try:
+            result = await self.session.execute(stmt)
+            attachments = result.scalars().all()
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(attachments)} attachments",
+                data=attachments,
+                metadata={
+                    "proposal_id": str(proposal_id),
+                    "count": len(attachments)
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error listing attachments: {e}")
+            return ServiceResult.error_result(
+                message="Failed to list attachments",
+                errors=[f"Database error: {str(e)}"]
+            )
     
     async def delete_attachment(
         self, 
@@ -687,20 +718,42 @@ class AttachmentService:
         account_id: UUID, 
         workspace_id: UUID,
         deleted_by: UUID
-    ) -> bool:
+    ) -> ServiceResult[bool]:
         """Soft delete an attachment"""
-        attachment = await self.get_attachment(attachment_id, account_id, workspace_id)
-        if not attachment:
-            return False
-        
-        # Soft delete
-        attachment.deleted_at = datetime.now(timezone.utc)
-        attachment.deleted_by = deleted_by
-        attachment.delete_reason = "User deletion"
-        
-        await self.session.flush()
-        logger.info(f"Attachment {attachment_id} soft deleted")
-        return True
+        try:
+            # Get attachment (now returns ServiceResult)
+            attachment_result = await self.get_attachment(attachment_id, account_id, workspace_id)
+            if not attachment_result.success or not attachment_result.data:
+                return ServiceResult.error_result(
+                    message="Attachment not found",
+                    errors=["Attachment does not exist or access denied"]
+                )
+            
+            attachment = attachment_result.data
+            
+            # Soft delete
+            attachment.deleted_at = datetime.now(timezone.utc)
+            attachment.deleted_by = deleted_by
+            attachment.delete_reason = "User deletion"
+            
+            await self.session.flush()
+            logger.info(f"Attachment {attachment_id} soft deleted")
+            
+            return ServiceResult.success_result(
+                message="Attachment deleted successfully",
+                data=True,
+                metadata={
+                    "attachment_id": str(attachment_id),
+                    "deleted_by": str(deleted_by)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting attachment: {e}")
+            return ServiceResult.error_result(
+                message="Failed to delete attachment",
+                errors=[f"Delete error: {str(e)}"]
+            )
     
     async def search_attachments(
         self,
@@ -708,7 +761,7 @@ class AttachmentService:
         workspace_id: UUID,
         query: str,
         limit: int = 20
-    ) -> List[CapExAttachment]:
+    ) -> ServiceResult[List[CapExAttachment]]:
         """Search attachments using full-text search and vector similarity"""
         try:
             # Full-text search on extracted_text
@@ -725,8 +778,124 @@ class AttachmentService:
             ).limit(limit)
             
             result = await self.session.execute(stmt)
-            return result.scalars().all()
+            attachments = result.scalars().all()
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(attachments)} attachments matching '{query}'",
+                data=attachments,
+                metadata={
+                    "query": query,
+                    "count": len(attachments),
+                    "limit": limit
+                }
+            )
             
         except Exception as e:
             logger.error(f"Attachment search failed: {e}")
-            return []
+            return ServiceResult.error_result(
+                message="Failed to search attachments",
+                errors=[f"Search error: {str(e)}"]
+            )
+    
+    async def upload_multiple_attachments(
+        self,
+        files: List[UploadFile],
+        proposal_id: UUID,
+        uploaded_by: UUID,
+        account_id: UUID,
+        workspace_id: UUID,
+        description: Optional[str] = None,
+        attachment_type: Optional[str] = None
+    ) -> ServiceResult[List[CapExAttachment]]:
+        """
+        Upload multiple attachments for a proposal with transaction management.
+        
+        Args:
+            files: List of uploaded files
+            proposal_id: Proposal ID to attach to  
+            uploaded_by: User ID who uploaded files
+            account_id: Account ID for multi-tenancy
+            workspace_id: Workspace ID for isolation
+            description: Optional description
+            attachment_type: Type of attachments
+            
+        Returns:
+            ServiceResult with list of uploaded attachments
+        """
+        if not files:
+            return ServiceResult.success_result(
+                message="No files to upload",
+                data=[],
+                metadata={"count": 0}
+            )
+        
+        # Filter valid files
+        valid_files = [f for f in files if f and f.filename and f.size and f.size > 0]
+        if not valid_files:
+            return ServiceResult.success_result(
+                message="No valid files to upload", 
+                data=[],
+                metadata={"count": 0}
+            )
+        
+        logger.info(f"Processing {len(valid_files)} file uploads for proposal {proposal_id}")
+        
+        uploaded_attachments = []
+        failed_uploads = []
+        
+        try:
+            # Upload each file
+            for file in valid_files:
+                try:
+                    result = await self.upload_attachment(
+                        file=file,
+                        proposal_id=proposal_id,
+                        uploaded_by=uploaded_by,
+                        account_id=account_id,
+                        workspace_id=workspace_id,
+                        description=description,
+                        attachment_type=attachment_type
+                    )
+                    
+                    if result.status == ServiceResultStatus.SUCCESS:
+                        uploaded_attachments.append(result.data)
+                        logger.info(f"File uploaded successfully: {file.filename}")
+                    else:
+                        failed_uploads.append(f"{file.filename}: {result.message}")
+                        logger.error(f"Failed to upload {file.filename}: {result.message}")
+                        
+                except Exception as e:
+                    failed_uploads.append(f"{file.filename}: {str(e)}")
+                    logger.error(f"Failed to upload file {file.filename}: {e}")
+            
+            # Commit all uploads together
+            if uploaded_attachments:
+                await self.session.commit()
+                logger.info(f"All {len(uploaded_attachments)} attachments committed successfully")
+            
+            # Prepare result
+            message = f"Uploaded {len(uploaded_attachments)} of {len(valid_files)} files successfully"
+            if failed_uploads:
+                message += f". {len(failed_uploads)} failures."
+                
+            return ServiceResult.success_result(
+                message=message,
+                data=uploaded_attachments,
+                metadata={
+                    "total_files": len(valid_files),
+                    "uploaded": len(uploaded_attachments),
+                    "failed": len(failed_uploads),
+                    "failures": failed_uploads
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Bulk upload failed: {e}")
+            return ServiceResult.error_result(
+                message="Bulk upload failed",
+                errors=[f"Upload error: {str(e)}"],
+                metadata={
+                    "uploaded": len(uploaded_attachments),
+                    "failed": len(failed_uploads)
+                }
+            )

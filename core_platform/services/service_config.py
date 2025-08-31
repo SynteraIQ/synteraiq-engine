@@ -76,32 +76,6 @@ class UserServiceConfig(ServiceConfigBase):
     email_verification_timeout_hours: int = Field(24, ge=1, le=168)
 
 
-class RbacServiceConfig(ServiceConfigBase):
-    """RBAC service specific configuration."""
-    
-    # Permission caching
-    permission_cache_ttl_seconds: int = Field(600, ge=60, le=3600)
-    
-    # Role settings
-    allow_custom_roles: bool = True
-    max_roles_per_user: int = Field(10, ge=1, le=100)
-    
-    # Critical permissions that require extra validation
-    critical_permissions: list[str] = [
-        "system.*",
-        "admin.*",
-        "*.delete",
-        "*.destroy"
-    ]
-    
-    # System roles that cannot be deleted
-    system_roles: list[str] = [
-        "super_admin",
-        "admin",
-        "viewer",
-        "guest"
-    ]
-
 
 class WorkspaceServiceConfig(ServiceConfigBase):
     """Workspace service specific configuration."""
@@ -296,7 +270,6 @@ class ServiceConfiguration:
         # Load default configurations
         config_classes = [
             UserServiceConfig,
-            RbacServiceConfig,
             WorkspaceServiceConfig,
             AuditServiceConfig,
             DatabaseConfig,

@@ -13,6 +13,7 @@ import logging
 import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from sqlalchemy import select, and_
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -53,7 +54,7 @@ class ApprovalMatrixService:
         proposal_type: str = "capex",
         is_budgeted: bool = True,
         allocated_budget: Optional[Decimal] = None
-    ) -> List[Dict[str, Any]]:
+    ) -> ServiceResult[List[Dict[str, Any]]]:
         """
         Generate approval steps dynamically based on amount and rules.
         
@@ -189,7 +190,15 @@ class ApprovalMatrixService:
             }
         )
         
-        return steps
+        return ServiceResult.success_result(
+            message=f"Generated {len(steps)} approval steps",
+            data=steps,
+            metadata={
+                "steps_count": len(steps),
+                "elapsed_ms": elapsed_ms,
+                "approval_levels": [s.get("name") for s in steps]
+            }
+        )
     
     async def _generate_hardcoded_steps(
         self,
@@ -197,7 +206,7 @@ class ApprovalMatrixService:
         currency: str,
         account_id: UUID,
         department_id: Optional[UUID]
-    ) -> List[Dict[str, Any]]:
+    ) -> ServiceResult[List[Dict[str, Any]]]:
         """Fallback to hardcoded steps if no workflow definition."""
         # Amount is already stored in Lacs in the database
         amount_in_lacs = float(amount)
@@ -270,7 +279,15 @@ class ApprovalMatrixService:
                 threshold_amount=20
             ))
         
-        return steps
+        return ServiceResult.success_result(
+            message=f"Generated {len(steps)} hardcoded approval steps",
+            data=steps,
+            metadata={
+                "steps_count": len(steps),
+                "fallback": "hardcoded",
+                "approval_levels": [s.get("name") for s in steps]
+            }
+        )
     
     async def _create_approval_step(
         self,
@@ -566,7 +583,7 @@ class ApprovalMatrixService:
         self,
         workflow_run_id: UUID,
         account_id: UUID
-    ) -> List[Dict[str, Any]]:
+    ) -> ServiceResult[List[Dict[str, Any]]]:
         """
         Get the list of next approvers for a workflow.
         
@@ -579,7 +596,14 @@ class ApprovalMatrixService:
         """
         # This would integrate with WorkflowQueryService
         # For now, return empty list
-        return []
+        return ServiceResult.success_result(
+            message="No next approvers found",
+            data=[],
+            metadata={
+                "workflow_run_id": str(workflow_run_id),
+                "account_id": str(account_id)
+            }
+        )
     
     async def check_auto_approval_eligibility(
         self,
@@ -587,7 +611,7 @@ class ApprovalMatrixService:
         proposal_type: str,
         submitter_id: UUID,
         account_id: UUID
-    ) -> bool:
+    ) -> ServiceResult[bool]:
         """
         Check if a proposal is eligible for auto-approval.
         
@@ -620,16 +644,32 @@ class ApprovalMatrixService:
             user = result.scalar_one_or_none()
             
             if user:
-                return True
+                return ServiceResult.success_result(
+                    message="Auto-approval eligible",
+                    data=True,
+                    metadata={
+                        "amount": float(amount),
+                        "submitter_has_authority": True,
+                        "reason": "Below threshold and submitter has approval authority"
+                    }
+                )
         
-        return False
+        return ServiceResult.success_result(
+            message="Auto-approval not eligible",
+            data=False,
+            metadata={
+                "amount": float(amount),
+                "submitter_has_authority": False,
+                "reason": "Amount above threshold or submitter lacks authority"
+            }
+        )
     
     async def calculate_approval_sla(
         self,
         amount: Decimal,
         priority: str,
         proposal_type: str
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Calculate SLA for approval completion.
         
@@ -667,7 +707,7 @@ class ApprovalMatrixService:
         elif priority == "low":
             total_hours = int(total_hours * 1.5)  # 50% slower
         
-        return {
+        sla_data = {
             "total_hours": total_hours,
             "total_days": total_hours // 24,
             "display": self._format_timeout(total_hours),
@@ -679,3 +719,14 @@ class ApprovalMatrixService:
                 total_hours  # 100% mark
             ]
         }
+        
+        return ServiceResult.success_result(
+            message=f"Calculated SLA for {priority} priority proposal",
+            data=sla_data,
+            metadata={
+                "amount": float(amount),
+                "priority": priority,
+                "proposal_type": proposal_type,
+                "total_hours": total_hours
+            }
+        )

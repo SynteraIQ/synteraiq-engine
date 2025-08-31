@@ -17,6 +17,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func, update
 from sqlalchemy.orm import selectinload, joinedload
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.entities.finance import AOPProject, AOPProjectYear
@@ -46,7 +47,7 @@ class AOPProjectService(SafeUpdateMixin):
         workspace_id: UUID,
         project_data: Dict[str, Any],
         user_id: UUID
-    ) -> AOPProject:
+    ) -> ServiceResult[AOPProject]:
         """
         Create a new AOP Project.
         
@@ -63,88 +64,129 @@ class AOPProjectService(SafeUpdateMixin):
             ValidationException: If data validation fails
             BusinessException: If project already exists
         """
-        logger.info(f"Creating AOP project for account {account_id}")
-        
-        # Validate required fields
-        if not project_data.get('project_no'):
-            raise ValidationException("Project number is required")
-        if not project_data.get('name'):
-            raise ValidationException("Project name is required")
+        try:
+            logger.info(f"Creating AOP project for account {account_id}")
             
-        # Check for duplicate project number
-        existing = await self._find_by_project_no(
-            account_id,
-            project_data['project_no']
-        )
-        if existing:
-            raise BusinessException(
-                f"Project number '{project_data['project_no']}' already exists"
-            )
-
-        # Get or create department if not provided
-        if 'department_id' not in project_data or not project_data['department_id']:
-            from core_platform.services.core import DepartmentService
-            dept_service = DepartmentService(self.session)
-            
-            # Use provided department name or default to 'General'
-            dept_name = project_data.get('department', 'General')
-            department = await dept_service.get_or_create_by_name(
-                account_id=account_id,
-                department_name=dept_name,
-                user_id=user_id
-            )
-            project_data['department_id'] = department.id
-        
-        # Create project entity
-        project = AOPProject(
-            account_id=account_id,
-            workspace_id=workspace_id,
-            project_no=project_data['project_no'],
-            name=project_data['name'],
-            description=project_data.get('description'),
-            department_id=project_data['department_id'],  # Use department_id instead of department
-            type=project_data.get('type', 'capex'),
-            nature=project_data.get('nature', 'new'),
-            priority=project_data.get('priority', 'medium'),
-            status=project_data.get('status', 'draft'),
-            # Check if WBS is issued based on io_wbs_number presence
-            io_wbs_issued=bool(project_data.get('io_wbs_number') or project_data.get('wbs_number')),
-            wbs_number=project_data.get('wbs_number') or project_data.get('io_wbs_number'),  # Use either field
-            category=project_data.get('category'),
-            location=project_data.get('location'),  # Project location/site
-            fiscal_year=project_data.get('fiscal_year'),  # Handle fiscal_year field
-            created_by=user_id,
-            updated_by=user_id
-        )
-        
-        self.session.add(project)
-        await self.session.flush()
-
-        # Add year allocations if provided
-        if 'year_allocations' in project_data:
-            for year_data in project_data['year_allocations']:
-                year = AOPProjectYear(
-                    account_id=account_id,  # Required by StandardEntityMixin
-                    project_id=project.id,  # Changed from aop_project_id
-                    fiscal_year=year_data['fiscal_year'],
-                    planned=Decimal(str(year_data.get('planned', 0))),
-                    approved=Decimal(str(year_data.get('approved', 0))),
-                    actuals_till_date=Decimal(str(year_data.get('actuals', 0))),  # Changed from actuals
-                    likely=Decimal(str(year_data.get('likely', 0))),
-                    created_by=user_id,
-                    updated_by=user_id
+            # Validate required fields
+            if not project_data.get('project_no'):
+                return ServiceResult.error_result(
+                    message="Project number is required",
+                    errors=["project_no field is required"],
+                    metadata={"validation_error": True}
                 )
-                self.session.add(year)
-        
-        logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
+            if not project_data.get('name'):
+                return ServiceResult.error_result(
+                    message="Project name is required",
+                    errors=["name field is required"],
+                    metadata={"validation_error": True}
+                )
+                
+            # Check for duplicate project number
+            existing = await self._find_by_project_no(
+                account_id,
+                project_data['project_no']
+            )
+            if existing:
+                return ServiceResult.error_result(
+                    message=f"Project number '{project_data['project_no']}' already exists",
+                    errors=[f"Duplicate project number: {project_data['project_no']}"],
+                    metadata={"validation_error": True, "field": "project_no"}
+                )
 
-        return project
+            # Get or create department if not provided
+            if 'department_id' not in project_data or not project_data['department_id']:
+                from core_platform.services.core import DepartmentService
+                dept_service = DepartmentService(self.session)
+                
+                # Use provided department name or default to 'General'
+                dept_name = project_data.get('department', 'General')
+                department = await dept_service.get_or_create_by_name(
+                    account_id=account_id,
+                    department_name=dept_name,
+                    user_id=user_id
+                )
+                project_data['department_id'] = department.id
+            
+            # Create project entity
+            project = AOPProject(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                project_no=project_data['project_no'],
+                name=project_data['name'],
+                description=project_data.get('description'),
+                department_id=project_data['department_id'],  # Use department_id instead of department
+                type=project_data.get('type', 'capex'),
+                nature=project_data.get('nature', 'new'),
+                priority=project_data.get('priority', 'medium'),
+                status=project_data.get('status', 'draft'),
+                # Check if WBS is issued based on io_wbs_number presence
+                io_wbs_issued=bool(project_data.get('io_wbs_number') or project_data.get('wbs_number')),
+                wbs_number=project_data.get('wbs_number') or project_data.get('io_wbs_number'),  # Use either field
+                category=project_data.get('category'),
+                location=project_data.get('location'),  # Project location/site
+                fiscal_year=project_data.get('fiscal_year'),  # Handle fiscal_year field
+                created_by=user_id,
+                updated_by=user_id
+            )
+            
+            self.session.add(project)
+            await self.session.flush()
+
+            # Add year allocations if provided
+            if 'year_allocations' in project_data:
+                for year_data in project_data['year_allocations']:
+                    year = AOPProjectYear(
+                        account_id=account_id,  # Required by StandardEntityMixin
+                        project_id=project.id,  # Changed from aop_project_id
+                        fiscal_year=year_data['fiscal_year'],
+                        planned=Decimal(str(year_data.get('planned', 0))),
+                        approved=Decimal(str(year_data.get('approved', 0))),
+                        actuals_till_date=Decimal(str(year_data.get('actuals', 0))),  # Changed from actuals
+                        likely=Decimal(str(year_data.get('likely', 0))),
+                        created_by=user_id,
+                        updated_by=user_id
+                    )
+                    self.session.add(year)
+            
+            logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
+
+            return ServiceResult.success_result(
+                message=f"AOP project '{project.project_no}' created successfully",
+                data=project,
+                metadata={
+                    "project_id": str(project.id),
+                    "project_no": project.project_no,
+                    "name": project.name,
+                    "year_allocations_count": len(project_data.get('year_allocations', []))
+                }
+            )
+            
+        except ValidationException as e:
+            logger.error(f"Validation error creating AOP project: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[f"Validation error: {str(e)}"],
+                metadata={"validation_error": True}
+            )
+        except BusinessException as e:
+            logger.error(f"Business error creating AOP project: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[f"Business error: {str(e)}"],
+                metadata={"business_error": True}
+            )
+        except Exception as e:
+            logger.error(f"Error creating AOP project: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create AOP project",
+                errors=[f"System error: {str(e)}"]
+            )
 
     async def get_project(
         self,
         project_id: UUID,
         account_id: UUID
-    ) -> Optional[AOPProject]:
+    ) -> ServiceResult[Optional[AOPProject]]:
         """
         Get a project by ID.
         
@@ -166,8 +208,26 @@ class AOPProjectService(SafeUpdateMixin):
             joinedload(AOPProject.department_entity)
         )
         
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        try:
+            result = await self.session.execute(stmt)
+            project = result.scalar_one_or_none()
+            
+            if project:
+                return ServiceResult.success_result(
+                    message="AOP project found",
+                    data=project
+                )
+            else:
+                return ServiceResult.success_result(
+                    message="AOP project not found",
+                    data=None
+                )
+        except Exception as e:
+            logger.error(f"Error getting AOP project: {e}")
+            return ServiceResult.error_result(
+                message="Failed to retrieve AOP project",
+                errors=[f"Database error: {str(e)}"]
+            )
 
     async def _find_by_project_no(
         self,
@@ -197,7 +257,7 @@ class AOPProjectService(SafeUpdateMixin):
         fiscal_year: Optional[int] = None,
         limit: int = 100,
         offset: int = 0
-    ) -> List[AOPProject]:
+    ) -> ServiceResult[List[AOPProject]]:
         """
         List projects with filters.
         
@@ -239,8 +299,31 @@ class AOPProjectService(SafeUpdateMixin):
         )
         query = query.limit(limit).offset(offset)
         
-        result = await self.session.execute(query)
-        return list(result.scalars().all())
+        try:
+            result = await self.session.execute(query)
+            projects = list(result.scalars().all())
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(projects)} AOP projects",
+                data=projects,
+                metadata={
+                    "count": len(projects),
+                    "limit": limit,
+                    "offset": offset,
+                    "filters": {
+                        "workspace_id": str(workspace_id) if workspace_id else None,
+                        "department": department,
+                        "status": status,
+                        "fiscal_year": fiscal_year
+                    }
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error listing AOP projects: {e}")
+            return ServiceResult.error_result(
+                message="Failed to list AOP projects",
+                errors=[f"Database error: {str(e)}"]
+            )
 
     @log_timing("update_aop_project")
     async def update_project(
@@ -495,7 +578,7 @@ class AOPProjectService(SafeUpdateMixin):
         projects_data: List[Dict[str, Any]],
         user_id: UUID,
         mode: str = 'create_or_update'
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Bulk create or update projects (used by upload service).
         
@@ -559,12 +642,22 @@ class AOPProjectService(SafeUpdateMixin):
                 
         logger.info(f"Bulk operation complete: {created} created, {updated} updated, {skipped} skipped")
         
-        return {
+        result_data = {
             'created': created,
             'updated': updated,
             'skipped': skipped,
             'errors': errors[:10]  # Limit errors in response
         }
+        
+        return ServiceResult.success_result(
+            message=f"Bulk operation completed: {created} created, {updated} updated, {skipped} skipped",
+            data=result_data,
+            metadata={
+                "total_processed": len(projects_data),
+                "success_rate": ((created + updated) / len(projects_data)) * 100 if projects_data else 0,
+                "mode": mode
+            }
+        )
 
     async def get_summary_statistics(
         self,
@@ -612,4 +705,236 @@ class AOPProjectService(SafeUpdateMixin):
             'total_approved': float(row.total_approved or 0),
             'total_actuals': float(row.total_actuals or 0),
             'total_likely': float(row.total_likely or 0)
+        }
+    
+    @log_timing("get_project_metadata")
+    async def get_project_metadata(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get comprehensive metadata for project filtering and analytics.
+        
+        This method encapsulates all business logic for calculating:
+        - Unique departments, statuses, types, natures, priorities
+        - Budget ranges and totals
+        - Summary statistics
+        - Fiscal years
+        
+        Args:
+            account_id: Account UUID
+            workspace_id: Optional workspace filter
+            
+        Returns:
+            ServiceResult containing metadata dictionary
+        """
+        try:
+            logger.info(f"Calculating project metadata for account {account_id}")
+            
+            # Get all projects (internal method that returns actual list)
+            projects_result = await self.list_projects(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                limit=1000  # Get all for metadata
+            )
+            
+            # Handle ServiceResult properly
+            if not projects_result.success:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Failed to retrieve projects for metadata",
+                    errors=projects_result.errors
+                )
+            
+            # Extract actual projects list from ServiceResult
+            projects = projects_result.data if isinstance(projects_result.data, list) else []
+            
+            # Extract unique departments
+            departments = self._extract_departments(projects)
+            
+            # Calculate status counts
+            status_counts = self._calculate_status_counts(projects)
+            statuses = self._format_status_options(status_counts, len(projects))
+            
+            # Calculate type counts
+            type_counts = self._calculate_type_counts(projects)
+            types = self._format_count_options(type_counts)
+            
+            # Calculate nature counts
+            nature_counts = self._calculate_nature_counts(projects)
+            natures = self._format_count_options(nature_counts)
+            
+            # Calculate priority counts
+            priority_counts = self._calculate_priority_counts(projects)
+            priorities = self._format_count_options(priority_counts)
+            
+            # Calculate budget metrics
+            budget_metrics = self._calculate_budget_metrics(projects)
+            
+            # Time ranges (static for now)
+            time_ranges = self._get_time_range_options()
+            
+            # Summary statistics
+            summary = self._calculate_summary_statistics(
+                projects, 
+                status_counts,
+                budget_metrics
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Project metadata calculated successfully",
+                data={
+                    "departments": departments,
+                    "statuses": statuses,
+                    "types": types,
+                    "natures": natures,
+                    "priorities": priorities,
+                    "budget_range": {
+                        "min": float(budget_metrics['min_budget']) if budget_metrics['min_budget'] else 0,
+                        "max": float(budget_metrics['max_budget']) if budget_metrics['max_budget'] else 0
+                    },
+                    "fiscal_years": sorted(list(budget_metrics['fiscal_years'])),
+                    "time_ranges": time_ranges,
+                    "summary": summary
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error calculating project metadata: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to calculate project metadata",
+                errors=[str(e)]
+            )
+    
+    # Private helper methods for metadata calculation
+    
+    def _extract_departments(self, projects: List[AOPProject]) -> List[str]:
+        """Extract unique departments from projects."""
+        departments = set()
+        for project in projects:
+            if hasattr(project, 'department_entity') and project.department_entity:
+                departments.add(project.department_entity.name)
+            else:
+                departments.add('Unknown')
+        return sorted(list(departments))
+    
+    def _calculate_status_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
+        """Calculate project counts by status."""
+        counts = {}
+        for project in projects:
+            status = project.status or 'unknown'
+            counts[status] = counts.get(status, 0) + 1
+        return counts
+    
+    def _calculate_type_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
+        """Calculate project counts by type."""
+        counts = {}
+        for project in projects:
+            proj_type = project.type or 'unknown'
+            counts[proj_type] = counts.get(proj_type, 0) + 1
+        return counts
+    
+    def _calculate_nature_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
+        """Calculate project counts by nature."""
+        counts = {}
+        for project in projects:
+            nature = project.nature or 'unknown'
+            counts[nature] = counts.get(nature, 0) + 1
+        return counts
+    
+    def _calculate_priority_counts(self, projects: List[AOPProject]) -> Dict[str, int]:
+        """Calculate project counts by priority."""
+        counts = {}
+        for project in projects:
+            priority = project.priority or 'unknown'
+            counts[priority] = counts.get(priority, 0) + 1
+        return counts
+    
+    def _format_status_options(self, status_counts: Dict[str, int], total: int) -> List[Dict]:
+        """Format status options with counts."""
+        options = [
+            {"value": "all", "label": "All Status", "count": total}
+        ]
+        options.extend([
+            {"value": status, "label": status.replace('_', ' ').title(), "count": count}
+            for status, count in status_counts.items()
+        ])
+        return options
+    
+    def _format_count_options(self, counts: Dict[str, int]) -> List[Dict]:
+        """Format count options for dropdowns."""
+        return [
+            {"value": key, "label": key.replace('_', ' ').title(), "count": count}
+            for key, count in counts.items()
+        ]
+    
+    def _calculate_budget_metrics(self, projects: List[AOPProject]) -> Dict[str, Any]:
+        """Calculate budget-related metrics from projects."""
+        total_planned = Decimal("0")
+        total_actuals = Decimal("0")
+        min_budget = None
+        max_budget = None
+        fiscal_years = set()
+        
+        for project in projects:
+            # Process year allocations
+            if hasattr(project, 'years') and project.years:
+                for year in project.years:
+                    fiscal_years.add(year.fiscal_year)
+                    
+                    planned = year.planned or Decimal("0")
+                    actuals = year.actuals_till_date or Decimal("0")
+                    
+                    total_planned += planned
+                    total_actuals += actuals
+                    
+                    # Track min/max
+                    if planned > 0:
+                        if min_budget is None or planned < min_budget:
+                            min_budget = planned
+                        if max_budget is None or planned > max_budget:
+                            max_budget = planned
+        
+        return {
+            'total_planned': total_planned,
+            'total_actuals': total_actuals,
+            'min_budget': min_budget,
+            'max_budget': max_budget,
+            'fiscal_years': fiscal_years
+        }
+    
+    def _get_time_range_options(self) -> List[Dict]:
+        """Get time range filter options."""
+        return [
+            {"value": "last7", "label": "Last 7 days"},
+            {"value": "last30", "label": "Last 30 days"},
+            {"value": "last90", "label": "Last 90 days"},
+            {"value": "quarter", "label": "This Quarter"},
+            {"value": "year", "label": "This Year"},
+            {"value": "all", "label": "All Time"}
+        ]
+    
+    def _calculate_summary_statistics(
+        self, 
+        projects: List[AOPProject],
+        status_counts: Dict[str, int],
+        budget_metrics: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Calculate summary statistics for dashboard."""
+        total_planned = budget_metrics['total_planned']
+        total_actuals = budget_metrics['total_actuals']
+        
+        return {
+            "total_projects": len(projects),
+            "total_planned": float(total_planned),
+            "total_actuals": float(total_actuals),
+            "total_balance": float(total_planned - total_actuals),
+            "avg_completion_rate": float(total_actuals / total_planned * 100) if total_planned > 0 else 0,
+            "projects_by_status": status_counts
         }

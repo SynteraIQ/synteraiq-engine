@@ -24,8 +24,8 @@ class CurrentUser(BaseModel):
     username: Optional[str]
     first_name: str
     last_name: str
-    account_id: Optional[UUID]
-    workspace_id: Optional[UUID]
+    account_id: UUID  # Required - every user must belong to an account
+    workspace_id: UUID  # Required - every user must have a workspace
     role: Optional[str]  # Primary role
     roles: list[str] = []
     permissions: list[str] = []
@@ -51,6 +51,21 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
+        # Validate required fields
+        if not payload.get("account_id"):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User must belong to an account",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        
+        if not payload.get("workspace_id"):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User must belong to a workspace",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        
         # Convert payload dict to CurrentUser object
         return CurrentUser(
             id=UUID(payload.get("sub") or payload.get("user_id")),
@@ -58,8 +73,8 @@ async def get_current_user(
             username=payload.get("username"),
             first_name=payload.get("first_name", ""),
             last_name=payload.get("last_name", ""),
-            account_id=UUID(payload["account_id"]) if payload.get("account_id") else None,
-            workspace_id=UUID(payload["workspace_id"]) if payload.get("workspace_id") else None,
+            account_id=UUID(payload["account_id"]),
+            workspace_id=UUID(payload["workspace_id"]),
             role=payload.get("role"),
             roles=payload.get("roles", []),
             permissions=payload.get("permissions", [])

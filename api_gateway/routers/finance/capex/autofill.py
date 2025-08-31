@@ -12,7 +12,7 @@ Router → Service → AI Processing
 
 import time
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Union
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, status
@@ -27,7 +27,10 @@ from api_gateway.constants import MAX_FILES_PER_REQUEST
 
 from core_platform.db import get_async_db as get_async_session
 from core_platform.services.finance.capex import CapExAutofillService
-from core_platform.services.core.rbac_service import RbacService
+from api_gateway.middleware.authorization import (
+    PermissionChecker,
+    require_permission
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,10 @@ async def autofill(
     additional_context: Optional[str] = Form(None),
     field: Optional[str] = Form(None),
     request_id: str = Depends(get_request_id),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -93,21 +100,6 @@ async def autofill(
     if additional_context:
         additional_context = sanitize_html(additional_context)
     
-    # Check permissions
-    rbac_service = RbacService(session=session, current_user_id=current_user.id)
-    has_permission, role_names, message = await rbac_service.check_user_permission(
-        user_id=current_user.id,
-        permission_key="proposal.create"
-    )
-    
-    if not has_permission:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "message": f"Access denied. {message}",
-                "code": "PERMISSION_DENIED"
-            }
-        )
     
     # Validate file constraints (already validated above, but check business rules)
     is_valid, error_msg = AutofillValidator.validate_file_constraints(validated_files)
@@ -254,7 +246,7 @@ async def _prepare_documents_for_service(
     return documents
 
 
-async def _process_file_content(content: bytes, file: UploadFile) -> str:
+async def _process_file_content(content: Union[bytes, str], file: UploadFile) -> str:
     """
     Process file content based on file type.
     
@@ -266,26 +258,27 @@ async def _process_file_content(content: bytes, file: UploadFile) -> str:
         Processed content as string
     """
     if not isinstance(content, bytes):
-        return content
+        return str(content)
     
     # Check if it's a DOCX file
     is_docx = False
     if file.content_type and 'wordprocessingml' in file.content_type.lower():
         is_docx = True
-    elif file.filename.lower().endswith('.docx'):
+    elif file.filename and file.filename.lower().endswith('.docx'):
         is_docx = True
     
+    filename = file.filename or "unknown"
     if is_docx:
-        return await _extract_docx_content(content, file.filename)
+        return await _extract_docx_content(content, filename)
     else:
-        return await _extract_text_content(content, file.filename)
+        return await _extract_text_content(content, filename)
 
 
 async def _extract_docx_content(content: bytes, filename: str) -> str:
     """Extract text content from DOCX files"""
     try:
         from io import BytesIO
-        import docx
+        import docx  # type: ignore[import-untyped]
         
         # Load DOCX from bytes
         doc = docx.Document(BytesIO(content))

@@ -35,6 +35,7 @@ from core_platform.exceptions.business import (
 
 from core_platform.services.token_service import create_access_token
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +61,11 @@ class AuthService(BaseService):
         """
         super().__init__(session=session)
         
-        # Initialize repositories
+        # Initialize repositories (private for proper encapsulation)
         if session:
-            self.user_repo = UserRepository(session)
-            self.account_membership_repo = AccountMembershipRepository(session)
-            self.workspace_membership_repo = WorkspaceMembershipRepository(session)
+            self._user_repo = UserRepository(session)
+            self._account_membership_repo = AccountMembershipRepository(session)
+            self._workspace_membership_repo = WorkspaceMembershipRepository(session)
 
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -380,3 +381,244 @@ class AuthService(BaseService):
             workspace = result.scalar_one_or_none()
         
         return workspace
+    
+    # ============= Clean Architecture Methods =============
+    
+    async def authenticate_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Authenticate user and return access token (clean architecture method).
+        
+        Args:
+            data: Request data containing email, password, optional account_slug
+            
+        Returns:
+            ServiceResult containing authentication result with token and user data
+        """
+        try:
+            email = data.get("email", "").strip()
+            password = data.get("password", "")
+            account_slug = data.get("account_slug")
+            
+            if not email or not password:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Email and password are required",
+                    errors=["Missing required fields"]
+                )
+            
+            auth_result = await self.authenticate(email, password, account_slug)
+            
+            if auth_result["success"]:
+                return ServiceResult(
+                    success=True,
+                    status=ServiceResultStatus.SUCCESS,
+                    message="Authentication successful",
+                    data=auth_result
+                )
+            else:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.UNAUTHORIZED,
+                    message=auth_result.get("message", "Authentication failed"),
+                    errors=[auth_result.get("message", "Invalid credentials")]
+                )
+                
+        except AuthenticationException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.UNAUTHORIZED,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except ValidationException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.VALIDATION_ERROR,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in authenticate_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Authentication failed. Please try again.",
+                errors=["Internal server error"]
+            )
+    
+    async def refresh_token_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Refresh user access token (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id and optional refresh_token
+            
+        Returns:
+            ServiceResult containing new access token
+        """
+        try:
+            user_id_str = data.get("user_id")
+            refresh_token = data.get("refresh_token")
+            
+            if not user_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID is required",
+                    errors=["Missing user_id"]
+                )
+            
+            try:
+                user_id = UUID(user_id_str)
+            except ValueError:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid user ID format",
+                    errors=["Invalid UUID format"]
+                )
+            
+            token_result = await self.refresh_token(user_id, refresh_token)
+            
+            if token_result["success"]:
+                return ServiceResult(
+                    success=True,
+                    status=ServiceResultStatus.SUCCESS,
+                    message="Token refreshed successfully",
+                    data=token_result
+                )
+            else:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.UNAUTHORIZED,
+                    message=token_result.get("message", "Failed to refresh token"),
+                    errors=[token_result.get("message", "Token refresh failed")]
+                )
+                
+        except Exception as e:
+            logger.error(f"Unexpected error in refresh_token_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to refresh token",
+                errors=["Internal server error"]
+            )
+    
+    async def get_user_info_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get comprehensive user information (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id
+            
+        Returns:
+            ServiceResult containing user information and account memberships
+        """
+        try:
+            user_id_str = data.get("user_id")
+            
+            if not user_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID is required",
+                    errors=["Missing user_id"]
+                )
+            
+            try:
+                user_id = UUID(user_id_str)
+            except ValueError:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid user ID format",
+                    errors=["Invalid UUID format"]
+                )
+            
+            user_info = await self.get_user_info(user_id)
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="User information retrieved successfully",
+                data=user_info
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.NOT_FOUND,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in get_user_info_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to retrieve user information",
+                errors=["Internal server error"]
+            )
+    
+    async def logout_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Logout user (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id and optional refresh_token
+            
+        Returns:
+            ServiceResult containing logout status
+        """
+        try:
+            user_id_str = data.get("user_id")
+            refresh_token = data.get("refresh_token")
+            
+            if not user_id_str:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="User ID is required",
+                    errors=["Missing user_id"]
+                )
+            
+            try:
+                user_id = UUID(user_id_str)
+            except ValueError:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid user ID format",
+                    errors=["Invalid UUID format"]
+                )
+            
+            logout_result = await self.logout(user_id, refresh_token)
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message=logout_result.get("message", "Logged out successfully"),
+                data=logout_result
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in logout_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Logout failed",
+                errors=["Internal server error"]
+            )

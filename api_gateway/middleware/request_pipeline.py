@@ -69,7 +69,7 @@ class RequestPipelineMiddleware(BaseHTTPMiddleware):
                     async def receive():
                         return {"type": "http.request", "body": body}
                     request._receive = receive
-            except:
+            except Exception:
                 pass  # Ignore body reading errors
         
         logger.info(
@@ -170,7 +170,7 @@ class RequestPipelineMiddleware(BaseHTTPMiddleware):
                     if account_id := payload.get("account_id"):
                         account_id_context.set(UUID(account_id))
                         
-            except:
+            except Exception:
                 pass  # Ignore token decode errors (will be handled by auth)
                 
         except Exception as e:
@@ -187,7 +187,7 @@ class RequestPipelineMiddleware(BaseHTTPMiddleware):
                     if field in data:
                         data[field] = "***REDACTED***"
                 return data
-        except:
+        except Exception:
             return {"raw": body[:200].decode('utf-8', errors='ignore') if body else None}
         return None
 

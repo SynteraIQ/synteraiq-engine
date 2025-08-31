@@ -50,7 +50,7 @@ class RejectProposalRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     
     @validator('reason')
-    def validate_reason(cls, v):
+    def validate_reason(cls, v: str) -> str:
         """Ensure reason is not empty after stripping"""
         if not v.strip():
             raise ValueError("Rejection reason cannot be empty")
@@ -65,7 +65,7 @@ class ReturnProposalRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     
     @validator('reason')
-    def validate_reason(cls, v):
+    def validate_reason(cls, v: str) -> str:
         """Ensure reason is not empty after stripping"""
         if not v.strip():
             raise ValueError("Return reason cannot be empty")
@@ -88,7 +88,7 @@ class EscalateApprovalRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     
     @validator('escalate_to_role')
-    def validate_role(cls, v):
+    def validate_role(cls, v: str) -> str:
         """Validate escalation role"""
         valid_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'cfo', 'board']
         if v.lower() not in valid_roles:
@@ -111,14 +111,14 @@ class CreateApprovalRuleRequest(BaseModel):
     is_active: bool = Field(default=True, description="Is rule active")
     
     @validator('category')
-    def validate_category(cls, v):
+    def validate_category(cls, v: str) -> str:
         """Validate category"""
         if v.lower() not in ['budgeted', 'unbudgeted']:
             raise ValueError("Category must be 'budgeted' or 'unbudgeted'")
         return v.lower()
     
     @validator('max_amount')
-    def validate_amounts(cls, v, values):
+    def validate_amounts(cls, v: Dict[str, Any], values: Dict[str, Any]) -> Dict[str, Any]:
         """Ensure max_amount is greater than min_amount"""
         if v is not None and 'min_amount' in values and v <= values['min_amount']:
             raise ValueError("Maximum amount must be greater than minimum amount")

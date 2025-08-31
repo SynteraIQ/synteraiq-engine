@@ -8,6 +8,7 @@ import os
 import logging
 from pathlib import Path
 from typing import Optional
+from uuid import UUID
 from fastapi import APIRouter, HTTPException, status, Depends
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,7 @@ async def download_attachment(
     attachment_id: str,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
-):
+) -> FileResponse:
     """
     Download an attachment file.
     
@@ -40,17 +41,19 @@ async def download_attachment(
     try:
         # Get attachment details from database
         attachment_service = AttachmentService(session)
-        attachment = await attachment_service.get_attachment(
-            attachment_id=attachment_id,
+        result = await attachment_service.get_attachment(
+            attachment_id=UUID(attachment_id),
             account_id=current_user.account_id,
             workspace_id=current_user.workspace_id
         )
         
-        if not attachment:
+        if not result.success or not result.data:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Attachment not found"
             )
+        
+        attachment = result.data
         
         # Check if file exists on filesystem
         if not attachment.file_path or not os.path.exists(attachment.file_path):
@@ -61,9 +64,9 @@ async def download_attachment(
         
         # Return file for download
         return FileResponse(
-            path=attachment.file_path,
-            filename=attachment.file_name,
-            media_type=attachment.file_type
+            path=str(attachment.file_path),
+            filename=str(attachment.file_name),
+            media_type=str(attachment.file_type)
         )
         
     except HTTPException:
@@ -81,7 +84,7 @@ async def view_attachment(
     attachment_id: str,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
-):
+) -> FileResponse:
     """
     View an attachment file in browser (for images, PDFs, etc.).
     
@@ -96,17 +99,19 @@ async def view_attachment(
     try:
         # Get attachment details from database
         attachment_service = AttachmentService(session)
-        attachment = await attachment_service.get_attachment(
-            attachment_id=attachment_id,
+        result = await attachment_service.get_attachment(
+            attachment_id=UUID(attachment_id),
             account_id=current_user.account_id,
             workspace_id=current_user.workspace_id
         )
         
-        if not attachment:
+        if not result.success or not result.data:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Attachment not found"
             )
+        
+        attachment = result.data
         
         # Check if file exists on filesystem
         if not attachment.file_path or not os.path.exists(attachment.file_path):
@@ -117,8 +122,8 @@ async def view_attachment(
         
         # Return file for viewing (inline)
         return FileResponse(
-            path=attachment.file_path,
-            media_type=attachment.file_type,
+            path=str(attachment.file_path),
+            media_type=str(attachment.file_type),
             headers={"Content-Disposition": "inline"}
         )
         

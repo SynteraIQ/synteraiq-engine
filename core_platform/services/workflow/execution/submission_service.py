@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text
 
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.exceptions.business import ValidationException, BusinessException
 from core_platform.entities.workflow import WorkflowDefinition
 from core_platform.entities.workflow.workflow_run import WorkflowRun
 from core_platform.entities.workflow.step_run import StepRun
@@ -46,7 +48,7 @@ class WorkflowSubmissionService(BaseService):
         account_id: UUID,
         workspace_id: UUID,
         notes: Optional[str] = None
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Submit a proposal to workflow for approval.
         
@@ -99,8 +101,7 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"  Is Locked: {proposal.is_locked}")
             logger.info("="*80)
             
-            return {
-                "success": True,
+            result_data = {
                 "workflow_definition_id": workflow_def.id,
                 "workflow_run_id": workflow_run.id,
                 "run_number": workflow_run.run_number,
@@ -109,20 +110,73 @@ class WorkflowSubmissionService(BaseService):
                 "is_locked": proposal.is_locked
             }
             
+            return ServiceResult.success_result(
+                message=f"Proposal {proposal.proposal_no} submitted to workflow successfully",
+                data=result_data,
+                metadata={
+                    "proposal_id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "workflow_run_id": str(workflow_run.id),
+                    "steps_created": step_count,
+                    "submission_time": datetime.now(timezone.utc).isoformat()
+                }
+            )
+            
+        except ValidationException as e:
+            logger.error(f"Validation error submitting proposal to workflow: {e}")
+            
+            # Try to unlock the proposal if submission failed
+            await self._rollback_proposal_on_error(proposal)
+            
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[f"Validation error: {str(e)}"],
+                metadata={
+                    "proposal_id": str(proposal.id),
+                    "validation_error": True
+                }
+            )
+            
+        except BusinessException as e:
+            logger.error(f"Business error submitting proposal to workflow: {e}")
+            
+            # Try to unlock the proposal if submission failed
+            await self._rollback_proposal_on_error(proposal)
+            
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=[f"Business error: {str(e)}"],
+                metadata={
+                    "proposal_id": str(proposal.id),
+                    "business_error": True
+                }
+            )
+            
         except Exception as e:
             logger.error(f"Failed to submit proposal to workflow: {e}", exc_info=True)
             
             # Try to unlock the proposal if submission failed
-            try:
-                proposal.is_locked = False
-                proposal.workflow_definition_id = None
-                proposal.workflow_run_id = None
-                proposal.workflow_state = {}
-                await self.session.flush()
-            except:
-                pass
+            await self._rollback_proposal_on_error(proposal)
             
-            raise
+            return ServiceResult.error_result(
+                message="Failed to submit proposal to workflow",
+                errors=[f"System error: {str(e)}"],
+                metadata={
+                    "proposal_id": str(proposal.id),
+                    "error_type": type(e).__name__
+                }
+            )
+    
+    async def _rollback_proposal_on_error(self, proposal: CapExProposal):
+        """Helper method to rollback proposal state on error."""
+        try:
+            proposal.is_locked = False
+            proposal.workflow_definition_id = None
+            proposal.workflow_run_id = None
+            proposal.workflow_state = {}
+            await self.session.flush()
+        except Exception as rollback_error:
+            logger.error(f"Failed to rollback proposal state: {rollback_error}")
     
     async def _get_or_create_workflow_definition(
         self,
@@ -253,7 +307,7 @@ class WorkflowSubmissionService(BaseService):
         # If no pre-defined steps, generate from approval matrix
         if not workflow_steps:
             logger.info(f"  Generating steps from approval matrix...")
-            from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
+            from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
             
             workflow_service = WorkflowDefinitionService(self.session)
             approval_levels = workflow_service.extract_approval_levels(workflow_def, proposal.amount)

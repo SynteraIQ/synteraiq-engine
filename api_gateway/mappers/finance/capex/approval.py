@@ -164,31 +164,59 @@ class ApprovalMapper:
         elif request_data.get("proposal_details"):
             # If proposal_details already provided (backward compatibility)
             pd = request_data.get("proposal_details")
-            proposal_details = {
-                "proposal_id": str(pd.get("proposal_id")) if pd.get("proposal_id") else None,
-                "proposal_no": pd.get("proposal_no"),
-                "category": pd.get("category", "unbudgeted"),
-                "category_display": pd.get("category_display", "Unbudgeted"),
-                "budget_available": ApprovalMapper._format_decimal(pd.get("budget_available", 0.0)),
-                "budget_available_display": pd.get("budget_available_display", "₹0.0L"),
-                "budget_requested": ApprovalMapper._format_decimal(pd.get("budget_requested", 0.0)),
-                "budget_requested_display": pd.get("budget_requested_display", "₹0.0L"),
-                "aop_project_id": str(pd.get("aop_project_id")) if pd.get("aop_project_id") else None,
-                "aop_project_name": pd.get("aop_project_name"),
-                "aop_project_no": pd.get("aop_project_no"),
-                "wbs_number": pd.get("wbs_number"),
-                "department_id": str(pd.get("department_id")) if pd.get("department_id") else None,
-                "department_name": pd.get("department_name"),  # No default - let it be null if missing
-                "fiscal_year": pd.get("fiscal_year"),  # No default year assumption
-                "cost_breakdown": pd.get("cost_breakdown", {}),
-                "total_capex": ApprovalMapper._format_decimal(pd.get("total_capex", 0.0)),
-                "total_opex": ApprovalMapper._format_decimal(pd.get("total_opex", 0.0)),
-                "total_cost": ApprovalMapper._format_decimal(pd.get("total_cost", 0.0)),
-                "justification": pd.get("justification"),
-                "payback_roi": pd.get("payback_roi"),
-                "notes_for_approval": pd.get("notes_for_approval"),
-                "attachment_count": pd.get("attachment_count", 0)
-            }
+            if pd is not None:
+                proposal_details = {
+                    "proposal_id": str(pd.get("proposal_id")) if pd.get("proposal_id") else None,
+                    "proposal_no": pd.get("proposal_no"),
+                    "category": pd.get("category", "unbudgeted"),
+                    "category_display": pd.get("category_display", "Unbudgeted"),
+                    "budget_available": ApprovalMapper._format_decimal(pd.get("budget_available", 0.0)),
+                    "budget_available_display": pd.get("budget_available_display", "₹0.0L"),
+                    "budget_requested": ApprovalMapper._format_decimal(pd.get("budget_requested", 0.0)),
+                    "budget_requested_display": pd.get("budget_requested_display", "₹0.0L"),
+                    "aop_project_id": str(pd.get("aop_project_id")) if pd.get("aop_project_id") else None,
+                    "aop_project_name": pd.get("aop_project_name"),
+                    "aop_project_no": pd.get("aop_project_no"),
+                    "wbs_number": pd.get("wbs_number"),
+                    "department_id": str(pd.get("department_id")) if pd.get("department_id") else None,
+                    "department_name": pd.get("department_name"),  # No default - let it be null if missing
+                    "fiscal_year": pd.get("fiscal_year"),  # No default year assumption
+                    "cost_breakdown": pd.get("cost_breakdown", {}),
+                    "total_capex": ApprovalMapper._format_decimal(pd.get("total_capex", 0.0)),
+                    "total_opex": ApprovalMapper._format_decimal(pd.get("total_opex", 0.0)),
+                    "total_cost": ApprovalMapper._format_decimal(pd.get("total_cost", 0.0)),
+                    "justification": pd.get("justification"),
+                    "payback_roi": pd.get("payback_roi"),
+                    "notes_for_approval": pd.get("notes_for_approval"),
+                    "attachment_count": pd.get("attachment_count", 0)
+                }
+            else:
+                # Default empty proposal details when none provided
+                proposal_details = {
+                    "proposal_id": None,
+                    "proposal_no": None,
+                    "category": "unbudgeted",
+                    "category_display": "Unbudgeted",
+                    "budget_available": "0.0",
+                    "budget_available_display": "₹0.0L",
+                    "budget_requested": "0.0",
+                    "budget_requested_display": "₹0.0L",
+                    "aop_project_id": None,
+                    "aop_project_name": None,
+                    "aop_project_no": None,
+                    "wbs_number": None,
+                    "department_id": None,
+                    "department_name": None,
+                    "fiscal_year": None,
+                    "cost_breakdown": {},
+                    "total_capex": "0.0",
+                    "total_opex": "0.0",
+                    "total_cost": "0.0",
+                    "justification": None,
+                    "payback_roi": None,
+                    "notes_for_approval": None,
+                    "attachment_count": 0
+                }
         
         return {
             # Core identification

@@ -77,25 +77,25 @@ async def start_workflow_run(
             capex_service = CapExProposalService(session)
             proposal = await capex_service.get_proposal(
                 proposal_id=validated_data["target_entity_id"],
-                account_id=current_user.account_id
+                workspace_id=current_user.workspace_id
             )
             
             if proposal:
                 runtime_context.update({
                     "proposal_id": str(proposal.id),
-                    "amount": float(proposal.total_amount) if proposal.total_amount else 0,
-                    "currency": proposal.currency or "USD",
-                    "department": proposal.department,
-                    "project_name": proposal.project_name,
-                    "cost_center": proposal.cost_center,
-                    "budget_code": proposal.budget_code,
-                    "requester_email": proposal.requester_email or current_user.email
+                    "amount": float(proposal.amount) if proposal.amount else 0,
+                    "currency": "USD",  # Default currency, could be from account settings
+                    "department": getattr(proposal, 'department', None),
+                    "project_name": proposal.name,
+                    "cost_center": getattr(proposal, 'cost_center', None),
+                    "budget_code": getattr(proposal, 'budget_code', None),
+                    "requester_email": current_user.email
                 })
         
         # Start workflow execution using service
         execution_service = WorkflowExecutionService(session)
         
-        workflow_run, temporal_id = await execution_service.start_workflow_run(
+        result = await execution_service.start_workflow_run(
             account_id=current_user.account_id,
             workspace_id=current_user.workspace_id,
             slug=validated_data["slug"],
@@ -105,11 +105,19 @@ async def start_workflow_run(
             context=runtime_context
         )
         
+        # Check if the service call was successful
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": result.message, "errors": result.errors}
+            )
+        
         # Transform to response using mapper
+        data = result.data or {}
         return WorkflowMapper.to_start_execution_response_dict({
-            "workflow_run_id": workflow_run.id,
-            "status": workflow_run.status,
-            "temporal_workflow_id": temporal_id,
+            "workflow_run_id": data.get("workflow_run_id"),
+            "status": data.get("status"),
+            "temporal_workflow_id": data.get("temporal_workflow_id"),
             "message": "Workflow run started successfully"
         })
         
@@ -147,15 +155,22 @@ async def get_workflow_run(
     execution_service = WorkflowExecutionService(session)
     
     # Get enhanced workflow run data
-    enhanced_data = await execution_service.get_enhanced_workflow_run(run_id)
+    result = await execution_service.get_enhanced_workflow_run(run_id)
     
-    if not enhanced_data:
+    if not result.success or not result.data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
         )
     
-    workflow_run = enhanced_data['workflow_run']
+    enhanced_data = result.data
+    workflow_run = enhanced_data.get('workflow_run')
+    
+    if not workflow_run:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"message": f"Workflow run {run_id} not found", "code": "NOT_FOUND"}
+        )
     
     # Verify access (check context for account/workspace)
     run_account = workflow_run.context.get("account_id") if workflow_run.context else None
@@ -166,7 +181,7 @@ async def get_workflow_run(
         )
     
     # Update workflow run context with enhanced data
-    workflow_run.context = enhanced_data['enhanced_context']
+    workflow_run.context = enhanced_data.get('enhanced_context')
     
     # Transform to response using mapper with enhanced data
     response = WorkflowMapper.to_execution_detail_dict({
@@ -248,7 +263,7 @@ async def resubmit_workflow_run(
         # Create resubmission using service
         new_run, temporal_id = await execution_service.resubmit_workflow(
             original_run_id=run_id,
-            revision_comment=validated_data.get("revision_comment"),
+            revision_comment=validated_data.get("revision_comment", ""),
             updated_context=updated_context
         )
         
@@ -275,7 +290,7 @@ async def resubmit_workflow_run(
     description="List workflow runs with filtering and pagination"
 )
 async def list_workflow_runs(
-    status: Optional[str] = Query(None, description="Filter by status"),
+    run_status: Optional[str] = Query(None, alias="status", description="Filter by status"),
     target_entity_type: Optional[str] = Query(None, description="Filter by entity type"),
     target_entity_id: Optional[str] = Query(None, description="Filter by entity ID"),
     definition_id: Optional[str] = Query(None, description="Filter by definition"),
@@ -295,7 +310,7 @@ async def list_workflow_runs(
     """
     # Validate filters
     is_valid, filters, error_msg = WorkflowExecutionValidator.validate_list_filters(
-        status=status,
+        status=run_status,
         target_entity_type=target_entity_type,
         target_entity_id=target_entity_id,
         definition_id=definition_id,
@@ -384,7 +399,7 @@ async def cancel_workflow_run(
     """
     execution_service = WorkflowExecutionService(session)
     
-    # Get run using service method
+    # Get run using service method to verify access first
     workflow_run = await execution_service.get_workflow_run(run_id)
     if not workflow_run:
         raise HTTPException(
@@ -400,36 +415,22 @@ async def cancel_workflow_run(
             detail={"message": "Access denied to this workflow run", "code": "ACCESS_DENIED"}
         )
     
-    # Verify run can be cancelled
-    if workflow_run.status not in ["pending", "running", "paused"]:
+    try:
+        # Cancel using service method (handles all logic including DB commits)
+        updated_run = await execution_service.cancel_workflow_with_reason(
+            run_id=run_id,
+            reason=reason,
+            cancelled_by_user_id=current_user.id,
+            cancelled_by_email=current_user.email
+        )
+    except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
-                "message": f"Cannot cancel run with status: {workflow_run.status}",
-                "code": "INVALID_STATUS"
+                "message": str(e),
+                "code": "CANCELLATION_FAILED"
             }
         )
-    
-    # Update status using service method
-    await execution_service.update_run_status(
-        run_id=run_id,
-        status="cancelled",
-        error=f"Cancelled by {current_user.email}: {reason}"
-    )
-    
-    # Get updated run
-    updated_run = await execution_service.get_workflow_run(run_id)
-    
-    # Add cancellation info to context
-    if not updated_run.context:
-        updated_run.context = {}
-    updated_run.context["cancellation"] = {
-        "cancelled_by": current_user.email,
-        "cancelled_at": datetime.now().isoformat(),
-        "reason": reason
-    }
-    
-    await session.commit()
     
     # Transform to response using mapper
     return WorkflowMapper.to_execution_response_dict(updated_run)

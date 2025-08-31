@@ -24,9 +24,12 @@ from api_gateway.mappers.finance.capex.approval import ApprovalMapper
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
 from core_platform.services.finance.capex.approval_matrix_service import ApprovalMatrixService
-from core_platform.services.workflow.query_service import WorkflowQueryService
+from core_platform.services.workflow import WorkflowQueryService
 from core_platform.services.finance.capex import CapExProposalService
-from core_platform.services.core.rbac_service import RbacService
+from api_gateway.middleware.authorization import (
+    PermissionChecker,
+    require_permission
+)
 from core_platform.exceptions.business import (
     ResourceNotFoundException,
     ValidationException,
@@ -47,6 +50,10 @@ async def list_all_approvals(
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status (pending, approved, rejected)"),
     category: Optional[str] = Query(None, description="Filter by category"),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -55,18 +62,6 @@ async def list_all_approvals(
     logger.info(f"Listing approvals for user {current_user.email}")
     
     try:
-        # Check permission
-        rbac_service = RbacService(session=session, current_user_id=current_user.id)
-        has_permission, _, message = await rbac_service.check_user_permission(
-            user_id=current_user.id,
-            permission_key="approval.read"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"message": f"Access denied. {message}", "code": "PERMISSION_DENIED"}
-            )
         
         # Get approvals from service
         approval_service = ApprovalService(session)
@@ -79,21 +74,33 @@ async def list_all_approvals(
             offset=(page - 1) * page_size
         )
         
+        # Handle ServiceResult
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={
+                    "message": result.message,
+                    "errors": result.errors,
+                    "code": "SERVICE_ERROR"
+                }
+            )
+        
         # Transform to response format using ApprovalMapper
         # The service already returns enhanced approval data with all fields
+        data = result.data or {}
         items = []
-        for approval in result.get("approvals", []):
+        for approval in data.get("approvals", []):
             # Use the ApprovalMapper to ensure consistent formatting
             mapped_approval = ApprovalMapper.to_approval_request_dict(approval)
             items.append(mapped_approval)
         
         return {
             "items": items,
-            "total": result.get("total_count", 0),
+            "total": data.get("total_count", 0),
             "page": page,
             "page_size": page_size,
-            "has_next": result.get("has_next", False),
-            "has_prev": result.get("has_prev", False)
+            "has_next": data.get("has_next", False),
+            "has_prev": data.get("has_prev", False)
         }
         
     except HTTPException:
@@ -118,6 +125,10 @@ async def list_pending_approvals(
     category: Optional[str] = Query(None, description="Filter by category"),
     amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
     amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -128,22 +139,6 @@ async def list_pending_approvals(
     """
     try:
         logger.info(f"Listing pending approvals for user: {current_user.email}")
-        
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.read"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to view approvals",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate filters
         is_valid, validated_filters, error_msg = ApprovalValidator.validate_list_filters(
@@ -166,26 +161,28 @@ async def list_pending_approvals(
         
         # Get pending approvals through service
         approval_service = ApprovalService(session)
-        result = await approval_service.get_pending_approvals(
+        result = await approval_service.get_approval_requests(
+            account_id=current_user.account_id,
             user_id=current_user.id,
-            workspace_id=current_user.workspace_id,
-            filters=validated_filters,
+            status=validated_filters.get("status"),
             limit=validated_filters["page_size"],
             offset=(validated_filters["page"] - 1) * validated_filters["page_size"]
         )
         
         # Transform to response using mapper
         items = []
-        for approval_data in result.get("approvals", []):
+        # result is a List[Dict[str, Any]], not a dict with "approvals" key
+        for approval_data in result:
             items.append(ApprovalMapper.to_approval_request_dict(approval_data))
         
+        total = len(items)  # For now, use the returned items count
         return {
             "items": items,
-            "total": result.get("total", 0),
+            "total": total,
             "page": page,
             "page_size": page_size,
-            "total_pages": (result.get("total", 0) + page_size - 1) // page_size if result.get("total", 0) > 0 else 1,
-            "has_next": page < ((result.get("total", 0) + page_size - 1) // page_size),
+            "total_pages": (total + page_size - 1) // page_size if total > 0 else 1,
+            "has_next": page < ((total + page_size - 1) // page_size),
             "has_prev": page > 1
         }
         
@@ -208,6 +205,9 @@ async def list_pending_approvals(
 
 @router.get("/metadata")
 async def get_approval_metadata(
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -215,21 +215,6 @@ async def get_approval_metadata(
     try:
         logger.info(f"Getting approval metadata for user: {current_user.email}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.read"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to view approval metadata",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         return {
             "status_options": [
@@ -281,6 +266,10 @@ async def get_approval_metadata(
 @router.get("/{proposal_id}")
 async def get_approval_details(
     proposal_id: UUID,
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -288,40 +277,12 @@ async def get_approval_details(
     try:
         logger.info(f"Getting approval details for proposal: {proposal_id}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.read"
+        
+        # TODO: Implement get_approval_details in ApprovalService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Get approval details not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to view approval details",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
-        
-        # Get approval details through service
-        approval_service = ApprovalService(session)
-        approval_data = await approval_service.get_approval_details(
-            proposal_id=proposal_id,
-            user_id=current_user.id
-        )
-        
-        if not approval_data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={
-                    "message": f"Approval not found for proposal {proposal_id}",
-                    "code": "APPROVAL_NOT_FOUND"
-                }
-            )
-        
-        # Transform to response using mapper
-        return ApprovalMapper.to_approval_request_dict(approval_data)
         
     except HTTPException:
         raise
@@ -352,28 +313,16 @@ async def get_approval_details(
 async def approve_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.approve")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """Approve a proposal."""
     try:
         logger.info(f"Approving proposal {proposal_id} by user {current_user.email}")
-        
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.approve"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to approve proposals",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate request
         is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
@@ -388,32 +337,11 @@ async def approve_proposal(
         
         # Approve through service
         approval_service = ApprovalService(session)
-        result = await approval_service.approve_proposal(
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            comments=validated_data.get("comments"),
-            conditions=validated_data.get("conditions", []),
-            metadata=validated_data.get("metadata", {})
+        # TODO: Implement approve_proposal in ApprovalService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Approve proposal not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": result.get("message", "Failed to approve proposal"),
-                    "code": "APPROVAL_FAILED"
-                }
-            )
-        
-        logger.info(f"Proposal {proposal_id} approved successfully")
-        
-        return {
-            "success": True,
-            "message": "Proposal approved successfully",
-            "workflow_status": result.get("workflow_status"),
-            "next_step": result.get("next_step"),
-            "metadata": result.get("metadata", {})
-        }
         
     except HTTPException:
         raise
@@ -452,6 +380,10 @@ async def approve_proposal(
 async def reject_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.reject")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -459,21 +391,6 @@ async def reject_proposal(
     try:
         logger.info(f"Rejecting proposal {proposal_id} by user {current_user.email}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.reject"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to reject proposals",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate request
         is_valid, validated_data, error_msg = ApprovalValidator.validate_reject_proposal(request_body)
@@ -488,31 +405,11 @@ async def reject_proposal(
         
         # Reject through service
         approval_service = ApprovalService(session)
-        result = await approval_service.reject_proposal(
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=validated_data["reason"],
-            return_to_step=validated_data.get("return_to_step"),
-            metadata=validated_data.get("metadata", {})
+        # TODO: Implement reject_proposal in ApprovalService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Reject proposal not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": result.get("message", "Failed to reject proposal"),
-                    "code": "REJECTION_FAILED"
-                }
-            )
-        
-        logger.info(f"Proposal {proposal_id} rejected successfully")
-        
-        return {
-            "success": True,
-            "message": "Proposal rejected successfully",
-            "workflow_status": result.get("workflow_status"),
-            "metadata": result.get("metadata", {})
-        }
         
     except HTTPException:
         raise
@@ -551,6 +448,10 @@ async def reject_proposal(
 async def return_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.return")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -558,21 +459,6 @@ async def return_proposal(
     try:
         logger.info(f"Returning proposal {proposal_id} by user {current_user.email}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.return"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to return proposals",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate request
         is_valid, validated_data, error_msg = ApprovalValidator.validate_return_proposal(request_body)
@@ -587,33 +473,11 @@ async def return_proposal(
         
         # Return through service
         approval_service = ApprovalService(session)
-        result = await approval_service.return_proposal(
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=validated_data["reason"],
-            return_to_user_id=validated_data.get("return_to_user_id"),
-            required_changes=validated_data.get("required_changes", []),
-            metadata=validated_data.get("metadata", {})
+        # TODO: Implement return_proposal in ApprovalService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Return proposal not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": result.get("message", "Failed to return proposal"),
-                    "code": "RETURN_FAILED"
-                }
-            )
-        
-        logger.info(f"Proposal {proposal_id} returned for revision")
-        
-        return {
-            "success": True,
-            "message": "Proposal returned for revision",
-            "returned_to": result.get("returned_to"),
-            "workflow_status": result.get("workflow_status"),
-            "metadata": result.get("metadata", {})
-        }
         
     except HTTPException:
         raise
@@ -636,6 +500,10 @@ async def return_proposal(
 async def delegate_approval(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.delegate")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -643,21 +511,6 @@ async def delegate_approval(
     try:
         logger.info(f"Delegating approval for proposal {proposal_id} by user {current_user.email}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.delegate"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to delegate approvals",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate request
         is_valid, validated_data, error_msg = ApprovalValidator.validate_delegate_approval(request_body)
@@ -672,33 +525,11 @@ async def delegate_approval(
         
         # Delegate through service
         approval_service = ApprovalService(session)
-        result = await approval_service.delegate_approval(
-            proposal_id=proposal_id,
-            from_user_id=current_user.id,
-            to_user_id=validated_data["delegate_to_user_id"],
-            reason=validated_data.get("reason"),
-            expires_at=validated_data.get("expires_at"),
-            metadata=validated_data.get("metadata", {})
+        # TODO: Implement delegate_approval in ApprovalService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Delegate approval not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        if not result.get("success"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "message": result.get("message", "Failed to delegate approval"),
-                    "code": "DELEGATION_FAILED"
-                }
-            )
-        
-        logger.info(f"Approval delegated successfully for proposal {proposal_id}")
-        
-        return {
-            "success": True,
-            "message": "Approval delegated successfully",
-            "delegated_to": result.get("delegated_to"),
-            "expires_at": result.get("expires_at"),
-            "metadata": result.get("metadata", {})
-        }
         
     except HTTPException:
         raise
@@ -720,6 +551,10 @@ async def delegate_approval(
 @router.get("/{proposal_id}/history")
 async def get_approval_history(
     proposal_id: UUID,
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -727,28 +562,14 @@ async def get_approval_history(
     try:
         logger.info(f"Getting approval history for proposal: {proposal_id}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.read"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to view approval history",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Get history through service
         approval_service = ApprovalService(session)
-        history = await approval_service.get_approval_history(proposal_id)
-        
-        # Transform to response using mapper
-        return ApprovalMapper.to_approval_history_dict(history)
+        # TODO: Implement get_approval_history in ApprovalService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Get approval history not yet implemented", "code": "NOT_IMPLEMENTED"}
+        )
         
     except HTTPException:
         raise
@@ -779,6 +600,10 @@ async def get_approval_history(
 async def get_approval_matrix(
     workspace_id: UUID,
     category: Optional[str] = Query(None, description="Filter by category"),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.matrix.read")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -786,40 +611,14 @@ async def get_approval_matrix(
     try:
         logger.info(f"Getting approval matrix for workspace: {workspace_id}")
         
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.matrix.read"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to view approval matrix",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Get matrix through service
         matrix_service = ApprovalMatrixService(session)
-        matrix_data = await matrix_service.get_approval_matrix(
-            workspace_id=workspace_id,
-            category=category
+        # TODO: Implement get_approval_matrix in ApprovalMatrixService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Get approval matrix not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        if not matrix_data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail={
-                    "message": "Approval matrix not found",
-                    "code": "MATRIX_NOT_FOUND"
-                }
-            )
-        
-        # Transform to response using mapper
-        return ApprovalMapper.to_approval_matrix_dict(matrix_data)
         
     except HTTPException:
         raise
@@ -841,26 +640,15 @@ async def get_approval_matrix(
 @router.post("/rules", status_code=status.HTTP_201_CREATED)
 async def create_approval_rule(
     request_body: Dict[str, Any] = Body(...),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.matrix.create")),
+    
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """Create a new approval rule."""
     try:
-        # Check permission
-        rbac_service = RbacService(session, current_user.id)
-        has_permission = await rbac_service.check_permission(
-            user_id=current_user.id,
-            permission_key="approval.matrix.create"
-        )
-        
-        if not has_permission:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "message": "Permission denied to create approval rules",
-                    "code": "PERMISSION_DENIED"
-                }
-            )
         
         # Validate request
         is_valid, validated_data, error_msg = ApprovalValidator.validate_create_rule(request_body)
@@ -877,16 +665,11 @@ async def create_approval_rule(
         
         # Create rule through service
         matrix_service = ApprovalMatrixService(session)
-        rule = await matrix_service.create_approval_rule(
-            workspace_id=current_user.workspace_id,
-            rule_data=validated_data,
-            created_by=current_user.id
+        # TODO: Implement create_approval_rule in ApprovalMatrixService
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail={"message": "Create approval rule not yet implemented", "code": "NOT_IMPLEMENTED"}
         )
-        
-        logger.info(f"Approval rule created successfully: {rule.name}")
-        
-        # Transform to response using mapper
-        return ApprovalMapper.to_approval_rule_dict(rule)
         
     except HTTPException:
         raise

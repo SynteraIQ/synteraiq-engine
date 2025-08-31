@@ -336,7 +336,8 @@ class CapExProposalAudit(BaseEntity):
         """Check if this was an automated action"""
         return self.performed_by is None or self.audit_metadata.get('automated', False)
     
-    def calculate_checksum(self) -> str:
+    @property
+    def checksum(self) -> str:
         """
         Calculate SHA-256 checksum of the audit record.
         Used for tamper detection.

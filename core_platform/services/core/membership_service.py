@@ -34,6 +34,7 @@ from core_platform.utils.transaction import transactional, TransactionMode
 from core_platform.utils.audit_decorator import audit_action, audit_security
 from ..base_service import BaseService
 from ..audit_service import AuditService, AuditSeverity
+from ..interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
 
@@ -65,6 +66,7 @@ class MembershipService(BaseService):
             current_user_id: ID of the current user
             request_id: Request ID for tracing
         """
+        super().__init__(session, current_user_id, request_id)
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
@@ -73,6 +75,10 @@ class MembershipService(BaseService):
             request_id=request_id,
             user_id=str(current_user_id) if current_user_id else None
         )
+    
+    def get_service_name(self) -> str:
+        """Get service name for BaseService."""
+        return "MembershipService"
     
     # ============= Account Membership Methods =============
     
@@ -827,3 +833,357 @@ class MembershipService(BaseService):
                         }
                 
                 return None
+    
+    # ============= Clean Architecture Methods =============
+    
+    async def add_account_member_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Add a user to an account (clean architecture method).
+        
+        Args:
+            data: Request data containing account_id, user_id, role, etc.
+            
+        Returns:
+            ServiceResult containing membership data
+        """
+        try:
+            membership = await self.add_account_member(
+                account_id=UUID(data["account_id"]),
+                user_id=UUID(data["user_id"]),
+                role=data.get("role", "member"),
+                permissions=data.get("permissions"),
+                auto_add_to_default_workspace=data.get("auto_add_to_default_workspace", True)
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.CREATED,
+                message="User added to account successfully",
+                data={
+                    "membership_id": str(membership.id),
+                    "account_id": str(membership.account_id),
+                    "user_id": str(membership.user_id),
+                    "role": membership.role,
+                    "is_active": membership.is_active,
+                    "joined_at": membership.joined_at.isoformat() if membership.joined_at else None
+                }
+            )
+            
+        except ValidationException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.VALIDATION_ERROR,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except ResourceNotFoundException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.NOT_FOUND,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except DuplicateResourceException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.ALREADY_EXISTS,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in add_account_member_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to add user to account",
+                errors=["Internal server error"]
+            )
+    
+    async def add_workspace_member_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Add a user to a workspace (clean architecture method).
+        
+        Args:
+            data: Request data containing workspace_id, user_id, role, etc.
+            
+        Returns:
+            ServiceResult containing membership data
+        """
+        try:
+            membership = await self.add_workspace_member(
+                workspace_id=UUID(data["workspace_id"]),
+                user_id=UUID(data["user_id"]),
+                role=data.get("role", "member"),
+                permissions=data.get("permissions")
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.CREATED,
+                message="User added to workspace successfully",
+                data={
+                    "membership_id": str(membership.id),
+                    "workspace_id": str(membership.workspace_id),
+                    "user_id": str(membership.user_id),
+                    "role": membership.role,
+                    "is_active": membership.is_active,
+                    "joined_at": membership.joined_at.isoformat() if membership.joined_at else None
+                }
+            )
+            
+        except ValidationException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.VALIDATION_ERROR,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except ResourceNotFoundException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.NOT_FOUND,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except DuplicateResourceException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.ALREADY_EXISTS,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in add_workspace_member_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to add user to workspace",
+                errors=["Internal server error"]
+            )
+    
+    async def remove_account_member_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Remove a user from an account (clean architecture method).
+        
+        Args:
+            data: Request data containing account_id, user_id, etc.
+            
+        Returns:
+            ServiceResult with operation result
+        """
+        try:
+            removed = await self.remove_account_member(
+                account_id=UUID(data["account_id"]),
+                user_id=UUID(data["user_id"]),
+                reason=data.get("reason"),
+                remove_from_workspaces=data.get("remove_from_workspaces", True)
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="User removed from account successfully",
+                data={"removed": removed}
+            )
+            
+        except ValidationException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.VALIDATION_ERROR,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except ResourceNotFoundException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.NOT_FOUND,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in remove_account_member_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to remove user from account",
+                errors=["Internal server error"]
+            )
+    
+    async def remove_workspace_member_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Remove a user from a workspace (clean architecture method).
+        
+        Args:
+            data: Request data containing workspace_id, user_id, etc.
+            
+        Returns:
+            ServiceResult with operation result
+        """
+        try:
+            removed = await self.remove_workspace_member(
+                workspace_id=UUID(data["workspace_id"]),
+                user_id=UUID(data["user_id"]),
+                reason=data.get("reason")
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="User removed from workspace successfully",
+                data={"removed": removed}
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.NOT_FOUND,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in remove_workspace_member_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to remove user from workspace",
+                errors=["Internal server error"]
+            )
+    
+    async def get_user_memberships_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get all memberships for a user (clean architecture method).
+        
+        Args:
+            data: Request data containing optional user_id
+            
+        Returns:
+            ServiceResult containing membership data
+        """
+        try:
+            user_id = UUID(data["user_id"]) if data.get("user_id") else None
+            memberships = await self.get_user_memberships(user_id)
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="User memberships retrieved successfully",
+                data=memberships
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in get_user_memberships_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to retrieve user memberships",
+                errors=["Internal server error"]
+            )
+    
+    async def check_membership_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Check if a user is a member (clean architecture method).
+        
+        Args:
+            data: Request data containing user_id and account_id/workspace_id
+            
+        Returns:
+            ServiceResult containing membership check result
+        """
+        try:
+            user_id = UUID(data["user_id"])
+            account_id = UUID(data["account_id"]) if data.get("account_id") else None
+            workspace_id = UUID(data["workspace_id"]) if data.get("workspace_id") else None
+            
+            membership = await self.check_membership(
+                user_id=user_id,
+                account_id=account_id,
+                workspace_id=workspace_id
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Membership check completed",
+                data={
+                    "is_member": membership is not None,
+                    "membership": membership
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in check_membership_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to check membership",
+                errors=["Internal server error"]
+            )
+    
+    async def bulk_add_members_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Add multiple users to an account or workspace (clean architecture method).
+        
+        Args:
+            data: Request data for bulk operation
+            
+        Returns:
+            ServiceResult containing bulk operation results
+        """
+        try:
+            account_id = UUID(data["account_id"]) if data.get("account_id") else None
+            workspace_id = UUID(data["workspace_id"]) if data.get("workspace_id") else None
+            user_ids = [UUID(uid) for uid in data["user_ids"]]
+            role = data.get("role", "member")
+            skip_errors = data.get("skip_errors", True)
+            
+            results = await self.bulk_add_members(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                user_ids=user_ids,
+                role=role,
+                skip_errors=skip_errors
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Bulk add members completed",
+                data=results
+            )
+            
+        except ValidationException as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.VALIDATION_ERROR,
+                message=str(e),
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in bulk_add_members_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to bulk add members",
+                errors=["Internal server error"]
+            )

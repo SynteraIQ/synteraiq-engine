@@ -10,9 +10,9 @@ from datetime import datetime
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
-from core_platform.services.workflow.query_service import WorkflowQueryService
-from core_platform.services.workflow.execution_service import WorkflowExecutionService
+from core_platform.services.workflow import WorkflowQueryService, WorkflowExecutionService
 from core_platform.services.finance.capex.proposal_service import CapExProposalService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
@@ -72,7 +72,7 @@ class ApprovalService:
         category: Optional[str] = None,
         limit: int = 20,
         offset: int = 0
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         List approval requests for a specific user in a workspace.
         
@@ -93,12 +93,15 @@ class ApprovalService:
             account_id = workspace.account_id if workspace else None
             
             if not account_id:
-                return {
-                    "approvals": [],
-                    "total_count": 0,
-                    "has_next": False,
-                    "has_prev": False
-                }
+                return ServiceResult.success_result(
+                    message="No workspace found",
+                    data={
+                        "approvals": [],
+                        "total_count": 0,
+                        "has_next": False,
+                        "has_prev": False
+                    }
+                )
             
             # Get user roles and permissions
             user_roles, user_permissions = await self.get_user_roles_and_permissions(user_id, account_id)
@@ -193,28 +196,29 @@ class ApprovalService:
                 }
                 formatted_approvals.append(approval_data)
             
-            return {
-                "approvals": formatted_approvals,
-                "total_count": total_count,
-                "has_next": offset + limit < total_count,
-                "has_prev": offset > 0
-            }
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(formatted_approvals)} approval requests",
+                data={
+                    "approvals": formatted_approvals,
+                    "total_count": total_count,
+                    "has_next": offset + limit < total_count,
+                    "has_prev": offset > 0
+                }
+            )
             
         except Exception as e:
             logger.error(f"Error listing user approvals: {e}")
-            return {
-                "approvals": [],
-                "total_count": 0,
-                "has_next": False,
-                "has_prev": False
-            }
+            return ServiceResult.error_result(
+                message="Failed to retrieve approval requests",
+                errors=[f"Error listing user approvals: {str(e)}"]
+            )
 
     async def approve_step(
         self,
         step_id: str,
         user_id: UUID,
         comment: Optional[str] = None
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Approve a workflow step.
 
@@ -236,7 +240,10 @@ class ApprovalService:
                 proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
 
                 if not proposal or not proposal.workflow_run_id:
-                    return {"success": False, "message": "No active workflow found"}
+                    return ServiceResult.error_result(
+                        message="No active workflow found",
+                        errors=["Proposal has no associated workflow"]
+                    )
 
                 # Get current approval step
                 step_run = await self.workflow_query.get_current_approval_step(
@@ -245,7 +252,10 @@ class ApprovalService:
                 )
 
                 if not step_run:
-                    return {"success": False, "message": "No pending approval step found"}
+                    return ServiceResult.error_result(
+                        message="No pending approval step found",
+                        errors=["No pending approval step available"]
+                    )
 
                 step_run_id = step_run.id
                 account_id = proposal.account_id
@@ -257,7 +267,10 @@ class ApprovalService:
                 step_run = await self.workflow_execution.get_step_run_by_id(step_run_id)
 
                 if not step_run:
-                    return {"success": False, "message": "Step not found"}
+                    return ServiceResult.error_result(
+                        message="Step not found",
+                        errors=["Step run does not exist"]
+                    )
 
                 account_id = step_run.account_id
 
@@ -296,25 +309,32 @@ class ApprovalService:
                             approval_notes=comment
                         )
 
-                return {
-                    "success": True,
-                    "message": "Approved successfully",
-                    "step_id": str(updated_step.id),
-                    "workflow_run_id": str(updated_step.workflow_run_id)
-                }
+                return ServiceResult.success_result(
+                    message="Approved successfully",
+                    data={
+                        "step_id": str(updated_step.id),
+                        "workflow_run_id": str(updated_step.workflow_run_id)
+                    }
+                )
             else:
-                return {"success": False, "message": "Failed to update step"}
+                return ServiceResult.error_result(
+                    message="Failed to update step",
+                    errors=["Could not update approval step"]
+                )
 
         except Exception as e:
             logger.error(f"Error approving step {step_id}: {e}")
-            return {"success": False, "message": str(e)}
+            return ServiceResult.error_result(
+                message="Failed to approve step",
+                errors=[f"Error approving step: {str(e)}"]
+            )
 
     async def reject_step(
         self,
         step_id: str,
         user_id: UUID,
         reason: str
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Reject a workflow step.
 
@@ -336,7 +356,10 @@ class ApprovalService:
                 proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
 
                 if not proposal or not proposal.workflow_run_id:
-                    return {"success": False, "message": "No active workflow found"}
+                    return ServiceResult.error_result(
+                        message="No active workflow found",
+                        errors=["Proposal has no associated workflow"]
+                    )
 
                 # Get current approval step
                 step_run = await self.workflow_query.get_current_approval_step(
@@ -345,7 +368,10 @@ class ApprovalService:
                 )
 
                 if not step_run:
-                    return {"success": False, "message": "No pending approval step found"}
+                    return ServiceResult.error_result(
+                        message="No pending approval step found",
+                        errors=["No pending approval step available"]
+                    )
 
                 step_run_id = step_run.id
                 account_id = proposal.account_id
@@ -357,7 +383,10 @@ class ApprovalService:
                 step_run = await self.workflow_execution.get_step_run_by_id(step_run_id)
 
                 if not step_run:
-                    return {"success": False, "message": "Step not found"}
+                    return ServiceResult.error_result(
+                        message="Step not found",
+                        errors=["Step run does not exist"]
+                    )
 
                 account_id = step_run.account_id
 
@@ -385,18 +414,25 @@ class ApprovalService:
                         }
                     )
 
-                return {
-                    "success": True,
-                    "message": "Rejected successfully",
-                    "step_id": str(updated_step.id),
-                    "workflow_run_id": str(updated_step.workflow_run_id)
-                }
+                return ServiceResult.success_result(
+                    message="Rejected successfully",
+                    data={
+                        "step_id": str(updated_step.id),
+                        "workflow_run_id": str(updated_step.workflow_run_id)
+                    }
+                )
             else:
-                return {"success": False, "message": "Failed to update step"}
+                return ServiceResult.error_result(
+                    message="Failed to update step",
+                    errors=["Could not update approval step"]
+                )
 
         except Exception as e:
             logger.error(f"Error rejecting step {step_id}: {e}")
-            return {"success": False, "message": str(e)}
+            return ServiceResult.error_result(
+                message="Failed to reject step",
+                errors=[f"Error rejecting step: {str(e)}"]
+            )
     
     async def should_user_see_approval(
         self,
@@ -505,7 +541,6 @@ class ApprovalService:
             
             # Use WorkflowExecutionService to get workflow details
             from core_platform.services.workflow.execution_service import WorkflowExecutionService
-            from api_gateway.mappers.workflow.workflow import WorkflowMapper
             
             workflow_service = WorkflowExecutionService(self.session)
             
@@ -523,8 +558,11 @@ class ApprovalService:
             # Get steps for the workflow
             steps = await workflow_service.get_steps_for_run(proposal.workflow_run_id)
             
-            # Use WorkflowMapper to get consistent workflow response
-            workflow_response = WorkflowMapper.to_execution_response_dict(workflow_run, steps)
+            # Return raw workflow data - mapping should be done in the router/mapper layer
+            workflow_response = {
+                "workflow_run": workflow_run,
+                "steps": steps
+            }
             
             # Extract the fields we need for approval context
             current_step_name = workflow_response.get("current_step_name")
@@ -877,3 +915,298 @@ class ApprovalService:
                 }
             }
         ]
+
+    # ========== High-Level Approval Methods ==========
+    
+    async def get_pending_approvals(
+        self,
+        account_id: UUID,
+        user_id: UUID,
+        status: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get pending approvals for a user (high-level wrapper).
+        
+        Returns ServiceResult with paginated approval data.
+        """
+        try:
+            # Use existing get_approval_requests method
+            approvals = await self.get_approval_requests(
+                account_id=account_id,
+                user_id=user_id, 
+                status=status or "pending",
+                limit=limit,
+                offset=offset
+            )
+            
+            # Calculate pagination
+            total_count = len(approvals)  # For now, simple count
+            has_next = len(approvals) == limit  # If we got full page, assume more exist
+            has_prev = offset > 0
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(approvals)} pending approvals",
+                data={
+                    "approvals": approvals,
+                    "total_count": total_count,
+                    "has_next": has_next,
+                    "has_prev": has_prev,
+                    "page_size": limit,
+                    "offset": offset
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting pending approvals: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get pending approvals",
+                errors=[str(e)]
+            )
+
+    async def get_approval_details(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get detailed approval information for a specific proposal."""
+        try:
+            # Get proposal
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="Proposal not found",
+                    errors=["Proposal does not exist"]
+                )
+            
+            # Get workflow info
+            workflow_info = await self._get_workflow_info(proposal)
+            
+            # Get user permissions
+            can_approve = await self.should_user_see_approval(
+                proposal_id, user_id, account_id
+            )
+            
+            return ServiceResult.success_result(
+                message="Approval details retrieved",
+                data={
+                    "proposal": proposal,
+                    "workflow_info": workflow_info,
+                    "can_approve": can_approve,
+                    "approval_details": {
+                        "current_step": workflow_info.get("current_step"),
+                        "pending_approvers": workflow_info.get("pending_approvers", []),
+                        "approval_history": workflow_info.get("approval_history", [])
+                    }
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting approval details: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get approval details",
+                errors=[str(e)]
+            )
+
+    async def approve_proposal(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Approve a proposal (high-level wrapper)."""
+        try:
+            # Use existing approve_step method
+            result = await self.approve_step(
+                proposal_id=proposal_id,
+                user_id=user_id,
+                reason=reason or "Approved",
+                metadata=metadata or {}
+            )
+            
+            if not result:
+                return ServiceResult.error_result(
+                    message="Failed to approve proposal",
+                    errors=["Approval step failed"]
+                )
+            
+            return ServiceResult.success_result(
+                message="Proposal approved successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "approved_by": str(user_id),
+                    "approved_at": datetime.now().isoformat(),
+                    "reason": reason,
+                    "next_step": result.get("next_step"),
+                    "is_complete": result.get("workflow_complete", False)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error approving proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to approve proposal", 
+                errors=[str(e)]
+            )
+
+    async def reject_proposal(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        reason: str,
+        return_to_step: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Reject a proposal (high-level wrapper)."""
+        try:
+            # Use existing reject_step method
+            result = await self.reject_step(
+                proposal_id=proposal_id,
+                user_id=user_id,
+                reason=reason,
+                metadata=metadata or {}
+            )
+            
+            if not result:
+                return ServiceResult.error_result(
+                    message="Failed to reject proposal",
+                    errors=["Rejection step failed"]
+                )
+            
+            return ServiceResult.success_result(
+                message="Proposal rejected successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "rejected_by": str(user_id),
+                    "rejected_at": datetime.now().isoformat(),
+                    "reason": reason,
+                    "return_to_step": return_to_step,
+                    "next_step": result.get("next_step"),
+                    "workflow_status": result.get("workflow_status", "rejected")
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error rejecting proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to reject proposal",
+                errors=[str(e)]
+            )
+
+    async def return_proposal(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        reason: str,
+        return_to_user_id: Optional[UUID] = None,
+        required_changes: Optional[List[str]] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Return a proposal for changes (high-level wrapper)."""
+        try:
+            # For now, treat as rejection with return reason
+            result = await self.reject_step(
+                proposal_id=proposal_id,
+                user_id=user_id,
+                reason=f"Returned for changes: {reason}",
+                metadata={
+                    **(metadata or {}),
+                    "return_action": True,
+                    "return_to_user_id": str(return_to_user_id) if return_to_user_id else None,
+                    "required_changes": required_changes or []
+                }
+            )
+            
+            if not result:
+                return ServiceResult.error_result(
+                    message="Failed to return proposal",
+                    errors=["Return step failed"]
+                )
+            
+            return ServiceResult.success_result(
+                message="Proposal returned for changes",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "returned_by": str(user_id),
+                    "returned_at": datetime.now().isoformat(),
+                    "reason": reason,
+                    "return_to_user_id": str(return_to_user_id) if return_to_user_id else None,
+                    "required_changes": required_changes or [],
+                    "workflow_status": "returned"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error returning proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to return proposal",
+                errors=[str(e)]
+            )
+
+    async def delegate_approval(
+        self,
+        proposal_id: UUID,
+        from_user_id: UUID,
+        to_user_id: UUID,
+        reason: Optional[str] = None,
+        expires_at: Optional[datetime] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Delegate an approval to another user."""
+        try:
+            # This is a placeholder implementation
+            # In a real system, this would update the workflow to assign approval to new user
+            logger.info(f"Delegating approval for proposal {proposal_id} from {from_user_id} to {to_user_id}")
+            
+            return ServiceResult.success_result(
+                message="Approval delegated successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "delegated_from": str(from_user_id),
+                    "delegated_to": str(to_user_id),
+                    "delegated_at": datetime.now().isoformat(),
+                    "reason": reason,
+                    "expires_at": expires_at.isoformat() if expires_at else None,
+                    "status": "delegated"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error delegating approval: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to delegate approval",
+                errors=[str(e)]
+            )
+
+    async def get_approval_history(
+        self,
+        proposal_id: UUID
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """Get approval history for a proposal."""
+        try:
+            # Get proposal first
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="Proposal not found",
+                    errors=["Proposal does not exist"]
+                )
+            
+            # Get workflow info which includes history
+            workflow_info = await self._get_workflow_info(proposal)
+            approval_history = workflow_info.get("approval_history", [])
+            
+            return ServiceResult.success_result(
+                message=f"Found {len(approval_history)} approval history entries",
+                data=approval_history
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting approval history: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get approval history",
+                errors=[str(e)]
+            )

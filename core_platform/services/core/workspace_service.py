@@ -35,6 +35,7 @@ from core_platform.utils.slugify import slugify
 from ..base_service import BaseService
 from ..audit_service import AuditService, AuditSeverity
 from core_platform.db.async_session import AsyncSessionLocal as async_session
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
 
@@ -87,7 +88,421 @@ class WorkspaceService(BaseService):
         """Get service name for logging."""
         return "WorkspaceService"
     
-    def _validate_workspace_data(
+    # ========================================================================
+    # Clean Architecture Methods with ServiceResult
+    # ========================================================================
+    
+    @log_timing("create_workspace_clean")
+    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Create a new workspace using clean architecture patterns.
+        
+        Args:
+            data: Validated input data from router/contract
+            
+        Returns:
+            ServiceResult with created workspace data
+        """
+        logger.info(
+            "Creating workspace",
+            extra={
+                'workspace_name': data.get('name'),
+                'account_id': data.get('account_id'),
+                'operation': 'create_workspace'
+            }
+        )
+        
+        try:
+            # Validate required fields
+            if not data.get('name'):
+                raise ValidationException("Workspace name is required")
+            if not data.get('account_id'):
+                raise ValidationException("Account ID is required")
+            
+            workspace = await self.create_workspace(
+                account_id=data['account_id'],
+                name=data['name'],
+                slug=data.get('slug'),
+                description=data.get('description'),
+                parent_workspace_id=data.get('parent_workspace_id'),
+                settings=data.get('settings'),
+                metadata=data.get('metadata'),
+                owner_id=data.get('owner_id') or self.current_user_id,
+                auto_add_owner=data.get('auto_add_owner', True)
+            )
+            
+            workspace_data = {
+                "id": str(workspace.id),
+                "name": workspace.name,
+                "slug": workspace.slug,
+                "description": workspace.description,
+                "account_id": str(workspace.account_id),
+                "parent_workspace_id": str(workspace.parent_workspace_id) if workspace.parent_workspace_id else None,
+                "is_default": workspace.is_default,
+                "settings": workspace.settings,
+                "created_at": workspace.created_at.isoformat() if workspace.created_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Workspace created successfully",
+                data={"workspace": workspace_data},
+                metadata={"workspace_id": str(workspace.id)}
+            )
+            
+        except ValidationException as e:
+            logger.warning(f"Validation error: {e}")
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except DuplicateResourceException as e:
+            logger.warning(f"Duplicate resource error: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["DUPLICATE_WORKSPACE"],
+                metadata={"duplicate_error": True}
+            )
+        
+        except ResourceNotFoundException as e:
+            logger.warning(f"Resource not found: {e}")
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["RESOURCE_NOT_FOUND"],
+                metadata={"not_found_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Unexpected error creating workspace: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to create workspace",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("get_workspace_clean")
+    async def get_by_id(self, workspace_id: UUID, account_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get workspace by ID using clean architecture patterns.
+        
+        Args:
+            workspace_id: Workspace UUID
+            account_id: Account UUID for security validation
+            
+        Returns:
+            ServiceResult with workspace data
+        """
+        logger.info(
+            f"Retrieving workspace: {workspace_id}",
+            extra={
+                'workspace_id': str(workspace_id),
+                'account_id': str(account_id),
+                'operation': 'get_workspace_by_id'
+            }
+        )
+        
+        try:
+            workspace = await self.get_workspace(workspace_id)
+            
+            if not workspace:
+                return ServiceResult.error_result(
+                    message="Workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"],
+                    metadata={"workspace_id": str(workspace_id)}
+                )
+            
+            # Validate account access
+            if workspace.account_id != account_id:
+                return ServiceResult.error_result(
+                    message="Workspace belongs to different account",
+                    errors=["UNAUTHORIZED_ACCESS"],
+                    metadata={"workspace_id": str(workspace_id)}
+                )
+            
+            workspace_data = {
+                "id": str(workspace.id),
+                "name": workspace.name,
+                "slug": workspace.slug,
+                "description": workspace.description,
+                "account_id": str(workspace.account_id),
+                "parent_workspace_id": str(workspace.parent_workspace_id) if workspace.parent_workspace_id else None,
+                "is_default": workspace.is_default,
+                "settings": workspace.settings,
+                "metadata": workspace.metadata,
+                "created_at": workspace.created_at.isoformat() if workspace.created_at else None,
+                "updated_at": workspace.updated_at.isoformat() if workspace.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Workspace retrieved successfully",
+                data={"workspace": workspace_data},
+                metadata={"workspace_id": str(workspace_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving workspace {workspace_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve workspace",
+                errors=["SYSTEM_ERROR"],
+                metadata={"workspace_id": str(workspace_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("update_workspace_clean")
+    async def update(self, workspace_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update workspace using clean architecture patterns.
+        
+        Args:
+            workspace_id: Workspace UUID
+            data: Validated update data from router/contract
+            
+        Returns:
+            ServiceResult with updated workspace data
+        """
+        logger.info(
+            f"Updating workspace: {workspace_id}",
+            extra={
+                'workspace_id': str(workspace_id),
+                'operation': 'update_workspace'
+            }
+        )
+        
+        try:
+            # Remove fields that shouldn't be in update_data
+            current_user_id = data.pop('current_user_id', self.current_user_id)
+            
+            updated_workspace = await self.update_workspace(
+                workspace_id=workspace_id,
+                current_user_id=current_user_id,
+                **data
+            )
+            
+            workspace_data = {
+                "id": str(updated_workspace.id),
+                "name": updated_workspace.name,
+                "slug": updated_workspace.slug,
+                "description": updated_workspace.description,
+                "settings": updated_workspace.settings,
+                "metadata": updated_workspace.metadata,
+                "updated_at": updated_workspace.updated_at.isoformat() if updated_workspace.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Workspace updated successfully",
+                data={"workspace": workspace_data},
+                metadata={
+                    "workspace_id": str(workspace_id),
+                    "fields_updated": list(data.keys())
+                }
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["WORKSPACE_NOT_FOUND"],
+                metadata={"workspace_id": str(workspace_id)}
+            )
+        
+        except ValidationException as e:
+            return ServiceResult.error_result(
+                message="Invalid input data",
+                errors=[str(e)],
+                metadata={"validation_error": True}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error updating workspace {workspace_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update workspace",
+                errors=["SYSTEM_ERROR"],
+                metadata={"workspace_id": str(workspace_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("list_workspaces_clean")
+    async def list(self, account_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        List workspaces using clean architecture patterns.
+        
+        Args:
+            account_id: Account UUID
+            filters: Optional filters (parent_id, is_active, etc.)
+            
+        Returns:
+            ServiceResult with list of workspaces
+        """
+        logger.info(
+            "Listing workspaces",
+            extra={
+                'account_id': str(account_id),
+                'filters': filters,
+                'operation': 'list_workspaces'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            workspaces = await self.list_workspaces(
+                account_id=account_id,
+                parent_workspace_id=filters.get('parent_workspace_id'),
+                is_active=filters.get('is_active', True)
+            )
+            
+            workspaces_data = []
+            for workspace in workspaces:
+                workspaces_data.append({
+                    "id": str(workspace.id),
+                    "name": workspace.name,
+                    "slug": workspace.slug,
+                    "description": workspace.description,
+                    "parent_workspace_id": str(workspace.parent_workspace_id) if workspace.parent_workspace_id else None,
+                    "is_default": workspace.is_default,
+                    "created_at": workspace.created_at.isoformat() if workspace.created_at else None
+                })
+            
+            return ServiceResult.success_result(
+                message="Workspaces retrieved successfully",
+                data={
+                    "workspaces": workspaces_data,
+                    "total": len(workspaces_data)
+                },
+                metadata={
+                    "account_id": str(account_id),
+                    "filters_applied": list(filters.keys())
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing workspaces: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list workspaces",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    @log_timing("delete_workspace_clean")
+    async def delete(self, workspace_id: UUID, soft_delete: bool = True) -> ServiceResult[Dict[str, Any]]:
+        """
+        Delete workspace using clean architecture patterns.
+        
+        Args:
+            workspace_id: Workspace UUID
+            soft_delete: Whether to soft delete (default) or hard delete
+            
+        Returns:
+            ServiceResult with deletion status
+        """
+        logger.info(
+            f"Deleting workspace: {workspace_id}",
+            extra={
+                'workspace_id': str(workspace_id),
+                'soft_delete': soft_delete,
+                'operation': 'delete_workspace'
+            }
+        )
+        
+        try:
+            await self.delete_workspace(
+                workspace_id=workspace_id,
+                soft_delete=soft_delete,
+                current_user_id=self.current_user_id
+            )
+            
+            return ServiceResult.success_result(
+                message="Workspace deleted successfully",
+                data={"deleted": True, "workspace_id": str(workspace_id)},
+                metadata={"soft_delete": soft_delete}
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["WORKSPACE_NOT_FOUND"],
+                metadata={"workspace_id": str(workspace_id)}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error deleting workspace {workspace_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to delete workspace",
+                errors=["SYSTEM_ERROR"],
+                metadata={"workspace_id": str(workspace_id), "error_type": type(e).__name__}
+            )
+    
+    @log_timing("add_member_clean")
+    async def add_member(self, workspace_id: UUID, user_id: UUID, role: str = "member") -> ServiceResult[Dict[str, Any]]:
+        """
+        Add member to workspace using clean architecture patterns.
+        
+        Args:
+            workspace_id: Workspace UUID
+            user_id: User UUID to add
+            role: Member role (admin, member, viewer)
+            
+        Returns:
+            ServiceResult with membership data
+        """
+        logger.info(
+            "Adding workspace member",
+            extra={
+                'workspace_id': str(workspace_id),
+                'user_id': str(user_id),
+                'role': role,
+                'operation': 'add_workspace_member'
+            }
+        )
+        
+        try:
+            membership = await self.add_workspace_member(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                role=role,
+                added_by=self.current_user_id
+            )
+            
+            membership_data = {
+                "id": str(membership.id),
+                "workspace_id": str(membership.workspace_id),
+                "user_id": str(membership.user_id),
+                "role": membership.attributes.get('role', 'member'),
+                "status": membership.status,
+                "created_at": membership.created_at.isoformat() if membership.created_at else None
+            }
+            
+            return ServiceResult.success_result(
+                message="Member added to workspace successfully",
+                data={"membership": membership_data},
+                metadata={"workspace_id": str(workspace_id), "user_id": str(user_id)}
+            )
+            
+        except DuplicateResourceException as e:
+            logger.warning(f"Duplicate membership: {e}")
+            return ServiceResult.warning_result(
+                message="User is already a member of this workspace",
+                warnings=["DUPLICATE_MEMBERSHIP"],
+                metadata={"workspace_id": str(workspace_id), "user_id": str(user_id)}
+            )
+        
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["RESOURCE_NOT_FOUND"],
+                metadata={"workspace_id": str(workspace_id), "user_id": str(user_id)}
+            )
+        
+        except Exception as e:
+            logger.error(f"Error adding member: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to add workspace member",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    # ========================================================================
+    # Original Methods (kept for backward compatibility)
+    # ========================================================================
+    
+    def _validate_workspace_data_internal(
         self,
         name: str,
         slug: str,
@@ -184,7 +599,7 @@ class WorkspaceService(BaseService):
             
             # Comprehensive validation
             try:
-                self._validate_workspace_data(name, slug, description, parent_workspace_id)
+                self._validate_workspace_data_internal(name, slug, description, parent_workspace_id)
             except ValidationException as e:
                 logger.warning(
                     f"Workspace validation failed",

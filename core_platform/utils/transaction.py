@@ -401,3 +401,81 @@ async def execute_read_only(
     """
     await session.execute("SET TRANSACTION READ ONLY")
     return await func(session, *args, **kwargs)
+
+
+# Service-aware transaction decorators
+# (Consolidated from service_transaction.py)
+
+def service_transaction(mode: TransactionMode = TransactionMode.READ_WRITE):
+    """
+    Transaction decorator for service class methods.
+    
+    This decorator is designed for service classes that store their
+    AsyncSession as self.session. It automatically manages transactions:
+    - If a transaction exists, uses it
+    - If no transaction exists, creates one
+    - Commits on success, rolls back on exception
+    
+    Usage:
+        class UserService:
+            def __init__(self, session: AsyncSession):
+                self.session = session
+            
+            @service_transaction()
+            async def create_user(self, user_data: dict):
+                user = User(**user_data)
+                self.session.add(user)
+                return user  # Auto-commits
+    
+    Args:
+        mode: Transaction mode (READ_WRITE, READ_ONLY, AUTOCOMMIT)
+    """
+    def decorator(func: Callable) -> Callable:
+        @wraps(func)
+        async def wrapper(self, *args, **kwargs) -> Any:
+            # Get session from self
+            if not hasattr(self, 'session'):
+                raise AttributeError(
+                    f"{self.__class__.__name__} must have a 'session' attribute "
+                    f"to use @service_transaction on {func.__name__}"
+                )
+            
+            session: AsyncSession = self.session
+            
+            # Check if already in transaction
+            if session.in_transaction():
+                logger.debug(
+                    f"{self.__class__.__name__}.{func.__name__}: "
+                    "Using existing transaction"
+                )
+                return await func(self, *args, **kwargs)
+            
+            # Start new transaction
+            logger.debug(
+                f"{self.__class__.__name__}.{func.__name__}: "
+                f"Starting new transaction (mode={mode.value})"
+            )
+            
+            try:
+                async with session.begin():
+                    # Set transaction mode if needed
+                    if mode == TransactionMode.READ_ONLY:
+                        await session.execute("SET TRANSACTION READ ONLY")
+                    
+                    result = await func(self, *args, **kwargs)
+                    
+                    logger.debug(
+                        f"{self.__class__.__name__}.{func.__name__}: "
+                        "Transaction committed"
+                    )
+                    return result
+                    
+            except Exception as e:
+                logger.error(
+                    f"{self.__class__.__name__}.{func.__name__}: "
+                    f"Transaction rolled back: {e}"
+                )
+                raise
+        
+        return wrapper
+    return decorator

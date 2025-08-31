@@ -37,7 +37,7 @@ class CacheMixin:
         self._cache_misses = 0
         self._slow_queries: list = []
         
-    def _make_cache_key(self, prefix: str, *args, **kwargs) -> str:
+    def _make_cache_key(self, prefix: str, *args: Any, **kwargs: Any) -> str:
         """Generate a cache key from prefix and arguments."""
         key_data = {
             "prefix": prefix,
@@ -124,7 +124,7 @@ class CacheMixin:
         """Get cache and query statistics."""
         hit_rate = 0
         if (self._cache_hits + self._cache_misses) > 0:
-            hit_rate = self._cache_hits / (self._cache_hits + self._cache_misses) * 100
+            hit_rate = float(self._cache_hits) / (self._cache_hits + self._cache_misses) * 100
         
         return {
             "cache_entries": len(self._cache),

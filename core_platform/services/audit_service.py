@@ -15,6 +15,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.utils.logging import get_logger
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from typing import Optional, Any, Dict
 
 logger = get_logger(__name__)
 
@@ -44,7 +47,7 @@ class AuditAction(Enum):
     IMPORT = "import"
 
 
-class AuditService:
+class AuditService(BaseService):
     """
     Service for logging audit events to entity-specific audit tables.
     
@@ -52,8 +55,15 @@ class AuditService:
     following the pattern: {entity_name}_audit_logs
     """
     
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None):
+        super().__init__(session, current_user_id, request_id)
         self.session = session
+        self.current_user_id = current_user_id
+        self.request_id = request_id
+    
+    def get_service_name(self) -> str:
+        """Get service name for BaseService."""
+        return "AuditService"
     
     async def log_audit(
         self,
@@ -224,15 +234,206 @@ class AuditService:
             details=details,
             **kwargs
         )
+    
+    # ============= Clean Architecture Methods =============
+    
+    async def log_audit_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Log an audit event (clean architecture method).
+        
+        Args:
+            data: Request data containing entity_type, entity_id, action, etc.
+            
+        Returns:
+            ServiceResult indicating success or failure
+        """
+        try:
+            # Extract required fields
+            entity_type = data.get("entity_type")
+            entity_id_str = data.get("entity_id")
+            action = data.get("action")
+            
+            # Validate required fields
+            if not entity_type or not entity_id_str or not action:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Missing required fields: entity_type, entity_id, and action are required",
+                    errors=["Missing required fields"]
+                )
+            
+            # Parse UUID
+            try:
+                entity_id = UUID(entity_id_str)
+            except ValueError:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid entity_id format",
+                    errors=["Invalid UUID format for entity_id"]
+                )
+            
+            # Parse optional performed_by UUID
+            performed_by = None
+            if data.get("performed_by"):
+                try:
+                    performed_by = UUID(data["performed_by"])
+                except ValueError:
+                    return ServiceResult(
+                        success=False,
+                        status=ServiceResultStatus.VALIDATION_ERROR,
+                        message="Invalid performed_by format",
+                        errors=["Invalid UUID format for performed_by"]
+                    )
+            
+            # Get severity
+            severity_str = data.get("severity", "low")
+            try:
+                severity = AuditSeverity(severity_str)
+            except ValueError:
+                severity = AuditSeverity.LOW
+            
+            # Log the audit
+            await self.log_audit(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                action=action,
+                performed_by=performed_by,
+                details=data.get("details"),
+                severity=severity,
+                ip_address=data.get("ip_address"),
+                user_agent=data.get("user_agent")
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message=f"Audit logged successfully for {entity_type} {entity_id}",
+                data={
+                    "entity_type": entity_type,
+                    "entity_id": str(entity_id),
+                    "action": action,
+                    "logged": True
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in log_audit_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to log audit event",
+                errors=["Internal server error"]
+            )
+    
+    async def log_entity_audit_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Log an audit event for a specific entity type (clean architecture method).
+        Handles account, user, workspace, role audit logging.
+        
+        Args:
+            data: Request data with entity_type as a key and entity-specific data
+            
+        Returns:
+            ServiceResult indicating success or failure
+        """
+        try:
+            entity_type = data.get("entity_type")
+            
+            if not entity_type:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Entity type is required",
+                    errors=["Missing entity_type"]
+                )
+            
+            # Route to specific entity audit method
+            if entity_type == "account":
+                await self.log_account_audit(
+                    account_id=UUID(data["entity_id"]),
+                    action=data["action"],
+                    performed_by=UUID(data["performed_by"]) if data.get("performed_by") else None,
+                    details=data.get("details")
+                )
+            elif entity_type == "user":
+                await self.log_user_audit(
+                    user_id=UUID(data["entity_id"]),
+                    action=data["action"],
+                    performed_by=UUID(data["performed_by"]) if data.get("performed_by") else None,
+                    details=data.get("details")
+                )
+            elif entity_type == "workspace":
+                await self.log_workspace_audit(
+                    workspace_id=UUID(data["entity_id"]),
+                    action=data["action"],
+                    performed_by=UUID(data["performed_by"]) if data.get("performed_by") else None,
+                    details=data.get("details")
+                )
+            elif entity_type == "role":
+                await self.log_role_audit(
+                    role_id=UUID(data["entity_id"]),
+                    action=data["action"],
+                    performed_by=UUID(data["performed_by"]) if data.get("performed_by") else None,
+                    details=data.get("details")
+                )
+            else:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message=f"Unsupported entity type: {entity_type}",
+                    errors=[f"Entity type '{entity_type}' is not supported"]
+                )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message=f"Audit logged successfully for {entity_type}",
+                data={
+                    "entity_type": entity_type,
+                    "entity_id": data["entity_id"],
+                    "action": data["action"],
+                    "logged": True
+                }
+            )
+            
+        except ValueError as e:
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.VALIDATION_ERROR,
+                message="Invalid UUID format",
+                errors=[str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in log_entity_audit_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to log entity audit",
+                errors=["Internal server error"]
+            )
 
 
-class AuditMaintenanceService:
+class AuditMaintenanceService(BaseService):
     """
     Service for maintaining audit tables (cleanup, archival, etc.).
     """
     
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None):
+        super().__init__(session, current_user_id, request_id)
         self.session = session
+        self.current_user_id = current_user_id
+        self.request_id = request_id
+    
+    def get_service_name(self) -> str:
+        """Get service name for BaseService."""
+        return "AuditMaintenanceService"
     
     async def cleanup_old_audits(
         self,
@@ -345,3 +546,119 @@ class AuditMaintenanceService:
                 "entity_type": entity_type,
                 "error": str(e)
             }
+    
+    # ============= Clean Architecture Methods =============
+    
+    async def cleanup_old_audits_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Clean up old audit records (clean architecture method).
+        
+        Args:
+            data: Request data containing entity_type and days_to_keep
+            
+        Returns:
+            ServiceResult with number of records deleted
+        """
+        try:
+            entity_type = data.get("entity_type")
+            days_to_keep = data.get("days_to_keep", 90)
+            
+            if not entity_type:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Entity type is required",
+                    errors=["Missing entity_type"]
+                )
+            
+            # Validate days_to_keep
+            try:
+                days_to_keep = int(days_to_keep)
+                if days_to_keep < 1:
+                    raise ValueError("Days to keep must be positive")
+            except (ValueError, TypeError) as e:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Invalid days_to_keep value",
+                    errors=[str(e)]
+                )
+            
+            deleted_count = await self.cleanup_old_audits(
+                entity_type=entity_type,
+                days_to_keep=days_to_keep
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message=f"Successfully cleaned up {deleted_count} old audit records",
+                data={
+                    "entity_type": entity_type,
+                    "days_to_keep": days_to_keep,
+                    "deleted_count": deleted_count
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in cleanup_old_audits_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to cleanup audit records",
+                errors=["Internal server error"]
+            )
+    
+    async def get_audit_stats_clean(
+        self,
+        data: Dict[str, Any]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get statistics about audit records (clean architecture method).
+        
+        Args:
+            data: Request data containing entity_type
+            
+        Returns:
+            ServiceResult with audit statistics
+        """
+        try:
+            entity_type = data.get("entity_type")
+            
+            if not entity_type:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.VALIDATION_ERROR,
+                    message="Entity type is required",
+                    errors=["Missing entity_type"]
+                )
+            
+            stats = await self.get_audit_stats(entity_type)
+            
+            # Check if there was an error in the stats
+            if "error" in stats:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.SERVER_ERROR,
+                    message=f"Failed to get audit stats: {stats['error']}",
+                    errors=[stats['error']]
+                )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Audit statistics retrieved successfully",
+                data=stats
+            )
+            
+        except Exception as e:
+            logger.error(f"Unexpected error in get_audit_stats_clean: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to retrieve audit statistics",
+                errors=["Internal server error"]
+            )

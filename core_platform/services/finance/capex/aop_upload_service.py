@@ -18,6 +18,7 @@ import logging
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 from core_platform.entities.finance import (
     AOPProject, AOPProjectYear, AOPUploadHistory
@@ -28,7 +29,7 @@ from core_platform.constants import (
 )
 from core_platform.entities.core import Account, Workspace
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
-from core_platform.utils.service_transaction import service_transaction, TransactionMode
+from core_platform.utils import service_transaction, TransactionMode
 # AOPProjectYearRepository not yet implemented - will be added when needed
 from core_platform.repositories.core.workspace import WorkspaceRepository
 from core_platform.services.core.department_service import DepartmentService
@@ -46,9 +47,9 @@ class AOPUploadService:
 
     def __init__(self, session: AsyncSession):
         self.session = session
-        self.project_repo = AOPProjectRepository(session)
-        # self.year_repo = AOPProjectYearRepository(session)  # Not yet implemented
-        self.workspace_repo = WorkspaceRepository(session)
+        self._project_repo = AOPProjectRepository(session)
+        # self._year_repo = AOPProjectYearRepository(session)  # Not yet implemented
+        self._workspace_repo = WorkspaceRepository(session)
         # self.finance_config = get_finance_config_service(session)  # Not yet implemented
         self._existing_projects: Set[str] = set()
         self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
@@ -129,7 +130,7 @@ class AOPUploadService:
         fiscal_year: Optional[str] = None,
         version_note: Optional[str] = None,
         workspace_id: Optional[UUID] = None
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Process AOP upload file with validation and duplicate checking.
 
@@ -166,7 +167,15 @@ class AOPUploadService:
                 
         except Exception as e:
             logger.error(f"Upload processing failed: {e}", exc_info=True)
-            raise
+            return ServiceResult.error_result(
+                message="AOP upload processing failed",
+                errors=[f"System error: {str(e)}"],
+                metadata={
+                    "filename": filename,
+                    "account_id": str(account_id),
+                    "user_id": str(user_id)
+                }
+            )
 
     async def _do_upload(self, file: bytes, filename: str, account_id: UUID, user_id: UUID, start_time: float, 
                          projects_created: int, projects_updated: int, projects_skipped: int, errors: list,
@@ -400,7 +409,7 @@ class AOPUploadService:
         else:
             file_size_display = f"{file_size_bytes} bytes"
         
-        return {
+        upload_result = {
             'success': is_success,
             'status': status,  # Include explicit status for UI
             'projects_created': projects_created,
@@ -419,6 +428,32 @@ class AOPUploadService:
             'file_size': file_size_bytes,  # Size in bytes
             'file_size_display': file_size_display  # Formatted size
         }
+        
+        if is_success:
+            return ServiceResult.success_result(
+                message=upload_result['message'],
+                data=upload_result,
+                metadata={
+                    "upload_stats": {
+                        "total_processed": total_attempted,
+                        "success_rate": upload_result['success_rate'],
+                        "processing_time": processing_time
+                    }
+                }
+            )
+        else:
+            return ServiceResult.warning_result(
+                message=upload_result['message'],
+                data=upload_result,
+                warnings=[f"Upload partially failed with {len(errors)} errors"],
+                metadata={
+                    "upload_stats": {
+                        "total_processed": total_attempted,
+                        "success_rate": upload_result['success_rate'],
+                        "processing_time": processing_time
+                    }
+                }
+            )
     
     def _get_status_message(self, status: str, successful: int, failed: int) -> str:
         """Generate user-friendly status message."""
@@ -893,7 +928,7 @@ class AOPUploadService:
         limit: int = 10,
         offset: int = 0,
         workspace_id: Optional[UUID] = None
-    ) -> Dict[str, Any]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Get upload history for an account.
         
@@ -949,13 +984,34 @@ class AOPUploadService:
             workspace_id=workspace_id
         )
         
-        return {
-            'history': history_records,
-            'total': total_count,
-            'limit': limit,
-            'offset': offset,
-            'stats': stats
-        }
+        try:
+            history_data = {
+                'history': history_records,
+                'total': total_count,
+                'limit': limit,
+                'offset': offset,
+                'stats': stats
+            }
+            
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(history_records)} upload history records",
+                data=history_data,
+                metadata={
+                    "account_id": str(account_id),
+                    "total_count": total_count,
+                    "pagination": {
+                        "limit": limit,
+                        "offset": offset,
+                        "has_more": offset + len(history_records) < total_count
+                    }
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error getting upload history: {e}")
+            return ServiceResult.error_result(
+                message="Failed to retrieve upload history",
+                errors=[f"Database error: {str(e)}"]
+            )
     
     # Note: Bulk operations have been moved to AOPProjectService
     # This service now focuses only on parsing, validating, and preparing data for import

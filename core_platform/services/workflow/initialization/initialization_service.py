@@ -14,8 +14,8 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.workflow import WorkflowTemplate, WorkflowDefinition
-from core_platform.services.workflow.workflow_template_service import WorkflowTemplateService
-from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
+from core_platform.services.workflow.management.template_service import WorkflowTemplateService
+from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
 from core_platform.utils.transaction import transactional
 
 logger = logging.getLogger(__name__)

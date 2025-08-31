@@ -370,7 +370,7 @@ AuditAction = Literal[
 # HELPER FUNCTIONS
 # ============================================================================
 
-def get_valid_values(literal_type) -> list:
+def get_valid_values(literal_type: type) -> list[str]:
     """
     Get valid values from a Literal type.
     
@@ -387,7 +387,7 @@ def get_valid_values(literal_type) -> list:
     return list(get_args(literal_type))
 
 
-def validate_value(value: str, literal_type, field_name: str = "value") -> str:
+def validate_value(value: str, literal_type: type, field_name: str = "value") -> str:
     """
     Validate that a value is valid for a given Literal type.
     
@@ -411,7 +411,7 @@ def validate_value(value: str, literal_type, field_name: str = "value") -> str:
     return value
 
 
-def is_valid_value(value: str, literal_type) -> bool:
+def is_valid_value(value: str, literal_type: type) -> bool:
     """
     Check if a value is valid for a given Literal type.
     
