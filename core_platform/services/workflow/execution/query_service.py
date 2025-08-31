@@ -16,13 +16,21 @@ from sqlalchemy.orm import selectinload
 
 from core_platform.entities.workflow import WorkflowRun, StepRun
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.base_service import BaseService
+from core_platform.utils.transaction import transactional
 from core_platform.exceptions.business import ValidationException, BusinessException
 from core_platform.utils.logging import get_logger, log_timing
+
+# Configuration constants
+VALID_DECISIONS = ['approved', 'rejected']
+DEFAULT_REQUIRED_APPROVERS = 1
+MAX_PENDING_STEPS_QUERY = 100
+STEP_QUERY_TIMEOUT_SECONDS = 30
 
 logger = get_logger(__name__)
 
 
-class WorkflowQueryService:
+class WorkflowQueryService(BaseService):
     """
     Service for querying workflow execution data.
 
@@ -34,8 +42,13 @@ class WorkflowQueryService:
     """
 
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session)
+    
+    def get_service_name(self) -> str:
+        """Required by BaseService"""
+        return "WorkflowQueryService"
 
+    # Read-only operations don't need transactions
     async def get_workflow_run_by_target(
         self,
         target_type: str,
@@ -86,6 +99,7 @@ class WorkflowQueryService:
                 metadata={"target_type": target_type, "target_id": str(target_id)}
             )
 
+    # Read-only operations don't need transactions
     async def get_workflow_run(
         self,
         workflow_run_id: UUID,
@@ -165,6 +179,7 @@ class WorkflowQueryService:
             logger.error(f"Failed to get current approval step: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve current approval step: {str(e)}")
 
+    # Read-only operations don't need transactions
     async def get_current_approval_step(
         self,
         workflow_run_id: UUID,
@@ -232,6 +247,7 @@ class WorkflowQueryService:
             logger.error(f"Failed to get step run: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve step run: {str(e)}")
 
+    # Read-only operations don't need transactions
     async def get_step_run(
         self,
         step_run_id: UUID,
@@ -299,6 +315,7 @@ class WorkflowQueryService:
             logger.error(f"Failed to get step runs for workflow: {e}", exc_info=True)
             raise BusinessException(f"Failed to retrieve step runs: {str(e)}")
 
+    # Read-only operations don't need transactions
     async def get_step_runs_for_workflow(
         self,
         workflow_run_id: UUID,
@@ -360,8 +377,8 @@ class WorkflowQueryService:
         """
         try:
             # Validate decision
-            if decision not in ['approved', 'rejected']:
-                raise ValidationException(f"Decision must be 'approved' or 'rejected', got: {decision}")
+            if decision not in VALID_DECISIONS:
+                raise ValidationException(f"Decision must be one of {VALID_DECISIONS}, got: {decision}")
             
             step_run = await self._get_step_run_internal(step_run_id, account_id)
             if not step_run:
@@ -398,7 +415,7 @@ class WorkflowQueryService:
             step_run.completed_at = datetime.utcnow()
             step_run.updated_at = datetime.utcnow()
 
-            await self.session.commit()
+            # Note: Transaction handled by calling method's @transactional decorator
 
             # Reload with workflow_run relationship
             stmt = select(StepRun).where(
@@ -415,6 +432,7 @@ class WorkflowQueryService:
             logger.error(f"Failed to update step decision: {e}", exc_info=True)
             raise BusinessException(f"Failed to update step decision: {str(e)}")
 
+    @transactional()
     async def update_step_decision(
         self,
         step_run_id: UUID,
@@ -461,6 +479,7 @@ class WorkflowQueryService:
                 metadata={"step_run_id": str(step_run_id), "decision": decision}
             )
 
+    # Read-only operations don't need transactions
     async def get_workflow_steps_display(
         self,
         workflow_run_id: UUID,
@@ -507,7 +526,7 @@ class WorkflowQueryService:
                 # Add approval-specific fields
                 if step_run.step_type == 'approval':
                     step_display['approval_level'] = f"Level {idx}"
-                    step_display['required_approvers'] = 1  # Can be from config
+                    step_display['required_approvers'] = DEFAULT_REQUIRED_APPROVERS
 
                     # Extract approvers from assigned_to or config
                     assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
@@ -541,6 +560,7 @@ class WorkflowQueryService:
                 metadata={"workflow_run_id": str(workflow_run_id)}
             )
 
+    # Read-only operations don't need transactions
     async def get_pending_approval_steps(
         self,
         account_id: UUID,
@@ -575,7 +595,7 @@ class WorkflowQueryService:
                 selectinload(StepRun.workflow_run)
             ).order_by(
                 StepRun.created_at.desc()
-            )
+            ).limit(MAX_PENDING_STEPS_QUERY)
 
             result = await self.session.execute(stmt)
             step_runs = list(result.scalars().all())
