@@ -246,7 +246,7 @@ class WorkflowDefinitionService:
                     "type": "approval",
                     "required": True,
                     "role_requirements": ["dept_manager"],
-                    "threshold": {"amount": 50000, "currency": "USD"},
+                    "threshold": {"amount": 0, "currency": "INR"},
                     "timeout_hours": 72
                 },
                 {
@@ -255,7 +255,7 @@ class WorkflowDefinitionService:
                     "type": "approval", 
                     "required": True,
                     "role_requirements": ["finance_manager"],
-                    "threshold": {"amount": 100000, "currency": "USD"},
+                    "threshold": {"amount": 10, "currency": "INR"},
                     "timeout_hours": 48
                 },
                 {
@@ -264,7 +264,7 @@ class WorkflowDefinitionService:
                     "type": "approval",
                     "required": True, 
                     "role_requirements": ["cfo"],
-                    "threshold": {"amount": 500000, "currency": "USD"},
+                    "threshold": {"amount": 50, "currency": "INR"},
                     "timeout_hours": 120
                 }
             ]
