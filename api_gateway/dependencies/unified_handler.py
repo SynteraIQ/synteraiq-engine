@@ -21,12 +21,13 @@ from datetime import datetime, timedelta
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from enum import Enum
+from uuid import uuid4
 import hashlib
 import json
 import asyncio
 import traceback
 
-from fastapi import Depends, HTTPException, status, Query
+from fastapi import Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text, select
 from sqlalchemy.exc import (
@@ -915,9 +916,22 @@ def readonly_handler() -> UnifiedHandler:
     return get_handler(mode=OperationMode.READ_ONLY)
 
 
-def transactional_handler(isolation: IsolationLevel = IsolationLevel.READ_COMMITTED) -> UnifiedHandler:
+def transactional_handler(isolation: IsolationLevel = IsolationLevel.READ_COMMITTED):
     """Transactional handler with isolation."""
-    return get_handler(mode=OperationMode.TRANSACTIONAL, isolation_level=isolation)
+    def _handler(
+        session: AsyncSession = Depends(get_async_session),
+        current_user: CurrentUser = Depends(get_current_user),
+        request: Request = None
+    ) -> UnifiedHandler:
+        request_id = getattr(request, "state", {}).get("request_id", str(uuid4())) if request else str(uuid4())
+        return UnifiedHandler(
+            session=session,
+            current_user=current_user,
+            request_id=request_id,
+            mode=OperationMode.TRANSACTIONAL,
+            isolation_level=isolation
+        )
+    return _handler
 
 
 def bulk_handler() -> UnifiedHandler:
@@ -925,9 +939,22 @@ def bulk_handler() -> UnifiedHandler:
     return get_handler(mode=OperationMode.BULK)
 
 
-def cached_handler(ttl: int = 300) -> UnifiedHandler:
+def cached_handler(ttl: int = 300):
     """Handler with caching enabled."""
-    return get_handler(mode=OperationMode.CACHED, cache_ttl=ttl)
+    def _handler(
+        session: AsyncSession = Depends(get_async_session),
+        current_user: CurrentUser = Depends(get_current_user),
+        request: Request = None
+    ) -> UnifiedHandler:
+        request_id = getattr(request, "state", {}).get("request_id", str(uuid4())) if request else str(uuid4())
+        return UnifiedHandler(
+            session=session,
+            current_user=current_user,
+            request_id=request_id,
+            mode=OperationMode.CACHED,
+            cache_ttl=ttl
+        )
+    return _handler
 
 
 # Pagination helper
