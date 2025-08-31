@@ -458,7 +458,7 @@ async def create_proposal(
         if validated_data.get('category') == 'budgeted' and validated_data.get('aop_project_id'):
             service = CapExProposalService(session)
             aop_validation = await service.validate_aop_project(
-                UUID(validated_data['aop_project_id']),
+                safe_uuid(validated_data['aop_project_id']),
                 workspace_uuid
             )
             if not aop_validation['valid']:
@@ -481,8 +481,8 @@ async def create_proposal(
             'justification': validated_data.get('justification', ''),
             'workspace_id': workspace_uuid,
             'created_by': current_user.id,
-            'aop_project_id': UUID(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
-            'department_id': UUID(validated_data['department_id']) if validated_data.get('department_id') else None,
+            'aop_project_id': safe_uuid(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
+            'department_id': safe_uuid(validated_data['department_id']) if validated_data.get('department_id') else None,
             'department_name': validated_data.get('department_name'),
             'proposal_no': validated_data.get('proposal_no'),
             'payback_roi': validated_data.get('payback_roi'),
@@ -680,7 +680,7 @@ async def create_and_submit_proposal(
         if validated_data.get('category') == 'budgeted' and validated_data.get('aop_project_id'):
             service = CapExProposalService(session)
             aop_validation = await service.validate_aop_project(
-                UUID(validated_data['aop_project_id']),
+                safe_uuid(validated_data['aop_project_id']),
                 workspace_uuid
             )
             if not aop_validation['valid']:
@@ -703,8 +703,8 @@ async def create_and_submit_proposal(
             'justification': validated_data.get('justification', ''),
             'workspace_id': workspace_uuid,
             'created_by': current_user.id,
-            'aop_project_id': UUID(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
-            'department_id': UUID(validated_data['department_id']) if validated_data.get('department_id') else None,
+            'aop_project_id': safe_uuid(validated_data['aop_project_id']) if validated_data.get('aop_project_id') else None,
+            'department_id': safe_uuid(validated_data['department_id']) if validated_data.get('department_id') else None,
             'department_name': validated_data.get('department_name') or validated_data.get('department'),
             'proposal_no': validated_data.get('proposal_no'),
             'payback_roi': validated_data.get('payback_roi'),
@@ -756,7 +756,7 @@ async def create_and_submit_proposal(
                 }
             )
         
-        proposal_id = UUID(proposal_data['proposal']['id'])
+        proposal_id = safe_uuid(proposal_data['proposal']['id'])
         
         logger.info(
             f"Proposal created: {proposal_id}, now submitting",
