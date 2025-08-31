@@ -325,7 +325,7 @@ class ApprovalService:
                 account_id = step_run.account_id
 
             # Update step with approval decision
-            update_result = await self.workflow_query.update_step_decision(
+            updated_step = await self.workflow_query.update_step_decision(
                 step_run_id=step_run_id,
                 account_id=account_id,
                 user_id=user_id,
@@ -333,8 +333,7 @@ class ApprovalService:
                 comment=comment
             )
 
-            if update_result.status == ServiceResultStatus.SUCCESS and update_result.data:
-                updated_step = update_result.data
+            if updated_step:
                 # Update proposal status if this was the final approval
                 workflow_run = updated_step.workflow_run
                 if workflow_run and workflow_run.entity_type == "capex_proposal":
@@ -370,7 +369,7 @@ class ApprovalService:
             else:
                 return ServiceResult.error_result(
                     message="Failed to update step",
-                    errors=update_result.errors or ["Could not update approval step"]
+                    errors=["Could not update approval step"]
                 )
 
         except Exception as e:
@@ -442,7 +441,7 @@ class ApprovalService:
                 account_id = step_run.account_id
 
             # Update step with rejection decision
-            update_result = await self.workflow_query.update_step_decision(
+            updated_step = await self.workflow_query.update_step_decision(
                 step_run_id=step_run_id,
                 account_id=account_id,
                 user_id=user_id,
@@ -450,8 +449,7 @@ class ApprovalService:
                 comment=reason
             )
 
-            if update_result.status == ServiceResultStatus.SUCCESS and update_result.data:
-                updated_step = update_result.data
+            if updated_step:
                 # Update proposal status to rejected
                 workflow_run = updated_step.workflow_run
                 if workflow_run and workflow_run.entity_type == "capex_proposal":
@@ -476,7 +474,7 @@ class ApprovalService:
             else:
                 return ServiceResult.error_result(
                     message="Failed to update step",
-                    errors=update_result.errors or ["Could not update approval step"]
+                    errors=["Could not update approval step"]
                 )
 
         except Exception as e:
