@@ -315,7 +315,7 @@ async def approve_proposal(
     request_body: Dict[str, Any] = Body(default={}),
     
     # Authorization handled by dependency
-    _: bool = Depends(PermissionChecker("approval.approve")),
+    _: bool = Depends(PermissionChecker("proposal.approve")),
     
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -382,7 +382,7 @@ async def reject_proposal(
     request_body: Dict[str, Any] = Body(...),
     
     # Authorization handled by dependency
-    _: bool = Depends(PermissionChecker("approval.reject")),
+    _: bool = Depends(PermissionChecker("proposal.approve")),
     
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -450,7 +450,7 @@ async def return_proposal(
     request_body: Dict[str, Any] = Body(...),
     
     # Authorization handled by dependency
-    _: bool = Depends(PermissionChecker("approval.return")),
+    _: bool = Depends(PermissionChecker("proposal.review")),
     
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -502,7 +502,7 @@ async def delegate_approval(
     request_body: Dict[str, Any] = Body(...),
     
     # Authorization handled by dependency
-    _: bool = Depends(PermissionChecker("approval.delegate")),
+    _: bool = Depends(PermissionChecker("approval.manage")),
     
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -602,7 +602,7 @@ async def get_approval_matrix(
     category: Optional[str] = Query(None, description="Filter by category"),
     
     # Authorization handled by dependency
-    _: bool = Depends(PermissionChecker("approval.matrix.read")),
+    _: bool = Depends(PermissionChecker("approval.read")),
     
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -642,7 +642,7 @@ async def create_approval_rule(
     request_body: Dict[str, Any] = Body(...),
     
     # Authorization handled by dependency
-    _: bool = Depends(PermissionChecker("approval.matrix.create")),
+    _: bool = Depends(PermissionChecker("approval.manage")),
     
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)

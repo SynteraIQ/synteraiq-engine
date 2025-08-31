@@ -214,10 +214,13 @@ class WorkflowSubmissionService(BaseService):
         # If no definition exists, look for the template
         logger.info(f"  No existing definition found. Looking for template: {workflow_name}")
         
+        # Map workflow names to template slugs
+        template_slug = "wf-capex-budgeted" if is_budgeted else "wf-capex-unbudgeted"
+        
         from core_platform.entities.workflow.workflow_template import WorkflowTemplate
         template_stmt = select(WorkflowTemplate).where(
             WorkflowTemplate.account_id == account_id,
-            WorkflowTemplate.name == workflow_name,
+            WorkflowTemplate.slug == template_slug,
             WorkflowTemplate.is_published == True
         ).order_by(WorkflowTemplate.created_at.desc())
         
@@ -256,12 +259,22 @@ class WorkflowSubmissionService(BaseService):
             from core_platform.services.workflow.management.template_service import WorkflowTemplateService
             template_service = WorkflowTemplateService(self.session)
             
-            # Create core templates
-            await template_service.create_core_templates(account_id, current_user_id)
+            # Create core templates - pass session parameter
+            await template_service.create_core_templates(
+                account_id=account_id, 
+                created_by=current_user_id,
+                session=self.session
+            )
             await self.session.flush()
             
             # Now retrieve the appropriate template
-            template_result2 = await self.session.execute(template_stmt)
+            template_stmt2 = select(WorkflowTemplate).where(
+                WorkflowTemplate.account_id == account_id,
+                WorkflowTemplate.slug == template_slug,
+                WorkflowTemplate.is_published == True
+            ).order_by(WorkflowTemplate.created_at.desc())
+            
+            template_result2 = await self.session.execute(template_stmt2)
             template = template_result2.scalar_one_or_none()
             
             if template:
@@ -357,9 +370,52 @@ class WorkflowSubmissionService(BaseService):
         # Get steps from workflow definition
         workflow_steps = workflow_def.definition.get('steps', []) if isinstance(workflow_def.definition, dict) else []
         
-        # If no pre-defined steps, generate from approval matrix
+        # If no pre-defined steps, check for approval_matrix in definition
+        if not workflow_steps and isinstance(workflow_def.definition, dict):
+            approval_matrix = workflow_def.definition.get('approval_matrix', [])
+            if approval_matrix:
+                logger.info(f"  Generating steps from approval matrix...")
+                logger.info(f"  Amount: {proposal.amount} Lacs")
+                
+                # Find the matching range for the proposal amount
+                workflow_steps = []
+                proposal_amount = float(proposal.amount)
+                
+                for matrix_entry in approval_matrix:
+                    min_amount = matrix_entry.get('min_amount', 0)
+                    max_amount = matrix_entry.get('max_amount')
+                    
+                    # Check if proposal amount falls in this range
+                    if min_amount is not None and proposal_amount < min_amount:
+                        continue
+                    if max_amount is not None and proposal_amount >= max_amount:
+                        continue
+                    
+                    # This is the matching range - use its levels
+                    levels = matrix_entry.get('levels', [])
+                    logger.info(f"  Found matching range: {min_amount} - {max_amount} Lacs with {len(levels)} approval levels")
+                    
+                    for level in levels:
+                        step_id = f"approval_{level.get('role', 'unknown').lower()}_{level.get('level', 1)}"
+                        workflow_steps.append({
+                            'id': step_id,
+                            'name': f"{level.get('name', 'Approval')} Approval",
+                            'type': 'approval',
+                            'role': level.get('role', 'unknown'),
+                            'level': level.get('level', 1),
+                            'timeout_hours': level.get('timeout_hours', 48),
+                            'required': True,
+                            'sequence': level.get('level', 1)
+                        })
+                    
+                    # Found matching range, stop looking
+                    break
+                
+                logger.info(f"  Generated {len(workflow_steps)} steps from approval matrix")
+        
+        # If still no steps, try using the service to extract approval levels
         if not workflow_steps:
-            logger.info(f"  Generating steps from approval matrix...")
+            logger.info(f"  Using service to extract approval levels...")
             from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
             
             workflow_service = WorkflowDefinitionService(self.session)
