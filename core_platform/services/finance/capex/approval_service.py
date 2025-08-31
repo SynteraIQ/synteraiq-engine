@@ -276,28 +276,37 @@ class ApprovalService:
             Updated approval information
         """
         try:
+            logger.info(f"approve_step called with step_id: {step_id}, user_id: {user_id}")
             # Parse step_id as UUID
             if step_id.startswith("STEP-"):
                 # Legacy format, extract proposal ID
                 proposal_id = UUID(step_id.replace("STEP-", ""))
+                logger.info(f"Extracted proposal_id: {proposal_id}")
 
                 # Get proposal using service
                 proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
+                logger.info(f"Got proposal_result type: {type(proposal_result)}, has status: {hasattr(proposal_result, 'status')}")
                 
                 # Handle ServiceResult return type
                 if hasattr(proposal_result, 'status'):
                     # It's a ServiceResult
+                    logger.info(f"ServiceResult status: {proposal_result.status}")
                     if proposal_result.status != ServiceResultStatus.SUCCESS:
+                        logger.warning(f"Failed to get proposal: {proposal_result.message}")
                         return ServiceResult.error_result(
                             message="Failed to get proposal",
                             errors=getattr(proposal_result, 'errors', None) or ["Proposal not found"]
                         )
                     proposal = proposal_result.data
+                    logger.info(f"Got proposal from ServiceResult.data")
                 else:
                     # Direct entity return
+                    logger.info(f"Got direct entity, type: {type(proposal_result)}")
                     proposal = proposal_result
 
+                logger.info(f"Checking proposal: id={proposal.id if proposal else 'None'}, workflow_run_id={proposal.workflow_run_id if proposal else 'N/A'}")
                 if not proposal or not proposal.workflow_run_id:
+                    logger.warning(f"No active workflow: proposal={proposal is not None}, workflow_run_id={proposal.workflow_run_id if proposal else None}")
                     return ServiceResult.error_result(
                         message="No active workflow found",
                         errors=["Proposal has no associated workflow"]
