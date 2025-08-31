@@ -87,7 +87,7 @@ class ApprovalMatrixService:
         
         try:
             # Import here to avoid circular dependency
-            from core_platform.services.workflow.workflow_definition_service import WorkflowDefinitionService
+            from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
             
             # Get the appropriate workflow definition
             workflow_service = WorkflowDefinitionService(self.session)

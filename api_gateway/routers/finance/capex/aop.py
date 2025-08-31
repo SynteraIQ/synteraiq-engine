@@ -13,7 +13,7 @@ from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
-from api_gateway.dependencies.auth import CurrentUser
+from api_gateway.dependencies.auth import CurrentUser, get_user_default_workspace, require_workspace_access
 # Import the function that validates against database
 from api_gateway.dependencies.auth import get_current_user_with_db as get_current_user_from_deps
 from api_gateway.dependencies.responses import ResponseTransformer
@@ -86,6 +86,14 @@ async def create_project(
     Returns:
         Created project with computed fields
     """
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = AOPProjectService(session)
     
     # Convert request data to format expected by service
@@ -98,7 +106,7 @@ async def create_project(
     # Call service and get ServiceResult
     result = await service.create_project(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=workspace_id,
         project_data=project_data,
         user_id=current_user.id
     )
@@ -183,7 +191,7 @@ async def list_projects(
     # Call service with centralized parameters
     result = await service.list_projects(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=workspace_id,
         department=search.filters.get("department"),
         status=search.filters.get("status"),
         fiscal_year=search.filters.get("fiscal_year"),
@@ -455,7 +463,7 @@ async def bulk_create_projects(
 
     result = await service.bulk_create_or_update(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=workspace_id,
         projects_data=data_list,
         user_id=current_user.id,
         mode='create_only'
@@ -528,7 +536,7 @@ async def get_project_statistics(
     service = AOPProjectService(session)
     stats = await service.get_project_statistics(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id if dept_id is None else None
+        workspace_id=workspace_id if dept_id is None else None
     )
 
     return stats or {}
@@ -598,7 +606,7 @@ async def get_project_metadata(
     # Call service method to get metadata (all business logic is in the service)
     result = await service.get_project_metadata(
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id
+        workspace_id=workspace_id
     )
     
     # Handle service result
@@ -679,7 +687,7 @@ async def upload_excel(
     logger.info(f"=== AOP Upload Started ===")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
     logger.info(f"Account: {current_user.account_id}")
-    logger.info(f"Workspace: {current_user.workspace_id}")
+    logger.info(f"Workspace: {workspace_id}")
     logger.info(f"File: {file_handler.safe_filename} ({file_handler.file_size} bytes)")
 
     try:
@@ -704,7 +712,7 @@ async def upload_excel(
             user_id=current_user.id,
             fiscal_year=fiscal_year,
             version_note=version_note,
-            workspace_id=current_user.workspace_id  # Add workspace_id
+            workspace_id=workspace_id  # Add workspace_id
         )
 
         # Transform ServiceResult using centralized handler

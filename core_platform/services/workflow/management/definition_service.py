@@ -275,22 +275,146 @@ class WorkflowDefinitionService:
             account_id=account_id,
             workspace_id=workspace_id,
             name="Budgeted CapEx Approval",
-            slug="budgeted-capex-approval", 
             description="Standard approval workflow for budgeted capital expenditure projects",
-            domain="finance.capex",
-            version="1.0.0",
-            schema_json=schema,
-            config={
+            workflow_type="capex_approval",
+            definition=schema,
+            settings={
                 "project_type": "budgeted",
                 "requires_budget_validation": True,
                 "allow_cross_utilization": True
             },
             created_by=created_by,
-            is_active=True,
-            is_published=True
+            is_active=True
         )
         
         return await self.repository.create(definition)
+    
+    def extract_approval_levels(self, workflow_def: WorkflowDefinition, amount: Decimal) -> List[Dict[str, Any]]:
+        """
+        Extract approval levels from workflow definition based on amount thresholds.
+        
+        Args:
+            workflow_def: The workflow definition containing approval steps
+            amount: The proposal amount to filter approval levels
+            
+        Returns:
+            List of approval levels that apply to the given amount
+        """
+        if not workflow_def or not workflow_def.definition:
+            return []
+        
+        steps = workflow_def.definition.get("steps", [])
+        approval_levels = []
+        
+        for step in steps:
+            # Skip non-approval steps
+            if step.get("type") != "approval":
+                continue
+            
+            # Check threshold - include step if amount meets or exceeds threshold
+            threshold = step.get("threshold", {})
+            threshold_amount = threshold.get("amount", 0)
+            
+            if amount >= Decimal(str(threshold_amount)):
+                approval_level = {
+                    "role": step.get("role_requirements", ["unknown"])[0] if step.get("role_requirements") else "unknown",
+                    "name": step.get("name", "Unknown Approval"),
+                    "id": step.get("id", "unknown"),
+                    "timeout_hours": step.get("timeout_hours", 48),
+                    "threshold_amount": threshold_amount,
+                    "currency": threshold.get("currency", "USD"),
+                    "required": step.get("required", True)
+                }
+                approval_levels.append(approval_level)
+        
+        # Sort by threshold amount to ensure proper order
+        approval_levels.sort(key=lambda x: x["threshold_amount"])
+        
+        logger.info(
+            f"Extracted {len(approval_levels)} approval levels for amount {amount}",
+            extra={
+                "workflow_id": str(workflow_def.id),
+                "workflow_name": workflow_def.name,
+                "amount": float(amount),
+                "levels": [level["name"] for level in approval_levels]
+            }
+        )
+        
+        return approval_levels
+    
+    async def get_appropriate_workflow(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        amount: Decimal,
+        is_budgeted: bool = True,
+        has_allocated_budget: bool = False,
+        allocated_budget: Optional[Decimal] = None
+    ) -> Optional[WorkflowDefinition]:
+        """
+        Get the appropriate workflow definition based on proposal parameters.
+        
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID
+            amount: Proposal amount
+            is_budgeted: Whether the project is budgeted
+            has_allocated_budget: Whether there's allocated budget
+            allocated_budget: The allocated budget amount
+            
+        Returns:
+            The most appropriate workflow definition or None
+        """
+        try:
+            # Query for active workflow definitions in the workspace
+            stmt = select(WorkflowDefinition).where(
+                and_(
+                    WorkflowDefinition.account_id == account_id,
+                    WorkflowDefinition.workspace_id == workspace_id,
+                    WorkflowDefinition.workflow_type == "capex_approval",
+                    WorkflowDefinition.is_active == True
+                )
+            ).order_by(WorkflowDefinition.created_at.desc())
+            
+            result = await self.session.execute(stmt)
+            workflows = result.scalars().all()
+            
+            if not workflows:
+                logger.warning(
+                    "No workflow definitions found",
+                    extra={
+                        "account_id": str(account_id),
+                        "workspace_id": str(workspace_id)
+                    }
+                )
+                return None
+            
+            # Find the most appropriate workflow based on project type
+            for workflow in workflows:
+                settings = workflow.settings or {}
+                project_type = settings.get("project_type", "budgeted")
+                
+                # Match budgeted/unbudgeted projects
+                if is_budgeted and project_type == "budgeted":
+                    return workflow
+                elif not is_budgeted and project_type == "unbudgeted":
+                    return workflow
+            
+            # Fallback to first available workflow
+            return workflows[0]
+            
+        except Exception as e:
+            logger.error(
+                f"Error finding appropriate workflow: {e}",
+                extra={
+                    "account_id": str(account_id),
+                    "workspace_id": str(workspace_id),
+                    "amount": float(amount),
+                    "is_budgeted": is_budgeted
+                },
+                exc_info=True
+            )
+            return None
     
     async def _create_unbudgeted_capex_definition(
         self,
@@ -348,20 +472,144 @@ class WorkflowDefinitionService:
             account_id=account_id,
             workspace_id=workspace_id,
             name="Unbudgeted CapEx Approval",
-            slug="unbudgeted-capex-approval",
             description="Enhanced approval workflow for unbudgeted capital expenditure projects", 
-            domain="finance.capex",
-            version="1.0.0",
-            schema_json=schema,
-            config={
+            workflow_type="capex_approval",
+            definition=schema,
+            settings={
                 "project_type": "unbudgeted",
                 "requires_budget_validation": False,
                 "requires_justification": True,
                 "enhanced_approvals": True
             },
             created_by=created_by,
-            is_active=True,
-            is_published=True
+            is_active=True
         )
         
         return await self.repository.create(definition)
+    
+    def extract_approval_levels(self, workflow_def: WorkflowDefinition, amount: Decimal) -> List[Dict[str, Any]]:
+        """
+        Extract approval levels from workflow definition based on amount thresholds.
+        
+        Args:
+            workflow_def: The workflow definition containing approval steps
+            amount: The proposal amount to filter approval levels
+            
+        Returns:
+            List of approval levels that apply to the given amount
+        """
+        if not workflow_def or not workflow_def.definition:
+            return []
+        
+        steps = workflow_def.definition.get("steps", [])
+        approval_levels = []
+        
+        for step in steps:
+            # Skip non-approval steps
+            if step.get("type") != "approval":
+                continue
+            
+            # Check threshold - include step if amount meets or exceeds threshold
+            threshold = step.get("threshold", {})
+            threshold_amount = threshold.get("amount", 0)
+            
+            if amount >= Decimal(str(threshold_amount)):
+                approval_level = {
+                    "role": step.get("role_requirements", ["unknown"])[0] if step.get("role_requirements") else "unknown",
+                    "name": step.get("name", "Unknown Approval"),
+                    "id": step.get("id", "unknown"),
+                    "timeout_hours": step.get("timeout_hours", 48),
+                    "threshold_amount": threshold_amount,
+                    "currency": threshold.get("currency", "USD"),
+                    "required": step.get("required", True)
+                }
+                approval_levels.append(approval_level)
+        
+        # Sort by threshold amount to ensure proper order
+        approval_levels.sort(key=lambda x: x["threshold_amount"])
+        
+        logger.info(
+            f"Extracted {len(approval_levels)} approval levels for amount {amount}",
+            extra={
+                "workflow_id": str(workflow_def.id),
+                "workflow_name": workflow_def.name,
+                "amount": float(amount),
+                "levels": [level["name"] for level in approval_levels]
+            }
+        )
+        
+        return approval_levels
+    
+    async def get_appropriate_workflow(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        amount: Decimal,
+        is_budgeted: bool = True,
+        has_allocated_budget: bool = False,
+        allocated_budget: Optional[Decimal] = None
+    ) -> Optional[WorkflowDefinition]:
+        """
+        Get the appropriate workflow definition based on proposal parameters.
+        
+        Args:
+            account_id: Account ID
+            workspace_id: Workspace ID
+            amount: Proposal amount
+            is_budgeted: Whether the project is budgeted
+            has_allocated_budget: Whether there's allocated budget
+            allocated_budget: The allocated budget amount
+            
+        Returns:
+            The most appropriate workflow definition or None
+        """
+        try:
+            # Query for active workflow definitions in the workspace
+            stmt = select(WorkflowDefinition).where(
+                and_(
+                    WorkflowDefinition.account_id == account_id,
+                    WorkflowDefinition.workspace_id == workspace_id,
+                    WorkflowDefinition.workflow_type == "capex_approval",
+                    WorkflowDefinition.is_active == True
+                )
+            ).order_by(WorkflowDefinition.created_at.desc())
+            
+            result = await self.session.execute(stmt)
+            workflows = result.scalars().all()
+            
+            if not workflows:
+                logger.warning(
+                    "No workflow definitions found",
+                    extra={
+                        "account_id": str(account_id),
+                        "workspace_id": str(workspace_id)
+                    }
+                )
+                return None
+            
+            # Find the most appropriate workflow based on project type
+            for workflow in workflows:
+                settings = workflow.settings or {}
+                project_type = settings.get("project_type", "budgeted")
+                
+                # Match budgeted/unbudgeted projects
+                if is_budgeted and project_type == "budgeted":
+                    return workflow
+                elif not is_budgeted and project_type == "unbudgeted":
+                    return workflow
+            
+            # Fallback to first available workflow
+            return workflows[0]
+            
+        except Exception as e:
+            logger.error(
+                f"Error finding appropriate workflow: {e}",
+                extra={
+                    "account_id": str(account_id),
+                    "workspace_id": str(workspace_id),
+                    "amount": float(amount),
+                    "is_budgeted": is_budgeted
+                },
+                exc_info=True
+            )
+            return None

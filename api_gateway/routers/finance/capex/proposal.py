@@ -229,8 +229,16 @@ async def validate_aop_project(
 ) -> Dict[str, Any]:
     """Validate if an AOP project exists and is accessible."""
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = CapExProposalService(session)
-    result = await service.validate_aop_project(aop_project_id, current_user.workspace_id)
+    result = await service.validate_aop_project(aop_project_id, workspace_id)
     
     # Service returns dict directly, not ServiceResult
     return result or {}
@@ -256,8 +264,16 @@ async def get_proposal(
 ) -> Dict[str, Any]:
     """Get a specific proposal by ID."""
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = CapExProposalService(session)
-    proposal = await service.get_proposal(proposal_id, current_user.workspace_id)
+    proposal = await service.get_proposal(proposal_id, workspace_id)
     
     if not proposal:
         raise HTTPException(
@@ -423,7 +439,12 @@ async def create_proposal(
         if workspace_id:
             workspace_uuid = UUID(workspace_id)
         else:
-            workspace_uuid = current_user.workspace_id
+            workspace_uuid = await get_user_default_workspace(current_user, session)
+            if not workspace_uuid:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="User has no workspace access"
+                )
         
         # Validate AOP project if budgeted
         if validated_data.get('category') == 'budgeted' and validated_data.get('aop_project_id'):
@@ -639,7 +660,12 @@ async def create_and_submit_proposal(
         # Set workspace ID
         workspace_uuid = validated_data.get('workspace_id')
         if not workspace_uuid:
-            workspace_uuid = current_user.workspace_id
+            workspace_uuid = await get_user_default_workspace(current_user, session)
+            if not workspace_uuid:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="User has no workspace access"
+                )
         validated_data['workspace_id'] = workspace_uuid
         
         # Validate AOP project if budgeted
@@ -859,8 +885,16 @@ async def update_proposal(
     
     service = CapExProposalService(session)
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     # Check proposal exists and is editable
-    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
+    existing = await service.get_proposal(proposal_id, workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -912,10 +946,18 @@ async def delete_proposal(
 ) -> None:
     """Delete a proposal (only draft proposals can be deleted)."""
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = CapExProposalService(session)
     
     # Check proposal exists
-    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
+    existing = await service.get_proposal(proposal_id, workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -958,8 +1000,16 @@ async def check_proposal_editable(
 ) -> Dict[str, Any]:
     """Check if a proposal can be edited."""
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = CapExProposalService(session)
-    result = await service.check_proposal_editable(proposal_id, current_user.workspace_id)
+    result = await service.check_proposal_editable(proposal_id, workspace_id)
     
     # Service returns dict directly, not ServiceResult
     return result or {"editable": False, "reason": "Unknown"}
@@ -991,9 +1041,17 @@ async def submit_proposal(
             detail={"message": error_msg, "code": "VALIDATION_ERROR"}
         )
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     # Get proposal
     service = CapExProposalService(session)
-    proposal = await service.get_proposal(proposal_id, current_user.workspace_id, session=session)
+    proposal = await service.get_proposal(proposal_id, workspace_id, session=session)
     
     if not proposal:
         raise HTTPException(
@@ -1007,7 +1065,7 @@ async def submit_proposal(
         proposal=proposal,
         current_user_id=current_user.id,
         account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
+        workspace_id=workspace_id,
         notes=validated_data['notes']
     )
     
@@ -1042,10 +1100,18 @@ async def approve_proposal(
             detail={"message": error_msg, "code": "VALIDATION_ERROR"}
         )
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = CapExProposalService(session)
     
     # Check proposal exists
-    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
+    existing = await service.get_proposal(proposal_id, workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1089,10 +1155,18 @@ async def reject_proposal(
             detail={"message": error_msg, "code": "VALIDATION_ERROR"}
         )
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = CapExProposalService(session)
     
     # Check proposal exists
-    existing = await service.get_proposal(proposal_id, current_user.workspace_id)
+    existing = await service.get_proposal(proposal_id, workspace_id)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1134,6 +1208,12 @@ async def _handle_file_uploads(
     
     logger.info(f"Processing {len(valid_files)} file uploads")
     
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        logger.warning("User has no workspace access, skipping file uploads")
+        return
+    
     try:
         from core_platform.services.finance.capex.attachment_service import AttachmentService
         attachment_service = AttachmentService(session)
@@ -1146,7 +1226,7 @@ async def _handle_file_uploads(
             proposal_id=proposal_id,
             uploaded_by=current_user.id,
             account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
+            workspace_id=workspace_id,
             description=context,
             attachment_type="proposal_document"
         )
