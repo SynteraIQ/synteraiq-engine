@@ -798,6 +798,85 @@ proposal.archive(user_id, reason)  # Retires the version
 3. Email/username unique within account, not globally
 4. UserRole maps users to roles with scope (global/account/workspace)
 
+**🔒 CRITICAL: Tenant Isolation Query Pattern (MUST FOLLOW):**
+
+Every database query MUST include proper tenant filtering:
+
+```python
+# ✅ CORRECT - Account-scoped entities (ALWAYS include account_id)
+stmt = select(Entity).where(
+    Entity.account_id == account_id,  # REQUIRED - First filter
+    Entity.some_field == value
+)
+
+# ✅ CORRECT - Workspace-scoped entities (include BOTH account_id and workspace_id)
+stmt = select(WorkflowDefinition).where(
+    WorkflowDefinition.account_id == account_id,      # REQUIRED - Tenant isolation
+    WorkflowDefinition.workspace_id == workspace_id,  # REQUIRED - Workspace isolation
+    WorkflowDefinition.name == workflow_name,
+    WorkflowDefinition.is_active == True
+)
+
+# ❌ WRONG - Missing account_id (SECURITY VULNERABILITY!)
+stmt = select(Entity).where(
+    Entity.workspace_id == workspace_id,  # NOT ENOUGH!
+    Entity.name == name
+)
+
+# ❌ WRONG - Missing tenant filters entirely (CRITICAL SECURITY ISSUE!)
+stmt = select(Entity).where(Entity.name == name)
+```
+
+**Query Filter Priority Order:**
+1. **account_id** - ALWAYS first (tenant isolation)
+2. **workspace_id** - Second for workspace-scoped entities
+3. **Other filters** - Business logic filters come after tenant filters
+
+**Service Method Pattern:**
+```python
+class CapExProposalService:
+    async def get_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,  # REQUIRED parameter
+        workspace_id: Optional[UUID] = None  # Required if workspace-scoped
+    ):
+        stmt = select(CapExProposal).where(
+            CapExProposal.account_id == account_id,  # ALWAYS FIRST
+            CapExProposal.id == proposal_id
+        )
+        # ... rest of query
+    
+    async def list_proposals(
+        self,
+        account_id: UUID,  # REQUIRED
+        workspace_id: UUID,  # REQUIRED for workspace-scoped
+        **filters
+    ):
+        stmt = select(CapExProposal).where(
+            CapExProposal.account_id == account_id,
+            CapExProposal.workspace_id == workspace_id,
+            CapExProposal.deleted_at.is_(None)
+        )
+        # ... apply other filters
+```
+
+**Template/Definition Lookup Pattern:**
+```python
+# Check for workspace-specific definition first
+definition = await get_definition(account_id, workspace_id, name)
+
+# Fall back to account-level template if no workspace definition
+if not definition:
+    template = await get_template(account_id, name)
+    definition = await create_definition_from_template(template, workspace_id)
+```
+
+**Validation in Services:**
+- Services SHOULD validate account_id matches the authenticated user's account
+- Services MUST NOT allow cross-account data access
+- Workspace_id should be validated against user's accessible workspaces
+
 ## 🔒 FROZEN FILES - DO NOT MODIFY
 
 ### /api_gateway/routers/core/auth_router.py
