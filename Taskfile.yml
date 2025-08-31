@@ -7,8 +7,8 @@ env:
 tasks:
   # Main development commands
   dev:
-    desc: "Start development server (auto-runs migrations)"
-    deps: [services:up]
+    desc: "Start development server (type checks, validates imports, auto-runs migrations)"
+    deps: [services:up, compile]
     cmds:
       - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
       - |
@@ -16,6 +16,93 @@ tasks:
         echo "📚 Docs: http://localhost:8000/docs"
         echo "🔐 Test: test@example.com / Test@123"
         ./venv/bin/python run_api_gateway.py
+  
+  compile:
+    desc: "Compile-time checks that BLOCK on critical errors (types, imports, architecture)"
+    deps: [validate:types, validate:imports, validate:architecture]
+    cmds:
+      - |
+        echo "✅ All critical compile-time checks passed!"
+        echo ""
+        echo "📊 Validation Summary:"
+        echo "  ✅ Type Safety: No critical mypy errors"
+        echo "  ✅ Imports: All runtime imports valid"
+        echo "  ✅ Architecture: No violations (DB ops, Response params, etc.)"
+        echo ""
+        echo "🚀 Safe to start development server!"
+  
+  validate:types:
+    desc: "Type checking and static analysis (BLOCKS development on critical type errors)"
+    cmds:
+      - |
+        echo "🔬 Running type safety checks..."
+        # Run type checking - it will exit 1 only for critical (mypy) errors
+        ./venv/bin/python type_check.py
+        EXIT_CODE=$?
+        
+        if [ $EXIT_CODE -eq 0 ]; then
+          echo "✅ Type checking passed!"
+        else
+          echo ""
+          echo "❌ CRITICAL TYPE ERRORS - BLOCKING development server!"
+          echo "   Mypy found type errors that will cause runtime failures."
+          echo "   Fix these type errors before continuing."
+          echo "   Run 'task check:types' for full analysis"
+          exit 1
+        fi
+    silent: false
+  
+  validate:imports:
+    desc: "Validate all imports load at startup (BLOCKS development on critical import errors)"
+    cmds:
+      - |
+        echo "🔍 Validating imports..."
+        # Run import validation and capture output
+        OUTPUT=$(./venv/bin/python validate_imports.py 2>&1)
+        EXIT_CODE=$?
+        
+        # Check for critical import failures that would break runtime
+        if echo "$OUTPUT" | grep -q "❌ FAILED IMPORTS"; then
+          echo "$OUTPUT" | grep -A 20 "❌ FAILED IMPORTS"
+          echo ""
+          echo "❌ Critical import errors detected - BLOCKING development server!"
+          echo "   These imports would fail at runtime."
+          echo "   Fix import errors before continuing."
+          echo "   Run 'task check:imports' for full details"
+          exit 1
+        elif [ $EXIT_CODE -ne 0 ]; then
+          echo "⚠️  Import warnings detected (non-blocking)"
+          echo "   Run 'task check:imports' for details"
+        else
+          echo "✅ Import validation passed!"
+        fi
+    silent: false
+  
+  validate:architecture:
+    desc: "Critical architecture compliance checks (blocks development on violations)"
+    cmds:
+      - |
+        echo "🏗️  Running critical architecture compliance checks..."
+        if python3 scripts/check_architecture.py --critical; then
+          echo "✅ Critical architecture compliance verified!"
+        else
+          echo "❌ Critical architecture violations detected!"
+          echo "   Development server startup blocked."
+          echo "   See output above for details."
+          exit 1
+        fi
+    silent: false
+  
+  check:architecture:
+    desc: "Comprehensive architecture analysis (all violations and recommendations)"
+    cmds:
+      - |
+        echo "🏗️  Running comprehensive architecture analysis..."
+        python3 scripts/check_architecture.py
+        echo ""
+        echo "💡 To run only critical checks (used by 'task dev'):"
+        echo "   python3 scripts/check_architecture.py --critical"
+    silent: false
 
   setup:
     desc: "Initial project setup"
@@ -44,6 +131,20 @@ tasks:
           echo "Waiting for PostgreSQL..."
           sleep 2
         done
+
+  check:
+    desc: "Run all validation checks (types, imports)"
+    deps: [check:types, check:imports]
+    
+  check:types:
+    desc: "Run type checking and static analysis"
+    cmds:
+      - ./venv/bin/python type_check.py
+      
+  check:imports:
+    desc: "Check for runtime import errors"
+    cmds:
+      - ./venv/bin/python validate_imports.py
 
   down:
     desc: "Stop all services"
@@ -199,6 +300,25 @@ tasks:
     desc: "Check drift with strict mode (exits on error)"
     cmds:
       - ./venv/bin/python scripts/db/check_alembic_drift.py --strict
+  
+  validate:legacy:
+    desc: "Run legacy validations (circular imports, entity-mapper, layers)"
+    cmds:
+      - echo "🔄 Checking for circular imports..."
+      - ./venv/bin/python scripts/circular_import_detector.py || echo "  ⚠️ Issues found"
+      - echo ""
+      - echo "🔍 Validating entity-mapper consistency..."
+      - ./venv/bin/python scripts/entity_mapper_validator.py || echo "  ⚠️ Issues found"
+  
+  validate:circular:
+    desc: "Check for circular imports in the codebase"
+    cmds:
+      - ./venv/bin/python scripts/circular_import_detector.py
+  
+  validate:mappers:
+    desc: "Validate entity-mapper field consistency"
+    cmds:
+      - ./venv/bin/python scripts/entity_mapper_validator.py
 
   migration:check:
     desc: "Check migration chain integrity"
