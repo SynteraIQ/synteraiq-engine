@@ -266,20 +266,21 @@ class WorkflowQueryService:
                 metadata={"step_run_id": str(step_run_id)}
             )
 
-    async def get_step_runs_for_workflow(
+    async def _get_step_runs_for_workflow_internal(
         self,
         workflow_run_id: UUID,
         account_id: UUID
-    ) -> ServiceResult[List[StepRun]]:
+    ) -> List[StepRun]:
         """
-        Get all step runs for a workflow.
+        Internal method: Get all step runs for a workflow.
+        Returns entities directly for service-to-service calls.
 
         Args:
             workflow_run_id: Workflow run ID
             account_id: Account ID for security
 
         Returns:
-            ServiceResult containing List of StepRuns
+            List of StepRuns
         """
         try:
             stmt = select(StepRun).where(
@@ -292,7 +293,30 @@ class WorkflowQueryService:
             )
 
             result = await self.session.execute(stmt)
-            step_runs = list(result.scalars().all())
+            return list(result.scalars().all())
+            
+        except Exception as e:
+            logger.error(f"Failed to get step runs for workflow: {e}", exc_info=True)
+            raise BusinessException(f"Failed to retrieve step runs: {str(e)}")
+
+    async def get_step_runs_for_workflow(
+        self,
+        workflow_run_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[List[StepRun]]:
+        """
+        Router-facing method: Get all step runs for a workflow.
+        Returns ServiceResult for API boundary.
+
+        Args:
+            workflow_run_id: Workflow run ID
+            account_id: Account ID for security
+
+        Returns:
+            ServiceResult containing List of StepRuns
+        """
+        try:
+            step_runs = await self._get_step_runs_for_workflow_internal(workflow_run_id, account_id)
             
             return ServiceResult.success_result(
                 message=f"Found {len(step_runs)} step runs",

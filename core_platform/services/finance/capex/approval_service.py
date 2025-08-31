@@ -284,7 +284,7 @@ class ApprovalService:
                 workflow_run = updated_step.workflow_run
                 if workflow_run and workflow_run.entity_type == "capex_proposal":
                     # Check if all approval steps are complete
-                    all_steps = await self.workflow_query.get_step_runs_for_workflow(
+                    all_steps = await self.workflow_query._get_step_runs_for_workflow_internal(
                         workflow_run.id,
                         account_id
                     )
