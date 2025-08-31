@@ -380,6 +380,8 @@ async def create_proposal(
             # Validate and get files if any
             for key, value in form_data.items():
                 if hasattr(value, "read") and hasattr(value, "filename"):
+                    # Initialize validated_file to None
+                    validated_file = None
                     # Ensure it's a proper UploadFile before validation
                     if isinstance(value, UploadFile):
                         # Validate each file
@@ -387,12 +389,12 @@ async def create_proposal(
                             value,
                             required=False
                         )
-                        if validated_file:
-                            files.append(validated_file)
-                            logger.info(
-                                f"File attached: {validated_file.filename}",
-                                extra={"request_id": request_id}
-                            )
+                    if validated_file:
+                        files.append(validated_file)
+                        logger.info(
+                            f"File attached: {validated_file.filename}",
+                            extra={"request_id": request_id}
+                        )
         else:
             # Parse JSON body directly
             try:

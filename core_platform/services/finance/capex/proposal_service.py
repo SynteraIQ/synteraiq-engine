@@ -1246,6 +1246,10 @@ class CapExProposalService(BaseService):
                 return datetime.now(timezone.utc) > sla_deadline
             
             return False
+            
+        except Exception as e:
+            logger.warning(f"Error checking if proposal is overdue: {e}")
+            return False
 
     # ========================================
     # Lightweight Internal Methods for Service-to-Service Calls
@@ -1270,13 +1274,19 @@ class CapExProposalService(BaseService):
             List of CapExProposal entities (lightweight, no enrichment)
         """
         try:
-            stmt = select(CapExProposal).where(
-                and_(
-                    CapExProposal.workspace_id == workspace_id,
-                    CapExProposal.status.in_(statuses),
-                    CapExProposal.deleted_at.is_(None)
-                )
-            ).order_by(CapExProposal.created_at.desc())
+            # Build conditions based on parameters
+            conditions = [
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.deleted_at.is_(None)
+            ]
+            
+            # Add status filter only if statuses is provided
+            if statuses:
+                conditions.append(CapExProposal.status.in_(statuses))
+                
+            stmt = select(CapExProposal).where(and_(*conditions)).order_by(
+                CapExProposal.created_at.desc()
+            )
             
             if limit:
                 stmt = stmt.limit(limit)

@@ -120,10 +120,10 @@ class ApprovalService:
                     category=category
                 )
             else:
-                # Get proposals by specific status using lightweight method
+                # Get proposals by specific status using lightweight method  
                 all_proposals = await self.proposal_service._get_proposals_by_status_internal(
                     workspace_id=workspace_id,
-                    statuses=[status] if status else None,
+                    statuses=[status] if status else [],  # Empty list instead of None
                     limit=50  # Reasonable limit for approval view
                 )
             
