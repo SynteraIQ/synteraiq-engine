@@ -855,7 +855,7 @@ class CapExProposalService(BaseService):
             "project": {
                 "id": str(aop_project.id),
                 "name": aop_project.name,
-                "budget_allocated": float(aop_project.budget_allocated) if aop_project.budget_allocated else 0,
+                "budget_total": float(aop_project.budget_total) if aop_project.budget_total else 0,
                 "budget_utilized": float(aop_project.budget_utilized) if aop_project.budget_utilized else 0,
                 "budget_available": float(aop_project.budget_allocated - aop_project.budget_utilized) 
                     if aop_project.budget_allocated and aop_project.budget_utilized 
