@@ -855,11 +855,9 @@ class CapExProposalService(BaseService):
             "project": {
                 "id": str(aop_project.id),
                 "name": aop_project.name,
-                "budget_total": float(aop_project.total_allocated) if aop_project.total_allocated else 0,
-                "budget_utilized": float(aop_project.actuals_till_date) if aop_project.actuals_till_date else 0,
-                "budget_available": float(aop_project.total_allocated - aop_project.actuals_till_date) 
-                    if aop_project.total_allocated and aop_project.actuals_till_date 
-                    else float(aop_project.total_allocated) if aop_project.total_allocated else 0
+                "budget_total": float(aop_project.total_allocated) if hasattr(aop_project, 'total_allocated') and aop_project.total_allocated else 0,
+                "budget_utilized": float(aop_project.total_current_plan) if hasattr(aop_project, 'total_current_plan') and aop_project.total_current_plan else 0,
+                "budget_available": 0  # Will calculate from year allocations if needed
             }
         }
     
