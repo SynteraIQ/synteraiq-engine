@@ -857,12 +857,30 @@ async def delegate_approval(
 ) -> Dict[str, Any]:
     """Delegate approval to another user."""
     try:
-        logger.info(f"Delegating approval for proposal {proposal_id} by user {current_user.email}")
-        
+        logger.info(
+            f"🔄 DELEGATE REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "delegate",
+                "request_body": request_body
+            }
+        )
         
         # Validate request
+        logger.info(f"🔍 Validating delegation request data: {request_body}")
         is_valid, validated_data, error_msg = ApprovalValidator.validate_delegate_approval(request_body)
         if not is_valid:
+            logger.warning(
+                f"❌ VALIDATION FAILED: {error_msg}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "error": error_msg,
+                    "request_body": request_body
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={
@@ -871,10 +889,18 @@ async def delegate_approval(
                 }
             )
         
+        logger.info(f"✅ Validation successful, validated_data: {validated_data}")
+        
         # Delegate through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
         approval_service = ApprovalService(session)
         
         # Call the delegate_approval method
+        logger.info(
+            f"🚀 Calling approval_service.delegate_approval with: "
+            f"proposal_id={proposal_id}, from_user_id={current_user.id}, "
+            f"to_user_id={validated_data.get('to_user_id')}"
+        )
         result = await approval_service.delegate_approval(
             proposal_id=proposal_id,
             from_user_id=current_user.id,
@@ -884,8 +910,21 @@ async def delegate_approval(
             metadata=validated_data.get("metadata", {})
         )
         
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
         # Check result and return appropriate response
         if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ DELEGATION SUCCESS: proposal_id={proposal_id}, "
+                f"delegated to user_id={validated_data.get('to_user_id')}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "from_user_id": str(current_user.id),
+                    "to_user_id": str(validated_data.get('to_user_id')),
+                    "action": "delegate",
+                    "success": True
+                }
+            )
             return {
                 "success": True,
                 "message": result.message,
@@ -894,6 +933,16 @@ async def delegate_approval(
             }
         else:
             # Handle failure
+            logger.error(
+                f"❌ DELEGATION FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "delegate",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -906,12 +955,383 @@ async def delegate_approval(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error delegating approval: {str(e)}", exc_info=True)
+        logger.error(
+            f"💥 UNEXPECTED ERROR delegating approval: {str(e)}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "delegate",
+                "error_type": type(e).__name__,
+                "request_body": request_body
+            },
+            exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "message": "Failed to delegate approval",
                 "code": "DELEGATE_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Hold Proposal
+# ============================================================================
+
+@router.post("/{proposal_id}/hold")
+async def hold_proposal(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(default={}),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.approve")),
+    
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Put a proposal on hold."""
+    try:
+        logger.info(
+            f"⏸️ HOLD REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "hold",
+                "request_body": request_body
+            }
+        )
+        
+        # Extract reason from request body
+        reason = request_body.get("reason", "On hold")
+        metadata = request_body.get("metadata", {})
+        
+        logger.info(f"🔍 Hold reason: {reason}")
+        
+        # Hold through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
+        approval_service = ApprovalService(session)
+        
+        # Call the hold_proposal method
+        logger.info(
+            f"🚀 Calling approval_service.hold_proposal with: "
+            f"proposal_id={proposal_id}, user_id={current_user.id}, reason={reason}"
+        )
+        result = await approval_service.hold_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=reason,
+            metadata=metadata
+        )
+        
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ HOLD SUCCESS: proposal_id={proposal_id}, user={current_user.email}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "hold",
+                    "success": True
+                }
+            )
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            logger.error(
+                f"❌ HOLD FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "hold",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "HOLD_FAILED",
+                    "errors": result.errors
+                }
+            )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"💥 UNEXPECTED ERROR holding proposal: {str(e)}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "hold",
+                "error_type": type(e).__name__,
+                "request_body": request_body
+            },
+            exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to hold proposal",
+                "code": "HOLD_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Release Proposal
+# ============================================================================
+
+@router.post("/{proposal_id}/release")
+async def release_proposal(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(default={}),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("proposal.approve")),
+    
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Release a proposal from hold."""
+    try:
+        logger.info(
+            f"▶️ RELEASE REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "release",
+                "request_body": request_body
+            }
+        )
+        
+        # Extract reason from request body
+        reason = request_body.get("reason", "Released from hold")
+        metadata = request_body.get("metadata", {})
+        
+        logger.info(f"🔍 Release reason: {reason}")
+        
+        # Release through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
+        approval_service = ApprovalService(session)
+        
+        # Call the release_proposal method
+        logger.info(
+            f"🚀 Calling approval_service.release_proposal with: "
+            f"proposal_id={proposal_id}, user_id={current_user.id}, reason={reason}"
+        )
+        result = await approval_service.release_proposal(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=reason,
+            metadata=metadata
+        )
+        
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ RELEASE SUCCESS: proposal_id={proposal_id}, user={current_user.email}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "release",
+                    "success": True
+                }
+            )
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            logger.error(
+                f"❌ RELEASE FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "release",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "RELEASE_FAILED",
+                    "errors": result.errors
+                }
+            )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"💥 UNEXPECTED ERROR releasing proposal: {str(e)}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "release",
+                "error_type": type(e).__name__,
+                "request_body": request_body
+            },
+            exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to release proposal",
+                "code": "RELEASE_ERROR"
+            }
+        )
+
+
+# ============================================================================
+# Escalate Approval
+# ============================================================================
+
+@router.post("/{proposal_id}/escalate")
+async def escalate_approval(
+    proposal_id: UUID,
+    request_body: Dict[str, Any] = Body(...),
+    
+    # Authorization handled by dependency
+    _: bool = Depends(PermissionChecker("approval.manage")),
+    
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """Escalate approval to higher authority."""
+    try:
+        logger.info(
+            f"⬆️ ESCALATE REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+            f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "escalate",
+                "request_body": request_body
+            }
+        )
+        
+        # Validate request
+        logger.info(f"🔍 Validating escalation request data: {request_body}")
+        is_valid, validated_data, error_msg = ApprovalValidator.validate_escalate_approval(request_body)
+        if not is_valid:
+            logger.warning(
+                f"❌ VALIDATION FAILED: {error_msg}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "error": error_msg,
+                    "request_body": request_body
+                }
+            )
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "message": f"Validation error: {error_msg}",
+                    "code": "VALIDATION_ERROR"
+                }
+            )
+        
+        logger.info(f"✅ Validation successful, validated_data: {validated_data}")
+        
+        # Escalate through service
+        logger.info(f"🔧 Creating ApprovalService with session: {type(session)}")
+        approval_service = ApprovalService(session)
+        
+        # Call the escalate_approval method
+        logger.info(
+            f"🚀 Calling approval_service.escalate_approval with: "
+            f"proposal_id={proposal_id}, user_id={current_user.id}, "
+            f"escalate_to_role={validated_data.get('escalate_to_role')}"
+        )
+        result = await approval_service.escalate_approval(
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            escalate_to_role=validated_data.get("escalate_to_role"),
+            reason=validated_data.get("reason"),
+            urgent=validated_data.get("urgent", False),
+            metadata=validated_data.get("metadata", {})
+        )
+        
+        logger.info(f"📋 Service result: status={result.status}, message={result.message}")
+        
+        # Check result and return appropriate response
+        if result.status == ServiceResultStatus.SUCCESS:
+            logger.info(
+                f"✅ ESCALATION SUCCESS: proposal_id={proposal_id}, "
+                f"escalated to role={validated_data.get('escalate_to_role')}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "escalate_to_role": validated_data.get('escalate_to_role'),
+                    "action": "escalate",
+                    "success": True
+                }
+            )
+            return {
+                "success": True,
+                "message": result.message,
+                "data": result.data,
+                "metadata": result.metadata
+            }
+        else:
+            # Handle failure
+            logger.error(
+                f"❌ ESCALATION FAILED: {result.message}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "user_id": str(current_user.id),
+                    "action": "escalate",
+                    "errors": result.errors,
+                    "service_status": result.status
+                }
+            )
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result.message,
+                    "code": "ESCALATION_FAILED",
+                    "errors": result.errors
+                }
+            )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"💥 UNEXPECTED ERROR escalating approval: {str(e)}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "action": "escalate",
+                "error_type": type(e).__name__,
+                "request_body": request_body
+            },
+            exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to escalate approval",
+                "code": "ESCALATE_ERROR"
             }
         )
 
