@@ -36,6 +36,12 @@ from core_platform.services.core.department_service import DepartmentService
 # from ..finance_config_service import get_finance_config_service  # Not yet implemented
 from core_platform.configuration.finance.column_mapping_loader import ColumnMappingLoader
 
+# Configuration constants
+MAX_FILE_SIZE_MB = 50
+MAX_ROWS_PER_UPLOAD = 5000
+DEFAULT_FISCAL_YEAR = datetime.now().year
+SUPPORTED_FILE_TYPES = ['.xlsx', '.xls', '.csv']
+
 logger = logging.getLogger(__name__)
 
 class AOPUploadService:
@@ -949,15 +955,11 @@ class AOPUploadService:
         Returns:
             Dictionary with history records and metadata
         """
-        from core_platform.repositories.finance.capex.aop_upload_history import AOPUploadHistoryRepository
         from core_platform.entities.core import User
         from sqlalchemy import select
         
-        # Create repository instance
-        history_repo = AOPUploadHistoryRepository(self.session)
-        
         # Get history records
-        history_records = await history_repo.get_history_by_account(
+        history_records = await self._history_repo.get_history_by_account(
             account_id=account_id,
             limit=limit,
             offset=offset,
@@ -981,13 +983,13 @@ class AOPUploadService:
                     record.uploader_email = None
         
         # Get total count for pagination
-        total_count = await history_repo.get_total_count(
+        total_count = await self._history_repo.get_total_count(
             account_id=account_id,
             workspace_id=workspace_id
         )
         
         # Get statistics
-        stats = await history_repo.get_upload_stats(
+        stats = await self._history_repo.get_upload_stats(
             account_id=account_id,
             workspace_id=workspace_id
         )
