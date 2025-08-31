@@ -14,7 +14,8 @@ from core_platform.services.token_service import decode_token
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core.user import User
 from core_platform.entities.core.account import Account
-from core_platform.entities.core.memberships import AccountMembership
+from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
+from core_platform.entities.core.workspace import Workspace
 
 
 class CurrentUser(BaseModel):
@@ -25,7 +26,7 @@ class CurrentUser(BaseModel):
     first_name: str
     last_name: str
     account_id: UUID  # Required - every user must belong to an account
-    workspace_id: UUID  # Required - every user must have a workspace
+    # workspace_id removed - users belong to accounts, workspace access via WorkspaceMembership
     role: Optional[str]  # Primary role
     roles: List[str] = []
     permissions: List[str] = []
@@ -59,12 +60,6 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
-        if not payload.get("workspace_id"):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User must belong to a workspace",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
         
         # Convert payload dict to CurrentUser object
         return CurrentUser(
@@ -74,7 +69,6 @@ async def get_current_user(
             first_name=payload.get("first_name", ""),
             last_name=payload.get("last_name", ""),
             account_id=UUID(payload["account_id"]),
-            workspace_id=UUID(payload["workspace_id"]),
             role=payload.get("role"),
             roles=payload.get("roles", []),
             permissions=payload.get("permissions", [])
@@ -169,9 +163,6 @@ async def get_current_user_with_db(
                     detail="Account not found"
                 )
         
-        # Get workspace from token if available
-        workspace_id = payload.get("workspace_id")
-        
         return CurrentUser(
             id=user.id,
             email=user.email,
@@ -179,7 +170,6 @@ async def get_current_user_with_db(
             first_name=user.first_name,
             last_name=user.last_name,
             account_id=account_id,
-            workspace_id=UUID(workspace_id) if workspace_id else None,
             role=payload.get("role", "User"),
             roles=payload.get("roles", ["User"]),
             permissions=payload.get("permissions", [])
@@ -192,6 +182,91 @@ async def get_current_user_with_db(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Authentication failed: {str(e)}"
         )
+
+
+async def get_user_workspaces(
+    current_user: CurrentUser,
+    session: AsyncSession
+) -> List[UUID]:
+    """
+    Get all workspace IDs that the user has access to.
+    
+    Args:
+        current_user: Current authenticated user
+        session: Database session
+        
+    Returns:
+        List of workspace UUIDs the user can access
+    """
+    stmt = select(WorkspaceMembership.workspace_id).where(
+        WorkspaceMembership.user_id == current_user.id
+    )
+    result = await session.execute(stmt)
+    return [workspace_id for (workspace_id,) in result.all()]
+
+
+async def get_user_default_workspace(
+    current_user: CurrentUser,
+    session: AsyncSession
+) -> Optional[UUID]:
+    """
+    Get the user's default/primary workspace.
+    For now, just returns the first workspace they have access to.
+    
+    Args:
+        current_user: Current authenticated user
+        session: Database session
+        
+    Returns:
+        UUID of default workspace or None if user has no workspace access
+    """
+    from core_platform.utils.logging import get_logger
+    logger = get_logger(__name__)
+    
+    stmt = select(WorkspaceMembership.workspace_id).where(
+        WorkspaceMembership.user_id == current_user.id
+    ).limit(1)
+    result = await session.execute(stmt)
+    first_result = result.first()
+    workspace_id = first_result[0] if first_result else None
+    
+    logger.info(f"get_user_default_workspace for {current_user.email}: found {workspace_id}")
+    return workspace_id
+
+
+async def require_workspace_access(
+    workspace_id: UUID,
+    current_user: CurrentUser,
+    session: AsyncSession
+) -> bool:
+    """
+    Verify that the user has access to the specified workspace.
+    
+    Args:
+        workspace_id: Workspace to check access for
+        current_user: Current authenticated user
+        session: Database session
+        
+    Returns:
+        True if user has access, False otherwise
+        
+    Raises:
+        HTTPException: If user doesn't have access to workspace
+    """
+    stmt = select(WorkspaceMembership).where(
+        WorkspaceMembership.user_id == current_user.id,
+        WorkspaceMembership.workspace_id == workspace_id
+    )
+    result = await session.execute(stmt)
+    membership = result.scalar_one_or_none()
+    
+    if not membership:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"User does not have access to workspace {workspace_id}"
+        )
+    
+    return True
 
 
 async def require_admin(

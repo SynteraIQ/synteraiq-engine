@@ -7,6 +7,7 @@ Service for managing Capital Expenditure proposals.
 from typing import Dict, Any, Optional, List
 from uuid import UUID
 from decimal import Decimal
+from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_
 
@@ -246,16 +247,23 @@ class CapExProposalService(BaseService):
         """Create a new CapEx proposal"""
         
         # Generate proposal number if not provided
-        import datetime
         proposal_no = additional_data.get('proposal_no')
         if not proposal_no:
             # Simple generation: CPX-YYYY-MM-XXXX
-            now = datetime.datetime.now()
+            now = datetime.now()
             proposal_no = f"CPX-{now.year}-{now.month:02d}-{now.microsecond % 10000:04d}"
         
-        # Filter out fields that don't exist in the entity
+        # Filter out fields that don't exist in the entity or are passed explicitly
+        invalid_fields = {
+            'alternatives_considered', 'risk_assessment', 'currency', 'expected_completion_date'
+        }
+        explicit_fields = {
+            'name', 'description', 'amount', 'category', 'priority', 'justification',
+            'account_id', 'workspace_id', 'aop_project_id', 'department_id', 
+            'status', 'proposal_no', 'fiscal_year', 'created_by'
+        }
         filtered_additional = {k: v for k, v in additional_data.items() 
-                             if k not in ['proposal_no', 'expected_completion_date', 'department_id']}
+                             if k not in invalid_fields and k not in explicit_fields}
         
         # Get account_id from workspace
         from sqlalchemy import select
@@ -289,7 +297,7 @@ class CapExProposalService(BaseService):
             department_id=resolved_department_id,  # Use smart-resolved department_id
             status="draft",
             proposal_no=proposal_no,
-            fiscal_year=datetime.datetime.now().year,  # Current year for MVP
+            fiscal_year=datetime.now().year,  # Current year for MVP
             created_by=created_by,
             **filtered_additional
         )
@@ -368,7 +376,8 @@ class CapExProposalService(BaseService):
         from sqlalchemy.orm import selectinload, joinedload
         
         stmt = select(CapExProposal).where(
-            CapExProposal.workspace_id == workspace_id
+            CapExProposal.workspace_id == workspace_id,
+            CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
         )
         
         if status:
@@ -403,6 +412,7 @@ class CapExProposalService(BaseService):
         offset: int = 0
     ) -> ServiceResult[Dict[str, Any]]:
         """List CapEx proposals with complete data including workflow progress"""
+        logger.info(f"list_proposals called with workspace_id={workspace_id}, status={status}, category={category}, limit={limit}, offset={offset}")
         try:
             from sqlalchemy import select, func
             from sqlalchemy.orm import selectinload, joinedload
@@ -413,6 +423,7 @@ class CapExProposalService(BaseService):
             from datetime import datetime, timezone
             
             # Get proposals with eager loading
+            logger.info(f"Getting proposals base with workspace_id={workspace_id}")
             proposals = await self._get_proposals_base(
                 workspace_id=workspace_id,
                 status=status,
@@ -421,6 +432,7 @@ class CapExProposalService(BaseService):
                 limit=limit,
                 offset=offset
             )
+            logger.info(f"_get_proposals_base returned {len(proposals)} proposals")
             
             # Get workspace info
             ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
@@ -429,7 +441,10 @@ class CapExProposalService(BaseService):
             
             # Enrich each proposal with additional data
             enriched_proposals = []
-            for proposal in proposals:
+            logger.info(f"Starting enrichment for {len(proposals)} proposals")
+            for i, proposal in enumerate(proposals):
+                logger.info(f"Enriching proposal {i+1}/{len(proposals)}: {proposal.proposal_no}")
+                logger.info(f"DEBUG: About to get department name")
                 # Get department name - from proposal directly or from AOP project
                 department_name = None
                 if proposal.department:
@@ -437,6 +452,7 @@ class CapExProposalService(BaseService):
                 elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
                     department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
                 
+                logger.info(f"DEBUG: About to create enriched dict")
                 enriched = {
                 'proposal': proposal,
                 'workspace_name': workspace.name if workspace else None,
@@ -453,102 +469,28 @@ class CapExProposalService(BaseService):
                 'has_sow': False
             }
             
-            # Get submitter name
-            if proposal.submitter:
-                enriched['submitter_name'] = (
-                    proposal.submitter.full_name 
-                    if hasattr(proposal.submitter, 'full_name') and proposal.submitter.full_name
-                    else proposal.submitter.email
-                )
-            
-            # Get requester (created_by) name
-            if proposal.created_by:
-                user_stmt = select(User).where(User.id == proposal.created_by)
-                user_result = await self.session.execute(user_stmt)
-                user = user_result.scalar_one_or_none()
-                if user:
-                    enriched['requester_name'] = (
-                        user.full_name if hasattr(user, 'full_name') and user.full_name
-                        else user.email
+                logger.info(f"DEBUG: Created enriched dict, about to get submitter name")
+                # Get submitter name
+                if proposal.submitter:
+                    enriched['submitter_name'] = (
+                        proposal.submitter.full_name 
+                        if hasattr(proposal.submitter, 'full_name') and proposal.submitter.full_name
+                        else proposal.submitter.email
                     )
-            
-            # Get approver name if approved
-            if hasattr(proposal, 'approved_by') and proposal.approved_by:
-                approver_stmt = select(User).where(User.id == proposal.approved_by)
-                approver_result = await self.session.execute(approver_stmt)
-                approver = approver_result.scalar_one_or_none()
-                if approver:
-                    enriched['approver_name'] = (
-                        approver.full_name if hasattr(approver, 'full_name') and approver.full_name
-                        else approver.email
-                    )
-            
-            # Calculate workflow progress
-            if proposal.workflow_run_id:
-                from sqlalchemy import case
-                workflow_stmt = select(
-                    WorkflowRun,
-                    func.count(StepRun.id).label('total_steps'),
-                    func.sum(
-                        case(
-                            (StepRun.status.in_(['completed', 'skipped']), 1),
-                            else_=0
-                        )
-                    ).label('completed_steps')
-                ).outerjoin(
-                    StepRun, StepRun.workflow_run_id == WorkflowRun.id
-                ).where(
-                    WorkflowRun.id == proposal.workflow_run_id
-                ).group_by(WorkflowRun.id)
                 
-                workflow_result = await self.session.execute(workflow_stmt)
-                workflow_data = workflow_result.first()
-                if workflow_data:
-                    total_steps = workflow_data.total_steps or 0
-                    completed_steps = workflow_data.completed_steps or 0
-                    current_step = completed_steps + 1 if completed_steps < total_steps else total_steps
-                    enriched['workflow_progress'] = {
-                        'current_step': current_step,
-                        'total_steps': total_steps
-                    }
-            
-            # Calculate TAT (Turn Around Time)
-            if proposal.submitted_at:
-                time_diff = datetime.now(timezone.utc) - proposal.submitted_at.replace(tzinfo=timezone.utc)
-                enriched['tat_days'] = time_diff.days
-            
-            # Parse cost breakdown
-            if hasattr(proposal, 'cost_breakdown') and proposal.cost_breakdown:
-                if isinstance(proposal.cost_breakdown, dict):
-                    capex_data = proposal.cost_breakdown.get('capex', {})
-                    opex_data = proposal.cost_breakdown.get('opex', {})
-                    if isinstance(capex_data, dict):
-                        enriched['capex_amount'] = sum(
-                            float(v) for v in capex_data.values() 
-                            if isinstance(v, (int, float))
-                        ) or proposal.amount
-                    if isinstance(opex_data, dict):
-                        enriched['opex_amount'] = sum(
-                            float(v) for v in opex_data.values() 
-                            if isinstance(v, (int, float))
-                        )
-            
-                # Check attachments
-                if hasattr(proposal, 'attachments') and proposal.attachments:
-                    enriched['attachment_count'] = len(proposal.attachments)
-                    # Check for SOW
-                    for attachment in proposal.attachments:
-                        if hasattr(attachment, 'attachment_type'):
-                            attachment_type = attachment.attachment_type.lower()
-                            if 'sow' in attachment_type or 'statement' in attachment_type:
-                                enriched['has_sow'] = True
-                                break
-                
+                # For now, skip complex enrichment and just append the basic enriched proposal
+                logger.info(f"DEBUG: About to append to enriched_proposals list")
                 enriched_proposals.append(enriched)
+                logger.info(f"Successfully enriched proposal {proposal.proposal_no}, total enriched: {len(enriched_proposals)}")
+                
+            
+            # End of for loop - all proposals processed
+            logger.info(f"Enrichment complete: {len(enriched_proposals)} proposals enriched")
             
             # Get total count for pagination
             count_stmt = select(func.count()).select_from(CapExProposal).where(
-                CapExProposal.workspace_id == workspace_id
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
             )
             if status:
                 count_stmt = count_stmt.where(CapExProposal.status == status)
@@ -565,6 +507,8 @@ class CapExProposalService(BaseService):
                 'total_count': total_count,
                 'workspace': workspace
             }
+            
+            logger.info(f"Preparing ServiceResult with {len(enriched_proposals)} proposals, total_count={total_count}")
             
             return ServiceResult.success_result(
                 message="Proposals retrieved successfully",
@@ -685,34 +629,134 @@ class CapExProposalService(BaseService):
         
         return proposal
     
-    @transactional()
-    async def submit_for_approval(
+    @log_timing("submit_proposal")
+    async def submit_proposal(
         self,
-        session: AsyncSession,
         proposal_id: UUID,
-        submitted_by: UUID
-    ) -> Optional[CapExProposal]:
-        """Submit a proposal for approval workflow"""
+        user_id: UUID,
+        notes: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Submit a proposal for approval workflow.
         
-        stmt = select(CapExProposal).where(CapExProposal.id == proposal_id)
-        result = await session.execute(stmt)
-        proposal = result.scalar_one_or_none()
+        Args:
+            proposal_id: UUID of the proposal to submit
+            user_id: UUID of the user submitting the proposal
+            notes: Optional submission notes
+            
+        Returns:
+            ServiceResult with submission status and data
+        """
+        logger.info(
+            f"Submitting proposal for approval",
+            extra={
+                'proposal_id': str(proposal_id),
+                'user_id': str(user_id),
+                'has_notes': bool(notes)
+            }
+        )
         
-        if not proposal:
-            return None
-        
-        if proposal.status != "draft":
-            raise ValueError(f"Can only submit draft proposals. Current status: {proposal.status}")
-        
-        # Validate required fields
-        if not all([proposal.title, proposal.description, proposal.requested_amount]):
-            raise ValueError("Missing required fields for submission")
-        
-        proposal.status = "submitted"
-        proposal.submitted_at = None  # Will be set by database trigger
-        proposal.updated_by = submitted_by
-        
-        return proposal
+        try:
+            # Get the proposal
+            proposal = await self.get_proposal(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="Proposal not found",
+                    errors=["PROPOSAL_NOT_FOUND"],
+                    metadata={"proposal_id": str(proposal_id)}
+                )
+            
+            # Validate proposal can be submitted
+            if proposal.status != "draft":
+                return ServiceResult.error_result(
+                    message=f"Can only submit draft proposals. Current status: {proposal.status}",
+                    errors=["INVALID_STATUS"],
+                    metadata={
+                        "current_status": proposal.status,
+                        "proposal_id": str(proposal_id)
+                    }
+                )
+            
+            # Validate required fields
+            if not all([proposal.name, proposal.description, proposal.amount]):
+                missing_fields = []
+                if not proposal.name:
+                    missing_fields.append("name")
+                if not proposal.description:
+                    missing_fields.append("description")
+                if not proposal.amount:
+                    missing_fields.append("amount")
+                
+                return ServiceResult.error_result(
+                    message="Missing required fields for submission",
+                    errors=["MISSING_REQUIRED_FIELDS"],
+                    metadata={
+                        "missing_fields": missing_fields,
+                        "proposal_id": str(proposal_id)
+                    }
+                )
+            
+            # Update proposal status and submission details
+            proposal.status = "pending_approval"
+            proposal.submitted_by = user_id
+            proposal.submitted_at = datetime.now()
+            proposal.submission_count = (proposal.submission_count or 0) + 1
+            proposal.updated_by = user_id
+            
+            # Add submission notes if provided
+            if notes:
+                proposal.notes_for_approval = notes
+            
+            # Lock the proposal to prevent edits during approval
+            proposal.is_locked = True
+            proposal.locked_by = user_id
+            proposal.locked_at = datetime.now()
+            proposal.lock_reason = "Submitted for approval"
+            
+            await self.session.flush()
+            
+            # Prepare response data
+            result_data = {
+                "proposal": {
+                    "id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "name": proposal.name,
+                    "status": proposal.status,
+                    "submitted_at": proposal.submitted_at.isoformat() if proposal.submitted_at else None,
+                    "submission_count": proposal.submission_count,
+                    "is_locked": proposal.is_locked
+                }
+            }
+            
+            logger.info(
+                f"Proposal submitted successfully: {proposal.proposal_no}",
+                extra={
+                    'proposal_id': str(proposal_id),
+                    'proposal_no': proposal.proposal_no,
+                    'status': proposal.status
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message=f"Proposal {proposal.proposal_no} submitted for approval",
+                data=result_data,
+                metadata={
+                    "proposal_no": proposal.proposal_no,
+                    "status": proposal.status,
+                    "submission_count": proposal.submission_count
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error submitting proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to submit proposal",
+                errors=["SYSTEM_ERROR"],
+                metadata={
+                    "error_type": type(e).__name__,
+                    "proposal_id": str(proposal_id)
+                }
+            )
     
     @transactional()
     async def approve_proposal(

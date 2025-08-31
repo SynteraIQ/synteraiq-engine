@@ -367,11 +367,10 @@ else:
 # ----------------------------------------------------------------------------
 # Exception handlers
 # ----------------------------------------------------------------------------
-from api_gateway.exceptions.handlers import register_exception_handlers
 from typing import Any, Awaitable, Dict
 
-# Register centralized exception handlers
-register_exception_handlers(app)
+# Exception handling is now done via dependency injection
+# See: api_gateway/dependencies/exception_handler.py
 
 
 # ----------------------------------------------------------------------------

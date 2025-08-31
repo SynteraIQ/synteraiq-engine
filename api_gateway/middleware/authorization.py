@@ -78,11 +78,13 @@ class PermissionChecker:
         permission_service = PermissionService(session)
         
         # Check permissions in batch
+        # Note: workspace_id is None since middleware doesn't have workspace context
+        # Workspace-specific permissions should be checked in the endpoint handlers
         permissions_result = await permission_service.check_permissions_batch(
             user_id=current_user.id,
             permission_keys=self.permission_keys,
             account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id
+            workspace_id=None
         )
         
         if not permissions_result.success:

@@ -16,13 +16,13 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import CurrentUser
 # Import the function that validates against database
 from api_gateway.dependencies.auth import get_current_user_with_db as get_current_user_from_deps
-from api_gateway.dependencies.response import ResponseTransformer
+from api_gateway.dependencies.responses import ResponseTransformer
 from api_gateway.dependencies.pagination import PaginationHandler
 from api_gateway.dependencies.search import SearchHandler
 from api_gateway.dependencies.validation import ValidationHandler
 from api_gateway.dependencies.audit import AuditHandler
 from api_gateway.dependencies.permissions import PermissionHandler
-from api_gateway.dependencies.file import FileHandler
+from api_gateway.dependencies.files import FileHandler
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from api_gateway.contracts.v1.finance.capex.aop import (
     AOPProjectResponse,

@@ -19,9 +19,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request, Response, File, UploadFile, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.auth import get_current_user, CurrentUser, get_user_default_workspace, require_workspace_access
 from api_gateway.dependencies.common import PaginationParams, SortParams, FilterParams, get_request_id, get_client_ip
-from api_gateway.dependencies.response import ResponseTransformer
+from api_gateway.dependencies.responses import ResponseTransformer
 from api_gateway.utils.security import validate_text_input, validate_file_upload, sanitize_html
 from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.utils.background import run_in_background
@@ -94,13 +94,25 @@ async def list_proposals(
             detail={"message": error_msg, "code": "VALIDATION_ERROR"}
         )
     
-    # Use workspace_id or current user's workspace
-    ws_id = UUID(workspace_id) if workspace_id else current_user.workspace_id
-    if not ws_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"message": "Workspace ID is required", "code": "MISSING_WORKSPACE"}
-        )
+    # Use workspace_id parameter or get user's default workspace
+    if workspace_id:
+        ws_id = UUID(workspace_id)
+        # Verify user has access to this workspace
+        await require_workspace_access(ws_id, current_user, session)
+    else:
+        # Get user's default workspace
+        ws_id = await get_user_default_workspace(current_user, session)
+        if not ws_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "User has no workspace access", "code": "NO_WORKSPACE_ACCESS"}
+            )
+    
+    # Debug: Log the resolved workspace
+    logger.info(
+        f"Resolved workspace for proposals: {ws_id} for user {current_user.email}",
+        extra={"request_id": request_id, "workspace_id": str(ws_id), "user_id": str(current_user.id)}
+    )
     
     # Get proposals from service
     service = CapExProposalService(session)
@@ -126,6 +138,11 @@ async def list_proposals(
     
     # Extract data from ServiceResult
     result_data = result.data
+    
+    logger.info(f"ServiceResult.data keys: {list(result_data.keys()) if result_data else 'None'}")
+    if result_data:
+        proposals_list = result_data.get('proposals', [])
+        logger.info(f"Proposals list type: {type(proposals_list)}, length: {len(proposals_list)}")
     
     logger.info(
         f"Retrieved {len(result_data.get('proposals', []))} proposals",
@@ -172,7 +189,19 @@ async def get_dashboard_metrics(
 ) -> Dict[str, Any]:
     """Get dashboard metrics for proposals."""
     
-    ws_id = UUID(workspace_id) if workspace_id else current_user.workspace_id
+    # Use workspace_id parameter or get user's default workspace
+    if workspace_id:
+        ws_id = UUID(workspace_id)
+        # Verify user has access to this workspace
+        await require_workspace_access(ws_id, current_user, session)
+    else:
+        # Get user's default workspace
+        ws_id = await get_user_default_workspace(current_user, session)
+        if not ws_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"message": "User has no workspace access", "code": "NO_WORKSPACE_ACCESS"}
+            )
     
     service = CapExProposalService(session)
     metrics = await service.get_dashboard_metrics(current_user.account_id, ws_id)
@@ -684,7 +713,7 @@ async def create_and_submit_proposal(
                 )
         
         proposal_data = create_result.data
-        if not proposal_data or 'id' not in proposal_data:
+        if not proposal_data or 'proposal' not in proposal_data or 'id' not in proposal_data['proposal']:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail={
@@ -693,7 +722,7 @@ async def create_and_submit_proposal(
                 }
             )
         
-        proposal_id = UUID(proposal_data['id'])
+        proposal_id = UUID(proposal_data['proposal']['id'])
         
         logger.info(
             f"Proposal created: {proposal_id}, now submitting",
