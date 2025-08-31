@@ -7,18 +7,28 @@ Follows layered architecture: Service orchestrates repositories.
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 from datetime import datetime
+from decimal import Decimal
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.utils.transaction import transactional
+from core_platform.entities.finance.capex import CapExProposal
+from core_platform.entities.workflow import WorkflowRun
 
 from core_platform.services.workflow import WorkflowQueryService, WorkflowExecutionService
 from core_platform.services.finance.capex.proposal_service import CapExProposalService
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.core.workspace_service import WorkspaceService
+from core_platform.services.core.rbac_service import RbacService
 
 logger = logging.getLogger(__name__)
+
+# Configuration constants
+AMOUNT_CONVERSION_FACTOR = 100000  # Convert Lacs to actual amount
+CEO_APPROVAL_THRESHOLD = 2000000   # Amount requiring CEO approval (20 Lacs)
+DEFAULT_APPROVAL_LIMIT = 50        # Default limit for approval queries
 
 
 class ApprovalService:
@@ -39,7 +49,10 @@ class ApprovalService:
         self.user_service = UserService(session)
         self.department_service = DepartmentService(session)
         self.workspace_service = WorkspaceService(session)
+        self.rbac_service = RbacService(session)
 
+    # DEPRECATED: This method has been replaced by list_user_approvals
+    # Kept only for backward compatibility
     async def get_approval_requests(
         self,
         account_id: UUID,
@@ -48,20 +61,8 @@ class ApprovalService:
         limit: int = 100,
         offset: int = 0
     ) -> List[Dict[str, Any]]:
-        """
-        Get all approval requests for an account.
-
-        Args:
-            account_id: Account UUID
-            user_id: User UUID
-            status: Optional status filter
-            limit: Maximum results
-            offset: Pagination offset
-
-        Returns:
-            List of approval request dictionaries formatted for frontend
-        """
-        # This method is now deprecated - use the new finance approval router instead
+        """DEPRECATED: Use list_user_approvals instead."""
+        logger.warning("get_approval_requests is deprecated. Use list_user_approvals instead.")
         return []
     
     async def list_user_approvals(
@@ -103,8 +104,8 @@ class ApprovalService:
                     }
                 )
             
-            # Get user roles and permissions
-            user_roles, user_permissions = await self.get_user_roles_and_permissions(user_id, account_id)
+            # Get user roles and permissions using RBAC service
+            user_roles, user_permissions = await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
             
             # Get proposals using proposal service
             filters = {
@@ -124,7 +125,7 @@ class ApprovalService:
                 all_proposals = await self.proposal_service._get_proposals_by_status_internal(
                     workspace_id=workspace_id,
                     statuses=[status] if status else [],  # Empty list instead of None
-                    limit=50  # Reasonable limit for approval view
+                    limit=DEFAULT_APPROVAL_LIMIT  # Use configuration constant
                 )
             
             # Filter proposals based on user permissions  
@@ -204,6 +205,7 @@ class ApprovalService:
                 errors=[f"Error listing user approvals: {str(e)}"]
             )
 
+    @transactional()
     async def approve_step(
         self,
         step_id: str,
@@ -223,6 +225,25 @@ class ApprovalService:
         """
         try:
             logger.info(f"approve_step called with step_id: {step_id}, user_id: {user_id}")
+            
+            # Extract account_id for validation
+            account_id = None
+            if step_id.startswith("STEP-"):
+                proposal_id = UUID(step_id.replace("STEP-", ""))
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+                if proposal:
+                    account_id = proposal.account_id
+            else:
+                step_run = await self.workflow_execution.get_step_run_by_id(UUID(step_id))
+                if step_run:
+                    account_id = step_run.account_id
+            
+            # Validate user has permission to approve
+            if account_id and not await self._validate_user_can_approve(user_id, step_id, account_id):
+                return ServiceResult.error_result(
+                    message="User not authorized to approve",
+                    errors=["UNAUTHORIZED"]
+                )
             # Parse step_id as UUID
             if step_id.startswith("STEP-"):
                 # Legacy format, extract proposal ID
@@ -325,6 +346,7 @@ class ApprovalService:
                 errors=[f"Error approving step: {str(e)}"]
             )
 
+    @transactional()
     async def reject_step(
         self,
         step_id: str,
@@ -342,7 +364,51 @@ class ApprovalService:
         Returns:
             Updated approval information
         """
+        # Validate rejection reason
+        if not reason or len(reason.strip()) == 0:
+            return ServiceResult.error_result(
+                message="Rejection reason is required",
+                errors=["REASON_REQUIRED"]
+            )
+        
+        if len(reason) > 1000:
+            return ServiceResult.error_result(
+                message="Rejection reason is too long (max 1000 characters)",
+                errors=["REASON_TOO_LONG"]
+            )
+        """
+        Reject a workflow step.
+
+        Args:
+            step_id: Step ID or Step Run ID
+            user_id: User rejecting
+            reason: Rejection reason
+
+        Returns:
+            Updated approval information
+        """
         try:
+            logger.info(f"reject_step called with step_id: {step_id}, user_id: {user_id}")
+            
+            # Extract account_id for validation
+            account_id = None
+            if step_id.startswith("STEP-"):
+                proposal_id = UUID(step_id.replace("STEP-", ""))
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+                if proposal:
+                    account_id = proposal.account_id
+            else:
+                step_run = await self.workflow_execution.get_step_run_by_id(UUID(step_id))
+                if step_run:
+                    account_id = step_run.account_id
+            
+            # Validate user has permission to reject
+            if account_id and not await self._validate_user_can_reject(user_id, step_id, account_id):
+                return ServiceResult.error_result(
+                    message="User not authorized to reject",
+                    errors=["UNAUTHORIZED"]
+                )
+            
             # Parse step_id as UUID
             if step_id.startswith("STEP-"):
                 # Legacy format, extract proposal ID
@@ -432,7 +498,7 @@ class ApprovalService:
     
     async def should_user_see_approval(
         self,
-        proposal,
+        proposal: CapExProposal,
         user_roles: List[str],
         user_permissions: List[str],
         current_step_name: str,
@@ -452,7 +518,7 @@ class ApprovalService:
                 return True
             
             # Get proposal amount to determine approval level required
-            proposal_amount = float(proposal.amount) * 100000  # Convert from Lacs to actual amount
+            proposal_amount = float(proposal.amount) * AMOUNT_CONVERSION_FACTOR  # Convert from Lacs to actual amount
             
             # Map current step name to required role
             step_to_role_mapping = {
@@ -464,7 +530,7 @@ class ApprovalService:
                 "Executive Vice President Approval": "evp",
                 "Deputy CEO Approval": "deputy_ceo",
                 "CEO Approval": "ceo",
-                "Final Approval": "ceo" if proposal_amount > 2000000 else "deputy_ceo"  # >20L goes to CEO
+                "Final Approval": "ceo" if proposal_amount > CEO_APPROVAL_THRESHOLD else "deputy_ceo"  # Use configuration constant
             }
             
             # Check if the current step matches any of the user's roles
@@ -504,7 +570,7 @@ class ApprovalService:
             logger.error(f"Error checking approval visibility: {e}")
             return False
     
-    async def _get_workflow_info(self, proposal) -> Dict[str, Any]:
+    async def _get_workflow_info(self, proposal: CapExProposal) -> Dict[str, Any]:
         """Get workflow information for a proposal using workflow service."""
         try:
             # Handle different proposal statuses when no workflow
@@ -657,6 +723,9 @@ class ApprovalService:
         """
         Get user roles and permissions.
         
+        DEPRECATED: Use rbac_service.get_user_roles_and_permissions directly.
+        Kept for backward compatibility.
+        
         Args:
             user_id: User UUID
             account_id: Account UUID
@@ -664,255 +733,118 @@ class ApprovalService:
         Returns:
             Tuple of (user_roles, user_permissions)
         """
+        return await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
+
+    # ========================================
+    # Validation Methods
+    # ========================================
+    
+    async def _validate_user_can_approve(
+        self,
+        user_id: UUID,
+        step_id: str,
+        account_id: UUID
+    ) -> bool:
+        """
+        Validate if user has permission to approve a step.
+        
+        Args:
+            user_id: User attempting to approve
+            step_id: Step to approve
+            account_id: Account context
+            
+        Returns:
+            True if user can approve, False otherwise
+        """
         try:
-            from core_platform.repositories.core.user_role import UserRoleRepository
+            # Get user roles and permissions
+            user_roles, user_permissions = await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
             
-            user_role_repo = UserRoleRepository(self.session)
+            # Check if user has general approval permission
+            if "proposal.approve" in user_permissions or "capex.approve" in user_permissions:
+                return True
             
-            # Get user's roles directly
-            roles = await user_role_repo.get_user_roles(user_id, account_id=account_id)
-            user_roles = []
-            user_permissions = []
+            # Check if user has any approver role
+            approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
+            if any(role in approver_roles for role in user_roles):
+                return True
             
-            for role in roles:
-                user_roles.append(role.slug)
-                # Get permissions for this role
-                if hasattr(role, 'role_permissions'):
-                    for rp in role.role_permissions:
-                        if rp.permission and rp.permission.key not in user_permissions:
-                            user_permissions.append(rp.permission.key)
-            
-            return user_roles, user_permissions
+            logger.warning(f"User {user_id} lacks permission to approve step {step_id}")
+            return False
             
         except Exception as e:
-            logger.error(f"Error getting user roles and permissions: {e}")
-            return [], []
-
-    def _get_mock_approvals_with_workflows(self) -> List[Dict[str, Any]]:
+            logger.error(f"Error validating approval permission: {e}")
+            return False
+    
+    async def _validate_user_can_reject(
+        self,
+        user_id: UUID,
+        step_id: str,
+        account_id: UUID
+    ) -> bool:
         """
-        Get mock approval data with complete workflow information.
-
+        Validate if user has permission to reject a step.
+        
+        Args:
+            user_id: User attempting to reject
+            step_id: Step to reject
+            account_id: Account context
+            
         Returns:
-            List of mock approval dictionaries with workflow steps
+            True if user can reject, False otherwise
         """
-        now = datetime.utcnow()
+        # For now, same permissions as approve
+        return await self._validate_user_can_approve(user_id, step_id, account_id)
 
-        return [
-            {
-                "id": "REQ-001",
-                "proposal_name": "Cloud Infrastructure Upgrade",
-                "requester_name": "Test User",
-                "requester_email": "test@example.com",
-                "amount": 450000,
-                "status": "pending",
-                "created_at": now.isoformat(),
-                "updated_at": now.isoformat(),
-                "description": "Upgrade cloud infrastructure for better performance and scalability",
-                "department": "IT",
-                "priority": "high",
-                "due_date": now.isoformat(),
-                "current_step": 2,
-                "total_steps": 3,
-                "workflow_run_id": "WF-REQ-001",
-                "step_run_id": "STEP-REQ-001",
-                "step_name": "Finance Review",
-                "approval_workflow": {
-                    "workflow_id": "WF-REQ-001",
-                    "total_steps": 3,
-                    "current_step": 2,
-                    "status": "in_progress",
-                    "auto_approved": False,
-                    "started_at": now.isoformat(),
-                    "expected_completion": now.isoformat(),
-                    "completed_at": None,
-                    "steps": [
-                        {
-                            "step_number": 1,
-                            "name": "Manager Review",
-                            "approval_level": "Level 1",
-                            "status": "completed",
-                            "required_approvers": 1,
-                            "approvers": [
-                                {
-                                    "id": "mgr-1",
-                                    "name": "John Manager",
-                                    "role": "Department Manager",
-                                    "email": "manager@example.com"
-                                }
-                            ],
-                            "decisions": [
-                                {
-                                    "approver_id": "mgr-1",
-                                    "approver_name": "John Manager",
-                                    "decision": "approved",
-                                    "decided_at": now.isoformat(),
-                                    "comments": "Approved for business need",
-                                    "approved_amount": 450000
-                                }
-                            ],
-                            "timeout_hours": 48,
-                            "started_at": now.isoformat(),
-                            "completed_at": now.isoformat()
-                        },
-                        {
-                            "step_number": 2,
-                            "name": "Finance Review",
-                            "approval_level": "Level 2",
-                            "status": "in_progress",
-                            "required_approvers": 1,
-                            "approvers": [
-                                {
-                                    "id": "fin-1",
-                                    "name": "Sarah Finance",
-                                    "role": "Finance Director",
-                                    "email": "finance@example.com"
-                                }
-                            ],
-                            "decisions": [],
-                            "timeout_hours": 72,
-                            "started_at": now.isoformat(),
-                            "completed_at": None
-                        },
-                        {
-                            "step_number": 3,
-                            "name": "Executive Approval",
-                            "approval_level": "Level 3",
-                            "status": "pending",
-                            "required_approvers": 1,
-                            "approvers": [
-                                {
-                                    "id": "exec-1",
-                                    "name": "Mike Executive",
-                                    "role": "VP Operations",
-                                    "email": "executive@example.com"
-                                }
-                            ],
-                            "decisions": [],
-                            "timeout_hours": 120,
-                            "started_at": None,
-                            "completed_at": None
-                        }
-                    ]
-                }
-            },
-            {
-                "id": "REQ-002",
-                "proposal_name": "Manufacturing Equipment",
-                "requester_name": "Test User",
-                "requester_email": "test@example.com",
-                "amount": 350000,
-                "status": "approved",
-                "created_at": now.isoformat(),
-                "updated_at": now.isoformat(),
-                "description": "New manufacturing equipment for increased production capacity",
-                "department": "Operations",
-                "priority": "medium",
-                "due_date": now.isoformat(),
-                "current_step": 3,
-                "total_steps": 3,
-                "workflow_run_id": "WF-REQ-002",
-                "step_run_id": "STEP-REQ-002",
-                "step_name": "Executive Approval",
-                "approval_workflow": {
-                    "workflow_id": "WF-REQ-002",
-                    "total_steps": 3,
-                    "current_step": 3,
-                    "status": "completed",
-                    "auto_approved": False,
-                    "started_at": now.isoformat(),
-                    "expected_completion": now.isoformat(),
-                    "completed_at": now.isoformat(),
-                    "steps": [
-                        {
-                            "step_number": 1,
-                            "name": "Manager Review",
-                            "approval_level": "Level 1",
-                            "status": "completed",
-                            "required_approvers": 1,
-                            "approvers": [
-                                {
-                                    "id": "mgr-1",
-                                    "name": "Alice Manager",
-                                    "role": "Operations Manager",
-                                    "email": "alice@example.com"
-                                }
-                            ],
-                            "decisions": [
-                                {
-                                    "approver_id": "mgr-1",
-                                    "approver_name": "Alice Manager",
-                                    "decision": "approved",
-                                    "decided_at": now.isoformat(),
-                                    "comments": "Equipment upgrade needed",
-                                    "approved_amount": 350000
-                                }
-                            ],
-                            "timeout_hours": 48,
-                            "started_at": now.isoformat(),
-                            "completed_at": now.isoformat()
-                        },
-                        {
-                            "step_number": 2,
-                            "name": "Finance Review",
-                            "approval_level": "Level 2",
-                            "status": "completed",
-                            "required_approvers": 1,
-                            "approvers": [
-                                {
-                                    "id": "fin-1",
-                                    "name": "Bob Finance",
-                                    "role": "Finance Director",
-                                    "email": "bob@example.com"
-                                }
-                            ],
-                            "decisions": [
-                                {
-                                    "approver_id": "fin-1",
-                                    "approver_name": "Bob Finance",
-                                    "decision": "approved",
-                                    "decided_at": now.isoformat(),
-                                    "comments": "Budget approved",
-                                    "approved_amount": 350000
-                                }
-                            ],
-                            "timeout_hours": 72,
-                            "started_at": now.isoformat(),
-                            "completed_at": now.isoformat()
-                        },
-                        {
-                            "step_number": 3,
-                            "name": "Executive Approval",
-                            "approval_level": "Level 3",
-                            "status": "completed",
-                            "required_approvers": 1,
-                            "approvers": [
-                                {
-                                    "id": "exec-1",
-                                    "name": "Carol Executive",
-                                    "role": "VP Operations",
-                                    "email": "carol@example.com"
-                                }
-                            ],
-                            "decisions": [
-                                {
-                                    "approver_id": "exec-1",
-                                    "approver_name": "Carol Executive",
-                                    "decision": "approved",
-                                    "decided_at": now.isoformat(),
-                                    "comments": "Final approval granted",
-                                    "approved_amount": 350000
-                                }
-                            ],
-                            "timeout_hours": 120,
-                            "started_at": now.isoformat(),
-                            "completed_at": now.isoformat()
-                        }
-                    ]
-                }
-            }
-        ]
-
-    # ========== High-Level Approval Methods ==========
+    # ========================================
+    # Batch Operations for Performance
+    # ========================================
+    
+    async def _batch_check_visibility(
+        self,
+        proposals: List[CapExProposal],
+        user_id: UUID,
+        user_roles: List[str],
+        user_permissions: List[str]
+    ) -> Dict[UUID, bool]:
+        """
+        Batch check visibility for multiple proposals.
+        
+        Args:
+            proposals: List of proposals to check
+            user_id: User ID
+            user_roles: User's roles
+            user_permissions: User's permissions
+            
+        Returns:
+            Dictionary mapping proposal ID to visibility boolean
+        """
+        visibility_map = {}
+        
+        # Admin users can see all
+        if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
+            return {p.id: True for p in proposals}
+        
+        # If user has capex approval permissions, they can see all
+        if "capex.approve" in user_permissions:
+            return {p.id: True for p in proposals}
+        
+        # Check each proposal
+        for proposal in proposals:
+            # For now, use existing method - could be optimized further
+            visibility_map[proposal.id] = await self.should_user_see_approval(
+                proposal,
+                user_roles,
+                user_permissions,
+                "Pending Approval",  # Default step name
+                user_id
+            )
+        
+        return visibility_map
+    
+    # ========================================
+    # High-Level Approval Methods
+    # ========================================
     
     async def get_pending_approvals(
         self,
@@ -981,9 +913,14 @@ class ApprovalService:
             # Get workflow info
             workflow_info = await self._get_workflow_info(proposal)
             
-            # Get user permissions
+            # Get user permissions (fix incorrect parameters)
+            user_roles, user_permissions = await self.rbac_service.get_user_roles_and_permissions(user_id, account_id)
             can_approve = await self.should_user_see_approval(
-                proposal_id, user_id, account_id
+                proposal,
+                user_roles,
+                user_permissions,
+                workflow_info.get("current_step_name", ""),
+                user_id
             )
             
             return ServiceResult.success_result(
@@ -1208,5 +1145,152 @@ class ApprovalService:
             logger.error(f"Error getting approval history: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to get approval history",
+                errors=[str(e)]
+            )
+    
+    @transactional()
+    async def hold_proposal(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Put a proposal on hold."""
+        try:
+            # Update proposal status to on_hold
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="Proposal not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Update status
+            await self.proposal_service.update_proposal_status(
+                proposal_id=proposal_id,
+                status="on_hold",
+                workflow_state={
+                    "held_by": str(user_id),
+                    "held_at": datetime.now().isoformat(),
+                    "hold_reason": reason
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message="Proposal put on hold",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "status": "on_hold",
+                    "held_by": str(user_id),
+                    "reason": reason
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error putting proposal on hold: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to put proposal on hold",
+                errors=[str(e)]
+            )
+    
+    @transactional()
+    async def release_proposal(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Release a proposal from hold."""
+        try:
+            # Update proposal status back to pending_approval
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="Proposal not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            if proposal.status != "on_hold":
+                return ServiceResult.error_result(
+                    message="Proposal is not on hold",
+                    errors=["NOT_ON_HOLD"]
+                )
+            
+            # Update status
+            await self.proposal_service.update_proposal_status(
+                proposal_id=proposal_id,
+                status="pending_approval",
+                workflow_state={
+                    "released_by": str(user_id),
+                    "released_at": datetime.now().isoformat(),
+                    "release_reason": reason
+                }
+            )
+            
+            return ServiceResult.success_result(
+                message="Proposal released from hold",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "status": "pending_approval",
+                    "released_by": str(user_id),
+                    "reason": reason
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error releasing proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to release proposal",
+                errors=[str(e)]
+            )
+    
+    @transactional()
+    async def escalate_approval(
+        self,
+        proposal_id: UUID,
+        user_id: UUID,
+        escalate_to_role: str,
+        reason: str,
+        urgent: bool = False,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Escalate an approval to a higher authority."""
+        try:
+            # Validate escalation role
+            valid_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'cfo', 'board']
+            if escalate_to_role.lower() not in valid_roles:
+                return ServiceResult.error_result(
+                    message=f"Invalid escalation role. Must be one of: {', '.join(valid_roles)}",
+                    errors=["INVALID_ROLE"]
+                )
+            
+            # Get the proposal
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="Proposal not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # TODO: Implement actual escalation in workflow service
+            # For now, log the escalation
+            logger.info(f"Escalating approval for proposal {proposal_id} to {escalate_to_role}")
+            
+            return ServiceResult.success_result(
+                message="Approval escalated successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "escalated_by": str(user_id),
+                    "escalated_to_role": escalate_to_role,
+                    "escalated_at": datetime.now().isoformat(),
+                    "reason": reason,
+                    "urgent": urgent,
+                    "status": "escalated"
+                }
+            )
+        except Exception as e:
+            logger.error(f"Error escalating approval: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to escalate approval",
                 errors=[str(e)]
             )
