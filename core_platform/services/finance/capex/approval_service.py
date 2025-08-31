@@ -283,26 +283,9 @@ class ApprovalService:
                 proposal_id = UUID(step_id.replace("STEP-", ""))
                 logger.info(f"Extracted proposal_id: {proposal_id}")
 
-                # Get proposal using service
-                proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
-                logger.info(f"Got proposal_result type: {type(proposal_result)}, has status: {hasattr(proposal_result, 'status')}")
-                
-                # Handle ServiceResult return type
-                if hasattr(proposal_result, 'status'):
-                    # It's a ServiceResult
-                    logger.info(f"ServiceResult status: {proposal_result.status}")
-                    if proposal_result.status != ServiceResultStatus.SUCCESS:
-                        logger.warning(f"Failed to get proposal: {proposal_result.message}")
-                        return ServiceResult.error_result(
-                            message="Failed to get proposal",
-                            errors=getattr(proposal_result, 'errors', None) or ["Proposal not found"]
-                        )
-                    proposal = proposal_result.data
-                    logger.info(f"Got proposal from ServiceResult.data")
-                else:
-                    # Direct entity return
-                    logger.info(f"Got direct entity, type: {type(proposal_result)}")
-                    proposal = proposal_result
+                # Get proposal using service (service-to-service call returns entity directly)
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+                logger.info(f"Got proposal: {proposal}, type: {type(proposal)}")
 
                 logger.info(f"Checking proposal: id={proposal.id if proposal else 'None'}, workflow_run_id={proposal.workflow_run_id if proposal else 'N/A'}")
                 if not proposal or not proposal.workflow_run_id:
@@ -419,21 +402,8 @@ class ApprovalService:
                 # Legacy format, extract proposal ID
                 proposal_id = UUID(step_id.replace("STEP-", ""))
 
-                # Get proposal using service
-                proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
-                
-                # Handle ServiceResult return type
-                if hasattr(proposal_result, 'status'):
-                    # It's a ServiceResult
-                    if proposal_result.status != ServiceResultStatus.SUCCESS:
-                        return ServiceResult.error_result(
-                            message="Failed to get proposal",
-                            errors=getattr(proposal_result, 'errors', None) or ["Proposal not found"]
-                        )
-                    proposal = proposal_result.data
-                else:
-                    # Direct entity return
-                    proposal = proposal_result
+                # Get proposal using service (service-to-service call returns entity directly)
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
 
                 if not proposal or not proposal.workflow_run_id:
                     return ServiceResult.error_result(
@@ -1053,21 +1023,8 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """Get detailed approval information for a specific proposal."""
         try:
-            # Get proposal
-            proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
-            
-            # Handle ServiceResult return type
-            if hasattr(proposal_result, 'status'):
-                # It's a ServiceResult
-                if proposal_result.status != ServiceResultStatus.SUCCESS:
-                    return ServiceResult.error_result(
-                        message="Proposal not found",
-                        errors=getattr(proposal_result, 'errors', None) or ["Proposal does not exist"]
-                    )
-                proposal = proposal_result.data
-            else:
-                # Direct entity return
-                proposal = proposal_result
+            # Get proposal (service-to-service call returns entity directly)
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
             
             if not proposal:
                 return ServiceResult.error_result(
@@ -1283,21 +1240,8 @@ class ApprovalService:
     ) -> ServiceResult[List[Dict[str, Any]]]:
         """Get approval history for a proposal."""
         try:
-            # Get proposal first
-            proposal_result = await self.proposal_service.get_proposal_by_id(proposal_id)
-            
-            # Handle ServiceResult return type
-            if hasattr(proposal_result, 'status'):
-                # It's a ServiceResult
-                if proposal_result.status != ServiceResultStatus.SUCCESS:
-                    return ServiceResult.error_result(
-                        message="Proposal not found",
-                        errors=getattr(proposal_result, 'errors', None) or ["Proposal does not exist"]
-                    )
-                proposal = proposal_result.data
-            else:
-                # Direct entity return
-                proposal = proposal_result
+            # Get proposal first (service-to-service call returns entity directly)
+            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
             
             if not proposal:
                 return ServiceResult.error_result(
