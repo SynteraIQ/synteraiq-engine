@@ -439,12 +439,17 @@ class CapExProposalService(BaseService):
             ws_result = await self.session.execute(ws_stmt)
             workspace = ws_result.scalar_one_or_none()
             
-            # Enrich each proposal with additional data
+            # Get workflow runs for all proposals at once for better performance
+            proposal_ids = [p.id for p in proposals]
+            workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids) if proposal_ids else {}
+            
+            # Enrich each proposal with comprehensive data
             enriched_proposals = []
-            logger.info(f"Starting enrichment for {len(proposals)} proposals")
+            logger.info(f"Starting comprehensive enrichment for {len(proposals)} proposals")
+            
             for i, proposal in enumerate(proposals):
                 logger.info(f"Enriching proposal {i+1}/{len(proposals)}: {proposal.proposal_no}")
-                logger.info(f"DEBUG: About to get department name")
+                
                 # Get department name - from proposal directly or from AOP project
                 department_name = None
                 if proposal.department:
@@ -452,40 +457,49 @@ class CapExProposalService(BaseService):
                 elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
                     department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
                 
-                logger.info(f"DEBUG: About to create enriched dict")
+                # Get workflow progress and current approver
+                workflow_progress = None
+                current_approver_name = None
+                tat_days = None
+                
+                workflow_run = workflow_runs_map.get(proposal.id)
+                if workflow_run:
+                    workflow_progress = await self._calculate_workflow_progress(workflow_run)
+                    current_approver_name = await self._get_current_approver_name(workflow_run)
+                    tat_days = await self._calculate_tat_days(workflow_run)
+                
+                # Calculate attachment count
+                attachment_count = len(proposal.attachments) if proposal.attachments else 0
+                
+                # Detect SOW (Statement of Work) from attachments
+                has_sow = self._detect_sow_in_attachments(proposal.attachments) if proposal.attachments else False
+                
+                # Get user names
+                submitter_name = self._get_user_display_name(proposal.submitter) if proposal.submitter else None
+                requester_name = self._get_user_display_name(proposal.created_by_user) if hasattr(proposal, 'created_by_user') and proposal.created_by_user else None
+                
                 enriched = {
-                'proposal': proposal,
-                'workspace_name': workspace.name if workspace else None,
-                'department_name': department_name,
-                'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
-                'submitter_name': None,
-                'requester_name': None,
-                'approver_name': None,
-                'workflow_progress': None,
-                'tat_days': None,
-                'capex_amount': proposal.amount,  # Default to full amount
-                'opex_amount': 0,
-                'attachment_count': 0,
-                'has_sow': False
-            }
-            
-                logger.info(f"DEBUG: Created enriched dict, about to get submitter name")
-                # Get submitter name
-                if proposal.submitter:
-                    enriched['submitter_name'] = (
-                        proposal.submitter.full_name 
-                        if hasattr(proposal.submitter, 'full_name') and proposal.submitter.full_name
-                        else proposal.submitter.email
-                    )
+                    'proposal': proposal,
+                    'workspace_name': workspace.name if workspace else None,
+                    'department_name': department_name,
+                    'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
+                    'submitter_name': submitter_name,
+                    'requester_name': requester_name,
+                    'approver_name': current_approver_name,
+                    'workflow_progress': workflow_progress,
+                    'tat_days': tat_days,
+                    'capex_amount': proposal.amount,
+                    'opex_amount': proposal.opex_amount if hasattr(proposal, 'opex_amount') and proposal.opex_amount else 0,
+                    'attachment_count': attachment_count,
+                    'has_sow': has_sow,
+                    'priority_level': proposal.priority if proposal.priority else 'medium',
+                    'is_overdue': self._is_proposal_overdue(workflow_run) if workflow_run else False
+                }
                 
-                # For now, skip complex enrichment and just append the basic enriched proposal
-                logger.info(f"DEBUG: About to append to enriched_proposals list")
                 enriched_proposals.append(enriched)
-                logger.info(f"Successfully enriched proposal {proposal.proposal_no}, total enriched: {len(enriched_proposals)}")
-                
+                logger.info(f"Successfully enriched proposal {proposal.proposal_no}")
             
-            # End of for loop - all proposals processed
-            logger.info(f"Enrichment complete: {len(enriched_proposals)} proposals enriched")
+            logger.info(f"Comprehensive enrichment complete: {len(enriched_proposals)} proposals enriched")
             
             # Get total count for pagination
             count_stmt = select(func.count()).select_from(CapExProposal).where(
@@ -1040,3 +1054,199 @@ class CapExProposalService(BaseService):
         
         await self.session.commit()
         return True
+    
+    # Helper methods for list_proposals enrichment
+    
+    async def _get_workflow_runs_batch(self, proposal_ids: List[UUID]) -> Dict[UUID, 'WorkflowRun']:
+        """Get workflow runs for multiple proposals in a single query for performance."""
+        if not proposal_ids:
+            return {}
+        
+        try:
+            from core_platform.entities.workflow.workflow_run import WorkflowRun
+            from sqlalchemy.orm import selectinload
+            
+            stmt = select(WorkflowRun).where(
+                WorkflowRun.entity_id.in_(proposal_ids),
+                WorkflowRun.entity_type == 'capex_proposal'
+            ).options(
+                selectinload(WorkflowRun.steps)
+            ).order_by(WorkflowRun.created_at.desc())
+            
+            result = await self.session.execute(stmt)
+            workflow_runs = result.scalars().all()
+            
+            # Create map of proposal_id -> most recent workflow_run
+            runs_map = {}
+            for run in workflow_runs:
+                if run.entity_id not in runs_map:
+                    runs_map[run.entity_id] = run
+            
+            return runs_map
+            
+        except Exception as e:
+            logger.warning(f"Error getting workflow runs batch: {e}")
+            return {}
+    
+    async def _calculate_workflow_progress(self, workflow_run) -> Optional[Dict[str, Any]]:
+        """Calculate workflow progress percentage and current step."""
+        if not workflow_run or not workflow_run.steps:
+            return None
+        
+        try:
+            total_steps = len(workflow_run.steps)
+            completed_steps = len([s for s in workflow_run.steps if s.status == 'completed'])
+            pending_steps = len([s for s in workflow_run.steps if s.status == 'pending'])
+            in_progress_steps = len([s for s in workflow_run.steps if s.status == 'in_progress'])
+            
+            progress_percentage = (completed_steps / total_steps * 100) if total_steps > 0 else 0
+            
+            # Find current step
+            current_step = None
+            for step in workflow_run.steps:
+                if step.status in ['in_progress', 'pending']:
+                    current_step = {
+                        'name': step.step_name,
+                        'status': step.status,
+                        'assignee': step.assigned_to_name if hasattr(step, 'assigned_to_name') else None
+                    }
+                    break
+            
+            return {
+                'percentage': round(progress_percentage, 1),
+                'completed_steps': completed_steps,
+                'total_steps': total_steps,
+                'current_step': current_step,
+                'status': workflow_run.status,
+                'in_progress_count': in_progress_steps,
+                'pending_count': pending_steps
+            }
+            
+        except Exception as e:
+            logger.warning(f"Error calculating workflow progress: {e}")
+            return None
+    
+    async def _get_current_approver_name(self, workflow_run) -> Optional[str]:
+        """Get the name of the current approver (person who needs to take action)."""
+        if not workflow_run or not workflow_run.steps:
+            return None
+        
+        try:
+            # Find the first step that's in_progress or pending
+            for step in workflow_run.steps:
+                if step.status in ['in_progress', 'pending']:
+                    if hasattr(step, 'assigned_to') and step.assigned_to:
+                        # If we have user info, get the display name
+                        if hasattr(step, 'assigned_user') and step.assigned_user:
+                            return self._get_user_display_name(step.assigned_user)
+                        else:
+                            # Fallback to role or step name
+                            return step.assigned_to_name if hasattr(step, 'assigned_to_name') else step.step_name
+                    break
+            
+            return None
+            
+        except Exception as e:
+            logger.warning(f"Error getting current approver: {e}")
+            return None
+    
+    async def _calculate_tat_days(self, workflow_run) -> Optional[int]:
+        """Calculate Turn Around Time in days since submission."""
+        if not workflow_run:
+            return None
+        
+        try:
+            from datetime import datetime, timezone
+            
+            start_date = workflow_run.created_at
+            if workflow_run.status in ['completed', 'approved', 'rejected']:
+                # Use completion date
+                end_date = workflow_run.completed_at or workflow_run.updated_at
+            else:
+                # Use current date for in-progress workflows
+                end_date = datetime.now(timezone.utc)
+            
+            if start_date and end_date:
+                delta = end_date - start_date
+                return delta.days
+            
+            return None
+            
+        except Exception as e:
+            logger.warning(f"Error calculating TAT: {e}")
+            return None
+    
+    def _detect_sow_in_attachments(self, attachments) -> bool:
+        """Detect if any attachment is likely a Statement of Work (SOW)."""
+        if not attachments:
+            return False
+        
+        try:
+            sow_keywords = ['sow', 'statement of work', 'work statement', 'scope of work']
+            
+            for attachment in attachments:
+                filename = attachment.filename.lower() if attachment.filename else ''
+                description = attachment.description.lower() if hasattr(attachment, 'description') and attachment.description else ''
+                
+                # Check filename and description for SOW keywords
+                for keyword in sow_keywords:
+                    if keyword in filename or keyword in description:
+                        return True
+            
+            return False
+            
+        except Exception as e:
+            logger.warning(f"Error detecting SOW: {e}")
+            return False
+    
+    def _get_user_display_name(self, user) -> Optional[str]:
+        """Get user display name (full name or email fallback)."""
+        if not user:
+            return None
+        
+        try:
+            # Try full name first
+            if hasattr(user, 'full_name') and user.full_name:
+                return user.full_name
+            
+            # Try first + last name
+            if hasattr(user, 'first_name') and hasattr(user, 'last_name'):
+                if user.first_name and user.last_name:
+                    return f"{user.first_name} {user.last_name}"
+                elif user.first_name:
+                    return user.first_name
+            
+            # Fallback to email
+            if hasattr(user, 'email') and user.email:
+                return user.email
+            
+            return None
+            
+        except Exception as e:
+            logger.warning(f"Error getting user display name: {e}")
+            return None
+    
+    def _is_proposal_overdue(self, workflow_run) -> bool:
+        """Check if proposal is overdue based on workflow SLA."""
+        if not workflow_run:
+            return False
+        
+        try:
+            from datetime import datetime, timezone, timedelta
+            
+            # Define SLA based on proposal amount or status
+            # This is a simple implementation - could be more sophisticated
+            sla_hours = 72  # Default 3 days SLA
+            
+            if workflow_run.status in ['completed', 'approved', 'rejected']:
+                return False  # Not overdue if completed
+            
+            if workflow_run.created_at:
+                sla_deadline = workflow_run.created_at + timedelta(hours=sla_hours)
+                return datetime.now(timezone.utc) > sla_deadline
+            
+            return False
+            
+        except Exception as e:
+            logger.warning(f"Error checking if proposal is overdue: {e}")
+            return False

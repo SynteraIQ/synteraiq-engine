@@ -26,7 +26,7 @@ class CurrentUser(BaseModel):
     first_name: str
     last_name: str
     account_id: UUID  # Required - every user must belong to an account
-    # workspace_id removed - users belong to accounts, workspace access via WorkspaceMembership
+    workspace_id: Optional[UUID] = None  # Default workspace for the user
     role: Optional[str]  # Primary role
     roles: List[str] = []
     permissions: List[str] = []
@@ -34,12 +34,14 @@ class CurrentUser(BaseModel):
 security = HTTPBearer()
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session: AsyncSession = Depends(get_async_session)
 ) -> CurrentUser:
     """
-    Get current user from JWT token.
+    Get current user from JWT token with workspace information.
     
-    Returns CurrentUser object with user information from token payload.
+    Returns CurrentUser object with user information from token payload 
+    and default workspace ID from database.
     """
     try:
         token = credentials.credentials
@@ -60,15 +62,30 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         
+        user_id = UUID(payload.get("sub") or payload.get("user_id"))
+        
+        # Get user's default workspace ID
+        workspace_id = None
+        try:
+            stmt = select(WorkspaceMembership.workspace_id).where(
+                WorkspaceMembership.user_id == user_id
+            ).limit(1)
+            result = await session.execute(stmt)
+            first_result = result.first()
+            workspace_id = first_result[0] if first_result else None
+        except Exception:
+            # If workspace lookup fails, continue without workspace_id
+            workspace_id = None
         
         # Convert payload dict to CurrentUser object
         return CurrentUser(
-            id=UUID(payload.get("sub") or payload.get("user_id")),
+            id=user_id,
             email=payload.get("email", ""),
             username=payload.get("username"),
             first_name=payload.get("first_name", ""),
             last_name=payload.get("last_name", ""),
             account_id=UUID(payload["account_id"]),
+            workspace_id=workspace_id,
             role=payload.get("role"),
             roles=payload.get("roles", []),
             permissions=payload.get("permissions", [])
@@ -163,6 +180,19 @@ async def get_current_user_with_db(
                     detail="Account not found"
                 )
         
+        # Get user's default workspace ID
+        workspace_id = None
+        try:
+            workspace_stmt = select(WorkspaceMembership.workspace_id).where(
+                WorkspaceMembership.user_id == user.id
+            ).limit(1)
+            workspace_result = await session.execute(workspace_stmt)
+            workspace_first_result = workspace_result.first()
+            workspace_id = workspace_first_result[0] if workspace_first_result else None
+        except Exception:
+            # If workspace lookup fails, continue without workspace_id
+            workspace_id = None
+        
         return CurrentUser(
             id=user.id,
             email=user.email,
@@ -170,6 +200,7 @@ async def get_current_user_with_db(
             first_name=user.first_name,
             last_name=user.last_name,
             account_id=account_id,
+            workspace_id=workspace_id,
             role=payload.get("role", "User"),
             roles=payload.get("roles", ["User"]),
             permissions=payload.get("permissions", [])
