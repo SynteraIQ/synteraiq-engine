@@ -413,3 +413,32 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 return proposal_no
         
         raise ValueError("Could not generate unique proposal number after 10 attempts")
+    
+    async def get_by_id_with_access(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        workspace_id: UUID
+    ) -> Optional[CapExProposal]:
+        """
+        Get proposal with access control verification.
+        
+        Args:
+            proposal_id: Proposal ID
+            account_id: Account ID for multi-tenancy
+            workspace_id: Workspace ID for isolation
+            
+        Returns:
+            CapExProposal if found and accessible, None otherwise
+        """
+        stmt = select(CapExProposal).where(
+            and_(
+                CapExProposal.id == proposal_id,
+                CapExProposal.account_id == account_id,
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.deleted_at.is_(None)
+            )
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()

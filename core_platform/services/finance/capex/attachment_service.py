@@ -9,17 +9,20 @@ import os
 import hashlib
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime, timezone
 from uuid import UUID
 import asyncio
 import aiofiles
-from fastapi import UploadFile, HTTPException, status
+from fastapi import UploadFile
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.exceptions.business import ValidationException, ResourceNotFoundException, DatabaseException
-from sqlalchemy import select
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.base_service import BaseService
+from core_platform.utils.transaction import transactional
+from core_platform.repositories.finance.capex.attachment_repository import AttachmentRepository
+from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
 
 from core_platform.entities.finance.capex.capex_attachment import CapExAttachment
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
@@ -28,8 +31,14 @@ from core_platform.utils.file_utils import get_file_extension, is_safe_file_type
 
 logger = logging.getLogger(__name__)
 
+# Configuration constants
+DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024  # 100MB
+DEFAULT_MAX_TEXT_LENGTH = 500000  # 500KB
+DEFAULT_CHUNK_SIZE = 1024 * 1024  # 1MB
+ALLOWED_EXTENSIONS = [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt", ".csv", ".jpg", ".jpeg", ".png", ".gif", ".bmp"]
 
-class AttachmentService:
+
+class AttachmentService(BaseService):
     """
     Service for handling CapEx proposal attachments with AI processing capabilities.
     
@@ -42,16 +51,20 @@ class AttachmentService:
     """
     
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session)
+        
+        # Initialize repositories
+        self._attachment_repo = AttachmentRepository(session)
+        self._proposal_repo = CapExProposalRepository(session)
         
         # Storage configuration - use relative path within project
         default_storage = os.path.join(os.getcwd(), "public", "uploads", "capex")
         self.base_storage_path = os.environ.get("ATTACHMENT_STORAGE_PATH", default_storage)
-        self.max_file_size = int(os.environ.get("MAX_ATTACHMENT_SIZE", 100 * 1024 * 1024))  # 100MB
-        self.allowed_extensions = os.environ.get("ALLOWED_ATTACHMENT_EXTENSIONS", ".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.gif,.bmp").split(",")
+        self.max_file_size = int(os.environ.get("MAX_ATTACHMENT_SIZE", str(DEFAULT_MAX_FILE_SIZE)))
+        self.allowed_extensions = os.environ.get("ALLOWED_ATTACHMENT_EXTENSIONS", ",".join(ALLOWED_EXTENSIONS)).split(",")
         
         # AI processing configuration
-        self.max_text_length = int(os.environ.get("MAX_EXTRACTED_TEXT_LENGTH", 500000))  # 500KB
+        self.max_text_length = int(os.environ.get("MAX_EXTRACTED_TEXT_LENGTH", str(DEFAULT_MAX_TEXT_LENGTH)))
         self.enable_ai_processing = os.environ.get("ENABLE_AI_PROCESSING", "true").lower() == "true"
         self.enable_virus_scan = os.environ.get("ENABLE_VIRUS_SCAN", "true").lower() == "true"
         self.enable_encryption = os.environ.get("ENABLE_ATTACHMENT_ENCRYPTION", "true").lower() == "true"
@@ -102,6 +115,7 @@ class AttachmentService:
             logger.error(f"❌ Failed to create storage directories: {e}")
             raise
     
+    @transactional()
     async def upload_attachment(
         self, 
         file: UploadFile, 
@@ -111,7 +125,7 @@ class AttachmentService:
         workspace_id: UUID,
         description: Optional[str] = None,
         attachment_type: Optional[str] = None
-    ) -> ServiceResult[CapExAttachment]:
+    ) -> ServiceResult:
         """
         Upload and process an attachment for a CapEx proposal.
         
@@ -232,7 +246,7 @@ class AttachmentService:
         
         # Check file type
         if not is_safe_file_type(file.filename, self.allowed_extensions):
-            raise ValidationException(f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}", "file")
+            raise ValidationException(f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}")
         
         # Verify proposal exists and belongs to workspace
         proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
@@ -241,16 +255,13 @@ class AttachmentService:
         
         # Check if proposal is in editable state
         if proposal.status not in ['draft', 'returned']:
-            raise ValidationException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot add attachments to proposal in {proposal.status} status"
-            )
+            raise ValidationException(f"Cannot add attachments to proposal in {proposal.status} status")
     
     async def _prepare_file_metadata(
         self, 
         file: UploadFile, 
         proposal_id: UUID
-    ) -> Tuple[str, str, str]:
+    ) -> Tuple[str, str, str, str]:
         """Prepare file path, name, and generate checksum"""
         # Generate storage path: public/uploads/capex/{year}/{month}/{proposal_id}/
         now = datetime.now()
@@ -279,7 +290,7 @@ class AttachmentService:
         try:
             async with aiofiles.open(file_path, 'wb') as f:
                 # Read file in chunks to handle large files
-                chunk_size = 1024 * 1024  # 1MB chunks
+                chunk_size = DEFAULT_CHUNK_SIZE
                 while chunk := await file.read(chunk_size):
                     await f.write(chunk)
             
@@ -296,7 +307,7 @@ class AttachmentService:
         await file.seek(0)
         
         # Read file in chunks and update hash
-        chunk_size = 1024 * 1024  # 1MB chunks
+        chunk_size = DEFAULT_CHUNK_SIZE
         while chunk := await file.read(chunk_size):
             sha256_hash.update(chunk)
         
@@ -613,8 +624,8 @@ class AttachmentService:
             if public_url:
                 attachment.storage_url = public_url
             
-            self.session.add(attachment)
-            await self.session.flush()
+            # Use repository to create attachment
+            attachment = await self._attachment_repo.create(attachment)
             
             logger.info(f"Attachment record created: {attachment.id}")
             return attachment
@@ -630,15 +641,9 @@ class AttachmentService:
         workspace_id: UUID
     ) -> Optional[CapExProposal]:
         """Get proposal with access control"""
-        stmt = select(CapExProposal).where(
-            CapExProposal.id == proposal_id,
-            CapExProposal.account_id == account_id,
-            CapExProposal.workspace_id == workspace_id,
-            CapExProposal.deleted_at.is_(None)
+        return await self._proposal_repo.get_by_id_with_access(
+            proposal_id, account_id, workspace_id
         )
-        
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
     
     async def _cleanup_failed_upload(self, file_path: Optional[str]):
         """Clean up files from failed uploads"""
@@ -649,18 +654,12 @@ class AttachmentService:
             except Exception as e:
                 logger.error(f"Failed to cleanup file: {e}")
     
-    async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> ServiceResult[Optional[CapExAttachment]]:
+    async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> ServiceResult:
         """Get attachment with access control"""
-        stmt = select(CapExAttachment).where(
-            CapExAttachment.id == attachment_id,
-            CapExAttachment.account_id == account_id,
-            CapExAttachment.workspace_id == workspace_id,
-            CapExAttachment.deleted_at.is_(None)
-        )
-        
         try:
-            result = await self.session.execute(stmt)
-            attachment = result.scalar_one_or_none()
+            attachment = await self._attachment_repo.get_by_id_with_access(
+                attachment_id, account_id, workspace_id
+            )
             
             if attachment:
                 return ServiceResult.success_result(
@@ -684,18 +683,12 @@ class AttachmentService:
         proposal_id: UUID, 
         account_id: UUID, 
         workspace_id: UUID
-    ) -> ServiceResult[List[CapExAttachment]]:
+    ) -> ServiceResult:
         """List all attachments for a proposal"""
-        stmt = select(CapExAttachment).where(
-            CapExAttachment.proposal_id == proposal_id,
-            CapExAttachment.account_id == account_id,
-            CapExAttachment.workspace_id == workspace_id,
-            CapExAttachment.deleted_at.is_(None)
-        ).order_by(CapExAttachment.uploaded_at.desc())
-        
         try:
-            result = await self.session.execute(stmt)
-            attachments = result.scalars().all()
+            attachments = await self._attachment_repo.find_by_proposal(
+                proposal_id, account_id, workspace_id
+            )
             
             return ServiceResult.success_result(
                 message=f"Found {len(attachments)} attachments",
@@ -712,13 +705,14 @@ class AttachmentService:
                 errors=[f"Database error: {str(e)}"]
             )
     
+    @transactional()
     async def delete_attachment(
         self, 
         attachment_id: UUID, 
         account_id: UUID, 
         workspace_id: UUID,
         deleted_by: UUID
-    ) -> ServiceResult[bool]:
+    ) -> ServiceResult:
         """Soft delete an attachment"""
         try:
             # Get attachment (now returns ServiceResult)
@@ -732,11 +726,8 @@ class AttachmentService:
             attachment = attachment_result.data
             
             # Soft delete
-            attachment.deleted_at = datetime.now(timezone.utc)
-            attachment.deleted_by = deleted_by
-            attachment.delete_reason = "User deletion"
-            
-            await self.session.flush()
+            # Use repository soft delete
+            await self._attachment_repo.soft_delete(attachment, deleted_by)
             logger.info(f"Attachment {attachment_id} soft deleted")
             
             return ServiceResult.success_result(
@@ -761,24 +752,12 @@ class AttachmentService:
         workspace_id: UUID,
         query: str,
         limit: int = 20
-    ) -> ServiceResult[List[CapExAttachment]]:
+    ) -> ServiceResult:
         """Search attachments using full-text search and vector similarity"""
         try:
-            # Full-text search on extracted_text
-            stmt = select(CapExAttachment).where(
-                CapExAttachment.account_id == account_id,
-                CapExAttachment.workspace_id == workspace_id,
-                CapExAttachment.deleted_at.is_(None),
-                CapExAttachment.extracted_text.is_not(None)
-            ).order_by(
-                # Order by text search relevance (PostgreSQL full-text search)
-                CapExAttachment.extracted_text.op('@@')(
-                    f"plainto_tsquery('english', '{query}')"
-                ).desc()
-            ).limit(limit)
-            
-            result = await self.session.execute(stmt)
-            attachments = result.scalars().all()
+            attachments = await self._attachment_repo.search_by_text(
+                account_id, workspace_id, query, limit
+            )
             
             return ServiceResult.success_result(
                 message=f"Found {len(attachments)} attachments matching '{query}'",
@@ -797,6 +776,7 @@ class AttachmentService:
                 errors=[f"Search error: {str(e)}"]
             )
     
+    @transactional()
     async def upload_multiple_attachments(
         self,
         files: List[UploadFile],
@@ -806,7 +786,7 @@ class AttachmentService:
         workspace_id: UUID,
         description: Optional[str] = None,
         attachment_type: Optional[str] = None
-    ) -> ServiceResult[List[CapExAttachment]]:
+    ) -> ServiceResult:
         """
         Upload multiple attachments for a proposal with transaction management.
         
@@ -868,10 +848,9 @@ class AttachmentService:
                     failed_uploads.append(f"{file.filename}: {str(e)}")
                     logger.error(f"Failed to upload file {file.filename}: {e}")
             
-            # Commit all uploads together
+            # Transaction will auto-commit on success
             if uploaded_attachments:
-                await self.session.commit()
-                logger.info(f"All {len(uploaded_attachments)} attachments committed successfully")
+                logger.info(f"All {len(uploaded_attachments)} attachments processed successfully")
             
             # Prepare result
             message = f"Uploaded {len(uploaded_attachments)} of {len(valid_files)} files successfully"
