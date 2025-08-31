@@ -276,7 +276,7 @@ class WorkflowDefinitionService:
             workspace_id=workspace_id,
             name="Budgeted CapEx Approval",
             description="Standard approval workflow for budgeted capital expenditure projects",
-            workflow_type="capex_approval",
+            workflow_type=WORKFLOW_TYPE_CAPEX,
             definition=schema,
             settings={
                 "project_type": "budgeted",
@@ -287,7 +287,7 @@ class WorkflowDefinitionService:
             is_active=True
         )
         
-        return await self.repository.create(definition)
+        return await self._repository.create(definition)
     
     def extract_approval_levels(self, workflow_def: WorkflowDefinition, amount: Decimal) -> List[Dict[str, Any]]:
         """
@@ -320,9 +320,9 @@ class WorkflowDefinitionService:
                     "role": step.get("role_requirements", ["unknown"])[0] if step.get("role_requirements") else "unknown",
                     "name": step.get("name", "Unknown Approval"),
                     "id": step.get("id", "unknown"),
-                    "timeout_hours": step.get("timeout_hours", 48),
+                    "timeout_hours": step.get("timeout_hours", DEFAULT_TIMEOUT_HOURS),
                     "threshold_amount": threshold_amount,
-                    "currency": threshold.get("currency", "USD"),
+                    "currency": threshold.get("currency", DEFAULT_CURRENCY_USD),
                     "required": step.get("required", True)
                 }
                 approval_levels.append(approval_level)
@@ -371,7 +371,7 @@ class WorkflowDefinitionService:
                 and_(
                     WorkflowDefinition.account_id == account_id,
                     WorkflowDefinition.workspace_id == workspace_id,
-                    WorkflowDefinition.workflow_type == "capex_approval",
+                    WorkflowDefinition.workflow_type == WORKFLOW_TYPE_CAPEX,
                     WorkflowDefinition.is_active == True
                 )
             ).order_by(WorkflowDefinition.created_at.desc())
@@ -392,12 +392,12 @@ class WorkflowDefinitionService:
             # Find the most appropriate workflow based on project type
             for workflow in workflows:
                 settings = workflow.settings or {}
-                project_type = settings.get("project_type", "budgeted")
+                project_type = settings.get("project_type", BUDGETED_PROJECT_TYPE)
                 
                 # Match budgeted/unbudgeted projects
-                if is_budgeted and project_type == "budgeted":
+                if is_budgeted and project_type == BUDGETED_PROJECT_TYPE:
                     return workflow
-                elif not is_budgeted and project_type == "unbudgeted":
+                elif not is_budgeted and project_type == UNBUDGETED_PROJECT_TYPE:
                     return workflow
             
             # Fallback to first available workflow
@@ -485,78 +485,4 @@ class WorkflowDefinitionService:
             is_active=True
         )
         
-        return await self.repository.create(definition)
-    
-    async def get_appropriate_workflow(
-        self,
-        account_id: UUID,
-        workspace_id: UUID,
-        amount: Decimal,
-        is_budgeted: bool = True,
-        has_allocated_budget: bool = False,
-        allocated_budget: Optional[Decimal] = None
-    ) -> Optional[WorkflowDefinition]:
-        """
-        Get the appropriate workflow definition based on proposal parameters.
-        
-        Args:
-            account_id: Account ID
-            workspace_id: Workspace ID
-            amount: Proposal amount
-            is_budgeted: Whether the project is budgeted
-            has_allocated_budget: Whether there's allocated budget
-            allocated_budget: The allocated budget amount
-            
-        Returns:
-            The most appropriate workflow definition or None
-        """
-        try:
-            # Query for active workflow definitions in the workspace
-            stmt = select(WorkflowDefinition).where(
-                and_(
-                    WorkflowDefinition.account_id == account_id,
-                    WorkflowDefinition.workspace_id == workspace_id,
-                    WorkflowDefinition.workflow_type == "capex_approval",
-                    WorkflowDefinition.is_active == True
-                )
-            ).order_by(WorkflowDefinition.created_at.desc())
-            
-            result = await self.session.execute(stmt)
-            workflows = result.scalars().all()
-            
-            if not workflows:
-                logger.warning(
-                    "No workflow definitions found",
-                    extra={
-                        "account_id": str(account_id),
-                        "workspace_id": str(workspace_id)
-                    }
-                )
-                return None
-            
-            # Find the most appropriate workflow based on project type
-            for workflow in workflows:
-                settings = workflow.settings or {}
-                project_type = settings.get("project_type", "budgeted")
-                
-                # Match budgeted/unbudgeted projects
-                if is_budgeted and project_type == "budgeted":
-                    return workflow
-                elif not is_budgeted and project_type == "unbudgeted":
-                    return workflow
-            
-            # Fallback to first available workflow
-            return workflows[0]
-            
-        except Exception as e:
-            logger.error(
-                f"Error finding appropriate workflow: {e}",
-                extra={
-                    "account_id": str(account_id),
-                    "workspace_id": str(workspace_id),
-                    "amount": float(amount),
-                    "is_budgeted": is_budgeted
-                },
-                exc_info=True
-            )
-            return None
+        return await self._repository.create(definition)
