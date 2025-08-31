@@ -1042,34 +1042,91 @@ async def submit_proposal(
 ) -> Dict[str, Any]:
     """Submit a proposal for approval workflow."""
     
+    # Log submission start
+    logger.info(
+        f"🚀 WORKFLOW SUBMISSION REQUEST: proposal_id={proposal_id}, user={current_user.email}, "
+        f"account_id={current_user.account_id}, workspace_id={current_user.workspace_id}",
+        extra={
+            "proposal_id": str(proposal_id),
+            "user_id": str(current_user.id),
+            "action": "submit_to_workflow",
+            "request_body": request_body
+        }
+    )
+    
     # Validate submission request
     notes = request_body.get('notes')
+    logger.info(f"🔍 Validating submission notes: {notes}")
     is_valid, validated_data, error_msg = ProposalValidator.validate_submit_proposal(notes)
     if not is_valid:
+        logger.warning(
+            f"❌ VALIDATION FAILED: {error_msg}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "user_id": str(current_user.id),
+                "error": error_msg
+            }
+        )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"message": error_msg, "code": "VALIDATION_ERROR"}
         )
     
     # Get user's default workspace
+    logger.info(f"🏢 Getting user's default workspace...")
     workspace_id = await get_user_default_workspace(current_user, session)
     if not workspace_id:
+        logger.error(
+            f"❌ USER HAS NO WORKSPACE: user_id={current_user.id}",
+            extra={"user_id": str(current_user.id)}
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User has no workspace access"
         )
+    logger.info(f"✅ Workspace found: {workspace_id}")
     
     # Get proposal
+    logger.info(f"📄 Fetching proposal details...")
     service = CapExProposalService(session)
     proposal = await service.get_proposal(proposal_id, workspace_id, session=session)
     
     if not proposal:
+        logger.error(
+            f"❌ PROPOSAL NOT FOUND: proposal_id={proposal_id}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "workspace_id": str(workspace_id)
+            }
+        )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"message": "Proposal not found", "code": "NOT_FOUND"}
         )
     
+    logger.info(
+        f"✅ Proposal fetched: {proposal.proposal_no} - {proposal.name}, "
+        f"Amount: {proposal.amount}, Category: {proposal.category}, Status: {proposal.status}",
+        extra={
+            "proposal_no": proposal.proposal_no,
+            "proposal_name": proposal.name,
+            "amount": float(proposal.amount) if proposal.amount else 0,
+            "category": proposal.category,
+            "current_status": proposal.status
+        }
+    )
+    
     # Submit to workflow
+    logger.info(
+        f"🔄 SUBMITTING TO WORKFLOW SERVICE: proposal_no={proposal.proposal_no}",
+        extra={
+            "proposal_id": str(proposal_id),
+            "proposal_no": proposal.proposal_no,
+            "user_id": str(current_user.id),
+            "workspace_id": str(workspace_id)
+        }
+    )
+    
     workflow_service = WorkflowSubmissionService(session)
     result = await workflow_service.submit_proposal_to_workflow(
         proposal=proposal,
@@ -1079,11 +1136,43 @@ async def submit_proposal(
         notes=validated_data['notes']
     )
     
+    logger.info(
+        f"📋 Workflow submission result: success={result.success}, message={result.message}",
+        extra={
+            "proposal_id": str(proposal_id),
+            "success": result.success,
+            "result_message": result.message,
+            "result_data": result.data,
+            "result_metadata": result.metadata
+        }
+    )
+    
     if not result.success:
+        logger.error(
+            f"❌ WORKFLOW SUBMISSION FAILED: {result.message}",
+            extra={
+                "proposal_id": str(proposal_id),
+                "errors": result.errors,
+                "metadata": result.metadata
+            }
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"message": "Failed to submit proposal", "code": "SUBMISSION_FAILED"}
         )
+    
+    logger.info(
+        f"✅ WORKFLOW SUBMISSION SUCCESS: proposal_no={proposal.proposal_no}, "
+        f"workflow_run_id={result.data.get('workflow_run_id') if result.data else 'N/A'}",
+        extra={
+            "proposal_id": str(proposal_id),
+            "proposal_no": proposal.proposal_no,
+            "workflow_run_id": str(result.data.get('workflow_run_id')) if result.data else None,
+            "steps_created": result.data.get('steps_created') if result.data else 0,
+            "action": "submit_to_workflow",
+            "success": True
+        }
+    )
     
     return CapExProposalMapper.to_response_dict(proposal)
 

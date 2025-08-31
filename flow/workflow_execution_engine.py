@@ -81,12 +81,20 @@ class WorkflowService:
     
     async def initialize(self):
         """Initialize the workflow service."""
+        logger.info("="*80)
+        logger.info("🔧 INITIALIZING WORKFLOW EXECUTION ENGINE")
+        logger.info("="*80)
+        
         try:
+            logger.info("🌌 Attempting to connect to Temporal...")
             self.temporal_client = await get_temporal_client()
-            logger.info("Workflow service initialized with Temporal client")
+            logger.info("✅ Workflow service initialized with Temporal client")
+            logger.info("🔗 Temporal UI: http://localhost:8233")
         except Exception as e:
-            logger.warning(f"Running without Temporal: {e}")
+            logger.warning(f"⚠️ Running without Temporal (local execution mode): {e}")
             self.temporal_client = None
+        
+        logger.info("="*80)
     
     async def start_workflow_run(
         self,
@@ -239,7 +247,7 @@ class WorkflowService:
                 
                 self.session.add(workflow_run_entity)
                 await self.session.flush()
-                logger.info(f"Persisted workflow run {run_id} to database")
+                logger.info(f"💾 Persisted workflow run {run_id} to database")
             
             # Create in-memory workflow run for compatibility
             workflow_run = WorkflowRun(
@@ -942,11 +950,17 @@ class WorkflowService:
         context: Dict[str, Any]
     ) -> str:
         """Launch workflow using Temporal."""
+        logger.info(f"🌌 Preparing Temporal workflow for run_id: {run_id}")
         workflow_input = {
             "workflow_run_id": run_id,
             "workflow_definition": workflow_def.to_dict(),
             "context": context
         }
+        
+        logger.info(f"🚀 Calling Temporal client.start_workflow...")
+        logger.info(f"  - Workflow ID: workflow-{run_id}")
+        logger.info(f"  - Task Queue: flow-workflows")
+        logger.info(f"  - Workflow Class: ConductorWorkflow")
         
         handle = await self.temporal_client.start_workflow(
             ConductorWorkflow.run,
@@ -954,6 +968,8 @@ class WorkflowService:
             id=f"workflow-{run_id}",
             task_queue="flow-workflows"
         )
+        
+        logger.info(f"✅ Temporal workflow handle created: {handle.id}")
         
         # Store handle for later use
         self._temporal_handles[run_id] = handle
@@ -967,6 +983,7 @@ class WorkflowService:
         context: Dict[str, Any]
     ):
         """Execute workflow locally (MVP fallback when Temporal not available)."""
+        logger.info(f"🎭 LOCAL WORKFLOW EXECUTION STARTED: {run_id}")
         try:
             workflow_run = self._active_runs[run_id]
             step_runs = self._step_runs[run_id]

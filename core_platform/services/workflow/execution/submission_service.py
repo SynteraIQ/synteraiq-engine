@@ -63,42 +63,54 @@ class WorkflowSubmissionService(BaseService):
             Dictionary with workflow submission results
         """
         logger.info("="*80)
-        logger.info(f"WORKFLOW SUBMISSION START - Proposal: {proposal.id}")
-        logger.info(f"Proposal: {proposal.proposal_no} - {proposal.name}")
-        logger.info(f"Amount: {proposal.amount}, Category: {proposal.category}")
+        logger.info(f"🏁 WORKFLOW SUBMISSION START - Proposal: {proposal.id}")
+        logger.info(f"📄 Proposal: {proposal.proposal_no} - {proposal.name}")
+        logger.info(f"💰 Amount: {proposal.amount} Lacs, Category: {proposal.category}")
+        logger.info(f"👤 Submitted by: user_id={current_user_id}")
+        logger.info(f"🏢 Workspace: {workspace_id}, Account: {account_id}")
+        logger.info(f"📝 Notes: {notes or 'No notes provided'}")
         logger.info("="*80)
         
         try:
             # 1. Get or create workflow definition
+            logger.info(f"🔍 [STEP 1/4] Getting or creating workflow definition...")
             workflow_def = await self._get_or_create_workflow_definition(
                 proposal, workspace_id, account_id, current_user_id
             )
+            logger.info(f"✅ Workflow definition ready: {workflow_def.id} - {workflow_def.name}")
             
             # 2. Create workflow run
+            logger.info(f"🎯 [STEP 2/4] Creating workflow run record...")
             workflow_run = await self._create_workflow_run(
                 workflow_def, proposal, current_user_id, account_id, workspace_id, notes
             )
+            logger.info(f"✅ Workflow run created: {workflow_run.id} (Run #{workflow_run.run_number})")
             
             # 3. Create step runs
+            logger.info(f"📋 [STEP 3/4] Creating workflow step runs...")
             step_count = await self._create_step_runs(
                 workflow_def, workflow_run, proposal, current_user_id, account_id, workspace_id
             )
+            logger.info(f"✅ Created {step_count} step runs for workflow execution")
             
             # 4. Update proposal with workflow information
+            logger.info(f"🔄 [STEP 4/4] Updating proposal with workflow information...")
             await self._update_proposal_for_workflow(
                 proposal, workflow_def, workflow_run, current_user_id, notes
             )
+            logger.info(f"✅ Proposal updated: status='{proposal.status}', locked={proposal.is_locked}")
             
             # Commit all changes
             await self.session.flush()
             
             logger.info("="*80)
-            logger.info(f"WORKFLOW SUBMISSION COMPLETE")
-            logger.info(f"  Workflow Definition: {workflow_def.id}")
-            logger.info(f"  Workflow Run: {workflow_run.id}")
-            logger.info(f"  Steps Created: {step_count}")
-            logger.info(f"  Proposal Status: {proposal.status}")
-            logger.info(f"  Is Locked: {proposal.is_locked}")
+            logger.info(f"🎆 WORKFLOW SUBMISSION COMPLETE")
+            logger.info(f"🏭 Workflow Definition: {workflow_def.id} - {workflow_def.name}")
+            logger.info(f"🎯 Workflow Run: {workflow_run.id} (Run #{workflow_run.run_number})")
+            logger.info(f"📋 Steps Created: {step_count}")
+            logger.info(f"📄 Proposal Status: {proposal.status}")
+            logger.info(f"🔒 Is Locked: {proposal.is_locked}")
+            logger.info(f"⏱️ Next Step: Temporal workflow orchestration (if enabled)")
             logger.info("="*80)
             
             result_data = {

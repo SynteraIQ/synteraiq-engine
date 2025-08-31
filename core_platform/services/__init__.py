@@ -18,14 +18,14 @@ BaseService and provide consistent patterns for:
 
 Usage:
     from core_platform.services import UserService, AccountService
-    
+
     # Create service instance
     user_service = UserService(
         session=db_session,
         current_user_id=authenticated_user_id,
         request_id=request_id
     )
-    
+
     # Use service methods
     user, password = await user_service.create_user(
         email="user@example.com",
@@ -46,7 +46,6 @@ from .core.permission_service import PermissionService
 # System service imports
 from .audit_service import AuditService, AuditSeverity, AuditMaintenanceService
 # from .cleanup_service import CleanupService  # Removed - will implement with entity-specific audit tables
-from .health_check_service import HealthCheckService
 
 # Service infrastructure imports
 from .service_factory import ServiceFactory, get_service_factory
@@ -66,28 +65,25 @@ from .service_config import (
 __all__ = [
     # Base class
     "BaseService",
-    
+
     # Core services
     "AuthService",
     "AccountService",
     "UserService",
     "WorkspaceService",
-    
+
     # RBAC services
     "PermissionService",
-    
+
     # Membership management
     "MembershipService",
-    
+
     # System services
     "AuditService",
     "AuditSeverity",
     "AuditMaintenanceService",
-    # "CleanupService",  # Removed - will implement with entity-specific audit tables
-    "HealthCheckService",
-    # "HealthStatus",  # May not exist
-    # "ComponentHealth",  # May not exist
-    
+
+
     # Service infrastructure
     "ServiceFactory",
     "ServiceRegistry",
@@ -95,7 +91,7 @@ __all__ = [
     "ServiceLifecycle",
     "ServiceConfiguration",
     "Environment",
-    
+
     # Configuration classes
     "ServiceConfigBase",
     "UserServiceConfig",
@@ -103,7 +99,7 @@ __all__ = [
     "AuditServiceConfig",
     "DatabaseConfig",
     "CacheConfig",
-    
+
     # Helper functions
     "get_service_factory",
     "get_service_registry",
