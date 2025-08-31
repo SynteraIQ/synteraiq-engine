@@ -457,6 +457,14 @@ async def bulk_create_projects(
         401: If not authenticated
         403: If no account associated
     """
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = AOPProjectService(session)
 
     # Convert to format expected by service
@@ -541,6 +549,14 @@ async def get_project_statistics(
         401: If not authenticated
         403: If no account associated
     """
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     service = AOPProjectService(session)
     stats = await service.get_project_statistics(
         account_id=current_user.account_id,
@@ -608,6 +624,14 @@ async def get_project_metadata(
         401: If not authenticated
         403: If no account associated
     """
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+    
     # Initialize service
     service = AOPProjectService(session)
     
@@ -677,6 +701,14 @@ async def upload_excel(
     """
     # Check permissions using centralized handler
     await perms.require("aop.create")
+    
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
     
     # Validate form data using centralized validator
     if fiscal_year:
@@ -812,6 +844,15 @@ async def get_upload_history(
         AOPUploadHistoryListResponse with history records and statistics
     """
     logger.info(f"Fetching upload history for account {current_user.account_id}")
+    
+    # Use provided workspace_id or get user's default workspace
+    if not workspace_id:
+        workspace_id = await get_user_default_workspace(current_user, session)
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User has no workspace access"
+            )
     
     # Create service instance
     upload_service = AOPUploadService(session)
