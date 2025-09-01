@@ -4,7 +4,7 @@ AOP Upload History Repository
 Data access layer for AOP Upload History entities.
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from uuid import UUID
 from datetime import datetime, timedelta
 
@@ -27,33 +27,41 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
         account_id: UUID,
         limit: int = 10,
         offset: int = 0,
-        workspace_id: Optional[UUID] = None
-    ) -> List[AOPUploadHistory]:
+        workspace_id: Optional[UUID] = None,
+        search: Optional[str] = None
+    ) -> Tuple[List[AOPUploadHistory], int, int]:
         """
-        Get upload history for an account with pagination.
+        Get upload history for an account with pagination using BaseRepository pattern.
         
         Args:
             account_id: Account UUID
             limit: Maximum records to return
             offset: Number of records to skip
             workspace_id: Optional workspace filter
+            search: Optional search string for filename
             
         Returns:
-            List of AOPUploadHistory records
+            Tuple of (history records, total count, total pages)
         """
-        stmt = select(AOPUploadHistory).where(
-            AOPUploadHistory.account_id == account_id
+        # Build filters
+        filters = {"account_id": account_id}
+        if workspace_id:
+            filters["workspace_id"] = workspace_id
+        
+        # Calculate page from offset
+        page = (offset // limit) + 1 if limit > 0 else 1
+        
+        # Use BaseRepository's find_with_pagination
+        items, total, pages = await self.find_with_pagination(
+            page=page,
+            page_size=limit,
+            filters=filters,
+            search=search,
+            search_fields=["filename", "original_filename"] if search else None,
+            order_by=["-uploaded_at"]
         )
         
-        if workspace_id:
-            stmt = stmt.where(AOPUploadHistory.workspace_id == workspace_id)
-        
-        stmt = stmt.order_by(
-            desc(AOPUploadHistory.uploaded_at)
-        ).limit(limit).offset(offset)
-        
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        return items, total, pages
     
     async def get_total_count(
         self,
@@ -61,7 +69,7 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
         workspace_id: Optional[UUID] = None
     ) -> int:
         """
-        Get total count of upload history records.
+        Get total count of upload history records using BaseRepository pattern.
         
         Args:
             account_id: Account UUID
@@ -70,15 +78,12 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
         Returns:
             Total count of records
         """
-        stmt = select(func.count(AOPUploadHistory.id)).where(
-            AOPUploadHistory.account_id == account_id
-        )
-        
+        # Use BaseRepository's count method
+        filters = {"account_id": account_id}
         if workspace_id:
-            stmt = stmt.where(AOPUploadHistory.workspace_id == workspace_id)
+            filters["workspace_id"] = workspace_id
         
-        result = await self.session.execute(stmt)
-        return result.scalar() or 0
+        return await self.count(**filters)
     
     async def get_recent_uploads(
         self,
@@ -121,7 +126,7 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
         limit: int = 10
     ) -> List[AOPUploadHistory]:
         """
-        Get upload history by status.
+        Get upload history by status using BaseRepository pattern.
         
         Args:
             account_id: Account UUID
@@ -131,17 +136,12 @@ class AOPUploadHistoryRepository(BaseRepository[AOPUploadHistory]):
         Returns:
             List of AOPUploadHistory records with specified status
         """
-        stmt = select(AOPUploadHistory).where(
-            and_(
-                AOPUploadHistory.account_id == account_id,
-                AOPUploadHistory.status == status
-            )
-        ).order_by(
-            desc(AOPUploadHistory.uploaded_at)
-        ).limit(limit)
-        
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        # Use BaseRepository's find_many method
+        return await self.find_many(
+            filters={"account_id": account_id, "status": status},
+            limit=limit,
+            order_by=["-uploaded_at"]
+        )
     
     async def get_upload_stats(
         self,

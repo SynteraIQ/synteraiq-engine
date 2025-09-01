@@ -30,6 +30,7 @@ from core_platform.constants import (
 )
 from core_platform.entities.core import Account, Workspace
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
+from core_platform.repositories.finance.capex.aop_upload_history import AOPUploadHistoryRepository
 from core_platform.utils import service_transaction, TransactionMode
 # AOPProjectYearRepository not yet implemented - will be added when needed
 from core_platform.repositories.core.workspace import WorkspaceRepository
@@ -56,10 +57,10 @@ class AOPUploadService(BaseService):
         super().__init__(session)
         self._project_repo = AOPProjectRepository(session)
         # self._year_repo = AOPProjectYearRepository(session)  # Not yet implemented
+        self._history_repo = AOPUploadHistoryRepository(session)
         self._workspace_repo = WorkspaceRepository(session)
         # self.finance_config = get_finance_config_service(session)  # Not yet implemented
         self._existing_projects: Set[str] = set()
-    
         self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
         self._base_currency: Optional[str] = None
     
@@ -964,8 +965,8 @@ class AOPUploadService(BaseService):
         from core_platform.entities.core import User
         from sqlalchemy import select
         
-        # Get history records
-        history_records = await self._history_repo.get_history_by_account(
+        # Get history records using BaseRepository pattern (returns tuple)
+        history_records, total_count, total_pages = await self._history_repo.get_history_by_account(
             account_id=account_id,
             limit=limit,
             offset=offset,
@@ -988,12 +989,6 @@ class AOPUploadService(BaseService):
                     record.uploader_name = "Unknown User"
                     record.uploader_email = None
         
-        # Get total count for pagination
-        total_count = await self._history_repo.get_total_count(
-            account_id=account_id,
-            workspace_id=workspace_id
-        )
-        
         # Get statistics
         stats = await self._history_repo.get_upload_stats(
             account_id=account_id,
@@ -1004,6 +999,7 @@ class AOPUploadService(BaseService):
             history_data = {
                 'history': history_records,
                 'total': total_count,
+                'total_pages': total_pages,
                 'limit': limit,
                 'offset': offset,
                 'stats': stats
@@ -1015,6 +1011,7 @@ class AOPUploadService(BaseService):
                 metadata={
                     "account_id": str(account_id),
                     "total_count": total_count,
+                    "total_pages": total_pages,
                     "pagination": {
                         "limit": limit,
                         "offset": offset,
