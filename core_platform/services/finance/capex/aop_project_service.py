@@ -114,8 +114,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 
             # Check for duplicate project number using repository
             existing = await self._project_repo.find_by_project_no(
-                account_id,
-                project_data['project_no']
+                project_data['project_no'],  # project_no first
+                account_id                    # account_id second
             )
             if existing:
                 self.service_logger.log_business_rule_violation(
