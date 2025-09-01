@@ -6,9 +6,20 @@ env:
 
 tasks:
   # Main development commands
+  dev:fast:
+    desc: "Start development server without validation (fastest startup)"
+    deps: [services:up]
+    cmds:
+      - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
+      - |
+        echo "🚀 Starting API Gateway (no validation)..."
+        echo "📚 Docs: http://localhost:8000/docs"
+        echo "🔐 Test: test@example.com / Test@123"
+        ./venv/bin/python run_api_gateway.py
+
   dev:
-    desc: "Start development server (type checks, validates imports, auto-runs migrations)"
-    deps: [services:up, compile]
+    desc: "Start development server (auto-runs migrations)"
+    deps: [services:up]
     cmds:
       - |
         # Check if virtual environment exists
