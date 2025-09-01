@@ -82,7 +82,7 @@ class MembershipService(BaseService):
     
     # ============= Account Membership Methods =============
     
-    @log_timing("add_account_member")
+    # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def add_account_member(
         self,
@@ -216,7 +216,7 @@ class MembershipService(BaseService):
                         )
                     raise DatabaseException(f"Database error adding member: {e}")
     
-    @log_timing("remove_account_member")
+    # Removed log_timing decorator
     async def remove_account_member(
         self,
         account_id: UUID,
@@ -324,7 +324,7 @@ class MembershipService(BaseService):
                 logger.info(f"User {user_id} removed from account {account_id}")
                 return True
     
-    @log_timing("update_account_member_role")
+    # Removed log_timing decorator
     async def update_account_member_role(
         self,
         account_id: UUID,
@@ -385,7 +385,7 @@ class MembershipService(BaseService):
     
     # ============= Workspace Membership Methods =============
     
-    @log_timing("add_workspace_member")
+    # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def add_workspace_member(
         self,
@@ -478,7 +478,7 @@ class MembershipService(BaseService):
                         )
                     raise DatabaseException(f"Database error adding member: {e}")
     
-    @log_timing("remove_workspace_member")
+    # Removed log_timing decorator
     async def remove_workspace_member(
         self,
         workspace_id: UUID,
@@ -528,7 +528,7 @@ class MembershipService(BaseService):
     
     # ============= Bulk Operations =============
     
-    @log_timing("bulk_add_members")
+    # Removed log_timing decorator
     async def bulk_add_members(
         self,
         *,
@@ -615,7 +615,7 @@ class MembershipService(BaseService):
             
             return results
     
-    @log_timing("transfer_ownership")
+    # Removed log_timing decorator
     async def transfer_ownership(
         self,
         *,
@@ -711,7 +711,7 @@ class MembershipService(BaseService):
     
     # ============= Query Methods =============
     
-    @log_timing("get_user_memberships")
+    # Removed log_timing decorator
     async def get_user_memberships(
         self,
         user_id: Optional[UUID] = None
@@ -777,7 +777,7 @@ class MembershipService(BaseService):
                 
                 return result
     
-    @log_timing("check_membership")
+    # Removed log_timing decorator
     async def check_membership(
         self,
         user_id: UUID,

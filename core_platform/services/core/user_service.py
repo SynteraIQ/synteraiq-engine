@@ -117,7 +117,7 @@ class UserService(BaseService):
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
     
-    # @log_timing("create_user_clean")
+    # # Removed log_timing decorator
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new user using clean architecture patterns.
@@ -231,7 +231,7 @@ class UserService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
     
-    # @log_timing("get_user_clean")
+    # # Removed log_timing decorator
     async def get_by_id(self, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get user by ID using clean architecture patterns.
@@ -288,7 +288,7 @@ class UserService(BaseService):
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
     
-    # @log_timing("update_user_clean")
+    # # Removed log_timing decorator
     async def update(self, user_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update user using clean architecture patterns.
@@ -353,7 +353,7 @@ class UserService(BaseService):
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
     
-    # @log_timing("authenticate_clean")
+    # # Removed log_timing decorator
     async def authenticate(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Authenticate user using clean architecture patterns.
@@ -446,7 +446,7 @@ class UserService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
     
-    # @log_timing("search_users_clean")
+    # # Removed log_timing decorator
     async def search(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Search users using clean architecture patterns.
@@ -609,7 +609,7 @@ class UserService(BaseService):
     
     # ---------- User Creation ----------
     
-    # @log_timing("create_user_simple")
+    # # Removed log_timing decorator
     async def create_user_simple(
         self,
         *,
@@ -653,7 +653,7 @@ class UserService(BaseService):
             await ctx.commit()
             return user
     
-    # @log_timing("create_user")
+    # # Removed log_timing decorator
     async def create_user(
         self,
         session: AsyncSession,  # Required session parameter
@@ -942,7 +942,7 @@ class UserService(BaseService):
     
     # ---------- User Authentication ----------
     
-    # @log_timing("authenticate_user")
+    # # Removed log_timing decorator
     @audit_security("USER_LOGIN")
     async def authenticate_user(
         self,
@@ -1173,7 +1173,7 @@ class UserService(BaseService):
     
     # ---------- User Updates ----------
     
-    # @log_timing("update_user")
+    # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def update_user(
         self,
@@ -1243,7 +1243,7 @@ class UserService(BaseService):
                 
                 return user
     
-    # @log_timing("change_password")
+    # # Removed log_timing decorator
     async def change_password(
         self,
         *,
@@ -1303,7 +1303,7 @@ class UserService(BaseService):
     
     # ---------- User Queries ----------
     
-    # @log_timing("get_user_by_email")
+    # # Removed log_timing decorator
     async def get_user_by_email(
         self,
         *,
@@ -1327,7 +1327,7 @@ class UserService(BaseService):
                 user_repo = UserRepository(ctx.session)
                 return await user_repo.get_by_email(email)
     
-    # @log_timing("get_user_by_id")
+    # # Removed log_timing decorator
     async def get_user_by_id(
         self,
         user_id: UUID,
@@ -1351,7 +1351,7 @@ class UserService(BaseService):
                 user_repo = UserRepository(ctx.session)
                 return await user_repo.get_by_id(user_id)
     
-    # @log_timing("search_users")
+    # # Removed log_timing decorator
     async def search_users(
         self,
         *,
@@ -1401,7 +1401,7 @@ class UserService(BaseService):
     
     # ---------- User Status Management ----------
     
-    # @log_timing("suspend_user")
+    # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def suspend_user(
         self,
@@ -1458,7 +1458,7 @@ class UserService(BaseService):
                     
                     return user
     
-    # @log_timing("reactivate_user")
+    # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def reactivate_user(
         self,
@@ -1517,7 +1517,7 @@ class UserService(BaseService):
     
     # ---------- User Management Methods ----------
     
-    # @log_timing("list_users")
+    # # Removed log_timing decorator
     async def list_users(
         self,
         account_id: UUID,
@@ -1615,7 +1615,7 @@ class UserService(BaseService):
                 metadata={"account_id": str(account_id)}
             )
     
-    # @log_timing("soft_delete_user")
+    # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def soft_delete_user(
         self,
@@ -1656,7 +1656,7 @@ class UserService(BaseService):
                     logger.info(f"User soft deleted: {user_id}")
                     return True
     
-    # @log_timing("update_user_simple")
+    # # Removed log_timing decorator
     async def update_user_simple(
         self,
         user_id: UUID,
@@ -1708,7 +1708,7 @@ class UserService(BaseService):
                     logger.info(f"User updated: {user_id}")
                     return user
     
-    # @log_timing("change_password_simple")
+    # # Removed log_timing decorator
     async def change_password_simple(
         self,
         user_id: UUID,
