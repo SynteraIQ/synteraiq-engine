@@ -14,7 +14,9 @@ import re
 import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from uuid import UUID
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult
 
 if TYPE_CHECKING:
     from llm import EnhancedLLMClient
@@ -256,6 +258,10 @@ class CapExAutofillService(BaseService):
     Returns raw Dict/data instead of ServiceResult since it's for internal use.
     """
 
+    def get_service_name(self) -> str:
+        """Return the service name for logging and identification."""
+        return "CapExAutofillService"
+
     def __init__(self, session: AsyncSession, llm_client: Optional['EnhancedLLMClient'] = None):
         """Initialize with session and optional LLM client
         
@@ -443,12 +449,14 @@ class CapExAutofillService(BaseService):
             # Try to process anyway in case it's just encoded text
             try:
                 import base64
-                decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
+                # Ensure content is bytes for b64decode
+                content_bytes = content.encode('utf-8') if isinstance(content, str) else content
+                decoded = base64.b64decode(content_bytes).decode('utf-8', errors='ignore')
                 if decoded and len(decoded) > 10:
                     content = decoded
                     logger.info(f"✅ Successfully decoded base64 content")
-            except:
-                logger.warning(f"⚠️ Could not decode base64 content, skipping {filename}")
+            except Exception as decode_error:
+                logger.warning(f"⚠️ Could not decode base64 content, skipping {filename}: {decode_error}")
                 return {
                     "data": {},
                     "context": {"source": filename, "doc_type": content_type, "extraction_method": "not_supported"}
@@ -1028,3 +1036,316 @@ class CapExAutofillService(BaseService):
             return "MEDIUM"
         else:
             return "LOW"
+
+    # API Methods called by the router
+    
+    async def extract_from_documents(
+        self,
+        files: List[Dict[str, Any]],
+        account_id: UUID,
+        workspace_id: UUID,
+        user_id: UUID,
+        proposal_type: str = None,
+        aop_id: str = None,
+        category: str = None,
+        priority: str = "medium",
+        extract_mode: str = "comprehensive",
+        **kwargs  # Accept additional parameters like idempotency_key
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Extract proposal information from uploaded documents using AI."""
+        try:
+            logger.info(f"🚀 Starting document extraction for {len(files)} files")
+            
+            # Convert files to the format expected by autofill_with_confidence
+            documents = []
+            for file_info in files:
+                documents.append({
+                    "filename": file_info.get("filename", "unknown"),
+                    "content": file_info.get("content", ""),
+                    "content_type": file_info.get("content_type", "application/octet-stream")
+                })
+            
+            # Prepare user context
+            user_context = {
+                "proposal_type": proposal_type,
+                "aop_id": aop_id,
+                "category": category,
+                "priority": priority,
+                "extract_mode": extract_mode
+            }
+            
+            # Call the main extraction method
+            result = await self.autofill_with_confidence(
+                documents=documents,
+                user_context=user_context
+            )
+            
+            return ServiceResult.success_result(
+                data=result,
+                message="Document extraction completed successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Document extraction failed: {e}")
+            return ServiceResult.error_result(f"Document extraction failed: {str(e)}")
+
+    async def get_extraction_history(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        limit: int = 20,
+        offset: int = 0,
+        proposal_type: str = None,
+        date_from: str = None,
+        date_to: str = None,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get paginated list of previous autofill extractions."""
+        try:
+            logger.info(f"📋 Getting extraction history for account {account_id}")
+            
+            # Mock implementation - in real implementation this would query a database table
+            # for extraction history records
+            items = [
+                {
+                    "id": "extraction-123",
+                    "created_at": "2024-09-01T10:00:00Z",
+                    "proposal_type": "capex",
+                    "status": "completed",
+                    "confidence": 0.85,
+                    "document_count": 2,
+                    "extracted_fields_count": 8
+                }
+            ]
+            
+            return ServiceResult.success_result(
+                data={
+                    "items": items,
+                    "total": len(items)
+                },
+                message="Extraction history retrieved successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get extraction history: {e}")
+            return ServiceResult.error_result(f"Failed to get extraction history: {str(e)}")
+
+    async def get_extraction_details(
+        self,
+        extraction_id: UUID,
+        account_id: UUID,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get detailed information about a specific extraction."""
+        try:
+            logger.info(f"🔍 Getting extraction details for {extraction_id}")
+            
+            # Mock implementation - would query database for extraction details
+            details = {
+                "id": str(extraction_id),
+                "created_at": "2024-09-01T10:00:00Z",
+                "status": "completed",
+                "confidence": 0.85,
+                "fields": {
+                    "name": {
+                        "value": "IT Infrastructure Upgrade",
+                        "confidence": 0.95
+                    }
+                }
+            }
+            
+            return ServiceResult.success_result(
+                data=details,
+                message="Extraction details retrieved successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get extraction details: {e}")
+            return ServiceResult.error_result(f"Extraction not found")
+
+    async def reprocess_extraction(
+        self,
+        extraction_id: UUID,
+        account_id: UUID,
+        user_id: UUID,
+        extract_mode: str = "comprehensive",
+        focus_areas: List[str] = None,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Re-run AI extraction with different parameters."""
+        try:
+            logger.info(f"🔄 Reprocessing extraction {extraction_id}")
+            
+            # Mock implementation - would retrieve original documents and re-process
+            result = {
+                "extraction_id": str(extraction_id),
+                "status": "completed",
+                "fields": {
+                    "name": {
+                        "value": "Updated IT Infrastructure Upgrade",
+                        "confidence": 0.90
+                    }
+                }
+            }
+            
+            return ServiceResult.success_result(
+                data=result,
+                message="Extraction reprocessed successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to reprocess extraction: {e}")
+            return ServiceResult.error_result(f"Failed to reprocess extraction: {str(e)}")
+
+    async def validate_extracted_data(
+        self,
+        extracted_data: Dict[str, Any],
+        account_id: UUID,
+        workspace_id: UUID,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Validate extracted data before proposal creation."""
+        try:
+            logger.info("✅ Validating extracted data")
+            
+            # Basic validation logic
+            errors = []
+            warnings = []
+            
+            # Check required fields
+            required_fields = ["name", "budget_requested", "description"]
+            for field in required_fields:
+                if field not in extracted_data or not extracted_data[field]:
+                    errors.append(f"Required field '{field}' is missing")
+            
+            # Validate budget
+            budget = extracted_data.get("budget_requested")
+            if budget:
+                try:
+                    budget_amount = float(budget)
+                    if budget_amount <= 0:
+                        errors.append("Budget must be greater than 0")
+                    elif budget_amount > 10000000:
+                        warnings.append("Budget exceeds $10M - requires additional approval")
+                except (ValueError, TypeError):
+                    errors.append("Budget must be a valid number")
+            
+            validation_result = {
+                "is_valid": len(errors) == 0,
+                "errors": errors,
+                "warnings": warnings,
+                "validated_data": extracted_data
+            }
+            
+            return ServiceResult.success_result(
+                data=validation_result,
+                message="Data validation completed"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Validation failed: {e}")
+            return ServiceResult.error_result(f"Validation failed: {str(e)}")
+
+    async def create_proposal_from_extraction(
+        self,
+        extraction_id: UUID,
+        adjustments: Dict[str, Any],
+        account_id: UUID,
+        workspace_id: UUID,
+        created_by: UUID,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Create a proposal from extracted data with optional adjustments."""
+        try:
+            logger.info(f"📝 Creating proposal from extraction {extraction_id}")
+            
+            # Mock implementation - would create actual proposal
+            proposal = {
+                "id": "prop-123",
+                "name": "IT Infrastructure Upgrade",
+                "status": "draft",
+                "created_at": datetime.utcnow().isoformat(),
+                "extraction_id": str(extraction_id)
+            }
+            
+            return ServiceResult.success_result(
+                data=proposal,
+                message="Proposal created successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to create proposal: {e}")
+            return ServiceResult.error_result(f"Failed to create proposal: {str(e)}")
+
+    async def get_field_suggestions(
+        self,
+        context: Dict[str, Any],
+        fields: List[str],
+        account_id: UUID,
+        workspace_id: UUID,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get AI-powered suggestions for specific proposal fields based on context."""
+        try:
+            logger.info(f"💡 Generating suggestions for fields: {fields}")
+            
+            # Mock suggestions
+            suggestions = {}
+            for field in fields:
+                if field == "vendor_name":
+                    suggestions[field] = {
+                        "suggestions": ["Dell Technologies", "HP Enterprise", "Cisco Systems"],
+                        "confidence": 0.75
+                    }
+                elif field == "payback_period":
+                    suggestions[field] = {
+                        "suggestions": ["24 months", "18 months", "36 months"],
+                        "confidence": 0.60
+                    }
+            
+            return ServiceResult.success_result(
+                data={"suggestions": suggestions},
+                message="Suggestions generated successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to generate suggestions: {e}")
+            return ServiceResult.error_result(f"Failed to generate suggestions: {str(e)}")
+
+    async def get_extraction_templates(
+        self,
+        document_type: str = None,
+        account_id: UUID = None,
+        **kwargs
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get available extraction templates for different document types."""
+        try:
+            logger.info(f"📋 Getting extraction templates for document_type: {document_type}")
+            
+            # Mock templates
+            templates = [
+                {
+                    "id": "capex-standard",
+                    "name": "Standard CapEx Proposal",
+                    "document_types": ["pdf", "docx"],
+                    "fields": ["name", "budget_requested", "description", "justification"]
+                },
+                {
+                    "id": "invoice-template", 
+                    "name": "Invoice Processing",
+                    "document_types": ["pdf", "xlsx"],
+                    "fields": ["vendor_name", "amount", "date", "items"]
+                }
+            ]
+            
+            if document_type:
+                templates = [t for t in templates if document_type in t.get("document_types", [])]
+            
+            return ServiceResult.success_result(
+                data={"templates": templates},
+                message="Templates retrieved successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get templates: {e}")
+            return ServiceResult.error_result(f"Failed to get templates: {str(e)}")

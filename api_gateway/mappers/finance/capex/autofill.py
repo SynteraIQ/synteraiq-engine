@@ -245,3 +245,109 @@ class AutofillMapper:
             return [r for r in risks_value if r and str(r) != 'NOT_FOUND']
         
         return []
+
+    @staticmethod
+    def to_extraction_result_dict(service_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform service extraction result to response dictionary
+        
+        Args:
+            service_data: Raw service result data
+            
+        Returns:
+            Dictionary formatted for API response
+        """
+        if not service_data:
+            return {
+                "fields": {},
+                "metadata": {
+                    "overall_confidence": 0.0,
+                    "extraction_timestamp": datetime.utcnow().isoformat(),
+                    "documents_processed": 0
+                },
+                "suggestions": []
+            }
+        
+        # Transform the service data structure to match expected API response
+        fields = {}
+        service_fields = service_data.get('fields', {})
+        
+        for field_name, field_data in service_fields.items():
+            if isinstance(field_data, dict):
+                fields[field_name] = {
+                    "value": field_data.get('value'),
+                    "confidence": field_data.get('confidence', 0.0),
+                    "confidence_level": field_data.get('confidence_level', 'low'),
+                    "source": field_data.get('source', 'unknown'),
+                    "requires_review": field_data.get('requires_review', True)
+                }
+            else:
+                # Handle simple value format
+                fields[field_name] = {
+                    "value": field_data,
+                    "confidence": 0.5,
+                    "confidence_level": "medium",
+                    "source": "extraction",
+                    "requires_review": True
+                }
+        
+        metadata = service_data.get('metadata', {})
+        suggestions = service_data.get('suggestions', [])
+        
+        return {
+            "fields": fields,
+            "metadata": {
+                "overall_confidence": metadata.get('overall_confidence', 0.0),
+                "confidence_level": metadata.get('confidence_level', 'low'),
+                "fields_requiring_review": metadata.get('fields_requiring_review', []),
+                "high_confidence_fields": metadata.get('high_confidence_fields', []),
+                "low_confidence_fields": metadata.get('low_confidence_fields', []),
+                "extraction_timestamp": metadata.get('extraction_timestamp', datetime.utcnow().isoformat()),
+                "documents_processed": metadata.get('documents_processed', 0),
+                "source_documents": metadata.get('source_documents', [])
+            },
+            "suggestions": suggestions
+        }
+
+    @staticmethod
+    def to_history_item_dict(extraction_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform extraction history item to response dictionary
+        
+        Args:
+            extraction_data: Raw extraction history item
+            
+        Returns:
+            Dictionary formatted for API response
+        """
+        return {
+            "id": extraction_data.get("id"),
+            "created_at": extraction_data.get("created_at"),
+            "proposal_type": extraction_data.get("proposal_type", "capex"),
+            "status": extraction_data.get("status", "completed"),
+            "confidence": extraction_data.get("confidence", 0.0),
+            "document_count": extraction_data.get("document_count", 0),
+            "extracted_fields_count": extraction_data.get("extracted_fields_count", 0)
+        }
+
+    @staticmethod
+    def to_extraction_detail_dict(extraction_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform extraction details to response dictionary
+        
+        Args:
+            extraction_data: Raw extraction details
+            
+        Returns:
+            Dictionary formatted for API response
+        """
+        return {
+            "id": extraction_data.get("id"),
+            "created_at": extraction_data.get("created_at"),
+            "status": extraction_data.get("status", "completed"),
+            "confidence": extraction_data.get("confidence", 0.0),
+            "fields": extraction_data.get("fields", {}),
+            "documents": extraction_data.get("documents", []),
+            "processing_time": extraction_data.get("processing_time"),
+            "error_message": extraction_data.get("error_message")
+        }
