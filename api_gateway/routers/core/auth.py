@@ -338,6 +338,7 @@ async def get_test_token(
         
         # Authenticate through service
         auth_result = await auth_service.authenticate(
+            session=session,
             email=test_email,
             password=test_password,
             account_slug="example-corp"

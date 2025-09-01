@@ -877,6 +877,192 @@ if not definition:
 - Services MUST NOT allow cross-account data access
 - Workspace_id should be validated against user's accessible workspaces
 
+### 9. 🗃️ REPOSITORY PATTERNS (FOLLOW BASEREPOSITORY STANDARDS)
+
+**✅ ESTABLISHED PATTERN - USE THIS FOR ALL REPOSITORIES:**
+
+All repositories extend `BaseRepository` which provides standardized pagination and filtering:
+
+```python
+# ✅ CORRECT - Repository following BaseRepository pattern
+class UserRepository(BaseRepository[User]):
+    async def find_by_account_with_pagination(
+        self,
+        account_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> Tuple[List[User], int, int]:
+        """Returns (items, total_count, total_pages)"""
+        
+        # Build custom query for complex relationships
+        base_stmt = select(User).join(UserRole, User.id == UserRole.user_id).where(
+            UserRole.account_id == account_id
+        ).distinct()
+        
+        # Add filters
+        if status:
+            base_stmt = base_stmt.where(User.status == status)
+        if search:
+            search_term = f"%{search.lower()}%"
+            base_stmt = base_stmt.where(or_(
+                func.lower(User.first_name).contains(search_term),
+                func.lower(User.email).contains(search_term)
+            ))
+            
+        # Execute count and pagination
+        # ... (see UserRepository for full implementation)
+        
+        return users, total, total_pages
+```
+
+**BaseRepository Built-in Methods (USE WHEN POSSIBLE):**
+
+```python
+# For simple pagination without complex joins
+users, total, pages = await user_repo.find_with_pagination(
+    page=page,
+    page_size=page_size,
+    filters={"account_id": account_id, "status": "active"},
+    search="john",
+    search_fields=["first_name", "last_name", "email"],
+    order_by=["created_at", "-updated_at"]
+)
+```
+
+**Repository Rules:**
+
+1. **ALWAYS extend BaseRepository**: `class MyRepository(BaseRepository[MyEntity])`
+2. **Return tuple for pagination**: `(items: List[T], total: int, total_pages: int)`
+3. **Use explicit joins for complex queries**: `User.id == UserRole.user_id`
+4. **Follow consistent parameter patterns**: `page`, `page_size`, `search`, filters as separate params
+5. **Account isolation FIRST**: Always filter by account_id for tenant isolation
+6. **Use BaseRepository methods when possible**: Avoid duplicating pagination logic
+
+**Service Integration Pattern:**
+
+```python
+# ✅ CORRECT - Service using repository pagination
+async def list_users(
+    self,
+    account_id: UUID,
+    *,
+    limit: int = 20,
+    offset: int = 0,
+    search: Optional[str] = None,
+    status: Optional[str] = None,
+    workspace_id: Optional[UUID] = None,
+    request_id: Optional[str] = None,
+) -> ServiceResult[Dict[str, Any]]:
+    try:
+        # Calculate page from offset and limit
+        page = (offset // limit) + 1 if limit > 0 else 1
+        
+        # Use repository pagination
+        users, total, total_pages = await user_repo.find_by_account_with_pagination(
+            account_id=account_id,
+            page=page,
+            page_size=limit,
+            search=search,
+            status=status,
+            workspace_id=workspace_id
+        )
+        
+        # Convert to dict format for response
+        user_list = []
+        for user in users:
+            user_list.append({
+                "id": str(user.id),
+                "email": user.email,
+                # ... other fields
+            })
+        
+        return ServiceResult.success_result(
+            message=f"Found {len(user_list)} users",
+            data={
+                "items": user_list,
+                "total": total
+            },
+            metadata={
+                "pagination": {
+                    "limit": limit,
+                    "offset": offset,
+                    "total": total
+                }
+            }
+        )
+    except Exception as e:
+        return ServiceResult.error_result(...)
+```
+
+**Router Integration with ServiceHandler:**
+
+```python
+# ✅ CORRECT - Router using ServiceHandler with ServiceResult
+@router.get("")
+async def list_users(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: Optional[str] = Query(None),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    handler = ServiceHandler(session, current_user)
+    
+    # Calculate offset for service
+    offset = (page - 1) * page_size
+    
+    service_result = await handler.execute_service(
+        service_class=UserService,
+        method_name="list_users",
+        account_id=current_user.account_id,
+        limit=page_size,
+        offset=offset,
+        search=search
+    )
+    
+    # Handle ServiceResult
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
+        )
+    
+    # Transform using mapper
+    items = []
+    for user_data in service_result.data["items"]:
+        items.append(UserMapper.to_response_dict(user_data))
+    
+    # Calculate pagination metadata
+    total = service_result.data["total"]
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} users",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            }
+        }
+    )
+```
+
+**Key Benefits:**
+- ✅ Consistent pagination across all repositories
+- ✅ Proper tenant isolation with account filtering
+- ✅ ServiceResult pattern for error handling
+- ✅ ServiceHandler integration with clean async/sync separation
+- ✅ Following established BaseRepository standards
+- ✅ Maintainable and testable code
+
 ## 🔒 FROZEN FILES - DO NOT MODIFY
 
 ### /api_gateway/routers/core/auth_router.py
