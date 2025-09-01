@@ -16,7 +16,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.core.permission_service import PermissionService
-from core_platform.services.auth.user_role_service import UserRoleService
+from core_platform.services.core.role_service import RoleService
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.utils.logging import get_logger
@@ -347,12 +347,11 @@ class RoleChecker:
         Raises:
             HTTPException: If doesn't have required role(s)
         """
-        user_role_service = UserRoleService(session)
+        role_service = RoleService(session)
         
         # Get user roles
-        roles_result = await user_role_service.get_user_roles(
-            user_id=current_user.id,
-            account_id=current_user.account_id
+        roles_result = await role_service.get_user_roles_data(
+            user_id=current_user.id
         )
         
         if not roles_result.success:
@@ -361,7 +360,7 @@ class RoleChecker:
                 detail="Failed to check user roles"
             )
         
-        user_roles = roles_result.data
+        user_roles = roles_result.data.get("roles", [])
         user_role_slugs = {role["slug"] for role in user_roles}
         
         # Check required roles

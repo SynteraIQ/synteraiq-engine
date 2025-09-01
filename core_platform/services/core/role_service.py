@@ -546,14 +546,32 @@ class RoleService(BaseService):
     async def assign_role_to_user(
         self,
         user_id: UUID,
-        role_id: UUID,
+        role_id: Optional[UUID] = None,
+        role_slug: Optional[str] = None,
+        account_id: Optional[UUID] = None,
         scope: str = "account",
         workspace_id: Optional[UUID] = None,
         assigned_by: Optional[UUID] = None
-    ) -> UserRole:
+    ) -> ServiceResult[Dict[str, Any]]:
         """Assign a role to a user"""
         try:
             async with DatabaseContext(async_session, "assign_role") as ctx:
+                # Get role_id from slug if provided
+                if not role_id and role_slug:
+                    role_repo = RoleRepository(ctx.session)
+                    role = await role_repo.get_by_slug(role_slug)
+                    if not role:
+                        return ServiceResult.error_result(
+                            message=f"Role with slug '{role_slug}' not found",
+                            errors=["ROLE_NOT_FOUND"]
+                        )
+                    role_id = role.id
+                elif not role_id:
+                    return ServiceResult.error_result(
+                        message="Either role_id or role_slug must be provided",
+                        errors=["MISSING_ROLE_IDENTIFIER"]
+                    )
+                
                 # Check if assignment already exists
                 existing = await ctx.session.execute(
                     select(UserRole).where(
@@ -565,7 +583,10 @@ class RoleService(BaseService):
                     )
                 )
                 if existing.scalar_one_or_none():
-                    raise DuplicateResourceException("Role already assigned to user")
+                    return ServiceResult.success_result(
+                        message="Role already assigned to user",
+                        data={"already_assigned": True}
+                    )
 
                 # Create the assignment
                 user_role = UserRole(
@@ -581,13 +602,33 @@ class RoleService(BaseService):
                 await ctx.commit()
 
                 logger.info(f"Assigned role {role_id} to user {user_id}")
-                return user_role
+                
+                # Return ServiceResult with role assignment data
+                return ServiceResult.success_result(
+                    message="Role assigned successfully",
+                    data={
+                        "user_id": str(user_id),
+                        "role_id": str(role_id),
+                        "scope": scope,
+                        "workspace_id": str(workspace_id) if workspace_id else None,
+                        "assigned_by": str(assigned_by) if assigned_by else None,
+                        "assigned_at": user_role.assigned_at.isoformat()
+                    }
+                )
 
-        except DuplicateResourceException:
-            raise
+        except DuplicateResourceException as e:
+            return ServiceResult.error_result(
+                message="Role assignment already exists",
+                errors=["DUPLICATE_ASSIGNMENT"],
+                metadata={"error": str(e)}
+            )
         except Exception as e:
             logger.error(f"Error assigning role: {e}")
-            raise
+            return ServiceResult.error_result(
+                message="Failed to assign role",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error": str(e)}
+            )
 
     async def remove_role_from_user(
         self,
