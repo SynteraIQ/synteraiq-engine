@@ -26,11 +26,6 @@ from core_platform.utils.logging import (
     log_audit_trail,
     log_security_event
 )
-from core_platform.utils.service_logging import (
-    create_service_logger,
-    ServiceOperation,
-    logged_service_method
-)
 from core_platform.utils.transaction import transactional
 
 # Configuration constants
@@ -41,8 +36,6 @@ DEFAULT_LIST_LIMIT = 100
 
 logger = get_logger(__name__)
 
-# Enhanced logging capabilities
-service_logger = create_service_logger("authorized_capex_proposal")
 
 
 class AuthorizedCapExProposalService(BaseAuthorizedService):
@@ -96,17 +89,9 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         
         # Wrap the actual proposal service
         self.proposal_service = CapExProposalService(session)
-        
-        # Initialize service-specific logger
-        self.service_logger = create_service_logger("authorized_capex_proposal")
     
     # ---------- Resource-Level Authorization ----------
     
-    @logged_service_method(
-        operation=ServiceOperation.AUTHORIZE,
-        entity_type="CapExProposal",
-        performance_threshold_ms=1000
-    )
     async def check_resource_permission(
         self,
         auth_context: AuthorizationContext
@@ -282,12 +267,6 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     # ---------- Authorized Methods ----------
     
     @BaseAuthorizedService.authorized_method(["proposal.create"])
-    @logged_service_method(
-        operation=ServiceOperation.CREATE,
-        entity_type="CapExProposal",
-        capture_input=True,
-        performance_threshold_ms=3000
-    )
     @transactional()
     async def create_proposal(
         self,
@@ -355,12 +334,6 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         return result
     
     @BaseAuthorizedService.authorized_method(["proposal.update"])
-    @logged_service_method(
-        operation=ServiceOperation.UPDATE,
-        entity_type="CapExProposal",
-        capture_input=True,
-        performance_threshold_ms=2000
-    )
     @transactional()
     async def update_proposal(
         self,
@@ -423,12 +396,6 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
         return result
     
     @BaseAuthorizedService.authorized_method(["proposal.approve"])
-    @logged_service_method(
-        operation=ServiceOperation.APPROVE,
-        entity_type="CapExProposal",
-        capture_input=True,
-        performance_threshold_ms=3000
-    )
     @transactional()
     async def approve_proposal(
         self,
@@ -566,12 +533,6 @@ class AuthorizedCapExProposalService(BaseAuthorizedService):
     
     # ---------- Bulk Operations with Special Permissions ----------
     
-    @logged_service_method(
-        operation=ServiceOperation.UPDATE,
-        entity_type="CapExProposal",
-        capture_input=True,
-        performance_threshold_ms=10000  # Higher threshold for bulk operations
-    )
     @transactional()
     async def bulk_update_proposals(
         self,

@@ -29,12 +29,6 @@ from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.utils.security import encrypt_file, decrypt_file
 from core_platform.utils.file_utils import get_file_extension, is_safe_file_type
 
-# Enhanced logging imports
-from core_platform.utils.service_logging import (
-    create_service_logger,
-    ServiceOperation,
-    logged_service_method
-)
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +53,6 @@ class AttachmentService(BaseService):
     
     def __init__(self, session: AsyncSession):
         super().__init__(session)
-        
-        # Initialize service logger
-        self.logger = create_service_logger(
-            service_name="AttachmentService",
-            service_type="file_storage",
-            version="1.0.0"
-        )
         
         # Initialize repositories
         self._attachment_repo = AttachmentRepository(session)
@@ -130,12 +117,6 @@ class AttachmentService(BaseService):
             raise
     
     @transactional()
-    @logged_service_method(
-        operation=ServiceOperation.CREATE,
-        entity_type="Attachment", 
-        capture_input=True,
-        performance_threshold_ms=10000  # File uploads can take longer
-    )
     async def upload_attachment(
         self, 
         file: UploadFile, 
@@ -742,12 +723,6 @@ class AttachmentService(BaseService):
             except Exception as e:
                 logger.error(f"Failed to cleanup file: {e}")
     
-    @logged_service_method(
-        operation=ServiceOperation.READ,
-        entity_type="Attachment",
-        capture_input=True,
-        performance_threshold_ms=2000
-    )
     async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> ServiceResult:
         """Get attachment with access control"""
         try:
@@ -772,12 +747,6 @@ class AttachmentService(BaseService):
                 errors=[f"Database error: {str(e)}"]
             )
     
-    @logged_service_method(
-        operation=ServiceOperation.LIST,
-        entity_type="Attachment",
-        capture_input=True,
-        performance_threshold_ms=3000
-    )
     async def list_attachments(
         self, 
         proposal_id: UUID, 
@@ -806,12 +775,6 @@ class AttachmentService(BaseService):
             )
     
     @transactional()
-    @logged_service_method(
-        operation=ServiceOperation.DELETE,
-        entity_type="Attachment",
-        capture_input=True,
-        performance_threshold_ms=5000
-    )
     async def delete_attachment(
         self, 
         attachment_id: UUID, 

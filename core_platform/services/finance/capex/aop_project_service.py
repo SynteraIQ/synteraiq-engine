@@ -26,11 +26,6 @@ from core_platform.utils.logging import (
     LogEvent,
     log_audit_trail
 )
-from core_platform.utils.service_logging import (
-    create_service_logger,
-    ServiceOperation,
-    logged_service_method
-)
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
@@ -39,8 +34,6 @@ from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
 
 logger = get_logger(__name__)
 
-# Enhanced service logging
-service_logger = create_service_logger("aop_project_service")
 
 
 class AOPProjectService(BaseService, SafeUpdateMixin):
@@ -60,16 +53,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         
         # Keep repository for backward compatibility
         self.repository = self._project_repo
-        
-        # Initialize service logger
-        self.service_logger = create_service_logger("aop_project_service")
 
-    @logged_service_method(
-        operation=ServiceOperation.CREATE,
-        entity_type="AOPProject",
-        capture_input=True,
-        performance_threshold_ms=5000
-    )
     @transactional()
     @log_timing("create_aop_project")
     async def create_project(
@@ -268,11 +252,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"System error: {str(e)}"]
             )
 
-    @logged_service_method(
-        operation=ServiceOperation.READ,
-        entity_type="AOPProject",
-        performance_threshold_ms=1000
-    )
     async def get_project(
         self,
         project_id: UUID,
@@ -345,11 +324,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    @logged_service_method(
-        operation=ServiceOperation.SEARCH,
-        entity_type="AOPProject",
-        performance_threshold_ms=2000
-    )
     @log_timing("list_aop_projects")
     async def list_projects(
         self,
@@ -428,12 +402,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"Database error: {str(e)}"]
             )
 
-    @logged_service_method(
-        operation=ServiceOperation.UPDATE,
-        entity_type="AOPProject",
-        capture_input=True,
-        performance_threshold_ms=3000
-    )
     @log_timing("update_aop_project")
     async def update_project(
         self,
@@ -582,11 +550,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
             self.session.add(year)
 
-    @logged_service_method(
-        operation=ServiceOperation.DELETE,
-        entity_type="AOPProject",
-        performance_threshold_ms=2000
-    )
     async def delete_project(
         self,
         project_id: UUID,
@@ -670,11 +633,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             user_id
         )
 
-    @logged_service_method(
-        operation=ServiceOperation.READ,
-        entity_type="AOPProject",
-        performance_threshold_ms=3000
-    )
     @log_timing("get_aop_statistics")
     async def get_project_statistics(
         self,
@@ -738,12 +696,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             'total_budget': float(total_budget)
         }
 
-    @logged_service_method(
-        operation=ServiceOperation.CREATE,
-        entity_type="AOPProject",
-        capture_input=True,
-        performance_threshold_ms=30000  # Higher threshold for bulk operations
-    )
     @log_timing("bulk_create_aop_projects")
     async def bulk_create_or_update(
         self,
@@ -920,11 +872,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             'total_likely': float(row.total_likely or 0)
         }
     
-    @logged_service_method(
-        operation=ServiceOperation.READ,
-        entity_type="AOPProject",
-        performance_threshold_ms=5000
-    )
     @log_timing("get_project_metadata")
     async def get_project_metadata(
         self,

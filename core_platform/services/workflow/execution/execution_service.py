@@ -14,12 +14,6 @@ from temporalio.client import Client as TemporalClient
 
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.exceptions.business import ValidationException, BusinessException
-from core_platform.utils.service_logging import (
-    create_service_logger,
-    ServiceOperation,
-    log_service_operation,
-    logged_service_method
-)
 from core_platform.utils.logging import (
     get_logger,
     LogEvent,
@@ -68,20 +62,12 @@ class WorkflowExecutionService:
         self._step_repo = StepRunRepository(session)
         
         # Initialize service logger
-        self.service_logger = create_service_logger("workflow_execution")
         self.logger = get_logger(__name__)
     
     def get_service_name(self) -> str:
         """Required by BaseService"""
         return "WorkflowExecutionService"
 
-    @logged_service_method(
-        operation=ServiceOperation.EXECUTE,
-        entity_type="WorkflowRun",
-        with_retry_on_failure=False,
-        capture_input=True,
-        performance_threshold_ms=5000
-    )
     async def start_workflow_run(
         self,
         account_id: UUID,
@@ -547,11 +533,6 @@ class WorkflowExecutionService:
         """Get Delegation of Power threshold for a level."""
         return DOP_THRESHOLDS.get(dop_level, 0)
     
-    @logged_service_method(
-        operation=ServiceOperation.UPDATE,
-        entity_type="WorkflowRun",
-        performance_threshold_ms=2000
-    )
     async def pause_workflow(
         self,
         workflow_run_id: UUID,
@@ -631,11 +612,6 @@ class WorkflowExecutionService:
         
         return True
     
-    @logged_service_method(
-        operation=ServiceOperation.UPDATE,
-        entity_type="WorkflowRun",
-        performance_threshold_ms=2000
-    )
     async def resume_workflow(
         self,
         workflow_run_id: UUID,
@@ -759,11 +735,6 @@ class WorkflowExecutionService:
         """
         return await self._step_repo.get_by_id(step_run_id)
     
-    @logged_service_method(
-        operation=ServiceOperation.READ,
-        entity_type="WorkflowRun",
-        performance_threshold_ms=3000
-    )
     async def get_enhanced_workflow_run(self, run_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get enhanced workflow run with user details and calculated fields.
@@ -1051,11 +1022,6 @@ class WorkflowExecutionService:
             error=error
         )
     
-    @logged_service_method(
-        operation=ServiceOperation.UPDATE,
-        entity_type="WorkflowRun",
-        performance_threshold_ms=2000
-    )
     async def cancel_workflow_with_reason(
         self,
         run_id: UUID,

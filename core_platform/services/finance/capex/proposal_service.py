@@ -35,12 +35,6 @@ from core_platform.utils.logging import (
     log_security_event,
     LogLevel
 )
-from core_platform.utils.service_logging import (
-    create_service_logger,
-    ServiceOperation,
-    log_service_operation,
-    logged_service_method
-)
 from core_platform.exceptions.business import (
     ValidationException,
     ResourceNotFoundException,
@@ -83,9 +77,6 @@ class CapExProposalService(BaseService):
         self._proposal_repo = CapExProposalRepository(session)
         self._aop_repo = AOPProjectRepository(session)
         self._workflow_repo = WorkflowRunRepository(session)
-        
-        # Initialize service-specific logger
-        self.service_logger = create_service_logger("capex_proposal")
     
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
@@ -461,13 +452,6 @@ class CapExProposalService(BaseService):
         self.logger.info("No department resolved, allowing None for maximum flexibility")
         return None
 
-    @logged_service_method(
-        operation=ServiceOperation.CREATE,
-        entity_type="CapExProposal",
-        with_retry_on_failure=False,
-        capture_input=False,  # Already captured in create_proposal_data
-        performance_threshold_ms=5000
-    )
     @transactional()
     async def create_proposal(
         self,
@@ -880,13 +864,6 @@ class CapExProposalService(BaseService):
         
         return proposal
     
-    @logged_service_method(
-        operation=ServiceOperation.SUBMIT,
-        entity_type="CapExProposal",
-        with_retry_on_failure=False,  # Don't retry submissions
-        capture_input=True,
-        performance_threshold_ms=8000  # Submissions can be complex
-    )
     async def submit_proposal(
         self,
         proposal_id: UUID,
@@ -1104,13 +1081,6 @@ class CapExProposalService(BaseService):
                 }
             )
     
-    @logged_service_method(
-        operation=ServiceOperation.APPROVE,
-        entity_type="CapExProposal",
-        with_retry_on_failure=False,  # Don't retry approvals
-        capture_input=True,
-        performance_threshold_ms=3000
-    )
     @transactional()
     async def approve_proposal(
         self,
@@ -1140,13 +1110,6 @@ class CapExProposalService(BaseService):
         
         return proposal
     
-    @logged_service_method(
-        operation=ServiceOperation.REJECT,
-        entity_type="CapExProposal",
-        with_retry_on_failure=False,  # Don't retry rejections
-        capture_input=True,
-        performance_threshold_ms=2000
-    )
     @transactional()
     async def reject_proposal(
         self,

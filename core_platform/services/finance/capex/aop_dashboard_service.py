@@ -21,12 +21,6 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.transaction import transactional
 
-# Enhanced logging imports
-from core_platform.utils.service_logging import (
-    create_service_logger,
-    ServiceOperation,
-    logged_service_method
-)
 
 # Configuration constants
 DEFAULT_PROJECT_LIMIT = 20
@@ -136,12 +130,6 @@ class AOPDashboardService(BaseService):
     def __init__(self, session: AsyncSession):
         super().__init__(session)
         
-        # Initialize service logger
-        self.logger = create_service_logger(
-            service_name="AOPDashboardService",
-            service_type="dashboard_analytics",
-            version="1.0.0"
-        )
         
         logger.info("Initialized AOP dashboard service")
     
