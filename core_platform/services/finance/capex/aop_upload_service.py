@@ -146,6 +146,11 @@ class AOPUploadService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Process AOP upload file with validation and duplicate checking.
+        
+        Transaction Flow:
+        1. Parse & Validate - No transaction (read-only)
+        2. Create/Update Projects - Batched transactions
+        3. Save Upload History - Separate transaction (always saved)
 
         Args:
             file: File content bytes
@@ -160,34 +165,99 @@ class AOPUploadService(BaseService):
             Summary dictionary with projects created, skipped, and errors
         """
         start_time = time.time()
-
-        # Initialize counters
-        projects_created = 0
-        projects_skipped = 0
-        projects_updated = 0
-        errors = []
+        upload_id = uuid4()  # Generate unique upload session ID
+        
+        # Initialize result tracking
+        upload_result = {
+            'upload_id': str(upload_id),
+            'projects_created': 0,
+            'projects_updated': 0,
+            'projects_skipped': 0,
+            'errors': [],
+            'rows_processed': 0,
+            'validation_errors': [],
+            'processing_errors': []
+        }
 
         try:
-            # Check if transaction already exists
-            has_transaction = self.session.in_transaction()
+            # Phase 1: Parse and validate file (NO TRANSACTION)
+            logger.info(f"[Upload {upload_id}] Starting upload: {filename}")
             
-            # If no transaction, create one; otherwise proceed without
-            if not has_transaction:
-                async with self.session.begin():
-                    return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors, fiscal_year, version_note, workspace_id)
+            # Parse file without transaction
+            parsed_data = await self._parse_and_validate_file(
+                file, filename, account_id, upload_id
+            )
+            
+            if not parsed_data['success']:
+                upload_result['errors'] = parsed_data['errors']
+                upload_result['validation_errors'] = parsed_data['errors']
+                # Save failed upload history
+                await self._save_upload_history(
+                    upload_id, filename, account_id, user_id, 
+                    upload_result, 'FAILED', start_time, file
+                )
+                return ServiceResult.error_result(
+                    message="File validation failed",
+                    errors=parsed_data['errors'][:10],  # First 10 errors
+                    metadata=upload_result
+                )
+            
+            # Phase 2: Process projects in batches with separate transactions
+            process_result = await self._process_projects_batch(
+                parsed_data['projects'],
+                account_id,
+                workspace_id,
+                user_id,
+                upload_id
+            )
+            
+            # Update result tracking
+            upload_result.update(process_result)
+            
+            # Phase 3: Save upload history (SEPARATE TRANSACTION - always saved)
+            status = self._determine_upload_status(upload_result)
+            await self._save_upload_history(
+                upload_id, filename, account_id, user_id,
+                upload_result, status, start_time, file,
+                fiscal_year, version_note
+            )
+            
+            # Return appropriate result based on status
+            if status == 'SUCCESS':
+                return ServiceResult.success_result(
+                    message="Upload completed successfully",
+                    data=upload_result
+                )
+            elif status == 'PARTIAL':
+                return ServiceResult.warning_result(
+                    message="Upload partially completed with errors",
+                    data=upload_result,
+                    warnings=upload_result['errors'][:10]
+                )
             else:
-                return await self._do_upload(file, filename, account_id, user_id, start_time, projects_created, projects_updated, projects_skipped, errors, fiscal_year, version_note, workspace_id)
+                return ServiceResult.error_result(
+                    message="Upload failed",
+                    errors=upload_result['errors'][:10],
+                    metadata=upload_result
+                )
                 
         except Exception as e:
-            logger.error(f"Upload processing failed: {e}", exc_info=True)
+            logger.error(f"[Upload {upload_id}] Unexpected error: {e}", exc_info=True)
+            upload_result['errors'].append(f"System error: {str(e)}")
+            
+            # Try to save error in history
+            try:
+                await self._save_upload_history(
+                    upload_id, filename, account_id, user_id,
+                    upload_result, 'FAILED', start_time, file
+                )
+            except:
+                pass  # Don't fail if history save fails
+            
             return ServiceResult.error_result(
-                message="AOP upload processing failed",
+                message="Upload processing failed",
                 errors=[f"System error: {str(e)}"],
-                metadata={
-                    "filename": filename,
-                    "account_id": str(account_id),
-                    "user_id": str(user_id)
-                }
+                metadata=upload_result
             )
 
     async def _do_upload(self, file: bytes, filename: str, account_id: UUID, user_id: UUID, start_time: float, 
@@ -1028,3 +1098,292 @@ class AOPUploadService(BaseService):
     
     # Note: Bulk operations have been moved to AOPProjectService
     # This service now focuses only on parsing, validating, and preparing data for import
+    
+    # ========================================
+    # New Helper Methods for Improved Upload Flow
+    # ========================================
+    
+    async def _parse_and_validate_file(
+        self, 
+        file: bytes, 
+        filename: str,
+        account_id: UUID,
+        upload_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Parse and validate file without transaction.
+        
+        Returns:
+            Dictionary with success flag, parsed projects, and errors
+        """
+        try:
+            logger.info(f"[Upload {upload_id}] Parsing file: {filename}")
+            
+            # Parse file based on extension
+            if filename.lower().endswith('.csv'):
+                rows = await self._parse_csv(file)
+            elif filename.lower().endswith(('.xlsx', '.xls')):
+                rows = await self._parse_excel(file)
+            else:
+                return {
+                    'success': False,
+                    'errors': ["Unsupported file format. Use CSV or Excel."]
+                }
+            
+            if not rows:
+                return {
+                    'success': False,
+                    'errors': ["No data found in uploaded file"]
+                }
+            
+            logger.info(f"[Upload {upload_id}] Parsed {len(rows)} rows")
+            
+            # Load column mapping
+            column_config = await self.mapping_loader.load_mapping(
+                account_id=account_id,
+                config_name="aop_column_mapping"
+            )
+            self.COLUMN_MAPPING = column_config.get('column_mapping', {})
+            self.YEAR_PATTERNS = column_config.get('year_patterns', {}).get('field_types', {})
+            
+            # Load existing projects for duplicate checking
+            await self._load_existing_projects(account_id)
+            
+            # Validate and prepare projects
+            validated_projects = []
+            errors = []
+            duplicate_check = set()
+            
+            for row_num, row in enumerate(rows, start=2):
+                try:
+                    # Skip empty rows
+                    if not any(value for value in row.values() if value and str(value).strip()):
+                        continue
+                    
+                    # Validate row
+                    validation_result = self._validate_row(row, row_num)
+                    if validation_result['error']:
+                        errors.append(validation_result['error'])
+                        continue
+                    
+                    project_data = validation_result['data']
+                    project_no = project_data.get('project_no')
+                    
+                    # Check for duplicates within file
+                    if project_no and project_no in duplicate_check:
+                        errors.append(f"Row {row_num}: Duplicate project number '{project_no}' in file")
+                        continue
+                    
+                    if project_no:
+                        duplicate_check.add(project_no)
+                        # Mark if existing for update
+                        if project_no in self._existing_project_numbers:
+                            project_data['_update_existing'] = True
+                            project_data['_existing_id'] = self._existing_project_numbers[project_no]
+                    
+                    # Set default department if missing
+                    if 'department' not in project_data or not project_data.get('department'):
+                        project_data['department'] = 'General'
+                    
+                    validated_projects.append(project_data)
+                    
+                except Exception as e:
+                    errors.append(f"Row {row_num}: {str(e)}")
+            
+            # Return results
+            return {
+                'success': len(validated_projects) > 0,
+                'projects': validated_projects,
+                'errors': errors,
+                'total_rows': len(rows),
+                'valid_count': len(validated_projects)
+            }
+            
+        except Exception as e:
+            logger.error(f"[Upload {upload_id}] Parse error: {e}", exc_info=True)
+            return {
+                'success': False,
+                'errors': [f"File parsing failed: {str(e)}"]
+            }
+    
+    async def _process_projects_batch(
+        self,
+        projects: List[Dict[str, Any]],
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        user_id: UUID,
+        upload_id: UUID,
+        batch_size: int = 50
+    ) -> Dict[str, Any]:
+        """
+        Process projects in batches with separate transactions.
+        
+        Each batch is processed in its own transaction for better error isolation.
+        """
+        from .aop_project_service import AOPProjectService
+        
+        result = {
+            'projects_created': 0,
+            'projects_updated': 0,
+            'projects_skipped': 0,
+            'errors': [],
+            'processing_errors': [],
+            'rows_processed': 0
+        }
+        
+        # Get or validate workspace
+        if workspace_id:
+            workspace_stmt = select(Workspace).where(
+                Workspace.id == workspace_id,
+                Workspace.account_id == account_id
+            )
+        else:
+            workspace_stmt = select(Workspace).where(
+                Workspace.account_id == account_id
+            ).limit(1)
+        
+        workspace_result = await self.session.execute(workspace_stmt)
+        workspace = workspace_result.scalar_one_or_none()
+        
+        if not workspace:
+            result['errors'].append(f"No workspace found for account {account_id}")
+            return result
+        
+        # Process in batches
+        total_projects = len(projects)
+        
+        for batch_start in range(0, total_projects, batch_size):
+            batch_end = min(batch_start + batch_size, total_projects)
+            batch = projects[batch_start:batch_end]
+            
+            logger.info(
+                f"[Upload {upload_id}] Processing batch {batch_start//batch_size + 1}: "
+                f"projects {batch_start + 1}-{batch_end} of {total_projects}"
+            )
+            
+            # Each batch in its own transaction
+            try:
+                async with self.session.begin():
+                    project_service = AOPProjectService(self.session)
+                    
+                    batch_result = await project_service.bulk_create_or_update(
+                        account_id=account_id,
+                        workspace_id=workspace.id,
+                        projects_data=batch,
+                        user_id=user_id,
+                        mode='create_or_update'
+                    )
+                    
+                    if batch_result.success and batch_result.data:
+                        result['projects_created'] += batch_result.data.get('created', 0)
+                        result['projects_updated'] += batch_result.data.get('updated', 0)
+                        result['projects_skipped'] += batch_result.data.get('skipped', 0)
+                        result['rows_processed'] += len(batch)
+                        
+                        if batch_result.data.get('errors'):
+                            result['processing_errors'].extend(batch_result.data['errors'])
+                    else:
+                        # Batch failed - record error but continue with next batch
+                        error_msg = f"Batch {batch_start//batch_size + 1} failed: {batch_result.message}"
+                        result['errors'].append(error_msg)
+                        result['processing_errors'].append(error_msg)
+                        logger.error(f"[Upload {upload_id}] {error_msg}")
+                        
+            except Exception as e:
+                # Log batch failure but continue processing
+                error_msg = f"Batch {batch_start//batch_size + 1} error: {str(e)}"
+                result['errors'].append(error_msg)
+                result['processing_errors'].append(error_msg)
+                logger.error(f"[Upload {upload_id}] {error_msg}", exc_info=True)
+        
+        return result
+    
+    async def _save_upload_history(
+        self,
+        upload_id: UUID,
+        filename: str,
+        account_id: UUID,
+        user_id: UUID,
+        result: Dict[str, Any],
+        status: str,
+        start_time: float,
+        file: bytes,
+        fiscal_year: Optional[str] = None,
+        version_note: Optional[str] = None
+    ) -> None:
+        """
+        Save upload history in separate transaction.
+        
+        This ensures history is always saved regardless of project processing results.
+        """
+        try:
+            async with self.session.begin():
+                # Get workspace for history
+                workspace_stmt = select(Workspace).where(
+                    Workspace.account_id == account_id
+                ).limit(1)
+                workspace_result = await self.session.execute(workspace_stmt)
+                workspace = workspace_result.scalar_one_or_none()
+                
+                if workspace:
+                    processing_time = time.time() - start_time
+                    total_attempted = result.get('rows_processed', 0)
+                    total_successful = result['projects_created'] + result['projects_updated']
+                    success_rate = int((total_successful / total_attempted * 100) if total_attempted > 0 else 0)
+                    
+                    upload_history = AOPUploadHistory(
+                        id=upload_id,
+                        account_id=account_id,
+                        workspace_id=workspace.id,
+                        filename=filename,
+                        original_filename=filename,
+                        file_size=len(file) if isinstance(file, bytes) else 0,
+                        file_type=filename.split('.')[-1].upper() if '.' in filename else 'CSV',
+                        status=status.upper(),
+                        projects_created=result['projects_created'],
+                        projects_updated=result['projects_updated'],
+                        projects_skipped=result['projects_skipped'],
+                        total_rows=result.get('total_rows', result.get('rows_processed', 0)),
+                        total_successful=total_successful,
+                        total_failed=len(result.get('errors', [])),
+                        success_rate=success_rate,
+                        error_details=result.get('errors', [])[:10],  # First 10 errors
+                        error_count=len(result.get('errors', [])),
+                        processing_notes=f"FY: {fiscal_year or 'Not specified'}. Note: {version_note or 'None'}",
+                        message=self._get_status_message(status, total_successful, len(result.get('errors', []))),
+                        processing_time=int(processing_time * 1000),  # milliseconds
+                        uploaded_by=user_id,
+                        uploaded_at=datetime.utcnow(),
+                        processed_at=datetime.utcnow(),
+                        created_by=user_id,
+                        updated_by=user_id
+                    )
+                    
+                    self.session.add(upload_history)
+                    await self.session.flush()
+                    
+                    logger.info(
+                        f"[Upload {upload_id}] Saved history: status={status}, "
+                        f"success_rate={success_rate}%, created={result['projects_created']}, "
+                        f"updated={result['projects_updated']}"
+                    )
+                    
+        except Exception as e:
+            logger.error(f"[Upload {upload_id}] Failed to save history: {e}", exc_info=True)
+            # Don't raise - history save failure shouldn't fail the upload
+    
+    def _determine_upload_status(self, result: Dict[str, Any]) -> str:
+        """
+        Determine upload status based on results.
+        
+        Returns: 'SUCCESS', 'PARTIAL', or 'FAILED'
+        """
+        total_successful = result['projects_created'] + result['projects_updated']
+        has_errors = len(result.get('errors', [])) > 0
+        
+        if total_successful > 0 and not has_errors:
+            return 'SUCCESS'
+        elif total_successful > 0 and has_errors:
+            return 'PARTIAL'
+        else:
+            return 'FAILED'
