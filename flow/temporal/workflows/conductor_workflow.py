@@ -229,6 +229,8 @@ class ConductorWorkflow:
         self.failed_steps = []
         self.outputs = {}
         self.is_cancelled = False
+        self.is_paused = False
+        self.pause_data = {}
         self.start_time = None
     
     @workflow.run
@@ -277,9 +279,17 @@ class ConductorWorkflow:
         try:
             # Process each step group
             for group_index, group in enumerate(workflow_def.groups):
+                # Check for cancellation
                 if self.is_cancelled:
                     workflow.logger.info(f"[Conductor] Workflow cancelled at group {group.id}")
                     break
+                
+                # Wait while workflow is paused
+                while self.is_paused:
+                    workflow.logger.info(f"[Conductor] Workflow paused at group {group.id}")
+                    await workflow.sleep(timedelta(seconds=5))  # Check every 5 seconds
+                    if self.is_cancelled:
+                        break
                 
                 self.current_group_index = group_index
                 workflow.logger.info(
@@ -634,6 +644,90 @@ class ConductorWorkflow:
         workflow.logger.info("[Conductor] Workflow cancellation requested")
         self.is_cancelled = True
     
+    @workflow.signal
+    async def approval_decision(self, decision_data: Dict[str, Any]):
+        """
+        Handle approval decision signal from external systems.
+        
+        Args:
+            decision_data: Dict containing:
+                - step_id: ID of the step being approved/rejected
+                - decision: "approved" or "rejected"
+                - user_id: ID of the user making the decision
+                - comment: Optional comment/reason
+                - timestamp: When the decision was made
+        """
+        workflow.logger.info(
+            f"[Conductor] Received approval decision signal: {decision_data}"
+        )
+        
+        # Store the decision for processing by the approval step
+        step_id = decision_data.get("step_id")
+        if step_id:
+            if not hasattr(self, "approval_decisions"):
+                self.approval_decisions = {}
+            self.approval_decisions[step_id] = decision_data
+            
+            # Update workflow outputs with approval decision
+            self.outputs[f"approval_{step_id}"] = {
+                "decision": decision_data.get("decision"),
+                "user_id": decision_data.get("user_id"),
+                "comment": decision_data.get("comment"),
+                "timestamp": decision_data.get("timestamp")
+            }
+    
+    @workflow.signal
+    async def pause(self, pause_data: Dict[str, Any]):
+        """
+        Handle pause signal to temporarily halt workflow execution.
+        
+        Args:
+            pause_data: Dict containing:
+                - user_id: ID of the user pausing the workflow
+                - reason: Optional reason for pausing
+                - timestamp: When the pause was initiated
+        """
+        workflow.logger.info(
+            f"[Conductor] Received pause signal: {pause_data}"
+        )
+        
+        self.is_paused = True
+        self.pause_data = pause_data
+        
+        # Update workflow outputs with pause information
+        self.outputs["workflow_paused"] = {
+            "paused": True,
+            "user_id": pause_data.get("user_id"),
+            "reason": pause_data.get("reason"),
+            "timestamp": pause_data.get("timestamp")
+        }
+    
+    @workflow.signal
+    async def resume(self, resume_data: Dict[str, Any]):
+        """
+        Handle resume signal to continue workflow execution after pause.
+        
+        Args:
+            resume_data: Dict containing:
+                - user_id: ID of the user resuming the workflow
+                - reason: Optional reason for resuming
+                - timestamp: When the resume was initiated
+        """
+        workflow.logger.info(
+            f"[Conductor] Received resume signal: {resume_data}"
+        )
+        
+        self.is_paused = False
+        
+        # Update workflow outputs with resume information
+        self.outputs["workflow_resumed"] = {
+            "resumed": True,
+            "user_id": resume_data.get("user_id"),
+            "reason": resume_data.get("reason"),
+            "timestamp": resume_data.get("timestamp"),
+            "pause_duration": None  # Could calculate duration if needed
+        }
+    
     @workflow.query
     def get_progress(self) -> Dict[str, Any]:
         """Query current workflow progress."""
@@ -644,6 +738,8 @@ class ConductorWorkflow:
             "completed_steps": self.completed_steps,
             "failed_steps": self.failed_steps,
             "is_cancelled": self.is_cancelled,
+            "is_paused": self.is_paused,
+            "pause_data": self.pause_data,
             "outputs": self.outputs
         }
     
@@ -652,6 +748,8 @@ class ConductorWorkflow:
         """Query current workflow status."""
         if self.is_cancelled:
             return "cancelled"
+        elif self.is_paused:
+            return "paused"
         elif self.failed_steps:
             return "running_with_errors"
         else:

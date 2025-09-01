@@ -56,13 +56,30 @@ class WorkflowExecutionService:
         temporal_client: Optional[TemporalClient] = None
     ):
         self.session = session
-        self.temporal_client = temporal_client
+        # Store the client for lazy initialization
+        self._temporal_client = temporal_client
         self._definition_repo = WorkflowDefinitionRepository(session)
         self._run_repo = WorkflowRunRepository(session)
         self._step_repo = StepRunRepository(session)
         
         # Initialize service logger
         self.logger = get_logger(__name__)
+    
+    @property
+    def temporal_client(self):
+        """Lazy-load the Temporal client when needed."""
+        return self._temporal_client
+    
+    async def _ensure_temporal_client(self):
+        """Ensure Temporal client is initialized."""
+        if not self._temporal_client:
+            try:
+                from flow.temporal.client import get_temporal_client
+                self._temporal_client = await get_temporal_client()
+                self.logger.info("Temporal client initialized successfully")
+            except Exception as e:
+                self.logger.warning(f"Failed to initialize Temporal client: {e}")
+                # Continue without Temporal - allows DB operations to work
     
     def get_service_name(self) -> str:
         """Required by BaseService"""
@@ -731,10 +748,13 @@ class WorkflowExecutionService:
             }
         )
         
+        # Ensure Temporal client is initialized
+        await self._ensure_temporal_client()
+        
         # If using Temporal, send approval decision signal
-        if self.temporal_client:
+        if self._temporal_client:
             try:
-                handle = self.temporal_client.get_workflow_handle(
+                handle = self._temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)
                 )
                 await handle.signal("approval_decision", {
@@ -768,6 +788,146 @@ class WorkflowExecutionService:
             )
         
         return True
+    
+    async def send_workflow_pause(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None
+    ) -> bool:
+        """
+        Send pause signal to Temporal workflow.
+        
+        Args:
+            workflow_run_id: The workflow run ID
+            user_id: User who is pausing the workflow
+            reason: Optional reason for pausing
+            
+        Returns:
+            True if signal sent successfully, False otherwise
+        """
+        # Validate workflow exists
+        workflow_run = await self._run_repo.get_by_id(workflow_run_id)
+        if not workflow_run:
+            self.logger.warning(f"Workflow run {workflow_run_id} not found")
+            return False
+        
+        self.logger.info(
+            message=f"Sending pause signal for workflow {workflow_run_id}",
+            workflow_id=workflow_run_id,
+            user_id=str(user_id),
+            extra={
+                'reason': reason,
+                'workflow_status': workflow_run.status
+            }
+        )
+        
+        # Ensure Temporal client is initialized
+        await self._ensure_temporal_client()
+        
+        # Send pause signal to Temporal workflow
+        if self._temporal_client:
+            try:
+                handle = self._temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await handle.signal("pause", {
+                    "user_id": str(user_id),
+                    "reason": reason,
+                    "timestamp": datetime.utcnow().isoformat()
+                })
+                
+                self.logger.info(
+                    f"Successfully sent pause signal to Temporal workflow {workflow_run_id}"
+                )
+                return True
+                
+            except Exception as e:
+                # Log but don't fail - workflow might not be in Temporal
+                self.logger.warning(
+                    f"Failed to send pause signal to Temporal: {e}",
+                    extra={
+                        'workflow_run_id': str(workflow_run_id),
+                        'user_id': str(user_id),
+                        'error': str(e)
+                    }
+                )
+                return False
+        else:
+            self.logger.debug(
+                "Temporal client not configured - pause signal not sent to workflow engine"
+            )
+            return False
+    
+    async def send_workflow_resume(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None
+    ) -> bool:
+        """
+        Send resume signal to Temporal workflow.
+        
+        Args:
+            workflow_run_id: The workflow run ID
+            user_id: User who is resuming the workflow
+            reason: Optional reason for resuming
+            
+        Returns:
+            True if signal sent successfully, False otherwise
+        """
+        # Validate workflow exists
+        workflow_run = await self._run_repo.get_by_id(workflow_run_id)
+        if not workflow_run:
+            self.logger.warning(f"Workflow run {workflow_run_id} not found")
+            return False
+        
+        self.logger.info(
+            message=f"Sending resume signal for workflow {workflow_run_id}",
+            workflow_id=workflow_run_id,
+            user_id=str(user_id),
+            extra={
+                'reason': reason,
+                'workflow_status': workflow_run.status
+            }
+        )
+        
+        # Ensure Temporal client is initialized
+        await self._ensure_temporal_client()
+        
+        # Send resume signal to Temporal workflow
+        if self._temporal_client:
+            try:
+                handle = self._temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await handle.signal("resume", {
+                    "user_id": str(user_id),
+                    "reason": reason,
+                    "timestamp": datetime.utcnow().isoformat()
+                })
+                
+                self.logger.info(
+                    f"Successfully sent resume signal to Temporal workflow {workflow_run_id}"
+                )
+                return True
+                
+            except Exception as e:
+                # Log but don't fail - workflow might not be in Temporal
+                self.logger.warning(
+                    f"Failed to send resume signal to Temporal: {e}",
+                    extra={
+                        'workflow_run_id': str(workflow_run_id),
+                        'user_id': str(user_id),
+                        'error': str(e)
+                    }
+                )
+                return False
+        else:
+            self.logger.debug(
+                "Temporal client not configured - resume signal not sent to workflow engine"
+            )
+            return False
     
     async def get_workflow_run_by_id(self, run_id: UUID) -> Optional[WorkflowRun]:
         """

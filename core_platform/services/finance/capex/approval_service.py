@@ -1343,6 +1343,25 @@ class ApprovalService:
                 }
             )
             
+            # Send pause signal to Temporal workflow if it exists
+            if proposal.workflow_run_id:
+                signal_sent = await self.workflow_execution.send_workflow_pause(
+                    workflow_run_id=proposal.workflow_run_id,
+                    user_id=user_id,
+                    reason=reason
+                )
+                
+                if not signal_sent:
+                    # Log but don't fail the hold operation
+                    logger.warning(
+                        "Failed to send pause signal to Temporal workflow",
+                        extra={
+                            'proposal_id': str(proposal_id),
+                            'workflow_run_id': str(proposal.workflow_run_id),
+                            'user_id': str(user_id)
+                        }
+                    )
+            
             return ServiceResult.success_result(
                 message="Proposal put on hold",
                 data={
@@ -1393,6 +1412,25 @@ class ApprovalService:
                     "release_reason": reason
                 }
             )
+            
+            # Send resume signal to Temporal workflow if it exists
+            if proposal.workflow_run_id:
+                signal_sent = await self.workflow_execution.send_workflow_resume(
+                    workflow_run_id=proposal.workflow_run_id,
+                    user_id=user_id,
+                    reason=reason
+                )
+                
+                if not signal_sent:
+                    # Log but don't fail the release operation
+                    logger.warning(
+                        "Failed to send resume signal to Temporal workflow",
+                        extra={
+                            'proposal_id': str(proposal_id),
+                            'workflow_run_id': str(proposal.workflow_run_id),
+                            'user_id': str(user_id)
+                        }
+                    )
             
             return ServiceResult.success_result(
                 message="Proposal released from hold",
