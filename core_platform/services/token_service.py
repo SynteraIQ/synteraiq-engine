@@ -12,7 +12,10 @@ from jwt.exceptions import InvalidTokenError as JWTInvalidTokenError, ExpiredSig
 from core_platform.auth.exceptions import TokenError
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.utils.logging import get_logger
 from uuid import UUID
+
+logger = get_logger(__name__)
 
 # Configuration
 SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-min-32-chars-change-in-production")
@@ -39,6 +42,8 @@ class TokenService(BaseService):
         """
         Create JWT token with user_id and additional claims
         """
+        logger.debug(f"Creating token for user: {user_id}")
+        
         payload = {
             "sub": user_id,  # Subject (user ID)
             "iat": datetime.now(timezone.utc),  # Issued at
@@ -48,10 +53,12 @@ class TokenService(BaseService):
         # Add additional claims
         if claims:
             payload.update(claims)
+            logger.debug(f"Added {len(claims)} custom claims to token")
 
         # Create token
         token = jwt.encode(payload, self.secret_key, algorithm=self.algorithm)
-
+        
+        logger.info(f"Token created for user: {user_id}, expires in: {self.token_expiry}")
         return token
 
     def verify_token(self, token: str) -> Dict[str, Any]:
@@ -62,18 +69,24 @@ class TokenService(BaseService):
         try:
             # Decode token
             payload = jwt.decode(token, self.secret_key, algorithms=[self.algorithm])
-
+            
+            user_id = payload.get("sub", "unknown")
+            logger.debug(f"Token verified successfully for user: {user_id}")
             return payload
 
         except jwt.ExpiredSignatureError:
+            logger.warning("Token verification failed: Token has expired")
             raise TokenError("Token has expired")
         except JWTInvalidTokenError as e:
+            logger.warning(f"Token verification failed: {str(e)}")
             raise TokenError(f"Invalid token: {str(e)}")
 
     def refresh_token(self, token: str) -> str:
         """
         Refresh token by creating new one with same claims
         """
+        logger.debug("Refreshing token")
+        
         # Verify current token
         payload = self.verify_token(token)
 
@@ -83,6 +96,8 @@ class TokenService(BaseService):
 
         # Extract user_id
         user_id = payload.pop("sub")
+        
+        logger.info(f"Refreshing token for user: {user_id}")
 
         # Create new token with refreshed expiry
         return self.create_token(user_id, payload)
@@ -159,6 +174,7 @@ class TokenService(BaseService):
             )
             
         except Exception as e:
+            logger.error(f"Failed to create token: {e}", exc_info=True)
             return ServiceResult(
                 success=False,
                 status=ServiceResultStatus.SERVER_ERROR,
@@ -208,6 +224,7 @@ class TokenService(BaseService):
                 errors=[str(e)]
             )
         except Exception as e:
+            logger.error(f"Failed to verify token: {e}", exc_info=True)
             return ServiceResult(
                 success=False,
                 status=ServiceResultStatus.SERVER_ERROR,
@@ -257,6 +274,7 @@ class TokenService(BaseService):
                 errors=[str(e)]
             )
         except Exception as e:
+            logger.error(f"Failed to refresh token: {e}", exc_info=True)
             return ServiceResult(
                 success=False,
                 status=ServiceResultStatus.SERVER_ERROR,
@@ -317,6 +335,7 @@ class TokenService(BaseService):
             )
             
         except Exception as e:
+            logger.error(f"Failed to get token information: {e}", exc_info=True)
             return ServiceResult(
                 success=False,
                 status=ServiceResultStatus.SERVER_ERROR,
@@ -344,6 +363,7 @@ def create_access_token(
         Encoded JWT token string
     """
     to_encode = data.copy()
+    user_id = to_encode.get("sub", "unknown")
     
     # Set expiration
     if expires_delta:
@@ -359,6 +379,8 @@ def create_access_token(
     
     # Encode token
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    
+    logger.info(f"Access token created for user: {user_id}, expires at: {expire}")
     return encoded_jwt
 
 
@@ -378,11 +400,15 @@ def decode_token(token: str) -> Dict[str, Any]:
     try:
         # Decode token
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = payload.get("sub", "unknown")
+        logger.debug(f"Token decoded successfully for user: {user_id}")
         return payload
         
     except ExpiredSignatureError:
+        logger.warning("Token decode failed: Token has expired")
         raise TokenError("Token has expired")
     except JWTInvalidTokenError as e:
+        logger.warning(f"Token decode failed: {str(e)}")
         raise TokenError(f"Invalid token: {str(e)}")
 
 
