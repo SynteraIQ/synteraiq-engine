@@ -931,7 +931,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             )
             
-            # Get all projects (internal method that returns actual list)
+            # Get all projects (internal method that returns ServiceResult)
             projects_result = await self.list_projects(
                 account_id=account_id,
                 workspace_id=workspace_id,
@@ -947,8 +947,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     errors=projects_result.errors
                 )
             
-            # Extract actual projects list from ServiceResult
-            projects = projects_result.data if isinstance(projects_result.data, list) else []
+            # Extract actual projects list from ServiceResult data dictionary
+            projects = projects_result.data.get("items", []) if projects_result.data else []
             
             # Extract unique departments
             departments = self._extract_departments(projects)
