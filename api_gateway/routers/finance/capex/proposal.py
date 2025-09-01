@@ -75,7 +75,13 @@ async def list_proposals(
     # Transform to response format
     items = []
     for proposal in service_result.data.get("items", []):
-        items.append(CapExProposalMapper.to_list_item_response(proposal))
+        item_response = CapExProposalMapper.to_list_item_response(proposal)
+        # Convert to dict and remove response metadata fields
+        item_dict = item_response.model_dump()
+        # Remove response metadata that shouldn't be in list items
+        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+            item_dict.pop(field, None)
+        items.append(item_dict)
     
     total = service_result.data.get("total", 0)
     

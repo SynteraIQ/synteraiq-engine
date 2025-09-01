@@ -111,7 +111,7 @@ async def start_workflow_run(
         )
     
     return handler.success_response(
-        data=WorkflowMapper.to_workflow_run_dict(service_result.data),
+        data=WorkflowMapper.to_run_dict(service_result.data),
         message="Workflow run started successfully",
         status_code=201
     )
@@ -164,7 +164,7 @@ async def list_workflow_runs(
     # Transform items
     items = []
     for run in service_result.data.get("items", []):
-        items.append(WorkflowMapper.to_workflow_run_dict(run))
+        items.append(WorkflowMapper.to_run_dict(run))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
@@ -233,7 +233,7 @@ async def get_workflow_run(
             )
     
     # Transform to response format
-    result = WorkflowMapper.to_workflow_run_detail_dict(service_result.data)
+    result = WorkflowMapper.to_run_detail_dict(service_result.data)
     
     return handler.success_response(
         data=result,
@@ -347,7 +347,7 @@ async def retry_workflow_run(
             )
     
     return handler.success_response(
-        data=WorkflowMapper.to_workflow_run_dict(service_result.data),
+        data=WorkflowMapper.to_run_dict(service_result.data),
         message="Workflow run retried successfully",
         status_code=201
     )
@@ -396,7 +396,7 @@ async def get_step_run(
             )
     
     return handler.success_response(
-        data=WorkflowMapper.to_step_run_dict(service_result.data),
+        data=WorkflowMapper.to_step_dict(service_result.data),
         message="Step run retrieved"
     )
 
@@ -551,7 +551,7 @@ async def get_pending_actions(
     # Transform items
     items = []
     for action in service_result.data.get("items", []):
-        items.append(WorkflowMapper.to_pending_action_dict(action))
+        items.append(WorkflowMapper.to_step_dict(action))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1

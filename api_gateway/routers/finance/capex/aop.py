@@ -498,8 +498,7 @@ async def export_aop_projects(
 # ============================================================================
 @router.get("/upload-history")  # Alias for backward compatibility
 async def get_upload_history(
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    pagination: PaginationParams = Depends(),
     _: bool = Depends(PermissionChecker("aop.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -508,16 +507,13 @@ async def get_upload_history(
 
     handler = ServiceHandler(session, current_user)
 
-    # Calculate offset
-    offset = (page - 1) * page_size
-
     service_result = await handler.execute_service(
         service_class=AOPUploadService,
         method_name="get_upload_history",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        limit=page_size,
-        offset=offset
+        limit=pagination.limit,
+        offset=pagination.offset
     )
 
     if not service_result.success:
@@ -529,28 +525,29 @@ async def get_upload_history(
     # Service returns 'history' not 'uploads' - transform entities to dicts using mapper
     history_entities = service_result.data.get("history", [])
     total = service_result.data.get("total", 0)
-    total_pages = service_result.data.get("total_pages", 1)
     
     # Transform entities to response dicts using mapper
     history_records = []
     for entity in history_entities:
         # Convert entity to response using mapper
         response_obj = AOPMapper.to_upload_history_response(entity)
-        # Convert Pydantic model to dict for API response
-        history_records.append(response_obj.model_dump())
+        # Convert Pydantic model to dict and remove response metadata
+        item_dict = response_obj.model_dump()
+        # Remove response metadata that shouldn't be in list items
+        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+            item_dict.pop(field, None)
+        history_records.append(item_dict)
 
     return handler.success_response(
         data=history_records,
         message=f"Found {len(history_records)} upload records",
         meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            }
+            "pagination": PaginationMeta.from_request(
+                page=pagination.page,
+                page_size=pagination.page_size,
+                total=total
+            ).model_dump(),
+            "filters_applied": {}
         }
     )
 

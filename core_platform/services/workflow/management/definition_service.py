@@ -88,7 +88,7 @@ class WorkflowDefinitionService:
                 is_active=True
             )
             
-            created_workflow = await self.repository.create(workflow)
+            created_workflow = await self.repository.create_entity(workflow)
             
             return ServiceResult.success_result(
                 message=f"Workflow '{name}' created successfully",
@@ -288,7 +288,7 @@ class WorkflowDefinitionService:
             is_active=True
         )
         
-        return await self._repository.create(definition)
+        return await self._repository.create_entity(definition)
     
     def extract_approval_levels(self, workflow_def: WorkflowDefinition, amount: Decimal) -> List[Dict[str, Any]]:
         """
@@ -486,4 +486,4 @@ class WorkflowDefinitionService:
             is_active=True
         )
         
-        return await self._repository.create(definition)
+        return await self._repository.create_entity(definition)

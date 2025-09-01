@@ -169,7 +169,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 updated_by=user_id
             )
             
-            project = await self._project_repo.create(project_entity)
+            project = await self._project_repo.create_entity(project_entity)
 
             # Add year allocations if provided using repository
             if 'year_allocations' in project_data:
@@ -185,7 +185,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         created_by=user_id,
                         updated_by=user_id
                     )
-                    await self._year_repo.create(year_entity)
+                    await self._year_repo.create_entity(year_entity)
             
             logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
 
@@ -436,7 +436,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         account_id: UUID,
         update_data: Dict[str, Any],
         user_id: UUID
-    ) -> Optional[AOPProject]:
+    ) -> ServiceResult[AOPProject]:
         """
         Update an AOP project using safe update mechanism.
         
@@ -447,45 +447,58 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             user_id: User performing update
             
         Returns:
-            Updated AOPProject if found
-            
-        Raises:
-            BusinessException: If project not found or doesn't belong to account
+            ServiceResult containing updated AOPProject if found
         """
-        # Log update attempt
-        logger.info(
-            f"Updating AOP project {project_id}",
-            extra={
-                'project_id': str(project_id),
-                'account_id': str(account_id),
-                'update_fields': list(update_data.keys()),
-                'user_id': str(user_id)
-            }
-        )
-        
-        # Use safe_update from mixin
-        result = await self.safe_update(
-            entity_id=project_id,
-            update_data=update_data,
-            user_id=user_id,
-            verify_ownership={'account_id': account_id}
-        )
-        
-        if result:
-            # Log successful update with audit trail
-            log_audit_trail(
-                action="UPDATE",
-                entity_type="AOPProject",
-                entity_id=project_id,
-                user_id=user_id,
-                changes={
-                    "updated_fields": list(update_data.keys()),
-                    "project_no": result.project_no,
-                    "project_name": result.name
+        try:
+            # Log update attempt
+            logger.info(
+                f"Updating AOP project {project_id}",
+                extra={
+                    'project_id': str(project_id),
+                    'account_id': str(account_id),
+                    'update_fields': list(update_data.keys()),
+                    'user_id': str(user_id)
                 }
             )
-        
-        return result
+            
+            # Use safe_update from mixin
+            result = await self.safe_update(
+                entity_id=project_id,
+                update_data=update_data,
+                user_id=user_id,
+                verify_ownership={'account_id': account_id}
+            )
+            
+            if result:
+                # Log successful update with audit trail
+                log_audit_trail(
+                    action="UPDATE",
+                    entity_type="AOPProject",
+                    entity_id=project_id,
+                    user_id=user_id,
+                    changes={
+                        "updated_fields": list(update_data.keys()),
+                        "project_no": result.project_no,
+                        "project_name": result.name
+                    }
+                )
+                
+                return ServiceResult.success_result(
+                    message=f"AOP project {result.project_no} updated successfully",
+                    data=result
+                )
+            else:
+                return ServiceResult.error_result(
+                    message=f"AOP project {project_id} not found or access denied",
+                    errors=["PROJECT_NOT_FOUND"]
+                )
+                
+        except Exception as e:
+            logger.error(f"Error updating AOP project: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update AOP project",
+                errors=[f"Update error: {str(e)}"]
+            )
 
     async def _handle_special_fields(
         self,
@@ -640,7 +653,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         account_id: UUID,
         status: str,
         user_id: UUID
-    ) -> Optional[AOPProject]:
+    ) -> ServiceResult[AOPProject]:
         """
         Update project status.
         
@@ -651,7 +664,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             user_id: User making the change
             
         Returns:
-            Updated project if found
+            ServiceResult containing updated project if found
         """
         return await self.update_project(
             project_id,

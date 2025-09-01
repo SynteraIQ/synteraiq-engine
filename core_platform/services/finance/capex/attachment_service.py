@@ -694,7 +694,7 @@ class AttachmentService(BaseService):
                 attachment.storage_url = public_url
             
             # Use repository to create attachment
-            attachment = await self._attachment_repo.create(attachment)
+            attachment = await self._attachment_repo.create_entity(attachment)
             
             logger.info(f"Attachment record created: {attachment.id}")
             return attachment

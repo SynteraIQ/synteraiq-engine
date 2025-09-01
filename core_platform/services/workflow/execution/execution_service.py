@@ -735,12 +735,19 @@ class WorkflowExecutionService:
         """
         return await self._step_repo.get_by_id(step_run_id)
     
-    async def get_enhanced_workflow_run(self, run_id: UUID) -> ServiceResult[Dict[str, Any]]:
+    async def get_enhanced_workflow_run(
+        self, 
+        run_id: UUID, 
+        account_id: Optional[UUID] = None,
+        include_steps: bool = True
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Get enhanced workflow run with user details and calculated fields.
         
         Args:
             run_id: The workflow run ID
+            account_id: Optional account ID for tenant isolation
+            include_steps: Whether to include step details (default True)
             
         Returns:
             ServiceResult containing enhanced workflow run data
@@ -758,8 +765,21 @@ class WorkflowExecutionService:
                     metadata={"run_id": str(run_id)}
                 )
             
-            # Get steps
-            steps = await self.get_steps_for_run(run_id)
+            # Tenant isolation check
+            if account_id and workflow_run.account_id != account_id:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=["ACCESS_DENIED"],
+                    metadata={"run_id": str(run_id)}
+                )
+            
+            # Get steps conditionally
+            steps = []
+            enhanced_steps = []
+            if include_steps:
+                steps = await self.get_steps_for_run(run_id)
+                # Enhance steps with assignee details and due dates
+                enhanced_steps = await self._enhance_steps(steps)
             
             # Enhance context with user information
             enhanced_context = workflow_run.context.copy() if workflow_run.context else {}
@@ -785,9 +805,6 @@ class WorkflowExecutionService:
             
             # Calculate SLA and progress
             workflow_progress = self._calculate_workflow_progress(workflow_run, steps)
-            
-            # Enhance steps with assignee details and due dates
-            enhanced_steps = await self._enhance_steps(steps)
             
             result_data = {
                 'workflow_run': workflow_run,
@@ -1227,5 +1244,21 @@ class WorkflowExecutionService:
             result['workflow_status'] = workflow_run.status
         
         return result
+    
+    async def get_workflow_run_with_steps(
+        self,
+        run_id: UUID,
+        account_id: UUID,
+        include_steps: bool = True
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Alias for get_enhanced_workflow_run with required account_id parameter.
+        Used by workflow execution router.
+        """
+        return await self.get_enhanced_workflow_run(
+            run_id=run_id,
+            account_id=account_id,
+            include_steps=include_steps
+        )
     
     

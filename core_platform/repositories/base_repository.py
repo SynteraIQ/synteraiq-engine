@@ -78,6 +78,12 @@ class BaseRepository(Generic[T]):
         await self.flush()
         return entity
 
+    async def create_entity(self, entity: T) -> T:
+        """Create using a pre-constructed entity object."""
+        self.session.add(entity)
+        await self.flush()
+        return entity
+
     async def create_from_dict(self, data: Dict[str, Any]) -> T:
         return await self.create(**data)
 
