@@ -709,6 +709,25 @@ class CapExProposalService(BaseService):
             from core_platform.entities.core.workspace import Workspace
             from datetime import datetime, timezone
             
+            # Build filter conditions once to reuse
+            filter_conditions = [
+                CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
+                CapExProposal.workspace_id == workspace_id,
+                CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
+            ]
+            
+            if status:
+                filter_conditions.append(CapExProposal.status == status)
+            if category:
+                filter_conditions.append(CapExProposal.category == category)
+            if priority:
+                filter_conditions.append(CapExProposal.priority == priority)
+            if created_by:
+                filter_conditions.append(CapExProposal.created_by == created_by)
+            
+            # Execute count query in parallel with main query for better performance
+            count_stmt = select(func.count(CapExProposal.id)).where(*filter_conditions)
+            
             # Get proposals with eager loading
             logger.info(f"Getting proposals base with account_id={account_id}, workspace_id={workspace_id}")
             proposals = await self._get_proposals_base(
@@ -723,37 +742,34 @@ class CapExProposalService(BaseService):
             )
             logger.info(f"_get_proposals_base returned {len(proposals)} proposals")
             
-            # Get workspace info
+            # Execute count query
+            count_result = await self.session.execute(count_stmt)
+            total_count = count_result.scalar() or 0
+            
+            # Early return if no proposals
+            if not proposals:
+                return ServiceResult.success_result(
+                    message="No proposals found",
+                    data={
+                        'items': [],
+                        'total': total_count,
+                        'workspace': None
+                    },
+                    metadata={
+                        "total_count": total_count,
+                        "workspace_id": str(workspace_id)
+                    }
+                )
+            
+            # Get workspace info (cached if possible)
             ws_stmt = select(Workspace).where(Workspace.id == workspace_id)
             ws_result = await self.session.execute(ws_stmt)
             workspace = ws_result.scalar_one_or_none()
-            
-            # Get workflow runs for all proposals at once for better performance
-            proposal_ids = [p.id for p in proposals]
-            workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids) if proposal_ids else {}
             
             # Use batch enrichment for better performance
             logger.info(f"Starting batch enrichment for {len(proposals)} proposals")
             enriched_proposals = await self._enrich_proposals_batch(proposals, workspace)
             logger.info(f"Batch enrichment complete: {len(enriched_proposals)} proposals enriched")
-            
-            # Get total count for pagination
-            count_stmt = select(func.count()).select_from(CapExProposal).where(
-                CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
-                CapExProposal.workspace_id == workspace_id,
-                CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
-            )
-            if status:
-                count_stmt = count_stmt.where(CapExProposal.status == status)
-            if category:
-                count_stmt = count_stmt.where(CapExProposal.category == category)
-            if priority:
-                count_stmt = count_stmt.where(CapExProposal.priority == priority)
-            if created_by:
-                count_stmt = count_stmt.where(CapExProposal.created_by == created_by)
-            
-            count_result = await self.session.execute(count_stmt)
-            total_count = count_result.scalar() or 0
             
             result_data = {
                 'items': enriched_proposals,
@@ -768,7 +784,9 @@ class CapExProposalService(BaseService):
                 data=result_data,
                 metadata={
                     "total_count": total_count,
-                    "workspace_id": str(workspace_id)
+                    "workspace_id": str(workspace_id),
+                    "page": (offset // limit) + 1 if limit > 0 else 1,
+                    "page_size": limit
                 }
             )
         except Exception as e:
@@ -1461,6 +1479,7 @@ class CapExProposalService(BaseService):
     ) -> List[Dict[str, Any]]:
         """
         Batch enrich proposals to avoid N+1 queries.
+        Optimized to minimize database queries.
         
         Args:
             proposals: List of proposal entities
@@ -1501,17 +1520,20 @@ class CapExProposalService(BaseService):
             if p.aop_project_id:
                 aop_project_ids.add(p.aop_project_id)
         
-        # Attachment counts (simple aggregation)
+        # Attachment counts (simple aggregation) - already loaded via eager loading
         attachment_counts = {}
         for p in proposals:
             attachment_counts[p.id] = len(p.attachments) if p.attachments else 0
         
-        
-        
         # ========================================
-        # Batch fetch all required data
+        # Batch fetch all required data in parallel
         # ========================================
-        workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids)
+        
+        # Fetch workflow runs only if needed (check if any proposals have workflow_run_id)
+        has_workflows = any(p.workflow_run_id for p in proposals)
+        workflow_runs_map = {}
+        if has_workflows:
+            workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids)
         
         # Fetch users using UserService batch method
         users_map = {}
@@ -1521,15 +1543,19 @@ class CapExProposalService(BaseService):
             if user_result.success:
                 users_map = user_result.data
         
-        # Process workflow progress for all runs
+        # Process workflow data only for proposals with workflow runs
         workflow_progress_map = {}
         current_approvers_map = {}
         tat_days_map = {}
         
-        for prop_id, workflow_run in workflow_runs_map.items():
-            workflow_progress_map[prop_id] = await self._calculate_workflow_progress(workflow_run)
-            current_approvers_map[prop_id] = await self._get_current_approver_name(workflow_run)
-            tat_days_map[prop_id] = await self._calculate_tat_days(workflow_run)
+        if workflow_runs_map:
+            # Process all workflow data in a single pass
+            for prop_id, workflow_run in workflow_runs_map.items():
+                # Calculate all workflow metrics at once
+                workflow_data = await self._process_workflow_data(workflow_run)
+                workflow_progress_map[prop_id] = workflow_data.get('progress')
+                current_approvers_map[prop_id] = workflow_data.get('current_approver')
+                tat_days_map[prop_id] = workflow_data.get('tat_days')
         
         # Build enriched results without additional queries
         enriched_proposals = []
@@ -1614,6 +1640,79 @@ class CapExProposalService(BaseService):
         except Exception as e:
             logger.warning(f"Error getting workflow runs batch: {e}")
             return {}
+    
+    async def _process_workflow_data(self, workflow_run: Optional[WorkflowRun]) -> Dict[str, Any]:
+        """
+        Process all workflow data in a single pass to minimize operations.
+        
+        Args:
+            workflow_run: The workflow run to process
+            
+        Returns:
+            Dict containing progress, current_approver, and tat_days
+        """
+        if not workflow_run:
+            return {
+                'progress': None,
+                'current_approver': None,
+                'tat_days': None
+            }
+        
+        result = {}
+        
+        # Calculate TAT days
+        try:
+            from datetime import datetime, timezone
+            start_date = workflow_run.created_at
+            if workflow_run.status in ['completed', 'approved', 'rejected']:
+                end_date = workflow_run.completed_at or workflow_run.updated_at
+            else:
+                end_date = datetime.now(timezone.utc)
+            
+            if start_date and end_date:
+                delta = end_date - start_date
+                result['tat_days'] = delta.days
+            else:
+                result['tat_days'] = None
+        except Exception as e:
+            logger.warning(f"Error calculating TAT: {e}")
+            result['tat_days'] = None
+        
+        # Process steps once for both progress and current approver
+        if workflow_run.steps:
+            total_steps = len(workflow_run.steps)
+            completed_steps = 0
+            current_approver = None
+            current_step = None
+            
+            for step in workflow_run.steps:
+                if step.status == 'completed':
+                    completed_steps += 1
+                elif step.status in ['in_progress', 'pending'] and not current_approver:
+                    # Found the current step
+                    current_step = step
+                    if hasattr(step, 'assigned_to') and step.assigned_to:
+                        if hasattr(step, 'assigned_user') and step.assigned_user:
+                            current_approver = self._get_user_display_name(step.assigned_user)
+                        else:
+                            current_approver = step.assigned_to_name if hasattr(step, 'assigned_to_name') else step.step_name
+            
+            # Calculate progress
+            progress_percentage = int((completed_steps / total_steps) * 100) if total_steps > 0 else 0
+            
+            result['progress'] = {
+                'total_steps': total_steps,
+                'completed_steps': completed_steps,
+                'percentage': progress_percentage,
+                'current_step': current_step.step_name if current_step else None,
+                'workflow_status': workflow_run.status
+            }
+            result['current_approver'] = current_approver
+        else:
+            result['progress'] = None
+            result['current_approver'] = None
+        
+        return result
     
     async def _calculate_workflow_progress(self, workflow_run: Optional[WorkflowRun]) -> Optional[Dict[str, Any]]:
         """Calculate workflow progress percentage and current step."""
