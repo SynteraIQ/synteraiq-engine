@@ -687,6 +687,88 @@ class WorkflowExecutionService:
         
         return True
     
+    async def send_approval_decision(
+        self,
+        workflow_run_id: UUID,
+        step_run_id: UUID,
+        user_id: UUID,
+        decision: str,
+        comment: Optional[str] = None
+    ) -> bool:
+        """
+        Send approval decision signal to Temporal workflow.
+        
+        Args:
+            workflow_run_id: The workflow run to signal
+            step_run_id: The step being approved/rejected
+            user_id: The user making the decision
+            decision: The decision (approved/rejected)
+            comment: Optional comment
+            
+        Returns:
+            True if signal sent successfully
+        """
+        # Validate workflow run exists
+        workflow_run = await self._run_repo.get_by_id(workflow_run_id)
+        
+        if not workflow_run:
+            self.logger.warning(
+                f"Cannot send approval signal - workflow run {workflow_run_id} not found"
+            )
+            return False
+        
+        # Log the approval decision event
+        log_workflow_event(
+            event=LogEvent.WORKFLOW_APPROVAL_DECISION,
+            message=f"Sending {decision} signal for step {step_run_id} in workflow {workflow_run_id}",
+            workflow_id=workflow_run_id,
+            user_id=str(user_id),
+            extra={
+                'step_run_id': str(step_run_id),
+                'decision': decision,
+                'comment': comment,
+                'workflow_status': workflow_run.status
+            }
+        )
+        
+        # If using Temporal, send approval decision signal
+        if self.temporal_client:
+            try:
+                handle = self.temporal_client.get_workflow_handle(
+                    workflow_id=str(workflow_run_id)
+                )
+                await handle.signal("approval_decision", {
+                    "step_id": str(step_run_id),
+                    "decision": decision,
+                    "user_id": str(user_id),
+                    "comment": comment,
+                    "timestamp": datetime.utcnow().isoformat()
+                })
+                
+                self.logger.info(
+                    f"Successfully sent {decision} signal to Temporal workflow {workflow_run_id}"
+                )
+                
+            except Exception as e:
+                # Log but don't fail - workflow might not be in Temporal
+                self.logger.warning(
+                    f"Failed to send approval signal to Temporal: {e}",
+                    extra={
+                        'workflow_run_id': str(workflow_run_id),
+                        'step_run_id': str(step_run_id),
+                        'decision': decision,
+                        'error': str(e)
+                    }
+                )
+                # Return False to indicate signal wasn't sent
+                return False
+        else:
+            self.logger.debug(
+                "Temporal client not configured - approval decision not sent to workflow engine"
+            )
+        
+        return True
+    
     async def get_workflow_run_by_id(self, run_id: UUID) -> Optional[WorkflowRun]:
         """
         Get a workflow run by ID.

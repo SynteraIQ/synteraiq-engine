@@ -160,6 +160,8 @@ class ApprovalService:
             
             # Filter proposals based on user permissions  
             visible_proposals = []
+            logger.info(f"Filtering {len(all_proposals)} proposals for user {user_id} with roles: {user_roles}")
+            
             for proposal in all_proposals:
                 # all_proposals now contains CapExProposal entities directly (lightweight)
                 
@@ -170,10 +172,14 @@ class ApprovalService:
                 elif proposal.status == "rejected":
                     current_step = "Rejected"
                 
+                logger.info(f"Checking proposal {proposal.id} (status: {proposal.status}, step: {current_step})")
+                
                 # Check if user should see this approval
                 should_see = await self.should_user_see_approval(
                     proposal, user_roles, user_permissions, current_step, user_id
                 )
+                
+                logger.info(f"Proposal {proposal.id} visibility: {should_see}")
                 
                 if should_see:
                     visible_proposals.append(proposal)  # Now just append the proposal entity directly
@@ -190,7 +196,10 @@ class ApprovalService:
                 user_info = await self._get_user_info(proposal.created_by if hasattr(proposal, 'created_by') else None)
                 
                 # Get department information (lightweight)
-                department_info = await self._get_department_info(proposal.department_id if hasattr(proposal, 'department_id') else None)
+                department_info = await self._get_department_info(
+                    proposal.department_id if hasattr(proposal, 'department_id') else None,
+                    proposal.account_id if hasattr(proposal, 'account_id') else account_id
+                )
                 
                 approval_data = {
                     "id": str(proposal.id),
@@ -377,6 +386,25 @@ class ApprovalService:
                             approved_by=user_id,
                             approved_at=datetime.utcnow(),
                             approval_notes=comment
+                        )
+                    
+                    # Send approval decision signal to Temporal workflow
+                    signal_sent = await self.workflow_execution.send_approval_decision(
+                        workflow_run_id=workflow_run.id,
+                        step_run_id=step_run_id,
+                        user_id=user_id,
+                        decision="approved",
+                        comment=comment
+                    )
+                    
+                    if not signal_sent:
+                        logger.warning(
+                            f"Approval signal not sent to Temporal for workflow {workflow_run.id}",
+                            extra={
+                                'step_run_id': str(step_run_id),
+                                'workflow_run_id': str(workflow_run.id),
+                                'decision': 'approved'
+                            }
                         )
 
                 # Log successful approval business event
@@ -569,6 +597,28 @@ class ApprovalService:
                         }
                     )
 
+                # Send rejection decision signal to Temporal workflow
+                workflow_run = updated_step.workflow_run
+                if workflow_run:
+                    signal_sent = await self.workflow_execution.send_approval_decision(
+                        workflow_run_id=workflow_run.id,
+                        step_run_id=step_run_id,
+                        user_id=user_id,
+                        decision="rejected",
+                        comment=reason
+                    )
+                    
+                    if not signal_sent:
+                        # Log but don't fail the rejection
+                        self.logger.warning(
+                            "Failed to send rejection signal to Temporal",
+                            extra={
+                                'workflow_run_id': str(workflow_run.id),
+                                'step_run_id': str(step_run_id),
+                                'user_id': str(user_id)
+                            }
+                        )
+
                 # Log successful rejection business event
                 self.logger.info(
                     "Proposal rejection step completed successfully",
@@ -618,12 +668,16 @@ class ApprovalService:
         Only show approvals that are pending at the user's level.
         """
         try:
+            logger.info(f"should_user_see_approval: proposal={proposal.id}, user={user_id}, roles={user_roles}, permissions={user_permissions}, step={current_step_name}")
+            
             # Admin users can see all approvals for audit purposes
             if any(role in ['super-admin', 'admin', 'spg_admin', 'it_admin'] for role in user_roles):
+                logger.info(f"User {user_id} has admin role, can see proposal {proposal.id}")
                 return True
             
             # If user has capex approval permissions, they can see all
             if "capex.approve" in user_permissions:
+                logger.info(f"User {user_id} has capex.approve permission, can see proposal {proposal.id}")
                 return True
             
             # Get proposal amount to determine approval level required
@@ -711,7 +765,7 @@ class ApprovalService:
                     }
             
             # Use WorkflowExecutionService to get workflow details
-            from core_platform.services.workflow.execution_service import WorkflowExecutionService
+            from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
             
             workflow_service = WorkflowExecutionService(self.session)
             
@@ -789,13 +843,13 @@ class ApprovalService:
         
         return {"name": None, "email": None}
     
-    async def _get_department_info(self, department_id: Optional[UUID]) -> Dict[str, str]:
+    async def _get_department_info(self, department_id: Optional[UUID], account_id: UUID) -> Dict[str, str]:
         """Get department information using service."""
         if not department_id:
             return {"name": None}
         
         try:
-            department = await self.department_service.get_department(department_id)
+            department = await self.department_service.get_department(department_id, account_id)
             
             if department:
                 return {"name": department.name}

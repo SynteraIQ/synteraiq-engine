@@ -65,10 +65,10 @@ async def list_all_approvals(
     
     # Transform items
     items = []
-    for approval in service_result.data.get("items", []):
+    for approval in service_result.data.get("approvals", []):
         items.append(ApprovalMapper.to_approval_request_dict(approval))
     
-    total = service_result.data.get("total", 0)
+    total = service_result.data.get("total_count", 0)
     
     return handler.success_response(
         data=items,
