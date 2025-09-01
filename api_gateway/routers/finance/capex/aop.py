@@ -134,7 +134,7 @@ async def get_aop_project(
 # ============================================================================
 # Create AOP Project
 # ============================================================================
-@router.post("")
+@router.post("/projects")
 async def create_aop_project(
     request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("aop.create")),
@@ -175,7 +175,7 @@ async def create_aop_project(
 # ============================================================================
 # Update AOP Project
 # ============================================================================
-@router.put("/{project_id}")
+@router.put("/projects/{project_id}")
 async def update_aop_project(
     project_id: UUID,
     request_data: Dict[str, Any] = Body(...),
@@ -223,7 +223,7 @@ async def update_aop_project(
 # ============================================================================
 # Delete AOP Project
 # ============================================================================
-@router.delete("/{project_id}")
+@router.delete("/projects/{project_id}")
 async def delete_aop_project(
     project_id: UUID,
     _: bool = Depends(PermissionChecker("aop.delete")),
@@ -377,6 +377,7 @@ async def export_aop_projects(
 # Get AOP Upload History
 # ============================================================================
 @router.get("/uploads/history")
+@router.get("/upload-history")  # Alias for backward compatibility
 async def get_upload_history(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
