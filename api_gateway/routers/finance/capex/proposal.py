@@ -47,7 +47,7 @@ async def list_proposals(
     priority: Optional[str] = Query(None, description="Filter by priority"),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """List proposals with filters and pagination."""
     
@@ -328,7 +328,7 @@ async def upload_attachment(
 async def list_attachments(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """List all attachments for a proposal."""
     
@@ -571,7 +571,7 @@ async def get_proposal_analytics(
 async def get_proposal_trends(
     days: int = Query(30, ge=7, le=365),
     _: bool = Depends(PermissionChecker("proposal.analytics")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """Get proposal submission and approval trends."""
     
@@ -595,7 +595,7 @@ async def get_proposal_trends(
 async def get_workflow_status(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """Get workflow status for a proposal."""
     
@@ -652,7 +652,7 @@ async def get_comments(
     proposal_id: UUID,
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """Get comments for a proposal."""
     
@@ -669,7 +669,7 @@ async def get_activity_log(
     proposal_id: UUID,
     days: int = Query(30, ge=1, le=365),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """Get activity log for a proposal."""
     
@@ -696,7 +696,7 @@ async def export_proposals(
     format: str = Query("csv", regex="^(csv|excel|json)$"),
     status: Optional[str] = Query(None),
     _: bool = Depends(PermissionChecker("proposal.export")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = readonly_handler()
 ) -> Dict[str, Any]:
     """Export proposals to file."""
     

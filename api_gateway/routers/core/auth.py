@@ -81,8 +81,9 @@ async def login(
         # Create service with session
         auth_service = AuthService(session)
         
-        # Authenticate through service
+        # Authenticate through service (pass session for @transactional)
         auth_result = await auth_service.authenticate(
+            session=session,
             email=validated_data["email"],
             password=validated_data["password"],
             account_slug=validated_data.get("account_slug")
