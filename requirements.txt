@@ -110,8 +110,7 @@ asyncpg
 psutil==6.1.1
 langchain-openai==0.3.32
 langchain-anthropic==0.3.19
-aiofiles>=23.0.0
-PyPDF2>=3.0.0
-python-docx>=0.8.11
-pandas>=1.5.0
-cryptography>=41.0.0
+slowapi==0.1.9
+limits==5.5.0
+deprecated==1.2.18
+wrapt==1.17.3
