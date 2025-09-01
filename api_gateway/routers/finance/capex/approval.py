@@ -18,6 +18,11 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.approval import ApprovalValidator
 from api_gateway.mappers.finance.capex.approval import ApprovalMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.contracts.v1.common.pagination import (
+    PaginationParams,
+    SearchParams,
+    PaginationMeta
+)
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
 
@@ -29,10 +34,10 @@ router = APIRouter(prefix="/approvals", tags=["Approvals"])
 # ============================================================================
 @router.get("/")
 async def list_all_approvals(
+    pagination: PaginationParams = Depends(),
+    search: SearchParams = Depends(),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -41,9 +46,6 @@ async def list_all_approvals(
     
     handler = ServiceHandler(session, current_user)
     
-    # Calculate offset
-    offset = (page - 1) * page_size
-    
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="list_user_approvals",
@@ -51,8 +53,8 @@ async def list_all_approvals(
         workspace_id=current_user.workspace_id,
         status=status_filter,
         category=category,
-        limit=page_size,
-        offset=offset
+        limit=pagination.limit,
+        offset=pagination.offset
     )
     
     if not service_result.success:
@@ -67,21 +69,17 @@ async def list_all_approvals(
         items.append(ApprovalMapper.to_approval_request_dict(approval))
     
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} approvals",
         meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            },
-            "filters": {
+            "pagination": PaginationMeta.from_request(
+                page=pagination.page,
+                page_size=pagination.page_size,
+                total=total
+            ).model_dump(),
+            "filters_applied": {
                 "status": status_filter,
                 "category": category
             }
@@ -94,10 +92,9 @@ async def list_all_approvals(
 # ============================================================================
 @router.get("/pending")
 async def list_pending_approvals(
+    pagination: PaginationParams = Depends(),
     amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
     amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -114,9 +111,6 @@ async def list_pending_approvals(
             status_code=400
         )
     
-    # Calculate offset
-    offset = (page - 1) * page_size
-    
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="get_approval_requests",
@@ -125,8 +119,8 @@ async def list_pending_approvals(
         status="pending",
         amount_min=amount_min,
         amount_max=amount_max,
-        limit=page_size,
-        offset=offset
+        limit=pagination.limit,
+        offset=pagination.offset
     )
     
     if not service_result.success:
@@ -140,21 +134,18 @@ async def list_pending_approvals(
         items.append(ApprovalMapper.to_approval_request_dict(approval))
     
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} pending approvals",
         meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            },
-            "filters": {
+            "pagination": PaginationMeta.from_request(
+                page=pagination.page,
+                page_size=pagination.page_size,
+                total=total
+            ).model_dump(),
+            "filters_applied": {
+                "status": "pending",
                 "amount_min": amount_min,
                 "amount_max": amount_max
             }
@@ -312,9 +303,8 @@ async def bulk_approve_proposals(
 # ============================================================================
 @router.get("/history")
 async def get_approval_history(
+    pagination: PaginationParams = Depends(),
     days: int = Query(30, ge=1, le=365),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -323,17 +313,14 @@ async def get_approval_history(
     
     handler = ServiceHandler(session, current_user)
     
-    # Calculate offset
-    offset = (page - 1) * page_size
-    
     service_result = await handler.execute_service(
         service_class=ApprovalService,
         method_name="get_approval_history",
         user_id=current_user.id,
         workspace_id=current_user.workspace_id,
         days=days,
-        limit=page_size,
-        offset=offset
+        limit=pagination.limit,
+        offset=pagination.offset
     )
     
     if not service_result.success:
@@ -348,21 +335,17 @@ async def get_approval_history(
         items.append(ApprovalMapper.to_history_item(history_item))
     
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} history items",
         meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            },
-            "filters": {
+            "pagination": PaginationMeta.from_request(
+                page=pagination.page,
+                page_size=pagination.page_size,
+                total=total
+            ).model_dump(),
+            "filters_applied": {
                 "days": days
             }
         }

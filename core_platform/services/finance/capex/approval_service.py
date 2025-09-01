@@ -108,6 +108,10 @@ class ApprovalService:
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             
+            # Get user roles and permissions for visibility checks
+            user_roles = []  # TODO: Get from user service
+            user_permissions = ["approval.approve"] if has_permission else []
+            
             # Get proposals using proposal service
             filters = {
                 'workspace_id': workspace_id,
