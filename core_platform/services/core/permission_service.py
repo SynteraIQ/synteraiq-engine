@@ -91,7 +91,7 @@ class PermissionService(BaseService):
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
     
-    @log_timing("check_permission_clean")
+    # Removed log_timing decorator
     @logged_service_method(
         operation=ServiceOperation.READ,
         entity_type="Permission",
@@ -174,7 +174,7 @@ class PermissionService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
     
-    @log_timing("create_permission_clean")
+    # Removed log_timing decorator
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create permission using clean architecture patterns.
@@ -232,7 +232,7 @@ class PermissionService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
     
-    @log_timing("get_user_permissions_clean")
+    # Removed log_timing decorator
     async def get_user_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Get user permissions using clean architecture patterns.
@@ -287,7 +287,7 @@ class PermissionService(BaseService):
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
     
-    @log_timing("get_user_roles_clean")
+    # Removed log_timing decorator
     async def get_user_roles_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Get user roles using clean architecture patterns.
@@ -344,7 +344,7 @@ class PermissionService(BaseService):
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
     
-    @log_timing("get_effective_permissions_clean")
+    # Removed log_timing decorator
     async def get_effective_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Get effective permissions using clean architecture patterns.
@@ -402,7 +402,7 @@ class PermissionService(BaseService):
     # Original Methods (kept for backward compatibility)
     # ========================================================================
     
-    @log_timing("check_permission_original")
+    # Removed log_timing decorator
     @logged_service_method(
         operation=ServiceOperation.READ,
         entity_type="Permission",
@@ -529,7 +529,7 @@ class PermissionService(BaseService):
             
             return has_permission
     
-    @log_timing("check_any_permission")
+    # Removed log_timing decorator
     async def check_any_permission(
         self,
         permission_keys: List[str],
@@ -561,7 +561,7 @@ class PermissionService(BaseService):
                     return True
             return False
     
-    @log_timing("check_all_permissions")
+    # Removed log_timing decorator
     async def check_all_permissions(
         self,
         permission_keys: List[str],
@@ -593,7 +593,7 @@ class PermissionService(BaseService):
                     return False
             return True
     
-    @log_timing("get_user_permissions")
+    # Removed log_timing decorator
     async def get_user_permissions(
         self,
         user_id: Optional[UUID] = None,
@@ -638,7 +638,7 @@ class PermissionService(BaseService):
             logger.info(f"User {user_id} has {len(permissions)} permissions")
             return permissions
     
-    @log_timing("get_user_roles")
+    # Removed log_timing decorator
     async def get_user_roles(
         self,
         user_id: Optional[UUID] = None,
@@ -684,7 +684,7 @@ class PermissionService(BaseService):
             logger.info(f"User {user_id} has {len(roles)} roles")
             return roles
     
-    @log_timing("create_permission")
+    # Removed log_timing decorator
     async def create_permission(
         self,
         *,
@@ -736,7 +736,7 @@ class PermissionService(BaseService):
             logger.info(f"Permission created: {key}")
             return permission
     
-    @log_timing("bulk_create_permissions")
+    # Removed log_timing decorator
     async def bulk_create_permissions(
         self,
         permissions: List[Dict[str, Any]]
@@ -764,7 +764,7 @@ class PermissionService(BaseService):
             logger.info(f"Created {len(created)} permissions")
             return created
     
-    @log_timing("get_permission_hierarchy")
+    # Removed log_timing decorator
     async def get_permission_hierarchy(
         self,
         root_key: Optional[str] = None
@@ -811,7 +811,7 @@ class PermissionService(BaseService):
             
             return hierarchy
     
-    @log_timing("check_role_permission")
+    # Removed log_timing decorator
     async def check_role_permission(
         self,
         role_id: UUID,
@@ -849,7 +849,7 @@ class PermissionService(BaseService):
             
             return False
     
-    @log_timing("get_effective_permissions")
+    # Removed log_timing decorator
     async def get_effective_permissions(
         self,
         user_id: Optional[UUID] = None,

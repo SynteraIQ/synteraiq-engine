@@ -197,6 +197,261 @@ class AccountService(BaseService):
                 await session.rollback()
                 raise DatabaseException(f"Failed to create account: {str(e)}")
 
+    # ========================================================================
+    # CRUD Operations
+    # ========================================================================
+    
+    async def get_account(self, account_id: UUID) -> Optional[Account]:
+        """
+        Get account by ID.
+        
+        Args:
+            account_id: Account UUID
+            
+        Returns:
+            Account or None if not found
+        """
+        logger.debug(f"Getting account: {account_id}")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            account = await account_repo.get_by_id(account_id)
+            
+            if account:
+                logger.debug(f"Account found: {account.name}")
+            else:
+                logger.warning(f"Account not found: {account_id}")
+            
+            return account
+            
+        except Exception as e:
+            logger.error(f"Error retrieving account {account_id}: {e}", exc_info=True)
+            return None
+    
+    async def get_account_by_slug(self, slug: str) -> Optional[Account]:
+        """
+        Get account by slug.
+        
+        Args:
+            slug: Account slug
+            
+        Returns:
+            Account or None if not found
+        """
+        logger.debug(f"Getting account by slug: {slug}")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            account = await account_repo.get_by_slug(slug)
+            
+            if account:
+                logger.debug(f"Account found: {account.name}")
+            else:
+                logger.warning(f"Account not found with slug: {slug}")
+            
+            return account
+            
+        except Exception as e:
+            logger.error(f"Error retrieving account by slug {slug}: {e}", exc_info=True)
+            return None
+    
+    async def list_accounts(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None
+    ) -> List[Account]:
+        """
+        List accounts with pagination and filtering.
+        
+        Args:
+            limit: Maximum number of accounts to return
+            offset: Number of accounts to skip
+            search: Search term for name or slug
+            status: Filter by account status
+            
+        Returns:
+            List of accounts
+        """
+        logger.debug(f"Listing accounts (limit={limit}, offset={offset})")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            accounts = await account_repo.find_with_filters(
+                limit=limit,
+                offset=offset,
+                search=search,
+                status=status
+            )
+            
+            logger.debug(f"Found {len(accounts)} accounts")
+            return accounts
+            
+        except Exception as e:
+            logger.error(f"Error listing accounts: {e}", exc_info=True)
+            return []
+    
+    async def update_account(
+        self,
+        account_id: UUID,
+        *,
+        name: Optional[str] = None,
+        display_name: Optional[str] = None,
+        description: Optional[str] = None,
+        settings: Optional[Dict[str, Any]] = None,
+        ui_labels: Optional[Dict[str, Any]] = None
+    ) -> Optional[Account]:
+        """
+        Update account details.
+        
+        Args:
+            account_id: Account to update
+            name: New account name
+            display_name: New display name
+            description: New description
+            settings: Updated settings (merged with existing)
+            ui_labels: Updated UI labels (merged with existing)
+            
+        Returns:
+            Updated account or None if not found
+        """
+        logger.info(f"Updating account: {account_id}")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            account = await account_repo.get_by_id(account_id)
+            
+            if not account:
+                logger.warning(f"Account not found for update: {account_id}")
+                return None
+            
+            # Prepare update data
+            update_data = {}
+            if name is not None:
+                update_data["name"] = name
+            if display_name is not None:
+                update_data["display_name"] = display_name
+            if description is not None:
+                update_data["description"] = description
+            
+            # Merge settings and ui_labels with existing
+            if settings is not None:
+                current_settings = account.settings or {}
+                current_settings.update(settings)
+                update_data["settings"] = current_settings
+            
+            if ui_labels is not None:
+                current_ui_labels = account.ui_labels or {}
+                current_ui_labels.update(ui_labels)
+                update_data["ui_labels"] = current_ui_labels
+            
+            if update_data:
+                updated_account = await account_repo.update(account_id, **update_data)
+                await self.session.commit()
+                
+                logger.info(f"Account updated successfully: {account_id}")
+                return updated_account
+            
+            return account
+            
+        except Exception as e:
+            logger.error(f"Error updating account {account_id}: {e}", exc_info=True)
+            await self.session.rollback()
+            return None
+    
+    async def delete_account(
+        self,
+        account_id: UUID,
+        *,
+        soft_delete: bool = True,
+        reason: str = "Account deleted by user"
+    ) -> bool:
+        """
+        Delete account (soft delete by default).
+        
+        Args:
+            account_id: Account to delete
+            soft_delete: Whether to soft delete (default) or hard delete
+            reason: Reason for deletion
+            
+        Returns:
+            True if deleted successfully
+        """
+        logger.info(f"Deleting account: {account_id} (soft_delete={soft_delete})")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            
+            if soft_delete:
+                success = await account_repo.soft_delete(account_id, reason=reason)
+            else:
+                success = await account_repo.hard_delete(account_id)
+            
+            if success:
+                await self.session.commit()
+                logger.info(f"Account deleted successfully: {account_id}")
+            else:
+                logger.warning(f"Account not found for deletion: {account_id}")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"Error deleting account {account_id}: {e}", exc_info=True)
+            await self.session.rollback()
+            return False
+    
+    async def check_slug_availability(self, slug: str) -> Tuple[bool, List[str]]:
+        """
+        Check if a slug is available and provide suggestions if not.
+        
+        Args:
+            slug: The slug to check
+            
+        Returns:
+            Tuple of (is_available, suggestions)
+        """
+        logger.debug(f"Checking slug availability: {slug}")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            existing = await account_repo.get_by_slug(slug)
+            is_available = existing is None
+            
+            suggestions = []
+            if not is_available:
+                # Generate suggestions
+                import random
+                base_slug = slug.rstrip('-0123456789')  # Remove trailing numbers
+                suggestions = [
+                    f"{base_slug}-{random.randint(100, 999)}",
+                    f"{base_slug}-2025",
+                    f"{base_slug}-corp",
+                    f"{base_slug}-inc",
+                    f"{base_slug}-llc"
+                ]
+                
+                # Check which suggestions are actually available
+                available_suggestions = []
+                for suggestion in suggestions:
+                    if await account_repo.get_by_slug(suggestion) is None:
+                        available_suggestions.append(suggestion)
+                        if len(available_suggestions) >= 3:
+                            break
+                suggestions = available_suggestions
+            
+            logger.debug(f"Slug '{slug}' available: {is_available}, suggestions: {len(suggestions)}")
+            return is_available, suggestions
+            
+        except Exception as e:
+            logger.error(f"Error checking slug availability: {e}", exc_info=True)
+            return False, []
+    
+    # ========================================================================
+    # Helper Methods
+    # ========================================================================
+    
     def _generate_temporary_password(self, length: int = 12) -> str:
         """Generate a secure temporary password."""
         import secrets

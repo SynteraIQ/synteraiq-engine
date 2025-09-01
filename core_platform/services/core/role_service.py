@@ -18,7 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.database import DatabaseContext
-from core_platform.utils.logging import get_logger, log_timing
+from core_platform.utils.logging import get_logger
 from core_platform.entities.core.rbac import Role, UserRole, Permission, RolePermission
 from core_platform.repositories.core.role import RoleRepository
 from core_platform.repositories.core.user_role import UserRoleRepository
@@ -36,27 +36,26 @@ logger = get_logger(__name__)
 
 class RoleService(BaseService):
     """Service for managing roles and permissions with clean architecture patterns."""
-    
+
     def __init__(self, session=None, current_user_id=None, request_id=None, session_id=None):
         """Initialize service with optional context."""
         super().__init__(session, current_user_id, request_id, session_id)
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "RoleService"
-    
+
     # ========================================================================
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
-    
-    @log_timing("create_role_clean")
+
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new role using clean architecture patterns.
-        
+
         Args:
             data: Validated input data from router/contract
-            
+
         Returns:
             ServiceResult with created role data
         """
@@ -68,14 +67,14 @@ class RoleService(BaseService):
                 'operation': 'create_role'
             }
         )
-        
+
         try:
             # Validate required fields
             if not data.get('name'):
                 raise ValidationException("Role name is required")
             if not data.get('account_id'):
                 raise ValidationException("Account ID is required")
-            
+
             role = await self.create_role(
                 name=data['name'],
                 account_id=data['account_id'],
@@ -83,7 +82,7 @@ class RoleService(BaseService):
                 permissions=data.get('permissions', []),
                 created_by=data.get('created_by') or self.current_user_id
             )
-            
+
             role_data = {
                 "id": str(role.id),
                 "name": role.name,
@@ -93,13 +92,13 @@ class RoleService(BaseService):
                 "is_system_role": role.is_system_role,
                 "created_at": role.created_at.isoformat() if role.created_at else None
             }
-            
+
             return ServiceResult.success_result(
                 message="Role created successfully",
                 data={"role": role_data},
                 metadata={"role_id": str(role.id)}
             )
-            
+
         except ValidationException as e:
             logger.warning(f"Validation error: {e}")
             return ServiceResult.error_result(
@@ -107,7 +106,7 @@ class RoleService(BaseService):
                 errors=[str(e)],
                 metadata={"validation_error": True}
             )
-        
+
         except DuplicateResourceException as e:
             logger.warning(f"Duplicate resource error: {e}")
             return ServiceResult.error_result(
@@ -115,7 +114,7 @@ class RoleService(BaseService):
                 errors=["DUPLICATE_ROLE"],
                 metadata={"duplicate_error": True}
             )
-        
+
         except Exception as e:
             logger.error(f"Unexpected error creating role: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -123,15 +122,14 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
-    @log_timing("get_role_clean")
+
     async def get_by_id(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get role by ID using clean architecture patterns.
-        
+
         Args:
             role_id: Role UUID
-            
+
         Returns:
             ServiceResult with role data
         """
@@ -142,17 +140,17 @@ class RoleService(BaseService):
                 'operation': 'get_role_by_id'
             }
         )
-        
+
         try:
             role = await self.get_role(role_id)
-            
+
             if not role:
                 return ServiceResult.error_result(
                     message="Role not found",
                     errors=["ROLE_NOT_FOUND"],
                     metadata={"role_id": str(role_id)}
                 )
-            
+
             role_data = {
                 "id": str(role.id),
                 "name": role.name,
@@ -164,13 +162,13 @@ class RoleService(BaseService):
                 "created_at": role.created_at.isoformat() if role.created_at else None,
                 "updated_at": role.updated_at.isoformat() if role.updated_at else None
             }
-            
+
             return ServiceResult.success_result(
                 message="Role retrieved successfully",
                 data={"role": role_data},
                 metadata={"role_id": str(role_id)}
             )
-            
+
         except Exception as e:
             logger.error(f"Error retrieving role {role_id}: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -178,15 +176,14 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"role_id": str(role_id), "error_type": type(e).__name__}
             )
-    
-    @log_timing("list_roles_clean")
+
     async def list(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         List roles using clean architecture patterns.
-        
+
         Args:
             filters: Optional filters (account_id, include_system)
-            
+
         Returns:
             ServiceResult with list of roles
         """
@@ -197,14 +194,14 @@ class RoleService(BaseService):
                 'operation': 'list_roles'
             }
         )
-        
+
         try:
             filters = filters or {}
             roles = await self.list_roles(
                 account_id=filters.get('account_id'),
                 include_system=filters.get('include_system', True)
             )
-            
+
             roles_data = []
             for role in roles:
                 roles_data.append({
@@ -216,7 +213,7 @@ class RoleService(BaseService):
                     "is_system_role": role.is_system_role,
                     "created_at": role.created_at.isoformat() if role.created_at else None
                 })
-            
+
             return ServiceResult.success_result(
                 message="Roles retrieved successfully",
                 data={
@@ -227,7 +224,7 @@ class RoleService(BaseService):
                     "filters_applied": list(filters.keys())
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error listing roles: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -235,15 +232,14 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
-    @log_timing("assign_role_clean")
+
     async def assign_to_user(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Assign role to user using clean architecture patterns.
-        
+
         Args:
             data: Assignment data (user_id, role_id, scope, workspace_id)
-            
+
         Returns:
             ServiceResult with assignment data
         """
@@ -255,14 +251,14 @@ class RoleService(BaseService):
                 'operation': 'assign_role_to_user'
             }
         )
-        
+
         try:
             # Validate required fields
             if not data.get('user_id'):
                 raise ValidationException("User ID is required")
             if not data.get('role_id'):
                 raise ValidationException("Role ID is required")
-            
+
             user_role = await self.assign_role_to_user(
                 user_id=data['user_id'],
                 role_id=data['role_id'],
@@ -270,7 +266,7 @@ class RoleService(BaseService):
                 workspace_id=data.get('workspace_id'),
                 assigned_by=data.get('assigned_by') or self.current_user_id
             )
-            
+
             assignment_data = {
                 "id": str(user_role.id),
                 "user_id": str(user_role.user_id),
@@ -279,13 +275,13 @@ class RoleService(BaseService):
                 "workspace_id": str(user_role.workspace_id) if user_role.workspace_id else None,
                 "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None
             }
-            
+
             return ServiceResult.success_result(
                 message="Role assigned to user successfully",
                 data={"assignment": assignment_data},
                 metadata={"user_id": str(data['user_id']), "role_id": str(data['role_id'])}
             )
-            
+
         except ValidationException as e:
             logger.warning(f"Validation error: {e}")
             return ServiceResult.error_result(
@@ -293,7 +289,7 @@ class RoleService(BaseService):
                 errors=[str(e)],
                 metadata={"validation_error": True}
             )
-        
+
         except DuplicateResourceException as e:
             logger.warning(f"Role already assigned: {e}")
             return ServiceResult.warning_result(
@@ -301,7 +297,7 @@ class RoleService(BaseService):
                 warnings=["ROLE_ALREADY_ASSIGNED"],
                 metadata={"duplicate_assignment": True}
             )
-        
+
         except Exception as e:
             logger.error(f"Error assigning role: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -309,15 +305,14 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
-    @log_timing("check_permission_clean")
+
     async def check_permission(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Check user permission using clean architecture patterns.
-        
+
         Args:
             data: Permission check data (user_id, permission_key, resource_type, resource_id)
-            
+
         Returns:
             ServiceResult with permission check result
         """
@@ -329,20 +324,20 @@ class RoleService(BaseService):
                 'operation': 'check_user_permission'
             }
         )
-        
+
         try:
             if not data.get('user_id'):
                 raise ValidationException("User ID is required")
             if not data.get('permission_key'):
                 raise ValidationException("Permission key is required")
-            
+
             has_permission, role_names, message = await self.check_user_permission(
                 user_id=data['user_id'],
                 permission_key=data['permission_key'],
                 resource_type=data.get('resource_type'),
                 resource_id=data.get('resource_id')
             )
-            
+
             permission_data = {
                 "has_permission": has_permission,
                 "role_names": role_names,
@@ -350,7 +345,7 @@ class RoleService(BaseService):
                 "permission_key": data['permission_key'],
                 "user_id": str(data['user_id'])
             }
-            
+
             if has_permission:
                 return ServiceResult.success_result(
                     message="Permission granted",
@@ -364,7 +359,7 @@ class RoleService(BaseService):
                     warnings=["PERMISSION_DENIED"],
                     metadata={"permission_denied": True}
                 )
-            
+
         except ValidationException as e:
             logger.warning(f"Validation error: {e}")
             return ServiceResult.error_result(
@@ -372,7 +367,7 @@ class RoleService(BaseService):
                 errors=[str(e)],
                 metadata={"validation_error": True}
             )
-        
+
         except Exception as e:
             logger.error(f"Error checking permission: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -380,15 +375,14 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"error_type": type(e).__name__}
             )
-    
-    @log_timing("get_user_roles_clean")
+
     async def get_user_roles_data(self, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get user roles using clean architecture patterns.
-        
+
         Args:
             user_id: User UUID
-            
+
         Returns:
             ServiceResult with user roles data
         """
@@ -399,10 +393,10 @@ class RoleService(BaseService):
                 'operation': 'get_user_roles'
             }
         )
-        
+
         try:
             roles = await self.get_user_roles(user_id)
-            
+
             roles_data = []
             for role in roles:
                 roles_data.append({
@@ -413,7 +407,7 @@ class RoleService(BaseService):
                     "is_system_role": role.is_system_role,
                     "permissions": [rp.permission.key for rp in (role.role_permissions or []) if rp.permission]
                 })
-            
+
             return ServiceResult.success_result(
                 message="User roles retrieved successfully",
                 data={
@@ -422,7 +416,7 @@ class RoleService(BaseService):
                 },
                 metadata={"user_id": str(user_id)}
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting user roles: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -430,13 +424,13 @@ class RoleService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"user_id": str(user_id), "error_type": type(e).__name__}
             )
-    
+
     # ========================================================================
     # Original Methods (kept for backward compatibility)
     # ========================================================================
-    
+
     # ==================== Original Role Management ====================
-    
+
     async def list_roles(
         self,
         account_id: Optional[UUID] = None,
@@ -446,7 +440,7 @@ class RoleService(BaseService):
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
                 query = select(Role)
-                
+
                 if account_id:
                     if include_system:
                         # Include both account-specific and system roles
@@ -462,15 +456,15 @@ class RoleService(BaseService):
                 elif not include_system:
                     # Exclude system roles if not specified
                     query = query.where(Role.is_system_role == False)
-                
+
                 query = query.where(Role.deleted_at.is_(None))
                 result = await ctx.session.execute(query)
                 return result.scalars().all()
-            
+
         except Exception as e:
             logger.error(f"Error listing roles: {e}")
             raise
-    
+
     async def get_role(self, role_id: UUID) -> Optional[Role]:
         """Get a specific role by ID"""
         try:
@@ -480,7 +474,7 @@ class RoleService(BaseService):
         except Exception as e:
             logger.error(f"Error getting role {role_id}: {e}")
             raise
-    
+
     async def create_role(
         self,
         name: str,
@@ -504,7 +498,7 @@ class RoleService(BaseService):
                 )
                 if existing.scalar_one_or_none():
                     raise DuplicateResourceException(f"Role '{name}' already exists")
-                
+
                 # Create the role
                 role = Role(
                     name=name,
@@ -514,9 +508,9 @@ class RoleService(BaseService):
                     created_by=created_by,
                     updated_by=created_by
                 )
-                
+
                 ctx.session.add(role)
-                
+
                 # Add permissions if provided
                 if permissions:
                     # Get permission entities
@@ -524,7 +518,7 @@ class RoleService(BaseService):
                         select(Permission).where(Permission.key.in_(permissions))
                     )
                     permission_entities = perm_result.scalars().all()
-                    
+
                     # Create role-permission mappings
                     for permission in permission_entities:
                         role_permission = RolePermission(
@@ -532,23 +526,23 @@ class RoleService(BaseService):
                             permission_id=permission.id
                         )
                         ctx.session.add(role_permission)
-                
+
                 await ctx.commit()
-                
+
                 # Refresh to get the complete role with permissions
                 await ctx.session.refresh(role)
-                
+
                 logger.info(f"Created role: {role.name} ({role.id})")
                 return role
-            
+
         except DuplicateResourceException:
             raise
         except Exception as e:
             logger.error(f"Error creating role: {e}")
             raise
-    
+
     # ==================== User-Role Assignment ====================
-    
+
     async def assign_role_to_user(
         self,
         user_id: UUID,
@@ -572,7 +566,7 @@ class RoleService(BaseService):
                 )
                 if existing.scalar_one_or_none():
                     raise DuplicateResourceException("Role already assigned to user")
-                
+
                 # Create the assignment
                 user_role = UserRole(
                     user_id=user_id,
@@ -582,19 +576,19 @@ class RoleService(BaseService):
                     assigned_by=assigned_by,
                     assigned_at=datetime.utcnow()
                 )
-                
+
                 ctx.session.add(user_role)
                 await ctx.commit()
-                
+
                 logger.info(f"Assigned role {role_id} to user {user_id}")
                 return user_role
-                
+
         except DuplicateResourceException:
             raise
         except Exception as e:
             logger.error(f"Error assigning role: {e}")
             raise
-    
+
     async def remove_role_from_user(
         self,
         user_id: UUID,
@@ -612,22 +606,22 @@ class RoleService(BaseService):
                     )
                 )
                 user_role = result.scalar_one_or_none()
-                
+
                 if not user_role:
                     raise ResourceNotFoundException("Role assignment not found")
-                
+
                 await ctx.session.delete(user_role)
                 await ctx.commit()
-                
+
                 logger.info(f"Removed role {role_id} from user {user_id}")
                 return True
-                
+
         except ResourceNotFoundException:
             raise
         except Exception as e:
             logger.error(f"Error removing role: {e}")
             raise
-    
+
     async def get_user_roles(self, user_id: UUID) -> List[Role]:
         """Get all roles for a user"""
         try:
@@ -642,13 +636,13 @@ class RoleService(BaseService):
                     )
                 )
                 return result.scalars().all()
-                
+
         except Exception as e:
             logger.error(f"Error getting user roles: {e}")
             raise
-    
+
     # ==================== Permission Checking ====================
-    
+
     async def check_user_permission(
         self,
         user_id: UUID,
@@ -658,28 +652,28 @@ class RoleService(BaseService):
     ) -> Tuple[ List[str], str]:
         """
         Check if a user has a specific permission
-        
+
         Returns:
             Tuple of (has_permission, role_names, message)
         """
         try:
             # Get user's roles
             user_roles = await self.get_user_roles(user_id)
-            
+
             if not user_roles:
                 return False, [], "User has no roles assigned"
-            
+
             # Check if any role has the permission
             role_names = []
             for role in user_roles:
                 role_names.append(role.name)
-                
+
                 # Check if role has the permission
                 permission_keys = [rp.permission.key for rp in (role.role_permissions or []) if rp.permission]
                 if permission_key in permission_keys:
                     logger.info(f"User {user_id} has permission '{permission_key}' via role '{role.name}'")
                     return True, role_names, f"Permission granted via role: {role.name}"
-                
+
                 # Check for wildcard permissions (e.g., "proposal.*" matches "proposal.create")
                 for rp in (role.role_permissions or []):
                     if not rp.permission:
@@ -690,15 +684,15 @@ class RoleService(BaseService):
                         if permission_key.startswith(prefix + "."):
                             logger.info(f"User {user_id} has permission '{permission_key}' via wildcard '{perm.key}' in role '{role.name}'")
                             return True, role_names, f"Permission granted via wildcard in role: {role.name}"
-            
+
             return False, role_names, f"Permission '{permission_key}' not found in user's roles"
-            
+
         except Exception as e:
             logger.error(f"Error checking permission: {e}")
             return False, [], f"Error checking permission: {str(e)}"
-    
+
     # ==================== Permission Management ====================
-    
+
     async def list_permissions(self) -> List[Permission]:
         """List all available permissions"""
         try:
@@ -707,11 +701,11 @@ class RoleService(BaseService):
                     select(Permission).order_by(Permission.key)
                 )
                 return result.scalars().all()
-                
+
         except Exception as e:
             logger.error(f"Error listing permissions: {e}")
             raise
-    
+
     async def add_permission_to_role(
         self,
         role_id: UUID,
@@ -725,10 +719,10 @@ class RoleService(BaseService):
                     select(Permission).where(Permission.key == permission_key)
                 )
                 permission = perm_result.scalar_one_or_none()
-                
+
                 if not permission:
                     raise ResourceNotFoundException(f"Permission '{permission_key}' not found")
-                
+
                 # Check if already assigned
                 existing = await ctx.session.execute(
                     select(RolePermission).where(
@@ -738,10 +732,10 @@ class RoleService(BaseService):
                         )
                     )
                 )
-                
+
                 if existing.scalar_one_or_none():
                     return False  # Already assigned
-                
+
                 # Create the assignment
                 role_permission = RolePermission(
                     role_id=role_id,
@@ -749,16 +743,16 @@ class RoleService(BaseService):
                 )
                 ctx.session.add(role_permission)
                 await ctx.commit()
-                
+
                 logger.info(f"Added permission '{permission_key}' to role {role_id}")
                 return True
-                
+
         except ResourceNotFoundException:
             raise
         except Exception as e:
             logger.error(f"Error adding permission to role: {e}")
             raise
-    
+
     async def remove_permission_from_role(
         self,
         role_id: UUID,
@@ -772,10 +766,10 @@ class RoleService(BaseService):
                     select(Permission).where(Permission.key == permission_key)
                 )
                 permission = perm_result.scalar_one_or_none()
-                
+
                 if not permission:
                     raise ResourceNotFoundException(f"Permission '{permission_key}' not found")
-                
+
                 # Find and remove the assignment
                 result = await ctx.session.execute(
                     select(RolePermission).where(
@@ -786,16 +780,16 @@ class RoleService(BaseService):
                     )
                 )
                 role_permission = result.scalar_one_or_none()
-                
+
                 if not role_permission:
                     return False  # Not assigned
-                
+
                 await ctx.session.delete(role_permission)
                 await ctx.commit()
-                
+
                 logger.info(f"Removed permission '{permission_key}' from role {role_id}")
                 return True
-                
+
         except ResourceNotFoundException:
             raise
         except Exception as e:
