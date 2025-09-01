@@ -66,3 +66,62 @@ class AutofillValidator:
             return False, "Combined file size exceeds 100MB limit"
         
         return True, ""
+    
+    @staticmethod
+    def validate_reprocess_request(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+        """
+        Validate reprocess request data
+        
+        Args:
+            data: Plain dictionary with reprocess parameters
+            
+        Returns:
+            Tuple of (is_valid, validated_data, error_message)
+        """
+        try:
+            # Basic validation for reprocess request
+            extract_mode = data.get("extract_mode", "comprehensive")
+            focus_areas = data.get("focus_areas", [])
+            
+            # Validate extract_mode
+            if extract_mode not in ["quick", "comprehensive", "detailed"]:
+                return False, {}, "Invalid extract mode. Must be 'quick', 'comprehensive', or 'detailed'"
+            
+            # Validate focus_areas
+            if not isinstance(focus_areas, list):
+                return False, {}, "Focus areas must be a list"
+            
+            validated = {
+                "extract_mode": extract_mode,
+                "focus_areas": focus_areas
+            }
+            
+            return True, validated, ""
+            
+        except Exception as e:
+            return False, {}, str(e)
+    
+    @staticmethod
+    def validate_extracted_data(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
+        """
+        Validate extracted data before proposal creation
+        
+        Args:
+            data: Dictionary with extracted proposal data
+            
+        Returns:
+            Tuple of (is_valid, validated_data, error_message)
+        """
+        try:
+            # Basic validation for extracted data
+            # We'll accept any dictionary structure here since the service will handle detailed validation
+            if not isinstance(data, dict):
+                return False, {}, "Extracted data must be a dictionary"
+                
+            if not data:
+                return False, {}, "Extracted data cannot be empty"
+                
+            return True, data, ""
+            
+        except Exception as e:
+            return False, {}, str(e)

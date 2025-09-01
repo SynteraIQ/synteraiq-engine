@@ -174,16 +174,15 @@ async def create_proposal(
     # Validate request
     validated_data = ProposalValidator.validate_creation(request_body)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=CapExProposalService,
-            method_name="create_proposal",
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            user_id=current_user.id,
-            **validated_data
-        )
+    # Execute with service
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="create_proposal",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        user_id=current_user.id,
+        **validated_data
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -216,16 +215,15 @@ async def update_proposal(
     # Validate update data
     validated_data = ProposalValidator.validate_update(request_body)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=CapExProposalService,
-            method_name="update_proposal",
-            proposal_id=proposal_id,
-            account_id=current_user.account_id,
-            user_id=current_user.id,
-            **validated_data
-        )
+    # Execute with service
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="update_proposal",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        user_id=current_user.id,
+        **validated_data
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -260,15 +258,14 @@ async def delete_proposal(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=CapExProposalService,
-            method_name="delete_proposal",
-            proposal_id=proposal_id,
-            account_id=current_user.account_id,
-            user_id=current_user.id
-        )
+    # Execute with service
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="delete_proposal",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        user_id=current_user.id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -303,40 +300,38 @@ async def submit_proposal(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        # First, update proposal status
-        service_result = await handler.execute_service(
-            service_class=CapExProposalService,
-            method_name="update_proposal_status",
-            proposal_id=proposal_id,
-            account_id=current_user.account_id,
-            status="submitted",
-            user_id=current_user.id
+    # First, update proposal status
+    service_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="update_proposal_status",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        status="submitted",
+        user_id=current_user.id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code="SUBMIT_ERROR"
         )
-        
-        if not service_result.success:
-            handler.error_response(
-                message=service_result.message,
-                code="SUBMIT_ERROR"
-            )
-        
-        # Then start workflow
-        workflow_result = await handler.execute_service(
-            service_class=WorkflowSubmissionService,
-            method_name="submit_proposal",
-            proposal_id=proposal_id,
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            submitted_by=current_user.id,
-            **submission_data
+    
+    # Then start workflow
+    workflow_result = await handler.execute_service(
+        service_class=WorkflowSubmissionService,
+        method_name="submit_proposal",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        submitted_by=current_user.id,
+        **submission_data
+    )
+    
+    if not workflow_result.success:
+        handler.error_response(
+            message=workflow_result.message,
+            code="WORKFLOW_ERROR"
         )
-        
-        if not workflow_result.success:
-            handler.error_response(
-                message=workflow_result.message,
-                code="WORKFLOW_ERROR"
-            )
     
     return handler.success_response(
         data={
@@ -364,18 +359,17 @@ async def upload_attachment(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=AttachmentService,
-            method_name="upload_attachment",
-            file=file,
-            proposal_id=proposal_id,
-            uploaded_by=current_user.id,
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            description=description
-        )
+    # Execute with service
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="upload_attachment",
+        file=file,
+        proposal_id=proposal_id,
+        uploaded_by=current_user.id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        description=description
+    )
     
     if not service_result.success:
         handler.error_response(

@@ -62,7 +62,13 @@ async def autofill_documents(
         "extract_mode": extract_mode
     }
     
-    validated_data = AutofillValidator.validate_autofill_request(form_data)
+    is_valid, validated_data, validation_error = AutofillValidator.validate_autofill_request(form_data)
+    if not is_valid:
+        handler.error_response(
+            message=validation_error,
+            code="VALIDATION_ERROR",
+            status_code=400
+        )
     
     # Process files
     file_data = []
@@ -98,23 +104,29 @@ async def autofill_documents(
                 status_code=400
             )
         
+        # Convert bytes to base64 string for the service
+        import base64
+        if isinstance(content, bytes):
+            content_str = base64.b64encode(content).decode('utf-8')
+        else:
+            content_str = content
+        
         file_data.append({
             "filename": file.filename,
-            "content": content,
+            "content": content_str,
             "content_type": file.content_type or "application/octet-stream"
         })
     
-    # Process with autofill service using transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=CapExAutofillService,
-            method_name="extract_from_documents",
-            files=file_data,
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            user_id=current_user.id,
-            **validated_data
-        )
+    # Process with autofill service
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="extract_from_documents",
+        files=file_data,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        user_id=current_user.id,
+        **validated_data
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -271,18 +283,23 @@ async def reprocess_extraction(
         "focus_areas": focus_areas or []
     }
     
-    validated_data = AutofillValidator.validate_reprocess_request(form_data)
-    
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=CapExAutofillService,
-            method_name="reprocess_extraction",
-            extraction_id=extraction_id,
-            account_id=current_user.account_id,
-            user_id=current_user.id,
-            **validated_data
+    is_valid, validated_data, validation_error = AutofillValidator.validate_reprocess_request(form_data)
+    if not is_valid:
+        handler.error_response(
+            message=validation_error,
+            code="VALIDATION_ERROR",
+            status_code=400
         )
+    
+    # Execute with service
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="reprocess_extraction",
+        extraction_id=extraction_id,
+        account_id=current_user.account_id,
+        user_id=current_user.id,
+        **validated_data
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -322,7 +339,13 @@ async def validate_extracted_data(
     handler = ServiceHandler(session, current_user)
     
     # Validate the extracted data
-    validated_data = AutofillValidator.validate_extracted_data(request_data)
+    is_valid, validated_data, validation_error = AutofillValidator.validate_extracted_data(request_data)
+    if not is_valid:
+        handler.error_response(
+            message=validation_error,
+            code="VALIDATION_ERROR",
+            status_code=400
+        )
     
     service_result = await handler.execute_service(
         service_class=CapExAutofillService,
@@ -365,17 +388,16 @@ async def create_proposal_from_extraction(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=CapExAutofillService,
-            method_name="create_proposal_from_extraction",
-            extraction_id=extraction_id,
-            adjustments=adjustments or {},
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            created_by=current_user.id
-        )
+    # Execute with service
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="create_proposal_from_extraction",
+        extraction_id=extraction_id,
+        adjustments=adjustments or {},
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        created_by=current_user.id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
