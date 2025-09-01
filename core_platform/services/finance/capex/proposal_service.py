@@ -1487,7 +1487,64 @@ class CapExProposalService(BaseService):
             if p.approved_by:
                 user_ids.add(p.approved_by)
         
+        # ========================================
+        # Collect Basic Enrichment Data
+        # ========================================
+        
+        # Collect department IDs for batch lookup
+        department_ids = set()
+        aop_project_ids = set()
+        for p in proposals:
+            if p.department_id:
+                department_ids.add(p.department_id)
+            if p.aop_project_id:
+                aop_project_ids.add(p.aop_project_id)
+        
+        # Additional IDs from attachments
+        attachment_counts = {}
+        sow_flags = {}
+        for p in proposals:
+            if p.attachments:
+                attachment_counts[p.id] = len(p.attachments)
+                sow_flags[p.id] = self._detect_sow_in_attachments(p.attachments)
+            else:
+                attachment_counts[p.id] = 0
+                sow_flags[p.id] = False
+        
+        # Financial calculations
+        financial_data = {}
+        for p in proposals:
+            capex_amount = p.amount if p.amount else 0
+            opex_amount = getattr(p, 'opex_amount', 0) or 0
+            total_cost = capex_amount + opex_amount
+            
+            financial_data[p.id] = {
+                'capex_amount': capex_amount,
+                'opex_amount': opex_amount,
+                'total_cost': total_cost,
+                'currency': getattr(p, 'currency', 'INR') or 'INR',
+                'exchange_rate': getattr(p, 'exchange_rate', 1.0) or 1.0,
+                'amount_inr': getattr(p, 'amount_inr', capex_amount) or capex_amount
+            }
+        
+        # Business logic flags
+        business_flags = {}
+        for p in proposals:
+            business_flags[p.id] = {
+                'is_budgeted': p.category == 'budgeted',
+                'is_draft': p.status == 'draft',
+                'is_submitted': p.status in ['submitted', 'pending_approval'],
+                'is_approved': p.status == 'approved',
+                'is_rejected': p.status == 'rejected',
+                'has_estimate': (p.amount and p.amount > 0),
+                'priority_level': p.priority if p.priority else 'medium',
+                'is_locked': getattr(p, 'is_locked', False),
+                'fiscal_year': getattr(p, 'fiscal_year', None)
+            }
+        
+        # ========================================
         # Batch fetch all required data
+        # ========================================
         workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids)
         users_map = await self._get_users_batch(list(user_ids)) if user_ids else {}
         
@@ -1520,9 +1577,16 @@ class CapExProposalService(BaseService):
             elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
                 department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
             
-            # Build enriched data
+            # Get pre-calculated data
+            financial = financial_data[proposal.id]
+            flags = business_flags[proposal.id]
+            
+            # Build enriched data using pre-calculated values
             enriched = {
+                # Core entity
                 'proposal': proposal,
+                
+                # Organization context
                 'workspace_name': workspace.name if workspace else None,
                 'department_name': department_name,
                 'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
@@ -1534,14 +1598,26 @@ class CapExProposalService(BaseService):
                 'requester_name': self._get_user_display_name(creator),         # Use creator as requester
                 'approver_name': self._get_user_display_name(approver),         # approved_by (final approver)
                 'current_approver_name': current_approvers_map.get(proposal.id), # Current workflow approver
+                
+                # Workflow data
                 'workflow_progress': workflow_progress_map.get(proposal.id),
                 'tat_days': tat_days_map.get(proposal.id),
-                'capex_amount': proposal.amount,
-                'opex_amount': proposal.opex_amount if hasattr(proposal, 'opex_amount') and proposal.opex_amount else 0,
-                'attachment_count': len(proposal.attachments) if proposal.attachments else 0,
-                'has_sow': self._detect_sow_in_attachments(proposal.attachments) if proposal.attachments else False,
-                'priority_level': proposal.priority if proposal.priority else 'medium',
-                'is_overdue': self._is_proposal_overdue(workflow_run) if workflow_run else False
+                'is_overdue': self._is_proposal_overdue(workflow_run) if workflow_run else False,
+                
+                # Financial data (pre-calculated)
+                **financial,
+                
+                # Business flags (pre-calculated)
+                **flags,
+                
+                # Attachment data (pre-calculated)
+                'attachment_count': attachment_counts[proposal.id],
+                'has_sow': sow_flags[proposal.id],
+                
+                # Computed fields
+                'display_status': self._get_display_status(proposal),
+                'status_color': self._get_status_color(proposal.status),
+                'urgency_score': self._calculate_urgency_score(proposal, workflow_run),
             }
             
             enriched_proposals.append(enriched)
@@ -1859,3 +1935,83 @@ class CapExProposalService(BaseService):
         except Exception as e:
             logger.error(f"Failed to get proposals for approval: {e}", exc_info=True)
             return []
+    
+    # ========================================
+    # UI Display Helper Methods
+    # ========================================
+    
+    def _get_display_status(self, proposal: CapExProposal) -> str:
+        """Get user-friendly display status."""
+        status_map = {
+            'draft': 'Draft',
+            'submitted': 'Under Review',
+            'pending_approval': 'Pending Approval',
+            'approved': 'Approved',
+            'rejected': 'Rejected',
+            'on_hold': 'On Hold',
+            'cancelled': 'Cancelled'
+        }
+        return status_map.get(proposal.status, proposal.status.title() if proposal.status else 'Unknown')
+    
+    def _get_status_color(self, status: Optional[str]) -> str:
+        """Get color code for status display."""
+        color_map = {
+            'draft': 'gray',
+            'submitted': 'blue',
+            'pending_approval': 'orange', 
+            'approved': 'green',
+            'rejected': 'red',
+            'on_hold': 'yellow',
+            'cancelled': 'gray'
+        }
+        return color_map.get(status, 'gray')
+    
+    def _calculate_urgency_score(self, proposal: CapExProposal, workflow_run: Optional[WorkflowRun]) -> int:
+        """Calculate urgency score (0-100) based on multiple factors."""
+        try:
+            score = 0
+            
+            # Priority weight (30 points max)
+            priority_scores = {'low': 10, 'medium': 20, 'high': 25, 'critical': 30}
+            score += priority_scores.get(proposal.priority, 15)
+            
+            # Amount weight (25 points max)
+            if proposal.amount:
+                if proposal.amount >= 10000000:  # 10M+
+                    score += 25
+                elif proposal.amount >= 5000000:  # 5M+
+                    score += 20
+                elif proposal.amount >= 1000000:  # 1M+
+                    score += 15
+                else:
+                    score += 10
+            
+            # Time factor (25 points max)
+            if workflow_run and workflow_run.created_at:
+                from datetime import datetime, timezone
+                age_days = (datetime.now(timezone.utc) - workflow_run.created_at).days
+                if age_days >= 7:
+                    score += 25  # Overdue
+                elif age_days >= 5:
+                    score += 20  # Near deadline
+                elif age_days >= 3:
+                    score += 15  # Some urgency
+                else:
+                    score += 10  # New
+            
+            # Status factor (20 points max)
+            status_scores = {
+                'pending_approval': 20,
+                'submitted': 15,
+                'draft': 5,
+                'approved': 0,
+                'rejected': 0,
+                'cancelled': 0
+            }
+            score += status_scores.get(proposal.status, 10)
+            
+            return min(score, 100)  # Cap at 100
+            
+        except Exception as e:
+            logger.warning(f"Error calculating urgency score: {e}")
+            return 50  # Default medium urgency
