@@ -47,21 +47,6 @@ from .core.permission_service import PermissionService
 from .audit_service import AuditService, AuditSeverity, AuditMaintenanceService
 # from .cleanup_service import CleanupService  # Removed - will implement with entity-specific audit tables
 
-# Service infrastructure imports
-from .service_factory import ServiceFactory, get_service_factory
-from .service_registry import ServiceRegistry, ServiceDependency, ServiceLifecycle, get_service_registry
-from .service_config import (
-    ServiceConfiguration,
-    Environment,
-    ServiceConfigBase,
-    UserServiceConfig,
-    WorkspaceServiceConfig,
-    AuditServiceConfig,
-    DatabaseConfig,
-    CacheConfig,
-    get_service_configuration
-)
-
 __all__ = [
     # Base class
     "BaseService",
@@ -82,28 +67,6 @@ __all__ = [
     "AuditService",
     "AuditSeverity",
     "AuditMaintenanceService",
-
-
-    # Service infrastructure
-    "ServiceFactory",
-    "ServiceRegistry",
-    "ServiceDependency",
-    "ServiceLifecycle",
-    "ServiceConfiguration",
-    "Environment",
-
-    # Configuration classes
-    "ServiceConfigBase",
-    "UserServiceConfig",
-    "WorkspaceServiceConfig",
-    "AuditServiceConfig",
-    "DatabaseConfig",
-    "CacheConfig",
-
-    # Helper functions
-    "get_service_factory",
-    "get_service_registry",
-    "get_service_configuration",
 ]
 
 # Version information
