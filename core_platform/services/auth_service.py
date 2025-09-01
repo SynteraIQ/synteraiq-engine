@@ -77,7 +77,6 @@ class AuthService(BaseService):
         """Get service name for logging and identification."""
         return "AuthService"
 
-    @transactional()
     async def authenticate(
         self,
         email: str,

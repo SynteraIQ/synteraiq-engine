@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 from uuid import UUID
-from fastapi import APIRouter, File, UploadFile, Form, Query
+from fastapi import APIRouter, File, UploadFile, Form, Query, Depends, HTTPException
 from fastapi.responses import FileResponse
 
 from api_gateway.dependencies.unified_handler import (

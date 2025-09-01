@@ -41,7 +41,7 @@ async def list_all_approvals(
     category: Optional[str] = Query(None, description="Filter by category"),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler = Depends(readonly_handler)
+    handler = readonly_handler
 ) -> Dict[str, Any]:
     """List all approvals for the current user's workspace with filters and pagination."""
     
@@ -132,7 +132,7 @@ async def get_approval_metadata(
 async def get_approval_request(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler = Depends(readonly_handler)
+    handler = readonly_handler
 ) -> Dict[str, Any]:
     """Get detailed approval request for a specific proposal."""
     
@@ -156,7 +156,7 @@ async def get_approval_request(
 async def get_approval_chain(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler = Depends(readonly_handler)
+    handler = readonly_handler
 ) -> Dict[str, Any]:
     """Get the complete approval chain for a proposal."""
     
@@ -365,7 +365,7 @@ async def bulk_approve_proposals(
     proposal_ids: List[UUID] = Body(..., description="List of proposal IDs"),
     reason: str = Body("Bulk approved"),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = Depends(get_handler(mode=OperationMode.BULK))
+    handler = get_handler(mode=OperationMode.BULK)
 ) -> Dict[str, Any]:
     """Approve multiple proposals at once."""
     
@@ -402,7 +402,7 @@ async def bulk_reject_proposals(
     proposal_ids: List[UUID] = Body(...),
     reason: str = Body(..., description="Rejection reason"),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = Depends(get_handler(mode=OperationMode.BULK))
+    handler = get_handler(mode=OperationMode.BULK)
 ) -> Dict[str, Any]:
     """Reject multiple proposals at once."""
     
@@ -451,7 +451,7 @@ async def bulk_reject_proposals(
 async def get_approval_analytics(
     period: str = Query("month", regex="^(week|month|quarter|year)$"),
     _: bool = Depends(PermissionChecker("approval.analytics")),
-    handler = Depends(readonly_handler)
+    handler = readonly_handler
 ) -> Dict[str, Any]:
     """Get approval analytics and trends."""
     
@@ -488,7 +488,7 @@ async def get_approval_history(
     days: int = Query(30, ge=1, le=365),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler = Depends(readonly_handler)
+    handler = readonly_handler
 ) -> Dict[str, Any]:
     """Get approval history for the user."""
     

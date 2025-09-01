@@ -8,7 +8,7 @@ Cleaner, more powerful, and standardized across all routers.
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from datetime import datetime
-from fastapi import APIRouter, Query, Body, status
+from fastapi import APIRouter, Query, Body, status, Depends
 
 from api_gateway.dependencies.unified_handler import (
     UnifiedHandler,
