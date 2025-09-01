@@ -3,6 +3,7 @@ Platform configuration settings.
 """
 
 import os
+import json
 from typing import Any, List, Optional
 from pydantic_settings import BaseSettings
 from pydantic import Field
@@ -41,7 +42,6 @@ class Settings(BaseSettings):
         """Get CORS origins from environment or use defaults."""
         origins = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000", "http://localhost:8000"]')
         if isinstance(origins, str):
-            import json
             try:
                 return json.loads(origins)
             except:
@@ -53,7 +53,6 @@ class Settings(BaseSettings):
         """Get CORS origins from environment or use defaults."""
         origins = os.getenv("CORS_ALLOW_ORIGINS", '["http://localhost:3000", "http://localhost:8000"]')
         if isinstance(origins, str):
-            import json
             try:
                 return json.loads(origins)
             except:
@@ -65,7 +64,6 @@ class Settings(BaseSettings):
         """Get trusted hosts from environment or use defaults."""
         hosts = os.getenv("TRUSTED_HOSTS", '["localhost", "127.0.0.1"]')
         if isinstance(hosts, str):
-            import json
             try:
                 return json.loads(hosts)
             except:

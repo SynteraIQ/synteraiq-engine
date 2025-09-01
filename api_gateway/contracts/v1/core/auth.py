@@ -6,14 +6,24 @@ from __future__ import annotations
 from typing import Optional
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field, field_validator
+import re
 
 from ..base import BaseRequest, BaseResponse
 
 
 class LoginRequest(BaseRequest):
     """Simple login request."""
-    email: EmailStr
+    email: str = Field(..., description="User email address")
+    
+    @field_validator('email')
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        """Validate email format."""
+        email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        if not re.match(email_regex, v):
+            raise ValueError('Invalid email format')
+        return v.lower()
     password: str
     account_slug: Optional[str] = None  # For multi-tenant
 

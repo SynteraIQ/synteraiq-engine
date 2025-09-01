@@ -11,7 +11,8 @@ from __future__ import annotations
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field, field_validator
+import re
+from pydantic import BaseModel, Field, field_validator
 
 from ..base import BaseRequest, BaseResponse
 
@@ -37,8 +38,17 @@ class CreateAccountRequest(BaseRequest):
     account_slug: str = Field(..., min_length=2, max_length=50, pattern="^[a-z0-9-]+$")
     
     # Admin user
-    admin_email: EmailStr
+    admin_email: str = Field(..., description="Admin user email")
     admin_password: str = Field(..., min_length=8)
+    
+    @field_validator('admin_email')
+    @classmethod
+    def validate_admin_email(cls, v: str) -> str:
+        """Validate email format."""
+        email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        if not re.match(email_regex, v):
+            raise ValueError('Invalid email format')
+        return v.lower()
     admin_first_name: str = Field(..., min_length=1, max_length=100)
     admin_last_name: str = Field(..., min_length=1, max_length=100)
 
@@ -94,11 +104,20 @@ class AccountSignupRequest(BaseModel):
     )
     
     # Admin User Information
-    admin_email: EmailStr = Field(
+    admin_email: str = Field(
         ...,
         description="Admin user email address",
         example="admin@gmrgroup.in"
     )
+    
+    @field_validator('admin_email')
+    @classmethod
+    def validate_signup_email(cls, v: str) -> str:
+        """Validate email format."""
+        email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        if not re.match(email_regex, v):
+            raise ValueError('Invalid email format')
+        return v.lower()
     
     admin_first_name: str = Field(
         ...,

@@ -593,7 +593,7 @@ async def get_workflow_statistics(
 @router.get("/{definition_id}/export")
 async def export_workflow_definition(
     definition_id: UUID,
-    format: str = Query("json", regex="^(json|yaml)$", description="Export format"),
+    format: str = Query("json", pattern="^(json|yaml)$", description="Export format"),
     _: bool = Depends(PermissionChecker("workflow.export")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)

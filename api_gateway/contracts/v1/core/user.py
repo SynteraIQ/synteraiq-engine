@@ -6,12 +6,22 @@ Defines Pydantic models for user-related API operations.
 
 from typing import Any, Optional
 from uuid import UUID
-from pydantic import BaseModel, EmailStr, Field, validator
+import re
+from pydantic import BaseModel, Field, validator, field_validator
 
 
 class UserCreateRequest(BaseModel):
     """Request model for creating a user"""
-    email: EmailStr = Field(..., description="User's email address")
+    email: str = Field(..., description="User's email address")
+    
+    @field_validator('email')
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        """Validate email format."""
+        email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        if not re.match(email_regex, v):
+            raise ValueError('Invalid email format')
+        return v.lower()
     first_name: str = Field(..., min_length=1, max_length=100, description="User's first name")
     last_name: str = Field(..., min_length=1, max_length=100, description="User's last name")
     password: str = Field(..., min_length=8, max_length=128, description="User's password")
@@ -34,7 +44,18 @@ class UserCreateRequest(BaseModel):
 
 class UserUpdateRequest(BaseModel):
     """Request model for updating a user"""
-    email: Optional[EmailStr] = Field(None, description="User's email address")
+    email: Optional[str] = Field(None, description="User's email address")
+    
+    @field_validator('email')
+    @classmethod
+    def validate_email_update(cls, v: Optional[str]) -> Optional[str]:
+        """Validate email format if provided."""
+        if v:
+            email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+            if not re.match(email_regex, v):
+                raise ValueError('Invalid email format')
+            return v.lower()
+        return v
     first_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's first name")
     last_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's last name")
     is_active: Optional[bool] = Field(None, description="Whether user is active")

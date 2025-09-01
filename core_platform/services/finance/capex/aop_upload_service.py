@@ -18,6 +18,7 @@ import logging
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
+from core_platform.db.async_session import AsyncSessionLocal
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
@@ -1221,6 +1222,7 @@ class AOPUploadService(BaseService):
         Each batch is processed in its own transaction for better error isolation.
         """
         from .aop_project_service import AOPProjectService
+        from core_platform.db.async_session import AsyncSessionLocal
         
         result = {
             'projects_created': 0,
@@ -1231,7 +1233,7 @@ class AOPUploadService(BaseService):
             'rows_processed': 0
         }
         
-        # Get or validate workspace
+        # Get or validate workspace using current session (read-only)
         if workspace_id:
             workspace_stmt = select(Workspace).where(
                 Workspace.id == workspace_id,
@@ -1261,40 +1263,41 @@ class AOPUploadService(BaseService):
                 f"projects {batch_start + 1}-{batch_end} of {total_projects}"
             )
             
-            # Each batch in its own transaction
-            try:
-                async with self.session.begin():
-                    project_service = AOPProjectService(self.session)
-                    
-                    batch_result = await project_service.bulk_create_or_update(
-                        account_id=account_id,
-                        workspace_id=workspace.id,
-                        projects_data=batch,
-                        user_id=user_id,
-                        mode='create_or_update'
-                    )
-                    
-                    if batch_result.success and batch_result.data:
-                        result['projects_created'] += batch_result.data.get('created', 0)
-                        result['projects_updated'] += batch_result.data.get('updated', 0)
-                        result['projects_skipped'] += batch_result.data.get('skipped', 0)
-                        result['rows_processed'] += len(batch)
+            # Each batch gets its own session and transaction
+            async with AsyncSessionLocal() as batch_session:
+                try:
+                    async with batch_session.begin():
+                        project_service = AOPProjectService(batch_session)
                         
-                        if batch_result.data.get('errors'):
-                            result['processing_errors'].extend(batch_result.data['errors'])
-                    else:
-                        # Batch failed - record error but continue with next batch
-                        error_msg = f"Batch {batch_start//batch_size + 1} failed: {batch_result.message}"
-                        result['errors'].append(error_msg)
-                        result['processing_errors'].append(error_msg)
-                        logger.error(f"[Upload {upload_id}] {error_msg}")
+                        batch_result = await project_service.bulk_create_or_update(
+                            account_id=account_id,
+                            workspace_id=workspace.id,
+                            projects_data=batch,
+                            user_id=user_id,
+                            mode='create_or_update'
+                        )
                         
-            except Exception as e:
-                # Log batch failure but continue processing
-                error_msg = f"Batch {batch_start//batch_size + 1} error: {str(e)}"
-                result['errors'].append(error_msg)
-                result['processing_errors'].append(error_msg)
-                logger.error(f"[Upload {upload_id}] {error_msg}", exc_info=True)
+                        if batch_result.success and batch_result.data:
+                            result['projects_created'] += batch_result.data.get('created', 0)
+                            result['projects_updated'] += batch_result.data.get('updated', 0)
+                            result['projects_skipped'] += batch_result.data.get('skipped', 0)
+                            result['rows_processed'] += len(batch)
+                            
+                            if batch_result.data.get('errors'):
+                                result['processing_errors'].extend(batch_result.data['errors'])
+                        else:
+                            # Batch failed - record error but continue with next batch
+                            error_msg = f"Batch {batch_start//batch_size + 1} failed: {batch_result.message}"
+                            result['errors'].append(error_msg)
+                            result['processing_errors'].append(error_msg)
+                            logger.error(f"[Upload {upload_id}] {error_msg}")
+                            
+                except Exception as e:
+                    # Log batch failure but continue processing
+                    error_msg = f"Batch {batch_start//batch_size + 1} error: {str(e)}"
+                    result['errors'].append(error_msg)
+                    result['processing_errors'].append(error_msg)
+                    logger.error(f"[Upload {upload_id}] {error_msg}", exc_info=True)
         
         return result
     
@@ -1317,50 +1320,52 @@ class AOPUploadService(BaseService):
         This ensures history is always saved regardless of project processing results.
         """
         try:
-            async with self.session.begin():
-                # Get workspace for history
-                workspace_stmt = select(Workspace).where(
-                    Workspace.account_id == account_id
-                ).limit(1)
-                workspace_result = await self.session.execute(workspace_stmt)
-                workspace = workspace_result.scalar_one_or_none()
-                
-                if workspace:
-                    processing_time = time.time() - start_time
-                    total_attempted = result.get('rows_processed', 0)
-                    total_successful = result['projects_created'] + result['projects_updated']
-                    success_rate = int((total_successful / total_attempted * 100) if total_attempted > 0 else 0)
+            # Create new session for history to avoid transaction conflicts
+            async with AsyncSessionLocal() as history_session:
+                async with history_session.begin():
+                    # Get workspace for history
+                    workspace_stmt = select(Workspace).where(
+                        Workspace.account_id == account_id
+                    ).limit(1)
+                    workspace_result = await history_session.execute(workspace_stmt)
+                    workspace = workspace_result.scalar_one_or_none()
                     
-                    upload_history = AOPUploadHistory(
-                        id=upload_id,
-                        account_id=account_id,
-                        workspace_id=workspace.id,
-                        filename=filename,
-                        original_filename=filename,
-                        file_size=len(file) if isinstance(file, bytes) else 0,
-                        file_type=filename.split('.')[-1].upper() if '.' in filename else 'CSV',
-                        status=status.upper(),
-                        projects_created=result['projects_created'],
-                        projects_updated=result['projects_updated'],
-                        projects_skipped=result['projects_skipped'],
-                        total_rows=result.get('total_rows', result.get('rows_processed', 0)),
-                        total_successful=total_successful,
-                        total_failed=len(result.get('errors', [])),
-                        success_rate=success_rate,
-                        error_details=result.get('errors', [])[:10],  # First 10 errors
-                        error_count=len(result.get('errors', [])),
-                        processing_notes=f"FY: {fiscal_year or 'Not specified'}. Note: {version_note or 'None'}",
-                        message=self._get_status_message(status, total_successful, len(result.get('errors', []))),
-                        processing_time=int(processing_time * 1000),  # milliseconds
-                        uploaded_by=user_id,
-                        uploaded_at=datetime.utcnow(),
-                        processed_at=datetime.utcnow(),
-                        created_by=user_id,
-                        updated_by=user_id
-                    )
-                    
-                    self.session.add(upload_history)
-                    await self.session.flush()
+                    if workspace:
+                        processing_time = time.time() - start_time
+                        total_attempted = result.get('rows_processed', 0)
+                        total_successful = result['projects_created'] + result['projects_updated']
+                        success_rate = int((total_successful / total_attempted * 100) if total_attempted > 0 else 0)
+                        
+                        upload_history = AOPUploadHistory(
+                            id=upload_id,
+                            account_id=account_id,
+                            workspace_id=workspace.id,
+                            filename=filename,
+                            original_filename=filename,
+                            file_size=len(file) if isinstance(file, bytes) else 0,
+                            file_type=filename.split('.')[-1].upper() if '.' in filename else 'CSV',
+                            status=status.upper(),
+                            projects_created=result['projects_created'],
+                            projects_updated=result['projects_updated'],
+                            projects_skipped=result['projects_skipped'],
+                            total_rows=result.get('total_rows', result.get('rows_processed', 0)),
+                            total_successful=total_successful,
+                            total_failed=len(result.get('errors', [])),
+                            success_rate=success_rate,
+                            error_details=result.get('errors', [])[:10],  # First 10 errors
+                            error_count=len(result.get('errors', [])),
+                            processing_notes=f"FY: {fiscal_year or 'Not specified'}. Note: {version_note or 'None'}",
+                            message=self._get_status_message(status, total_successful, len(result.get('errors', []))),
+                            processing_time=int(processing_time * 1000),  # milliseconds
+                            uploaded_by=user_id,
+                            uploaded_at=datetime.utcnow(),
+                            processed_at=datetime.utcnow(),
+                            created_by=user_id,
+                            updated_by=user_id
+                        )
+                        
+                        history_session.add(upload_history)
+                        await history_session.flush()
                     
                     logger.info(
                         f"[Upload {upload_id}] Saved history: status={status}, "

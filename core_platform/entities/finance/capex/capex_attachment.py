@@ -6,6 +6,7 @@ Supports multiple file types and tracks upload metadata.
 """
 
 import enum
+import logging
 from sqlalchemy import (
     Column, String, Text, ForeignKey, 
     DateTime, Integer, Index
@@ -230,7 +231,6 @@ class CapExAttachment(BaseEntity, WorkspaceEntityMixin):
         valid_types = [t.value for t in AttachmentType]
         if value and value not in valid_types:
             # Allow custom types but log warning
-            import logging
             logging.warning(f"Non-standard attachment type: {value}")
         return value
     

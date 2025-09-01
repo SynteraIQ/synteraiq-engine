@@ -5,6 +5,8 @@ Capital Expenditure proposal entity with multi-currency support and workflow int
 Supports both budgeted (linked to AOP) and unbudgeted proposals.
 """
 
+import random
+import string
 from decimal import Decimal
 from datetime import datetime
 from typing import Any, Optional
@@ -416,10 +418,6 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         Generate a unique proposal number.
         Format: CPX-YYYY-MM-XXXXX
         """
-        from datetime import datetime
-        import random
-        import string
-        
         year = datetime.now().year
         month = datetime.now().month
         random_suffix = ''.join(random.choices(string.ascii_uppercase + string.digits, k=5))
