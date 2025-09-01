@@ -1762,7 +1762,7 @@ class UserService(BaseService):
             ServiceResult with dictionary mapping user ID to user data
         """
         if not user_ids:
-            return ServiceResult.success(data={})
+            return ServiceResult.success_result(data={}, message="No users requested")
         
         try:
             from sqlalchemy import select
@@ -1789,14 +1789,14 @@ class UserService(BaseService):
             
             logger.info(f"Successfully fetched {len(users_dict)} users out of {len(user_ids)} requested")
             
-            return ServiceResult.success(
-                data=users_dict,
-                message=f"Successfully fetched {len(users_dict)} users"
+            return ServiceResult.success_result(
+                message=f"Successfully fetched {len(users_dict)} users",
+                data=users_dict
             )
             
         except Exception as e:
             logger.error(f"Error in batch user fetch: {e}", exc_info=True)
-            return ServiceResult.error(
+            return ServiceResult.error_result(
                 message="Failed to fetch users",
                 errors=["BATCH_FETCH_ERROR"]
             )

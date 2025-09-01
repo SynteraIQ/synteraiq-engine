@@ -242,7 +242,7 @@ class CapExProposalMapper(BaseMapper):
             workflow_definition_id=proposal.workflow_definition_id if hasattr(proposal, 'workflow_definition_id') else None,
             workflow_run_id=proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else None,
             workflow_state=proposal.workflow_state if hasattr(proposal, 'workflow_state') else None,
-            current_step=workflow_progress.get('current_step') if workflow_progress else None,
+            current_step=workflow_progress.get('completed_steps') + 1 if workflow_progress and workflow_progress.get('completed_steps') is not None else None,
             total_steps=workflow_progress.get('total_steps') if workflow_progress else None,
             
             # Lock Information
@@ -370,7 +370,7 @@ class CapExProposalMapper(BaseMapper):
             # Workflow
             'workflow_run_id': str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
             'workflow_definition_id': str(proposal.workflow_definition_id) if proposal.workflow_definition_id else None,
-            'current_step': workflow_progress.get('current_step'),
+            'current_step': workflow_progress.get('completed_steps') + 1 if workflow_progress and workflow_progress.get('completed_steps') is not None else None,
             'total_steps': workflow_progress.get('total_steps'),
             
             # Lock status
