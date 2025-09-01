@@ -137,13 +137,20 @@ def transactional(mode: TransactionMode = TransactionMode.READ_WRITE):
         async def wrapper(*args, **kwargs) -> Any:
             # Find session
             session = None
+            
+            # First check if it's passed as an argument
             for arg in args:
                 if isinstance(arg, AsyncSession):
                     session = arg
                     break
             
+            # Check kwargs for 'session'
             if not session and 'session' in kwargs:
                 session = kwargs['session']
+            
+            # Check if first arg is self and has session attribute (for service methods)
+            if not session and args and hasattr(args[0], 'session'):
+                session = args[0].session
             
             if not session:
                 raise ValueError(f"No AsyncSession found for {func.__name__}")
