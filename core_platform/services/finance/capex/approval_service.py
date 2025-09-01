@@ -21,7 +21,7 @@ from core_platform.services.finance.capex.proposal_service import CapExProposalS
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.core.workspace_service import WorkspaceService
-from core_platform.services.auth.permission_service import PermissionService
+from core_platform.services.core.permission_service import PermissionService
 
 logger = logging.getLogger(__name__)
 

@@ -15,7 +15,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
-from core_platform.services.auth.permission_service import PermissionService
+from core_platform.services.core.permission_service import PermissionService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.exceptions.business import (
     ValidationException,

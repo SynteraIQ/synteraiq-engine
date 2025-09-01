@@ -15,7 +15,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.services.auth.permission_service import PermissionService
+from core_platform.services.core.permission_service import PermissionService
 from core_platform.services.auth.user_role_service import UserRoleService
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
