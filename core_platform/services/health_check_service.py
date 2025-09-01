@@ -16,7 +16,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base_service import BaseService
+from .interfaces.service_protocols import ServiceResult
 from core_platform.utils.logging import get_logger
+from core_platform.utils.transaction import transactional
 from ..db.async_session import AsyncSessionLocal as async_session
 
 logger = get_logger(__name__)
@@ -172,6 +174,65 @@ class HealthCheckService(BaseService):
         )
         
         return health_report
+    
+    async def check_all_clean(self) -> ServiceResult[Dict[str, Any]]:
+        """
+        Perform all health checks (clean architecture method).
+        
+        Returns:
+            ServiceResult containing comprehensive health status
+        """
+        try:
+            health_report = await self.check_all()
+            
+            # Determine success based on overall status
+            if health_report["status"] == HealthStatus.UNHEALTHY.value:
+                return ServiceResult.error_result(
+                    message="System health is unhealthy",
+                    data=health_report,
+                    metadata={"health_score": self._calculate_health_score(health_report)}
+                )
+            elif health_report["status"] == HealthStatus.DEGRADED.value:
+                return ServiceResult.warning_result(
+                    message="System health is degraded",
+                    data=health_report,
+                    warnings=["Some components are experiencing issues"],
+                    metadata={"health_score": self._calculate_health_score(health_report)}
+                )
+            else:
+                return ServiceResult.success_result(
+                    message="System is healthy",
+                    data=health_report,
+                    metadata={"health_score": self._calculate_health_score(health_report)}
+                )
+                
+        except Exception as e:
+            logger.error(f"Health check failed: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Health check failed",
+                errors=[str(e)],
+                metadata={"error_type": type(e).__name__}
+            )
+    
+    def _calculate_health_score(self, health_report: Dict[str, Any]) -> float:
+        """Calculate overall health score from report."""
+        components = health_report.get("components", [])
+        if not components:
+            return 0.0
+        
+        score = 0.0
+        for component in components:
+            status = component.get("status")
+            if status == HealthStatus.HEALTHY.value:
+                score += 25.0
+            elif status == HealthStatus.DEGRADED.value:
+                score += 15.0
+            elif status == HealthStatus.UNHEALTHY.value:
+                score += 0.0
+            else:  # UNKNOWN
+                score += 5.0
+        
+        return min(100.0, score)
     
     async def check_database(self) -> ComponentHealth:
         """

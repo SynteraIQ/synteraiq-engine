@@ -41,8 +41,8 @@ class TokenService(BaseService):
         """
         payload = {
             "sub": user_id,  # Subject (user ID)
-            "iat": datetime.utcnow(),  # Issued at
-            "exp": datetime.utcnow() + self.token_expiry,  # Expiration
+            "iat": datetime.now(timezone.utc),  # Issued at
+            "exp": datetime.now(timezone.utc) + self.token_expiry,  # Expiration
         }
 
         # Add additional claims
@@ -99,7 +99,7 @@ class TokenService(BaseService):
 
             exp = payload.get("exp")
             if exp:
-                return datetime.fromtimestamp(exp)
+                return datetime.fromtimestamp(exp, tz=timezone.utc)
 
             return None
 
@@ -301,7 +301,7 @@ class TokenService(BaseService):
             # Check if expired
             is_expired = False
             if expiry:
-                is_expired = expiry < datetime.utcnow()
+                is_expired = expiry < datetime.now(timezone.utc)
             
             return ServiceResult(
                 success=True,
@@ -311,7 +311,7 @@ class TokenService(BaseService):
                     "expiry": expiry.isoformat() if expiry else None,
                     "is_expired": is_expired,
                     "user_id": payload.get("sub"),
-                    "issued_at": datetime.fromtimestamp(payload["iat"]).isoformat() if payload.get("iat") else None,
+                    "issued_at": datetime.fromtimestamp(payload["iat"], tz=timezone.utc).isoformat() if payload.get("iat") else None,
                     "claims": {k: v for k, v in payload.items() if k not in ["sub", "iat", "exp"]}
                 }
             )

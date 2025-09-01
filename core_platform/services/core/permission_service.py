@@ -26,6 +26,13 @@ from ..base_service import BaseService
 from ..audit_service import AuditService, AuditSeverity
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
+# Enhanced logging imports
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
+
 logger = get_logger(__name__)
 
 
@@ -60,6 +67,13 @@ class PermissionService(BaseService):
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
+        
+        # Initialize enhanced service logger
+        self.service_logger = create_service_logger(
+            service_name="PermissionService",
+            service_type="security_rbac",
+            version="1.0.0"
+        )
         self.log_context = LogContext(
             service="PermissionService",
             request_id=request_id,
@@ -78,6 +92,12 @@ class PermissionService(BaseService):
     # ========================================================================
     
     @log_timing("check_permission_clean")
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Permission",
+        capture_input=True,
+        performance_threshold_ms=1500
+    )
     async def check(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Check permission using clean architecture patterns.
@@ -383,6 +403,12 @@ class PermissionService(BaseService):
     # ========================================================================
     
     @log_timing("check_permission_original")
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Permission",
+        capture_input=True,
+        performance_threshold_ms=1500  # Security checks should be fast
+    )
     async def check_permission(
         self,
         permission_key: str,
@@ -454,7 +480,52 @@ class PermissionService(BaseService):
                 logger.warning(
                     f"Permission denied for user {user_id}: {permission_key}"
                 )
+                # Enhanced security event logging for permission denials
+                self.service_logger.warning(
+                    "Permission access denied - security event",
+                    extra={
+                        'event_type': 'SECURITY_PERMISSION_DENIED',
+                        'permission_key': permission_key,
+                        'user_id': str(user_id),
+                        'account_id': str(account_id) if account_id else None,
+                        'workspace_id': str(workspace_id) if workspace_id else None,
+                        'access_denied_by': 'rbac_system',
+                        'security_event': True,
+                        'requires_investigation': True,
+                        'timestamp': datetime.utcnow().isoformat()
+                    }
+                )
                 raise UnauthorizedException(f"Permission denied: {permission_key}")
+            elif not has_permission:
+                # Log denied access even when not raising exception
+                self.service_logger.info(
+                    "Permission check denied",
+                    extra={
+                        'event_type': 'PERMISSION_CHECK_DENIED',
+                        'permission_key': permission_key,
+                        'user_id': str(user_id),
+                        'account_id': str(account_id) if account_id else None,
+                        'workspace_id': str(workspace_id) if workspace_id else None,
+                        'access_result': 'denied',
+                        'security_audit': True
+                    }
+                )
+            else:
+                # Log successful permission checks for high-value permissions
+                if any(keyword in permission_key.lower() for keyword in ['admin', 'delete', 'approve', 'create']):
+                    self.service_logger.info(
+                        "High-privilege permission granted",
+                        extra={
+                            'event_type': 'HIGH_PRIVILEGE_ACCESS_GRANTED',
+                            'permission_key': permission_key,
+                            'user_id': str(user_id),
+                            'account_id': str(account_id) if account_id else None,
+                            'workspace_id': str(workspace_id) if workspace_id else None,
+                            'access_result': 'granted',
+                            'privilege_level': 'high',
+                            'security_audit': True
+                        }
+                    )
             
             return has_permission
     

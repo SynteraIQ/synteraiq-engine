@@ -14,11 +14,23 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
 
+from sqlalchemy import select, and_, update, delete, func
+from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
-from core_platform.utils.logging import get_logger, log_timing
+from core_platform.utils.logging import (
+    get_logger,
+    log_timing,
+    LogEvent,
+    log_audit_trail
+)
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
@@ -26,6 +38,9 @@ from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
 
 logger = get_logger(__name__)
+
+# Enhanced service logging
+service_logger = create_service_logger("aop_project_service")
 
 
 class AOPProjectService(BaseService, SafeUpdateMixin):
@@ -45,7 +60,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         
         # Keep repository for backward compatibility
         self.repository = self._project_repo
+        
+        # Initialize service logger
+        self.service_logger = create_service_logger("aop_project_service")
 
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="AOPProject",
+        capture_input=True,
+        performance_threshold_ms=5000
+    )
     @transactional()
     @log_timing("create_aop_project")
     async def create_project(
@@ -76,12 +100,24 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             
             # Validate required fields
             if not project_data.get('project_no'):
+                self.service_logger.log_validation_error(
+                    field="project_no",
+                    value="<empty>",
+                    rule="required_field",
+                    entity_type="AOPProject"
+                )
                 return ServiceResult.error_result(
                     message="Project number is required",
                     errors=["project_no field is required"],
                     metadata={"validation_error": True}
                 )
             if not project_data.get('name'):
+                self.service_logger.log_validation_error(
+                    field="name",
+                    value="<empty>",
+                    rule="required_field",
+                    entity_type="AOPProject"
+                )
                 return ServiceResult.error_result(
                     message="Project name is required",
                     errors=["name field is required"],
@@ -94,6 +130,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 project_data['project_no']
             )
             if existing:
+                self.service_logger.log_business_rule_violation(
+                    rule="unique_project_number_per_account",
+                    entity_type="AOPProject",
+                    context={
+                        "project_no": project_data['project_no'],
+                        "account_id": str(account_id),
+                        "existing_project_id": str(existing.id)
+                    }
+                )
+                
                 return ServiceResult.error_result(
                     message=f"Project number '{project_data['project_no']}' already exists",
                     errors=[f"Duplicate project number: {project_data['project_no']}"],
@@ -155,6 +201,25 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             
             logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
 
+            # Log successful AOP project creation with audit trail
+            log_audit_trail(
+                action="CREATE",
+                entity_type="AOPProject",
+                entity_id=project.id,
+                user_id=user_id,
+                changes={
+                    "initial_data": {
+                        "project_no": project.project_no,
+                        "name": project.name,
+                        "department_id": str(project.department_id) if project.department_id else None,
+                        "type": project.type,
+                        "status": project.status,
+                        "fiscal_year": project.fiscal_year
+                    },
+                    "year_allocations_count": len(project_data.get('year_allocations', []))
+                }
+            )
+            
             return ServiceResult.success_result(
                 message=f"AOP project '{project.project_no}' created successfully",
                 data=project,
@@ -167,14 +232,30 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
             
         except ValidationException as e:
-            logger.error(f"Validation error creating AOP project: {e}")
+            logger.error(
+                f"AOP project creation validation error: {e}",
+                extra={
+                    'project_no': project_data.get('project_no'),
+                    'project_name': project_data.get('name'),
+                    'account_id': str(account_id),
+                    'validation_error': str(e)
+                }
+            )
             return ServiceResult.error_result(
                 message=str(e),
                 errors=[f"Validation error: {str(e)}"],
                 metadata={"validation_error": True}
             )
         except BusinessException as e:
-            logger.error(f"Business error creating AOP project: {e}")
+            logger.error(
+                f"AOP project creation business error: {e}",
+                extra={
+                    'project_no': project_data.get('project_no'),
+                    'project_name': project_data.get('name'),
+                    'account_id': str(account_id),
+                    'business_error': str(e)
+                }
+            )
             return ServiceResult.error_result(
                 message=str(e),
                 errors=[f"Business error: {str(e)}"],
@@ -187,6 +268,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"System error: {str(e)}"]
             )
 
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="AOPProject",
+        performance_threshold_ms=1000
+    )
     async def get_project(
         self,
         project_id: UUID,
@@ -223,6 +309,13 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     data=project
                 )
             else:
+                self.service_logger.log_validation_error(
+                    field="project_id",
+                    value=str(project_id),
+                    rule="project_exists_in_account",
+                    entity_type="AOPProject"
+                )
+                
                 return ServiceResult.success_result(
                     message="AOP project not found",
                     data=None
@@ -252,6 +345,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    @logged_service_method(
+        operation=ServiceOperation.SEARCH,
+        entity_type="AOPProject",
+        performance_threshold_ms=2000
+    )
     @log_timing("list_aop_projects")
     async def list_projects(
         self,
@@ -330,6 +428,12 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"Database error: {str(e)}"]
             )
 
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="AOPProject",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     @log_timing("update_aop_project")
     async def update_project(
         self,
@@ -353,13 +457,40 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         Raises:
             BusinessException: If project not found or doesn't belong to account
         """
+        # Log update attempt
+        logger.info(
+            f"Updating AOP project {project_id}",
+            extra={
+                'project_id': str(project_id),
+                'account_id': str(account_id),
+                'update_fields': list(update_data.keys()),
+                'user_id': str(user_id)
+            }
+        )
+        
         # Use safe_update from mixin
-        return await self.safe_update(
+        result = await self.safe_update(
             entity_id=project_id,
             update_data=update_data,
             user_id=user_id,
             verify_ownership={'account_id': account_id}
         )
+        
+        if result:
+            # Log successful update with audit trail
+            log_audit_trail(
+                action="UPDATE",
+                entity_type="AOPProject",
+                entity_id=project_id,
+                user_id=user_id,
+                changes={
+                    "updated_fields": list(update_data.keys()),
+                    "project_no": result.project_no,
+                    "project_name": result.name
+                }
+            )
+        
+        return result
 
     async def _handle_special_fields(
         self,
@@ -451,6 +582,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
             self.session.add(year)
 
+    @logged_service_method(
+        operation=ServiceOperation.DELETE,
+        entity_type="AOPProject",
+        performance_threshold_ms=2000
+    )
     async def delete_project(
         self,
         project_id: UUID,
@@ -468,9 +604,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         Returns:
             True if deleted, False if not found
         """
-        project = await self.get_project(project_id, account_id)
-        if not project:
+        project_result = await self.get_project(project_id, account_id)
+        if not project_result.success or not project_result.data:
+            self.service_logger.log_validation_error(
+                field="project_id",
+                value=str(project_id),
+                rule="project_exists_for_deletion",
+                entity_type="AOPProject"
+            )
             return False
+        
+        project = project_result.data
             
         # Soft delete
         stmt = (
@@ -482,6 +626,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
         )
         await self.session.execute(stmt)
+        
+        # Log project deletion with audit trail
+        log_audit_trail(
+            action="SOFT_DELETE",
+            entity_type="AOPProject",
+            entity_id=project_id,
+            user_id=user_id,
+            changes={
+                "status": {"old": "active", "new": "deleted"},
+                "project_no": project.project_no,
+                "project_name": project.name,
+                "deleted_by": str(user_id)
+            }
+        )
         
         logger.info(f"Soft deleted AOP project {project_id}")
         return True
@@ -512,6 +670,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             user_id
         )
 
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="AOPProject",
+        performance_threshold_ms=3000
+    )
     @log_timing("get_aop_statistics")
     async def get_project_statistics(
         self,
@@ -575,6 +738,12 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             'total_budget': float(total_budget)
         }
 
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="AOPProject",
+        capture_input=True,
+        performance_threshold_ms=30000  # Higher threshold for bulk operations
+    )
     @log_timing("bulk_create_aop_projects")
     async def bulk_create_or_update(
         self,
@@ -602,7 +771,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         skipped = 0
         errors = []
         
-        logger.info(f"Bulk processing {len(projects_data)} projects in {mode} mode")
+        logger.info(
+            f"AOP project bulk operation started",
+            extra={
+                'account_id': str(account_id),
+                'workspace_id': str(workspace_id),
+                'project_count': len(projects_data),
+                'operation_mode': mode,
+                'user_id': str(user_id)
+            }
+        )
         
         for project_data in projects_data:
             try:
@@ -645,7 +823,37 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors.append(str(e))
                 skipped += 1
                 
-        logger.info(f"Bulk operation complete: {created} created, {updated} updated, {skipped} skipped")
+        # Log bulk operation completion with audit trail
+        log_audit_trail(
+            action="BULK_OPERATION",
+            entity_type="AOPProject",
+            entity_id=None,  # Bulk operation doesn't have single entity ID
+            user_id=user_id,
+            changes={
+                "operation_type": "bulk_create_or_update",
+                "mode": mode,
+                "total_processed": len(projects_data),
+                "results": {
+                    "created": created,
+                    "updated": updated,
+                    "skipped": skipped,
+                    "errors_count": len(errors)
+                }
+            }
+        )
+        
+        logger.info(
+            f"AOP project bulk operation completed",
+            extra={
+                'account_id': str(account_id),
+                'total_processed': len(projects_data),
+                'created': created,
+                'updated': updated,
+                'skipped': skipped,
+                'error_count': len(errors),
+                'success_rate': ((created + updated) / len(projects_data)) * 100 if projects_data else 0
+            }
+        )
         
         result_data = {
             'created': created,
@@ -712,6 +920,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             'total_likely': float(row.total_likely or 0)
         }
     
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="AOPProject",
+        performance_threshold_ms=5000
+    )
     @log_timing("get_project_metadata")
     async def get_project_metadata(
         self,
@@ -735,7 +948,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             ServiceResult containing metadata dictionary
         """
         try:
-            logger.info(f"Calculating project metadata for account {account_id}")
+            logger.info(
+                f"Calculating AOP project metadata",
+                extra={
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id) if workspace_id else None,
+                    'operation': 'get_project_metadata'
+                }
+            )
             
             # Get all projects (internal method that returns actual list)
             projects_result = await self.list_projects(

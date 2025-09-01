@@ -29,6 +29,13 @@ from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.utils.security import encrypt_file, decrypt_file
 from core_platform.utils.file_utils import get_file_extension, is_safe_file_type
 
+# Enhanced logging imports
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
+
 logger = logging.getLogger(__name__)
 
 # Configuration constants
@@ -52,6 +59,13 @@ class AttachmentService(BaseService):
     
     def __init__(self, session: AsyncSession):
         super().__init__(session)
+        
+        # Initialize service logger
+        self.logger = create_service_logger(
+            service_name="AttachmentService",
+            service_type="file_storage",
+            version="1.0.0"
+        )
         
         # Initialize repositories
         self._attachment_repo = AttachmentRepository(session)
@@ -116,6 +130,12 @@ class AttachmentService(BaseService):
             raise
     
     @transactional()
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="Attachment", 
+        capture_input=True,
+        performance_threshold_ms=10000  # File uploads can take longer
+    )
     async def upload_attachment(
         self, 
         file: UploadFile, 
@@ -208,6 +228,26 @@ class AttachmentService(BaseService):
             )
             
             logger.info(f"Attachment uploaded successfully: {attachment.id}")
+            
+            # Log business event for successful file upload
+            self.logger.info(
+                "File attachment uploaded and processed successfully",
+                extra={
+                    'event_type': 'ATTACHMENT_UPLOADED',
+                    'attachment_id': str(attachment.id),
+                    'proposal_id': str(proposal_id),
+                    'uploaded_by': str(uploaded_by),
+                    'file_name': file_name,
+                    'file_size': file.size,
+                    'file_type': file.content_type,
+                    'has_ai_processing': bool(ai_summary or ai_metadata),
+                    'ai_enabled': self.enable_ai_processing,
+                    'encryption_enabled': self.enable_encryption,
+                    'business_impact': 'medium',
+                    'audit_event': True
+                }
+            )
+            
             return ServiceResult.success_result(
                 message="Attachment uploaded successfully",
                 data=attachment,
@@ -242,19 +282,67 @@ class AttachmentService(BaseService):
         """Validate the upload request and file"""
         # Check file size
         if file.size and file.size > self.max_file_size:
+            self.logger.warning(
+                "File upload rejected - size limit exceeded",
+                extra={
+                    'event_type': 'VALIDATION_ERROR',
+                    'validation_type': 'file_size_exceeded',
+                    'file_name': file.filename,
+                    'file_size': file.size,
+                    'max_allowed_size': self.max_file_size,
+                    'proposal_id': str(proposal_id),
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id)
+                }
+            )
             raise ValidationException(f"File size {file.size} exceeds maximum allowed size {self.max_file_size}", "file")
         
         # Check file type
         if not is_safe_file_type(file.filename, self.allowed_extensions):
+            self.logger.warning(
+                "File upload rejected - invalid file type",
+                extra={
+                    'event_type': 'VALIDATION_ERROR',
+                    'validation_type': 'invalid_file_type',
+                    'file_name': file.filename,
+                    'file_type': file.content_type,
+                    'allowed_extensions': self.allowed_extensions,
+                    'proposal_id': str(proposal_id),
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id)
+                }
+            )
             raise ValidationException(f"File type not allowed. Allowed: {', '.join(self.allowed_extensions)}")
         
         # Verify proposal exists and belongs to workspace
         proposal = await self._get_proposal(proposal_id, account_id, workspace_id)
         if not proposal:
+            self.logger.warning(
+                "File upload rejected - proposal not found",
+                extra={
+                    'event_type': 'VALIDATION_ERROR',
+                    'validation_type': 'proposal_not_found',
+                    'proposal_id': str(proposal_id),
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id)
+                }
+            )
             raise ResourceNotFoundException("Proposal not found or access denied", "proposal")
         
         # Check if proposal is in editable state
         if proposal.status not in ['draft', 'returned']:
+            self.logger.warning(
+                "File upload rejected - proposal not in editable state",
+                extra={
+                    'event_type': 'VALIDATION_ERROR',
+                    'validation_type': 'proposal_not_editable',
+                    'proposal_id': str(proposal_id),
+                    'proposal_status': proposal.status,
+                    'allowed_statuses': ['draft', 'returned'],
+                    'account_id': str(account_id),
+                    'workspace_id': str(workspace_id)
+                }
+            )
             raise ValidationException(f"Cannot add attachments to proposal in {proposal.status} status")
     
     async def _prepare_file_metadata(
@@ -654,6 +742,12 @@ class AttachmentService(BaseService):
             except Exception as e:
                 logger.error(f"Failed to cleanup file: {e}")
     
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Attachment",
+        capture_input=True,
+        performance_threshold_ms=2000
+    )
     async def get_attachment(self, attachment_id: UUID, account_id: UUID, workspace_id: UUID) -> ServiceResult:
         """Get attachment with access control"""
         try:
@@ -678,6 +772,12 @@ class AttachmentService(BaseService):
                 errors=[f"Database error: {str(e)}"]
             )
     
+    @logged_service_method(
+        operation=ServiceOperation.LIST,
+        entity_type="Attachment",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     async def list_attachments(
         self, 
         proposal_id: UUID, 
@@ -706,6 +806,12 @@ class AttachmentService(BaseService):
             )
     
     @transactional()
+    @logged_service_method(
+        operation=ServiceOperation.DELETE,
+        entity_type="Attachment",
+        capture_input=True,
+        performance_threshold_ms=5000
+    )
     async def delete_attachment(
         self, 
         attachment_id: UUID, 
@@ -729,6 +835,21 @@ class AttachmentService(BaseService):
             # Use repository soft delete
             await self._attachment_repo.soft_delete(attachment, deleted_by)
             logger.info(f"Attachment {attachment_id} soft deleted")
+            
+            # Log business event for successful deletion
+            self.logger.info(
+                "File attachment deleted successfully",
+                extra={
+                    'event_type': 'ATTACHMENT_DELETED',
+                    'attachment_id': str(attachment_id),
+                    'proposal_id': str(attachment.proposal_id) if attachment else None,
+                    'deleted_by': str(deleted_by),
+                    'file_name': attachment.file_name if attachment else 'unknown',
+                    'deletion_timestamp': datetime.utcnow().isoformat(),
+                    'business_impact': 'medium',
+                    'audit_event': True
+                }
+            )
             
             return ServiceResult.success_result(
                 message="Attachment deleted successfully",

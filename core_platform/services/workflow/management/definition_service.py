@@ -29,6 +29,13 @@ from core_platform.exceptions.workflow_exceptions import (
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.exceptions.business import ValidationException, BusinessException
 
+# Enhanced logging imports
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
+
 logger = get_logger(__name__)
 
 
@@ -46,6 +53,13 @@ class WorkflowDefinitionService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self.repository = WorkflowDefinitionRepository(session)
+        
+        # Initialize service logger
+        self.logger = create_service_logger(
+            service_name="WorkflowDefinitionService",
+            service_type="workflow_management",
+            version="1.0.0"
+        )
     
     async def create_workflow(
         self,

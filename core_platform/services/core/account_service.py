@@ -36,12 +36,27 @@ from core_platform.exceptions.business import (
     DatabaseException
 )
 
-from core_platform.utils.logging import get_logger, log_timing, LogContext
+from core_platform.utils.logging import (
+    get_logger,
+    log_timing,
+    LogContext,
+    LogEvent,
+    log_audit_trail,
+    log_security_event
+)
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
 from core_platform.utils.database import DatabaseContext, with_retry
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
+
+# Enhanced service logging
+service_logger = create_service_logger("account_service")
 
 
 class AccountService(BaseService):
@@ -57,6 +72,10 @@ class AccountService(BaseService):
     6. Clean architecture with DTOs and ServiceResult
     """
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.service_logger = create_service_logger("account_service")
+    
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "AccountService"
@@ -65,6 +84,12 @@ class AccountService(BaseService):
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
 
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="Account",
+        capture_input=True,
+        performance_threshold_ms=10000  # Higher threshold for complex account creation
+    )
     @log_timing("create_account_clean")
     @with_retry(max_attempts=3)
     async def create_account(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
@@ -90,9 +115,21 @@ class AccountService(BaseService):
         try:
             # Extract and validate required fields
             if not data.get('name') or len(data['name'].strip()) < 2:
+                self.service_logger.log_validation_error(
+                    field="name",
+                    value=data.get('name', '<empty>'),
+                    rule="minimum_length_2",
+                    entity_type="Account"
+                )
                 raise ValidationException("Account name must be at least 2 characters")
             
             if not data.get('admin_email') or "@" not in data['admin_email']:
+                self.service_logger.log_validation_error(
+                    field="admin_email",
+                    value=data.get('admin_email', '<empty>'),
+                    rule="valid_email_required",
+                    entity_type="Account"
+                )
                 raise ValidationException("Valid admin email is required")
             
             # Call the existing implementation
@@ -146,6 +183,36 @@ class AccountService(BaseService):
                 "temp_password": temp_password
             }
 
+            # Log successful account creation with audit trail
+            log_audit_trail(
+                action="CREATE_ACCOUNT_WITH_ADMIN",
+                entity_type="Account",
+                entity_id=account.id,
+                user_id=user_id,
+                changes={
+                    "account_created": True,
+                    "account_name": account.name,
+                    "admin_user_created": True,
+                    "admin_email": data['admin_email'],
+                    "workspace_created": True,
+                    "workspace_id": str(workspace_id)
+                }
+            )
+            
+            # Log security event for new account creation
+            log_security_event(
+                event=LogEvent.ACCOUNT_CREATED,
+                message=f"Account '{account.name}' created with admin user {data['admin_email']}",
+                level="INFO",
+                user_id=user_id,
+                extra={
+                    'account_id': str(account.id),
+                    'account_name': account.name,
+                    'admin_email': data['admin_email'],
+                    'temp_password_generated': temp_password is not None
+                }
+            )
+            
             return ServiceResult.success_result(
                 message="Account created successfully with admin user and default workspace",
                 data=result_data,
@@ -157,7 +224,15 @@ class AccountService(BaseService):
             )
 
         except ValidationException as e:
-            logger.warning(f"Validation error during account creation: {e}")
+            logger.warning(
+                f"Account creation validation error: {e}",
+                extra={
+                    'account_name': data.get('name'),
+                    'admin_email': data.get('admin_email'),
+                    'validation_error': str(e),
+                    'error_type': type(e).__name__
+                }
+            )
             return ServiceResult.error_result(
                 message="Invalid input data",
                 errors=[str(e)],
@@ -165,7 +240,29 @@ class AccountService(BaseService):
             )
         
         except DuplicateResourceException as e:
-            logger.warning(f"Duplicate resource error: {e}")
+            logger.warning(
+                f"Account creation duplicate resource error: {e}",
+                extra={
+                    'account_name': data.get('name'),
+                    'admin_email': data.get('admin_email'),
+                    'duplicate_error': str(e),
+                    'error_type': type(e).__name__
+                }
+            )
+            
+            # Log security event for duplicate account creation attempt
+            log_security_event(
+                event=LogEvent.SECURITY_VIOLATION,
+                message=f"Duplicate account creation attempt: {data.get('name', 'unknown')}",
+                level="WARNING",
+                extra={
+                    'account_name': data.get('name'),
+                    'admin_email': data.get('admin_email'),
+                    'violation_type': 'duplicate_account_creation',
+                    'duplicate_resource': str(e)
+                }
+            )
+            
             return ServiceResult.error_result(
                 message="Resource already exists",
                 errors=[str(e)],
@@ -180,6 +277,11 @@ class AccountService(BaseService):
                 metadata={"error_type": type(e).__name__}
             )
 
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Account",
+        performance_threshold_ms=1000
+    )
     @log_timing("get_account_clean")
     async def get_account_by_id(self, account_id: UUID, request_id: Optional[str] = None) -> ServiceResult[Dict[str, Any]]:
         """
@@ -234,6 +336,14 @@ class AccountService(BaseService):
 
         except ResourceNotFoundException as e:
             logger.info(f"Account not found: {account_id}")
+            
+            self.service_logger.log_validation_error(
+                field="account_id",
+                value=str(account_id),
+                rule="account_exists",
+                entity_type="Account"
+            )
+            
             return ServiceResult.error_result(
                 message=str(e),
                 errors=["ACCOUNT_NOT_FOUND"],
@@ -248,6 +358,12 @@ class AccountService(BaseService):
                 metadata={"account_id": str(account_id), "error_type": type(e).__name__}
             )
 
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="Account",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     @log_timing("update_account_clean")
     @with_retry(max_attempts=2)
     async def update_account_data(self, account_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
@@ -309,6 +425,19 @@ class AccountService(BaseService):
                 "updated_at": updated_account.updated_at.isoformat() if updated_account.updated_at else None
             }
 
+            # Log successful account update with audit trail
+            log_audit_trail(
+                action="UPDATE",
+                entity_type="Account",
+                entity_id=account_id,
+                user_id=data.get('updated_by'),
+                changes={
+                    "updated_fields": list(update_data.keys()),
+                    "account_name": updated_account.name,
+                    "updated_by": str(data.get('updated_by')) if data.get('updated_by') else 'system'
+                }
+            )
+            
             return ServiceResult.success_result(
                 message="Account updated successfully",
                 data={"account": account_data},
@@ -333,6 +462,11 @@ class AccountService(BaseService):
                 metadata={"account_id": str(account_id), "error_type": type(e).__name__}
             )
 
+    @logged_service_method(
+        operation=ServiceOperation.VALIDATE,
+        entity_type="Account",
+        performance_threshold_ms=1000
+    )
     @log_timing("check_slug_availability_clean")
     async def check_slug(self, slug: str, request_id: Optional[str] = None) -> ServiceResult[Dict[str, Any]]:
         """
@@ -391,6 +525,12 @@ class AccountService(BaseService):
 
     # ---------- Create ----------
 
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="Account",
+        capture_input=True,
+        performance_threshold_ms=15000  # Very high threshold for complex multi-entity creation
+    )
     @log_timing("create_account_with_admin")
     @with_retry(max_attempts=3)
     async def create_account_with_admin(
@@ -429,6 +569,14 @@ class AccountService(BaseService):
             account_name = account_data.get("name")
             if not account_name:
                 logger.warning("Account creation failed: missing account name")
+                
+                self.service_logger.log_validation_error(
+                    field="name",
+                    value="<empty>",
+                    rule="required_field",
+                    entity_type="Account"
+                )
+                
                 raise ValidationException("Account name is required")
             
             display_name = account_data.get("display_name") or account_name
@@ -458,6 +606,19 @@ class AccountService(BaseService):
                             f"Duplicate email detected: {admin_email}",
                             extra={'operation': 'email_check', 'email': admin_email}
                         )
+                        
+                        # Log security event for duplicate email in account creation
+                        log_security_event(
+                            event=LogEvent.SECURITY_VIOLATION,
+                            message=f"Duplicate admin email attempt in account creation: {admin_email}",
+                            level="WARNING",
+                            extra={
+                                'admin_email': admin_email,
+                                'account_name': account_name,
+                                'violation_type': 'duplicate_admin_email'
+                            }
+                        )
+                        
                         raise DuplicateResourceException(f"User with email '{admin_email}' already exists")
                     
                     # Generate temporary password if needed
@@ -701,6 +862,11 @@ class AccountService(BaseService):
                 
                 return is_available, suggestions
 
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Account",
+        performance_threshold_ms=1000
+    )
     @log_timing("get_account")
     async def get_account(self, account_id: UUID, request_id: Optional[str] = None) -> Account:
         """Get account with proper logging."""
@@ -713,11 +879,24 @@ class AccountService(BaseService):
                 
                 if not account:
                     logger.warning(f"Account not found: {account_id}")
+                    
+                    self.service_logger.log_validation_error(
+                        field="account_id",
+                        value=str(account_id),
+                        rule="account_exists_for_retrieval",
+                        entity_type="Account"
+                    )
+                    
                     raise ResourceNotFoundException(f"Account {account_id} not found")
                 
                 logger.debug(f"Account retrieved: {account.name} ({account.status})")
                 return account
 
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Account",
+        performance_threshold_ms=1000
+    )
     @log_timing("get_account_by_slug")
     async def get_account_by_slug(self, slug: str, request_id: Optional[str] = None) -> Account:
         """Get account by slug with proper logging."""
@@ -730,6 +909,14 @@ class AccountService(BaseService):
                 
                 if not account:
                     logger.warning(f"Account not found with slug: {slug}")
+                    
+                    self.service_logger.log_validation_error(
+                        field="slug",
+                        value=slug,
+                        rule="account_exists_by_slug",
+                        entity_type="Account"
+                    )
+                    
                     raise ResourceNotFoundException(f"Account with slug '{slug}' not found")
                 
                 logger.debug(f"Account retrieved: {account.name} (ID: {account.id})")
@@ -737,6 +924,12 @@ class AccountService(BaseService):
 
     # ---------- Update ----------
 
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="Account",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     @log_timing("update_account")
     async def update_account(
         self,
@@ -766,6 +959,14 @@ class AccountService(BaseService):
                     
                     if not updated:
                         logger.warning(f"Account not found for update: {account_id}")
+                        
+                        self.service_logger.log_validation_error(
+                            field="account_id",
+                            value=str(account_id),
+                            rule="account_exists_for_update",
+                            entity_type="Account"
+                        )
+                        
                         raise ResourceNotFoundException(f"Account {account_id} not found")
                     
                     logger.info(
@@ -814,6 +1015,12 @@ class AccountService(BaseService):
         logger.debug(f"Generated timestamp-based workspace slug: {slug}")
         return slug
     
+    @logged_service_method(
+        operation=ServiceOperation.DELETE,
+        entity_type="Account",
+        capture_input=True,
+        performance_threshold_ms=5000
+    )
     async def soft_delete_account(
         self,
         account_id: UUID,
@@ -864,8 +1071,48 @@ class AccountService(BaseService):
                     
                     if deleted_account:
                         logger.info(f"Successfully soft deleted account {account_id}")
+                        
+                        # Log account deletion with security event
+                        log_security_event(
+                            event=LogEvent.ACCOUNT_DELETED,
+                            message=f"Account {account_id} soft deleted: {reason}",
+                            level="WARNING",
+                            user_id=user_id,
+                            extra={
+                                'account_id': str(account_id),
+                                'account_name': deleted_account.name,
+                                'deletion_reason': reason,
+                                'cascade_workspaces': cascade_workspaces,
+                                'cascade_memberships': cascade_memberships,
+                                'deleted_by': str(user_id)
+                            }
+                        )
+                        
+                        # Log audit trail for account deletion
+                        log_audit_trail(
+                            action="SOFT_DELETE",
+                            entity_type="Account",
+                            entity_id=account_id,
+                            user_id=user_id,
+                            changes={
+                                "status": {"old": "active", "new": "deleted"},
+                                "deletion_reason": reason,
+                                "cascade_options": {
+                                    "workspaces": cascade_workspaces,
+                                    "memberships": cascade_memberships
+                                }
+                            }
+                        )
+                        
                     else:
                         logger.warning(f"Account {account_id} not found for deletion")
+                        
+                        self.service_logger.log_validation_error(
+                            field="account_id",
+                            value=str(account_id),
+                            rule="account_exists_for_deletion",
+                            entity_type="Account"
+                        )
                     
                     return deleted_account
                     
@@ -874,6 +1121,12 @@ class AccountService(BaseService):
                     logger.error(f"Failed to soft delete account: {str(e)}")
                     raise DatabaseException(f"Failed to soft delete account: {str(e)}")
     
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="Account",
+        capture_input=True,
+        performance_threshold_ms=5000
+    )
     async def restore_account(
         self,
         account_id: UUID,
@@ -922,8 +1175,48 @@ class AccountService(BaseService):
                     
                     if restored_account:
                         logger.info(f"Successfully restored account {account_id}")
+                        
+                        # Log account restoration with security event
+                        log_security_event(
+                            event=LogEvent.ACCOUNT_RESTORED,
+                            message=f"Account {account_id} restored: {reason}",
+                            level="INFO",
+                            user_id=user_id,
+                            extra={
+                                'account_id': str(account_id),
+                                'account_name': restored_account.name,
+                                'restoration_reason': reason,
+                                'restore_workspaces': restore_workspaces,
+                                'restore_memberships': restore_memberships,
+                                'restored_by': str(user_id)
+                            }
+                        )
+                        
+                        # Log audit trail for account restoration
+                        log_audit_trail(
+                            action="RESTORE",
+                            entity_type="Account",
+                            entity_id=account_id,
+                            user_id=user_id,
+                            changes={
+                                "status": {"old": "deleted", "new": "active"},
+                                "restoration_reason": reason,
+                                "restore_options": {
+                                    "workspaces": restore_workspaces,
+                                    "memberships": restore_memberships
+                                }
+                            }
+                        )
+                        
                     else:
                         logger.warning(f"Account {account_id} not found or not deleted")
+                        
+                        self.service_logger.log_validation_error(
+                            field="account_id",
+                            value=str(account_id),
+                            rule="account_exists_and_deleted_for_restoration",
+                            entity_type="Account"
+                        )
                     
                     return restored_account
                     

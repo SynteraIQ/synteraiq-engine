@@ -37,6 +37,13 @@ from ..audit_service import AuditService, AuditSeverity
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
+# Enhanced logging imports
+from core_platform.utils.service_logging import (
+    create_service_logger,
+    ServiceOperation,
+    logged_service_method
+)
+
 logger = get_logger(__name__)
 
 
@@ -80,6 +87,13 @@ class WorkspaceService(BaseService):
         """
         super().__init__(session, current_user_id, request_id, session_id)
         
+        # Initialize enhanced service logger
+        self.service_logger = create_service_logger(
+            service_name="WorkspaceService",
+            service_type="workspace_management",
+            version="1.0.0"
+        )
+        
         # Workspace-specific caches
         self._workspace_cache: Dict[UUID, Workspace] = {}
         self._membership_cache: Dict[str, bool] = {}
@@ -93,6 +107,12 @@ class WorkspaceService(BaseService):
     # ========================================================================
     
     @log_timing("create_workspace_clean")
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="Workspace",
+        capture_input=True,
+        performance_threshold_ms=5000
+    )
     async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Create a new workspace using clean architecture patterns.
@@ -143,6 +163,22 @@ class WorkspaceService(BaseService):
                 "created_at": workspace.created_at.isoformat() if workspace.created_at else None
             }
             
+            # Log business event for successful workspace creation
+            self.service_logger.info(
+                "Workspace created successfully",
+                extra={
+                    'event_type': 'WORKSPACE_CREATED',
+                    'workspace_id': str(workspace.id),
+                    'workspace_name': workspace.name,
+                    'workspace_slug': workspace.slug,
+                    'account_id': str(workspace.account_id),
+                    'created_by': str(self.current_user_id or 'system'),
+                    'is_default': workspace.is_default,
+                    'business_impact': 'high',
+                    'audit_event': True
+                }
+            )
+            
             return ServiceResult.success_result(
                 message="Workspace created successfully",
                 data={"workspace": workspace_data},
@@ -182,6 +218,12 @@ class WorkspaceService(BaseService):
             )
     
     @log_timing("get_workspace_clean")
+    @logged_service_method(
+        operation=ServiceOperation.READ,
+        entity_type="Workspace",
+        capture_input=True,
+        performance_threshold_ms=2000
+    )
     async def get_by_id(self, workspace_id: UUID, account_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Get workspace by ID using clean architecture patterns.
@@ -249,6 +291,12 @@ class WorkspaceService(BaseService):
             )
     
     @log_timing("update_workspace_clean")
+    @logged_service_method(
+        operation=ServiceOperation.UPDATE,
+        entity_type="Workspace",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     async def update(self, workspace_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update workspace using clean architecture patterns.
@@ -320,6 +368,12 @@ class WorkspaceService(BaseService):
             )
     
     @log_timing("list_workspaces_clean")
+    @logged_service_method(
+        operation=ServiceOperation.LIST,
+        entity_type="Workspace",
+        capture_input=True,
+        performance_threshold_ms=3000
+    )
     async def list(self, account_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         List workspaces using clean architecture patterns.
@@ -430,6 +484,12 @@ class WorkspaceService(BaseService):
             )
     
     @log_timing("add_member_clean")
+    @logged_service_method(
+        operation=ServiceOperation.CREATE,
+        entity_type="WorkspaceMember",
+        capture_input=True,
+        performance_threshold_ms=4000
+    )
     async def add_member(self, workspace_id: UUID, user_id: UUID, role: str = "member") -> ServiceResult[Dict[str, Any]]:
         """
         Add member to workspace using clean architecture patterns.
@@ -468,6 +528,22 @@ class WorkspaceService(BaseService):
                 "status": membership.status,
                 "created_at": membership.created_at.isoformat() if membership.created_at else None
             }
+            
+            # Log business event for successful member addition
+            self.service_logger.info(
+                "Member added to workspace successfully",
+                extra={
+                    'event_type': 'WORKSPACE_MEMBER_ADDED',
+                    'workspace_id': str(workspace_id),
+                    'user_id': str(user_id),
+                    'role': role,
+                    'membership_id': str(membership.id),
+                    'added_by': str(self.current_user_id or 'system'),
+                    'membership_status': membership.status,
+                    'business_impact': 'medium',
+                    'audit_event': True
+                }
+            )
             
             return ServiceResult.success_result(
                 message="Member added to workspace successfully",
@@ -544,6 +620,19 @@ class WorkspaceService(BaseService):
             errors.append("Description too long (max 500 characters)")
         
         if errors:
+            # Log validation errors
+            self.service_logger.warning(
+                "Workspace validation failed",
+                extra={
+                    'event_type': 'VALIDATION_ERROR',
+                    'validation_type': 'workspace_data_validation',
+                    'workspace_name': name if name else 'invalid',
+                    'workspace_slug': slug if slug else 'invalid', 
+                    'validation_errors': errors,
+                    'parent_workspace_id': str(parent_workspace_id) if parent_workspace_id else None,
+                    'error_count': len(errors)
+                }
+            )
             raise ValidationException("; ".join(errors))
     
     @log_timing("create_workspace")

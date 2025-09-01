@@ -201,7 +201,14 @@ class UserService(BaseService):
             )
             
         except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
+            logger.warning(
+                f"User creation validation error: {e}",
+                extra={
+                    'email': data.get('email'),
+                    'validation_error': str(e),
+                    'error_type': type(e).__name__
+                }
+            )
             return ServiceResult.error_result(
                 message="Invalid input data",
                 errors=[str(e)],
@@ -401,7 +408,14 @@ class UserService(BaseService):
             )
             
         except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
+            logger.warning(
+                f"Authentication validation error: {e}",
+                extra={
+                    'email': data.get('email'),
+                    'validation_error': str(e),
+                    'error_type': type(e).__name__
+                }
+            )
             return ServiceResult.error_result(
                 message="Invalid input data",
                 errors=[str(e)],

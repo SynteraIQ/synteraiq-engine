@@ -36,8 +36,14 @@ from core_platform.exceptions.business import (
 from core_platform.services.token_service import create_access_token
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.utils.transaction import transactional
+from core_platform.utils.logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+def _utcnow():
+    """Get current UTC datetime"""
+    return datetime.now(timezone.utc)
 
 
 class AuthService(BaseService):
@@ -71,6 +77,7 @@ class AuthService(BaseService):
         """Get service name for logging and identification."""
         return "AuthService"
 
+    @transactional()
     async def authenticate(
         self,
         email: str,
@@ -155,7 +162,7 @@ class AuthService(BaseService):
             access_token = create_access_token(token_data)
             
             # Update last login
-            user.last_login_at = datetime.utcnow()
+            user.last_login_at = _utcnow()
             await self.session.commit()
             
             logger.info(f"Authentication successful for: {email}")

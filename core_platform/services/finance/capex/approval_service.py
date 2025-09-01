@@ -241,6 +241,19 @@ class ApprovalService:
             
             # Validate user has permission to approve
             if account_id and not await self._validate_user_can_approve(user_id, step_id, account_id):
+                # Log security event for unauthorized approval attempt
+                self.logger.warning(
+                    "Unauthorized approval attempt blocked",
+                    extra={
+                        'event_type': 'SECURITY_UNAUTHORIZED_APPROVAL_ATTEMPT',
+                        'user_id': str(user_id),
+                        'step_id': step_id,
+                        'account_id': str(account_id) if account_id else None,
+                        'attempted_action': 'approve',
+                        'security_event': True,
+                        'requires_investigation': True
+                    }
+                )
                 return ServiceResult.error_result(
                     message="User not authorized to approve",
                     errors=["UNAUTHORIZED"]
@@ -270,6 +283,16 @@ class ApprovalService:
                 )
 
                 if not step_run:
+                    self.logger.warning(
+                        "No pending approval step found for proposal approval",
+                        extra={
+                            'proposal_id': str(proposal.id),
+                            'workflow_run_id': str(proposal.workflow_run_id),
+                            'user_id': str(user_id),
+                            'validation_error': 'no_pending_step',
+                            'approval_comment': comment
+                        }
+                    )
                     return ServiceResult.error_result(
                         message="No pending approval step found",
                         errors=["No pending approval step available"]
@@ -326,6 +349,22 @@ class ApprovalService:
                             approved_at=datetime.utcnow(),
                             approval_notes=comment
                         )
+
+                # Log successful approval business event
+                self.logger.info(
+                    "Proposal approval step completed successfully",
+                    extra={
+                        'event_type': 'PROPOSAL_APPROVAL_COMPLETED',
+                        'step_id': str(updated_step.id),
+                        'workflow_run_id': str(updated_step.workflow_run_id),
+                        'approved_by': str(user_id),
+                        'approval_comment': comment,
+                        'approval_timestamp': datetime.utcnow().isoformat(),
+                        'step_status': updated_step.status,
+                        'business_impact': 'high',
+                        'audit_event': True
+                    }
+                )
 
                 return ServiceResult.success_result(
                     message="Approved successfully",
@@ -405,6 +444,20 @@ class ApprovalService:
             
             # Validate user has permission to reject
             if account_id and not await self._validate_user_can_reject(user_id, step_id, account_id):
+                # Log security event for unauthorized rejection attempt
+                self.logger.warning(
+                    "Unauthorized rejection attempt blocked",
+                    extra={
+                        'event_type': 'SECURITY_UNAUTHORIZED_REJECTION_ATTEMPT',
+                        'user_id': str(user_id),
+                        'step_id': step_id,
+                        'account_id': str(account_id) if account_id else None,
+                        'attempted_action': 'reject',
+                        'rejection_reason': reason,
+                        'security_event': True,
+                        'requires_investigation': True
+                    }
+                )
                 return ServiceResult.error_result(
                     message="User not authorized to reject",
                     errors=["UNAUTHORIZED"]
@@ -431,6 +484,16 @@ class ApprovalService:
                 )
 
                 if not step_run:
+                    self.logger.warning(
+                        "No pending approval step found for proposal rejection",
+                        extra={
+                            'proposal_id': str(proposal.id),
+                            'workflow_run_id': str(proposal.workflow_run_id),
+                            'user_id': str(user_id),
+                            'validation_error': 'no_pending_step',
+                            'rejection_reason': reason
+                        }
+                    )
                     return ServiceResult.error_result(
                         message="No pending approval step found",
                         errors=["No pending approval step available"]
@@ -476,6 +539,22 @@ class ApprovalService:
                             'rejected_at': datetime.utcnow().isoformat()
                         }
                     )
+
+                # Log successful rejection business event
+                self.logger.info(
+                    "Proposal rejection step completed successfully",
+                    extra={
+                        'event_type': 'PROPOSAL_REJECTION_COMPLETED',
+                        'step_id': str(updated_step.id),
+                        'workflow_run_id': str(updated_step.workflow_run_id),
+                        'rejected_by': str(user_id),
+                        'rejection_reason': reason,
+                        'rejection_timestamp': datetime.utcnow().isoformat(),
+                        'step_status': updated_step.status,
+                        'business_impact': 'high',
+                        'audit_event': True
+                    }
+                )
 
                 return ServiceResult.success_result(
                     message="Rejected successfully",
