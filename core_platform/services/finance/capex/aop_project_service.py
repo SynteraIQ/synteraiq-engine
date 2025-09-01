@@ -333,18 +333,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         self,
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
+        search: Optional[str] = None,
         department: Optional[str] = None,
         status: Optional[str] = None,
         fiscal_year: Optional[int] = None,
         limit: int = 100,
         offset: int = 0
-    ) -> ServiceResult[List[AOPProject]]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
-        List projects with filters.
+        List projects with filters using repository pagination.
         
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
+            search: Optional search term
             department: Optional department filter
             status: Optional status filter
             fiscal_year: Optional fiscal year filter
@@ -352,50 +354,61 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             offset: Pagination offset
             
         Returns:
-            List of AOPProject entities
+            ServiceResult with items and total count
         """
-        query = select(AOPProject).where(
-            and_(
-                AOPProject.account_id == account_id,
-                AOPProject.deleted_at.is_(None)
-            )
-        )
-        
-        if workspace_id:
-            query = query.where(AOPProject.workspace_id == workspace_id)
-        if department:
-            query = query.where(AOPProject.department_id == department)
-        if status:
-            query = query.where(AOPProject.status == status)
-            
-        # Add year filter if specified
-        if fiscal_year:
-            query = query.join(AOPProjectYear).where(
-                AOPProjectYear.fiscal_year == fiscal_year
-            )
-            
-        query = query.options(
-            selectinload(AOPProject.years),
-            joinedload(AOPProject.department_entity)
-        )
-        query = query.limit(limit).offset(offset)
-        
         try:
-            result = await self.session.execute(query)
-            projects = list(result.scalars().all())
+            # Calculate page from offset and limit
+            page = (offset // limit) + 1 if limit > 0 else 1
+            page_size = limit
+            
+            # Build filters
+            filters = {"account_id": account_id}
+            if workspace_id:
+                filters["workspace_id"] = workspace_id
+            if department:
+                filters["department_id"] = department
+            if status:
+                filters["status"] = status
+            # Note: fiscal_year filter would need special handling with join
+            
+            # Use repository's find_with_pagination which handles search
+            projects, total, total_pages = await self._project_repo.find_with_pagination(
+                page=page,
+                page_size=page_size,
+                filters=filters,
+                search=search,
+                search_fields=["project_name", "project_no", "description"] if search else None,
+                order_by=["-created_at"]  # Most recent first
+            )
+            
+            # If fiscal_year filter is specified, we need to filter in memory for now
+            # TODO: Implement fiscal_year filtering in repository
+            if fiscal_year:
+                filtered_projects = []
+                for project in projects:
+                    # Load years if not already loaded
+                    if project.years:
+                        if any(year.fiscal_year == fiscal_year for year in project.years):
+                            filtered_projects.append(project)
+                projects = filtered_projects
             
             return ServiceResult.success_result(
                 message=f"Found {len(projects)} AOP projects",
-                data=projects,
+                data={
+                    "items": projects,
+                    "total": total
+                },
                 metadata={
                     "count": len(projects),
                     "limit": limit,
                     "offset": offset,
+                    "total_pages": total_pages,
                     "filters": {
                         "workspace_id": str(workspace_id) if workspace_id else None,
                         "department": department,
                         "status": status,
-                        "fiscal_year": fiscal_year
+                        "fiscal_year": fiscal_year,
+                        "search": search
                     }
                 }
             )
