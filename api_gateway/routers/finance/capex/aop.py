@@ -37,9 +37,9 @@ async def list_aop_projects(
     year: Optional[int] = Query(None, description="Filter by year"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("aop.read")),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("aop.read"))
 ) -> Dict[str, Any]:
     """List AOP projects with pagination and filtering."""
 
@@ -66,10 +66,10 @@ async def list_aop_projects(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
 
-    # Transform items
+    # Transform items using the correct mapper method
     items = []
     for project in service_result.data.get("items", []):
-        items.append(AOPMapper.to_project_list_item(project))
+        items.append(AOPMapper.to_project_dict(project))
 
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1

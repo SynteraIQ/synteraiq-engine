@@ -377,7 +377,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 page_size=page_size,
                 filters=filters,
                 search=search,
-                search_fields=["project_name", "project_no", "description"] if search else None,
+                search_fields=["name", "project_no", "description"] if search else None,
                 order_by=["-created_at"]  # Most recent first
             )
             

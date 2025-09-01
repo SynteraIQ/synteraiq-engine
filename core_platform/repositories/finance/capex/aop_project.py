@@ -175,7 +175,6 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                     AOPProjectYear.project_id,
                     func.sum(AOPProjectYear.planned).label('total_budget')
                 )
-                .where()
                 .group_by(AOPProjectYear.project_id)
                 .subquery()
             )
