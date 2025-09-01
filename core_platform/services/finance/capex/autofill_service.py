@@ -6,34 +6,19 @@ the reliability of autofilled data.
 """
 
 import logging
-from typing import Dict, Any, List, Optional, Tuple, TYPE_CHECKING
+from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime
 from dataclasses import dataclass
 from enum import Enum
-import re
-import json
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from uuid import UUID
-from core_platform.services.base_service import BaseService
-from core_platform.services.interfaces.service_protocols import ServiceResult
-
-if TYPE_CHECKING:
-    from llm import EnhancedLLMClient
-
-from llm import OutputParser
+from llm import (
+    EnhancedLLMClient,
+    OutputParser,
+)
 from llm.prompts.finops.capex_prompts import CapExExtractor
 from llm.prompts.finops.extraction_prompts import InvoiceExtractor, DocumentExtractor
 
 logger = logging.getLogger(__name__)
-
-# Configuration constants
-MAX_CONTENT_LENGTH = 8000  # Conservative limit for LLM context
-MAX_RESPONSE_TOKENS = 4000  # Maximum tokens for LLM response
-DEFAULT_TEMPERATURE = 0.1  # Low temperature for consistent extraction
-CACHE_TTL = 3600  # Cache extracted data for 1 hour
-MAX_FIELD_CONFIDENCE = 1.0  # Maximum confidence score
-MIN_REVIEW_CONFIDENCE = 0.7  # Below this requires review
 
 
 class ConfidenceLevel(Enum):
@@ -118,7 +103,7 @@ class FieldConfidenceCalculator:
             )
 
         # Check if review is needed
-        requires_review = confidence < MIN_REVIEW_CONFIDENCE or extraction_context.get("ambiguous", False)
+        requires_review = confidence < 0.7 or extraction_context.get("ambiguous", False)
 
         # Determine confidence level
         if confidence >= 0.8:
@@ -251,25 +236,11 @@ class FieldConfidenceCalculator:
         return min(1.0, confidence)
 
 
-class CapExAutofillService(BaseService):
-    """Autofill service with field-level confidence scores
-    
-    This is an internal service called by other services (ProposalService, AttachmentService).
-    Returns raw Dict/data instead of ServiceResult since it's for internal use.
-    """
+class CapExAutofillService:
+    """Autofill service with field-level confidence scores"""
 
-    def get_service_name(self) -> str:
-        """Return the service name for logging and identification."""
-        return "CapExAutofillService"
-
-    def __init__(self, session: AsyncSession, llm_client: Optional['EnhancedLLMClient'] = None):
-        """Initialize with session and optional LLM client
-        
-        Args:
-            session: Database session (required by BaseService)
-            llm_client: Optional LLM client for AI extraction
-        """
-        super().__init__(session)
+    def __init__(self, llm_client: Optional[EnhancedLLMClient] = None):
+        """Initialize with LLM client"""
         if llm_client is None:
             try:
                 from llm import create_llm_client
@@ -296,8 +267,7 @@ class CapExAutofillService(BaseService):
         self,
         documents: List[Dict[str, Any]],
         existing_data: Optional[Dict[str, Any]] = None,
-        target_fields: Optional[List[str]] = None,
-        user_context: Optional[Dict[str, Any]] = None
+        target_fields: Optional[List[str]] = None
     ) -> Dict[str, Any]:
         """
         Extract and autofill CapEx proposal fields with confidence scores
@@ -326,12 +296,12 @@ class CapExAutofillService(BaseService):
         """
         try:
             logger.info(f"🚀 Starting autofill_with_confidence for {len(documents)} documents")
-            
+
             # 1. Extract raw data from documents
             extracted_data = []
             for i, doc in enumerate(documents, 1):
                 logger.info(f"📄 Extracting from document {i}/{len(documents)}: {doc.get('filename', 'unknown')}")
-                doc_result = await self._extract_with_context(doc, user_context)
+                doc_result = await self._extract_with_context(doc)
                 if doc_result:
                     extracted_data.append(doc_result)
                     logger.info(f"✅ Successfully extracted data from document {i}")
@@ -357,7 +327,7 @@ class CapExAutofillService(BaseService):
                 field_value, context = self._extract_field_from_data(
                     field, extracted_data
                 )
-                
+
                 logger.debug(f"🔍 Field '{field}': value={field_value}, context={context}")
 
                 if field_value is not None and field_value != "NOT_FOUND":
@@ -428,7 +398,7 @@ class CapExAutofillService(BaseService):
                 "suggestions": []
             }
 
-    async def _extract_with_context(self, document: Dict[str, Any], user_context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    async def _extract_with_context(self, document: Dict[str, Any]) -> Dict[str, Any]:
         """Extract data with context for confidence scoring"""
         content = document.get("content", "")
         doc_type = document.get("type", "unknown")
@@ -436,11 +406,11 @@ class CapExAutofillService(BaseService):
         content_type = document.get("content_type", "")
 
         logger.info(f"🔍 _extract_with_context called for {filename} (type: {content_type})")
-        
+
         if not content:
             logger.warning(f"⚠️ No content found in document {filename}")
             return None
-        
+
         # Check if content is still base64 (shouldn't happen if extraction worked)
         if content and len(content) > 100 and content[:10].replace('/', '').replace('+', '').isalnum():
             # Looks like base64
@@ -449,14 +419,12 @@ class CapExAutofillService(BaseService):
             # Try to process anyway in case it's just encoded text
             try:
                 import base64
-                # Ensure content is bytes for b64decode
-                content_bytes = content.encode('utf-8') if isinstance(content, str) else content
-                decoded = base64.b64decode(content_bytes).decode('utf-8', errors='ignore')
+                decoded = base64.b64decode(content).decode('utf-8', errors='ignore')
                 if decoded and len(decoded) > 10:
                     content = decoded
                     logger.info(f"✅ Successfully decoded base64 content")
-            except Exception as decode_error:
-                logger.warning(f"⚠️ Could not decode base64 content, skipping {filename}: {decode_error}")
+            except:
+                logger.warning(f"⚠️ Could not decode base64 content, skipping {filename}")
                 return {
                     "data": {},
                     "context": {"source": filename, "doc_type": content_type, "extraction_method": "not_supported"}
@@ -468,7 +436,7 @@ class CapExAutofillService(BaseService):
             "doc_type": doc_type,
             "extraction_method": "llm_extraction"
         }
-        
+
         # If this is additional_context, mark it as user_provided for higher confidence
         if filename == "additional_context.txt":
             extraction_context["extraction_method"] = "direct_match"  # Gets 95% confidence
@@ -483,54 +451,39 @@ class CapExAutofillService(BaseService):
             else:
                 logger.info(f"🤖 Calling LLM for document extraction from {filename}")
                 logger.info(f"📋 Document content length: {len(content)} chars")
-                
+
                 # Get the appropriate extraction template
                 extraction_prompt = self.capex_extractor.extraction_template
-                
+
                 # Format the prompt with document content
                 # Limit content to avoid token limits
-                if len(content) > MAX_CONTENT_LENGTH:
-                    logger.warning(f"📏 Document content too long ({len(content)} chars), truncating to {MAX_CONTENT_LENGTH} chars")
-                    truncated_content = content[:MAX_CONTENT_LENGTH] + "\n\n[... document truncated for processing ...]"
+                max_content_length = 8000  # Conservative limit for most LLMs
+                if len(content) > max_content_length:
+                    logger.warning(f"📏 Document content too long ({len(content)} chars), truncating to {max_content_length} chars")
+                    truncated_content = content[:max_content_length] + "\n\n[... document truncated for processing ...]"
                 else:
                     truncated_content = content
-                    
+
                 formatted_prompt = extraction_prompt.template.format(document_content=truncated_content)
-                
+
                 # Call LLM with the document content
                 from llm.client import LLMExecutorRequest
                 from llm import OutputFormat
-                
-                # Combine user context with LLM context
-                llm_context = {
-                    "temperature": extraction_prompt.temperature or DEFAULT_TEMPERATURE,
-                    "max_tokens": MAX_RESPONSE_TOKENS
-                }
-                
-                # Add user context if provided
-                if user_context:
-                    llm_context["user_context"] = user_context
-                    # Also append user context to the prompt for better extraction
-                    if user_context.get("proposal_type") or user_context.get("category"):
-                        formatted_prompt += f"\n\nAdditional Context:\n"
-                        if user_context.get("proposal_type"):
-                            formatted_prompt += f"- Proposal Type: {user_context['proposal_type']}\n"
-                        if user_context.get("category"):
-                            formatted_prompt += f"- Category: {user_context['category']}\n"
-                        if user_context.get("priority"):
-                            formatted_prompt += f"- Priority: {user_context['priority']}\n"
-                
+
                 llm_request = LLMExecutorRequest(
                     task_type="extraction",
                     prompt=formatted_prompt,
                     output_format=OutputFormat.JSON,
-                    context=llm_context,
+                    context={
+                        "temperature": extraction_prompt.temperature or 0.1,
+                        "max_tokens": 4000  # Increase to ensure complete JSON response
+                    },
                     cache_enabled=True
                 )
-                
+
                 result_dict = await self.llm_client.execute(llm_request)
                 result = result_dict.get("content", "")
-                
+
                 # Check if we got an error response
                 if not result or "error" in result.lower() or "api key" in result.lower():
                     logger.warning(f"⚠️ LLM returned error or empty response, using mock extraction")
@@ -540,18 +493,35 @@ class CapExAutofillService(BaseService):
                     logger.info(f"✅ LLM response received for {filename}")
                     logger.info(f"📝 LLM response length: {len(result)} chars")
                     logger.debug(f"📝 LLM raw response (first 2000 chars): {result[:2000]}...")  # Log more for debugging
-            
+
             # Parse the response only if we have LLM result and not using mock
             if self.llm_client is not None and extraction_context.get("extraction_method") != "mock_fallback":
                 try:
-                    # Extract and clean JSON from response
-                    json_str = self._extract_json_from_response(result)
-                    
-                    # Clean JSON formatting issues
-                    json_str = self._clean_json_string(json_str)
+                    import json
+                    import re
+
+                    # Clean the response before parsing
+                    cleaned_result = result
+
+                    # Try to extract JSON from the response
+                    # Look for JSON block in the response
+                    if "```json" in result:
+                        json_str = result.split("```json")[1].split("```")[0].strip()
+                    elif "```" in result:
+                        # Handle code blocks without json marker
+                        json_str = result.split("```")[1].split("```")[0].strip()
+                    elif "{" in result:
+                        # Find the first { and last }
+                        start_idx = result.index("{")
+                        end_idx = result.rindex("}") + 1
+                        json_str = result[start_idx:end_idx]
+                    else:
+                        json_str = result
+
+                    # Clean common JSON issues more thoroughly
                     # First, preserve existing quotes by replacing them temporarily
                     json_str = json_str.replace('\\"', '§ESCAPED_QUOTE§')
-                    
+
                     # Handle truncated strings - the LLM might output "..." when truncating
                     # Close any unclosed strings ending with ...
                     json_str = re.sub(r':\s*"([^"]*?)\.\.\.\s*\n', r': "\1"\n', json_str)
@@ -559,25 +529,25 @@ class CapExAutofillService(BaseService):
                     # Also handle cases where ... appears without closing quote
                     json_str = re.sub(r'"([^"]{0,100})\.\.\.\s*\n\s*}', r'"\1"}', json_str)
                     json_str = re.sub(r'"([^"]{0,100})\.\.\.\s*\n\s*,', r'"\1",', json_str)
-                    
+
                     # Remove trailing commas before } or ]
                     json_str = re.sub(r',\s*}', '}', json_str)
                     json_str = re.sub(r',\s*]', ']', json_str)
-                    
+
                     # Remove comments
                     json_str = re.sub(r'//.*?\n', '\n', json_str)
                     json_str = re.sub(r'/\*.*?\*/', '', json_str, flags=re.DOTALL)
-                    
+
                     # Fix line breaks in string values (replace with space)
                     json_str = re.sub(r'("(?:[^"\\]|\\.)*?")', lambda m: m.group(1).replace('\n', ' '), json_str)
-                    
+
                     # Fix unquoted keys more carefully
                     # Only quote keys that aren't already quoted
                     json_str = re.sub(r'(?<!")(\b[a-zA-Z_][a-zA-Z0-9_]*\b)(?=\s*:)', r'"\1"', json_str)
-                    
+
                     # Remove duplicate quotes
                     json_str = re.sub(r'""+', '"', json_str)
-                    
+
                     # Fix missing commas between elements (common LLM error)
                     # Add comma after } if followed by "
                     json_str = re.sub(r'}\s*"', '},\n"', json_str)
@@ -585,10 +555,10 @@ class CapExAutofillService(BaseService):
                     json_str = re.sub(r']\s*"', '],\n"', json_str)
                     # Add comma after " if followed by " (for string values)
                     json_str = re.sub(r'"\s*\n\s*"(?=[^:]*:)', '",\n"', json_str)
-                    
+
                     # Restore escaped quotes
                     json_str = json_str.replace('§ESCAPED_QUOTE§', '\\"')
-                    
+
                     # Try to fix incomplete JSON by ensuring it ends with }
                     if json_str.strip() and not json_str.strip().endswith('}'):
                         # Count opening and closing braces
@@ -596,9 +566,9 @@ class CapExAutofillService(BaseService):
                         close_braces = json_str.count('}')
                         if open_braces > close_braces:
                             json_str += '}' * (open_braces - close_braces)
-                    
+
                     logger.debug(f"🧹 Cleaned JSON (first 500 chars): {json_str[:500]}...")
-                    
+
                     # Log the area around the error for debugging
                     lines = json_str.split('\n')
                     logger.debug(f"📍 Total lines in JSON: {len(lines)}")
@@ -606,18 +576,18 @@ class CapExAutofillService(BaseService):
                         logger.debug(f"📍 Lines around line 21 (19-23):")
                         for i in range(max(0, 18), min(len(lines), 23)):
                             logger.debug(f"  Line {i+1}: {lines[i]}")
-                    
+
                     extracted_data = json.loads(json_str)
                     logger.info(f"✅ Successfully parsed LLM response for {filename}")
                     logger.info(f"📊 Extracted data structure: {json.dumps(extracted_data, indent=2)[:2000]}...")
                     logger.info(f"📊 Top-level keys: {list(extracted_data.keys())}")
-                    
+
                     # Log nested structure if present
                     if isinstance(extracted_data, dict):
                         for key, value in extracted_data.items():
                             if isinstance(value, dict):
                                 logger.info(f"  📁 {key} contains: {list(value.keys())}")
-                    
+
                 except json.JSONDecodeError as e:
                     logger.error(f"❌ Failed to parse LLM response as JSON: {e}")
                     logger.error(f"🔍 Error at position {e.pos} in JSON string")
@@ -631,10 +601,10 @@ class CapExAutofillService(BaseService):
                                 logger.error(f"🔍 Error on line {error_line}: {line}")
                                 break
                             error_line += 1
-                        
+
                         error_context = json_str[max(0, e.pos-100):min(len(json_str), e.pos+100)]
                         logger.error(f"🔍 Context around position {e.pos}: ...{error_context}...")
-                    
+
                     # Try one more time with aggressive cleaning
                     logger.info("🔧 Attempting aggressive JSON repair...")
                     try:
@@ -650,28 +620,28 @@ class CapExAutofillService(BaseService):
                         # Remove trailing commas again
                         cleaned_json = re.sub(r',\s*}', '}', cleaned_json)
                         cleaned_json = re.sub(r',\s*]', ']', cleaned_json)
-                        
+
                         extracted_data = json.loads(cleaned_json)
                         logger.info("✅ Successfully parsed after aggressive cleaning")
                     except:
                         logger.debug(f"Raw response that failed to parse: {result[:1000]}...")
                         # Final fallback - try to extract key-value pairs manually
                         extracted_data = self._fallback_extraction(result)
-                
+
         except Exception as e:
             logger.error(f"❌ LLM extraction failed for {filename}: {e}")
             logger.exception("Full error details:")
             extracted_data = {}
-        
+
         return {
             "data": extracted_data,
             "context": extraction_context
         }
-    
+
     def _mock_extraction(self, content: str, filename: str) -> Dict[str, Any]:
         """Mock extraction for testing without LLM"""
         logger.info(f"🧪 Using mock extraction for {filename}")
-        
+
         # Mock data based on common test scenarios
         return {
             "project_info": {
@@ -708,50 +678,14 @@ class CapExAutofillService(BaseService):
                 "required_resources": ["IT team availability", "External consultants"]
             }
         }
-    
-    def _extract_json_from_response(self, result: str) -> str:
-        """Extract JSON string from LLM response
-        
-        Args:
-            result: Raw LLM response that may contain JSON
-            
-        Returns:
-            Extracted JSON string
-        """
-        # Look for JSON block in the response
-        if "```json" in result:
-            return result.split("```json")[1].split("```")[0].strip()
-        elif "```" in result:
-            # Handle code blocks without json marker
-            return result.split("```")[1].split("```")[0].strip()
-        elif "{" in result:
-            # Find the first { and last }
-            start_idx = result.index("{")
-            end_idx = result.rindex("}") + 1
-            return result[start_idx:end_idx]
-        else:
-            return result
-    
-    def _clean_json_string(self, json_str: str) -> str:
-        """Clean common JSON formatting issues from LLM output
-        
-        Args:
-            json_str: Raw JSON string to clean
-            
-        Returns:
-            Cleaned JSON string
-        """
-        # This method is called but the cleaning logic is still inline
-        # Just return the input for now since the cleaning happens in _extract_with_context
-        return json_str
-    
+
     def _fallback_extraction(self, text: str) -> Dict[str, Any]:
         """Fallback extraction when JSON parsing fails"""
         logger.info("🔄 Using fallback extraction method from raw text")
-        
+
         # Try to parse as structured response even without valid JSON
         import re
-        
+
         # First, try to extract the nested structure
         extracted = {
             "project_info": {},
@@ -759,7 +693,7 @@ class CapExAutofillService(BaseService):
             "justification": {},
             "risks_dependencies": {}
         }
-        
+
         # Common patterns to look for with better regex
         patterns = {
             # Project info patterns
@@ -785,14 +719,14 @@ class CapExAutofillService(BaseService):
                 r'"department"\s*:\s*"([^"]+)"',
                 r'department["\s:]+[""]?([^",\n]+)'
             ],
-            
+
             # Financial patterns
             "financial.total_cost": [
                 r'"total_cost"\s*:\s*(\d+(?:\.\d+)?)',
                 r'total[_\s]?cost["\s:]+(\d+(?:\.\d+)?)',
                 r'(?:amount|cost|budget)["\s:]+(?:₹|INR|Rs\.?)?\s*([\d,]+(?:\.\d+)?)'
             ],
-            
+
             # Justification patterns
             "justification.business_need": [
                 r'"business_need"\s*:\s*"([^"]+)"',
@@ -808,7 +742,7 @@ class CapExAutofillService(BaseService):
                 r'"payback_period"\s*:\s*"([^"]+)"',
                 r'payback[_\s]?period["\s:]+[""]?([^",\n]+)'
             ],
-            
+
             # Direct field patterns (for flattened structure)
             "proposal_number": [
                 r'"proposal_number"\s*:\s*"([^"]+)"',
@@ -819,14 +753,14 @@ class CapExAutofillService(BaseService):
                 r'vendor["\s:]+[""]?([^",\n]+)'
             ]
         }
-        
+
         # Try each pattern
         for field_path, pattern_list in patterns.items():
             for pattern in pattern_list:
                 match = re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
                 if match:
                     value = match.group(1).strip()
-                    
+
                     # Clean up value
                     if "cost" in field_path or "amount" in field_path:
                         value = value.replace(",", "")
@@ -834,7 +768,7 @@ class CapExAutofillService(BaseService):
                             value = float(value)
                         except:
                             pass
-                    
+
                     # Set nested value
                     if "." in field_path:
                         parts = field_path.split(".")
@@ -842,13 +776,13 @@ class CapExAutofillService(BaseService):
                             extracted[parts[0]][parts[1]] = value
                     else:
                         extracted[field_path] = value
-                    
+
                     logger.info(f"  ✓ Extracted {field_path}: {value}")
                     break  # Found a match, move to next field
-        
+
         # Clean up empty nested dicts
         extracted = {k: v for k, v in extracted.items() if v}
-        
+
         return extracted
 
     def _extract_field_from_data(
@@ -886,21 +820,21 @@ class CapExAutofillService(BaseService):
         for data in extracted_data:
             doc_data = data.get("data", {})
             context = data.get("context", {})
-            
+
             # Ensure extraction_method is properly mapped to method field
             if "extraction_method" in context and "method" not in context:
                 context["method"] = context["extraction_method"]
             elif "method" not in context:
                 # Default to llm_extraction if not specified
                 context["method"] = "llm_extraction"
-            
+
             # Direct field match
             if field_name in doc_data:
                 value = doc_data[field_name]
                 if value and str(value).strip() and str(value) != "NOT_FOUND":
                     context["field"] = field_name
                     return value, context
-            
+
             # Try mapped fields
             if field_name in field_mappings:
                 for mapped_path in field_mappings[field_name]:
@@ -912,8 +846,8 @@ class CapExAutofillService(BaseService):
 
         # Return None if not found
         return None, {"method": "not_found"}
-    
-    def _get_nested_value(self, data: Dict[str, Any], path: str) -> Any:
+
+    def _get_nested_value(self, data: Dict, path: str) -> Any:
         """Get value from nested dictionary using dot notation"""
         keys = path.split(".")
         value = data
@@ -976,7 +910,7 @@ class CapExAutofillService(BaseService):
 
         return weighted_sum / total_weight if total_weight > 0 else 0.0
 
-    def _fallback_extraction(self, text: str) -> Dict[str, Any]:
+    def _get_confidence_level(self, confidence: float) -> str:
         """Convert numeric confidence to level"""
         if confidence >= 0.8:
             return ConfidenceLevel.HIGH.value
@@ -1027,325 +961,3 @@ class CapExAutofillService(BaseService):
             })
 
         return suggestions
-    
-    def _get_confidence_level(self, confidence: float) -> str:
-        """Convert confidence score to human-readable level"""
-        if confidence >= 0.9:
-            return "HIGH"
-        elif confidence >= 0.7:
-            return "MEDIUM"
-        else:
-            return "LOW"
-
-    # API Methods called by the router
-    
-    async def extract_from_documents(
-        self,
-        files: List[Dict[str, Any]],
-        account_id: UUID,
-        workspace_id: UUID,
-        user_id: UUID,
-        proposal_type: str = None,
-        aop_id: str = None,
-        category: str = None,
-        priority: str = "medium",
-        extract_mode: str = "comprehensive",
-        **kwargs  # Accept additional parameters like idempotency_key
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Extract proposal information from uploaded documents using AI."""
-        try:
-            logger.info(f"🚀 Starting document extraction for {len(files)} files")
-            
-            # Convert files to the format expected by autofill_with_confidence
-            documents = []
-            for file_info in files:
-                documents.append({
-                    "filename": file_info.get("filename", "unknown"),
-                    "content": file_info.get("content", ""),
-                    "content_type": file_info.get("content_type", "application/octet-stream")
-                })
-            
-            # Prepare user context
-            user_context = {
-                "proposal_type": proposal_type,
-                "aop_id": aop_id,
-                "category": category,
-                "priority": priority,
-                "extract_mode": extract_mode
-            }
-            
-            # Call the main extraction method
-            result = await self.autofill_with_confidence(
-                documents=documents,
-                user_context=user_context
-            )
-            
-            return ServiceResult.success_result(
-                data=result,
-                message="Document extraction completed successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Document extraction failed: {e}")
-            return ServiceResult.error_result(f"Document extraction failed: {str(e)}")
-
-    async def get_extraction_history(
-        self,
-        account_id: UUID,
-        workspace_id: UUID,
-        limit: int = 20,
-        offset: int = 0,
-        proposal_type: str = None,
-        date_from: str = None,
-        date_to: str = None,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Get paginated list of previous autofill extractions."""
-        try:
-            logger.info(f"📋 Getting extraction history for account {account_id}")
-            
-            # Mock implementation - in real implementation this would query a database table
-            # for extraction history records
-            items = [
-                {
-                    "id": "extraction-123",
-                    "created_at": "2024-09-01T10:00:00Z",
-                    "proposal_type": "capex",
-                    "status": "completed",
-                    "confidence": 0.85,
-                    "document_count": 2,
-                    "extracted_fields_count": 8
-                }
-            ]
-            
-            return ServiceResult.success_result(
-                data={
-                    "items": items,
-                    "total": len(items)
-                },
-                message="Extraction history retrieved successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to get extraction history: {e}")
-            return ServiceResult.error_result(f"Failed to get extraction history: {str(e)}")
-
-    async def get_extraction_details(
-        self,
-        extraction_id: UUID,
-        account_id: UUID,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Get detailed information about a specific extraction."""
-        try:
-            logger.info(f"🔍 Getting extraction details for {extraction_id}")
-            
-            # Mock implementation - would query database for extraction details
-            details = {
-                "id": str(extraction_id),
-                "created_at": "2024-09-01T10:00:00Z",
-                "status": "completed",
-                "confidence": 0.85,
-                "fields": {
-                    "name": {
-                        "value": "IT Infrastructure Upgrade",
-                        "confidence": 0.95
-                    }
-                }
-            }
-            
-            return ServiceResult.success_result(
-                data=details,
-                message="Extraction details retrieved successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to get extraction details: {e}")
-            return ServiceResult.error_result(f"Extraction not found")
-
-    async def reprocess_extraction(
-        self,
-        extraction_id: UUID,
-        account_id: UUID,
-        user_id: UUID,
-        extract_mode: str = "comprehensive",
-        focus_areas: List[str] = None,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Re-run AI extraction with different parameters."""
-        try:
-            logger.info(f"🔄 Reprocessing extraction {extraction_id}")
-            
-            # Mock implementation - would retrieve original documents and re-process
-            result = {
-                "extraction_id": str(extraction_id),
-                "status": "completed",
-                "fields": {
-                    "name": {
-                        "value": "Updated IT Infrastructure Upgrade",
-                        "confidence": 0.90
-                    }
-                }
-            }
-            
-            return ServiceResult.success_result(
-                data=result,
-                message="Extraction reprocessed successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to reprocess extraction: {e}")
-            return ServiceResult.error_result(f"Failed to reprocess extraction: {str(e)}")
-
-    async def validate_extracted_data(
-        self,
-        extracted_data: Dict[str, Any],
-        account_id: UUID,
-        workspace_id: UUID,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Validate extracted data before proposal creation."""
-        try:
-            logger.info("✅ Validating extracted data")
-            
-            # Basic validation logic
-            errors = []
-            warnings = []
-            
-            # Check required fields
-            required_fields = ["name", "budget_requested", "description"]
-            for field in required_fields:
-                if field not in extracted_data or not extracted_data[field]:
-                    errors.append(f"Required field '{field}' is missing")
-            
-            # Validate budget
-            budget = extracted_data.get("budget_requested")
-            if budget:
-                try:
-                    budget_amount = float(budget)
-                    if budget_amount <= 0:
-                        errors.append("Budget must be greater than 0")
-                    elif budget_amount > 10000000:
-                        warnings.append("Budget exceeds $10M - requires additional approval")
-                except (ValueError, TypeError):
-                    errors.append("Budget must be a valid number")
-            
-            validation_result = {
-                "is_valid": len(errors) == 0,
-                "errors": errors,
-                "warnings": warnings,
-                "validated_data": extracted_data
-            }
-            
-            return ServiceResult.success_result(
-                data=validation_result,
-                message="Data validation completed"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Validation failed: {e}")
-            return ServiceResult.error_result(f"Validation failed: {str(e)}")
-
-    async def create_proposal_from_extraction(
-        self,
-        extraction_id: UUID,
-        adjustments: Dict[str, Any],
-        account_id: UUID,
-        workspace_id: UUID,
-        created_by: UUID,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Create a proposal from extracted data with optional adjustments."""
-        try:
-            logger.info(f"📝 Creating proposal from extraction {extraction_id}")
-            
-            # Mock implementation - would create actual proposal
-            proposal = {
-                "id": "prop-123",
-                "name": "IT Infrastructure Upgrade",
-                "status": "draft",
-                "created_at": datetime.utcnow().isoformat(),
-                "extraction_id": str(extraction_id)
-            }
-            
-            return ServiceResult.success_result(
-                data=proposal,
-                message="Proposal created successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to create proposal: {e}")
-            return ServiceResult.error_result(f"Failed to create proposal: {str(e)}")
-
-    async def get_field_suggestions(
-        self,
-        context: Dict[str, Any],
-        fields: List[str],
-        account_id: UUID,
-        workspace_id: UUID,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Get AI-powered suggestions for specific proposal fields based on context."""
-        try:
-            logger.info(f"💡 Generating suggestions for fields: {fields}")
-            
-            # Mock suggestions
-            suggestions = {}
-            for field in fields:
-                if field == "vendor_name":
-                    suggestions[field] = {
-                        "suggestions": ["Dell Technologies", "HP Enterprise", "Cisco Systems"],
-                        "confidence": 0.75
-                    }
-                elif field == "payback_period":
-                    suggestions[field] = {
-                        "suggestions": ["24 months", "18 months", "36 months"],
-                        "confidence": 0.60
-                    }
-            
-            return ServiceResult.success_result(
-                data={"suggestions": suggestions},
-                message="Suggestions generated successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to generate suggestions: {e}")
-            return ServiceResult.error_result(f"Failed to generate suggestions: {str(e)}")
-
-    async def get_extraction_templates(
-        self,
-        document_type: str = None,
-        account_id: UUID = None,
-        **kwargs
-    ) -> ServiceResult[Dict[str, Any]]:
-        """Get available extraction templates for different document types."""
-        try:
-            logger.info(f"📋 Getting extraction templates for document_type: {document_type}")
-            
-            # Mock templates
-            templates = [
-                {
-                    "id": "capex-standard",
-                    "name": "Standard CapEx Proposal",
-                    "document_types": ["pdf", "docx"],
-                    "fields": ["name", "budget_requested", "description", "justification"]
-                },
-                {
-                    "id": "invoice-template", 
-                    "name": "Invoice Processing",
-                    "document_types": ["pdf", "xlsx"],
-                    "fields": ["vendor_name", "amount", "date", "items"]
-                }
-            ]
-            
-            if document_type:
-                templates = [t for t in templates if document_type in t.get("document_types", [])]
-            
-            return ServiceResult.success_result(
-                data={"templates": templates},
-                message="Templates retrieved successfully"
-            )
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to get templates: {e}")
-            return ServiceResult.error_result(f"Failed to get templates: {str(e)}")
