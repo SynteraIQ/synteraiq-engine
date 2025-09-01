@@ -806,40 +806,7 @@ class CapExProposalService(BaseService):
             ws_result = await self.session.execute(ws_stmt)
             workspace = ws_result.scalar_one_or_none()
             
-            # Get workflow runs for all proposals at once for better performance
-            proposal_ids = [p.id for p in proposals]
-            workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids) if proposal_ids else {}
-            # Enrich each proposal with additional data
-            enriched_proposals = []
-            logger.info(f"Starting enrichment for {len(proposals)} proposals")
-            for i, proposal in enumerate(proposals):
-                logger.info(f"Enriching proposal {i+1}/{len(proposals)}: {proposal.proposal_no}")
-                logger.info(f"DEBUG: About to get department name")
-                # Get department name - from proposal directly or from AOP project
-                department_name = None
-                if proposal.department:
-                    department_name = proposal.department.name
-                elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
-                    department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
-                
-                logger.info(f"DEBUG: About to create enriched dict")
-                enriched = {
-                    'proposal': proposal,
-                    'workspace_name': workspace.name if workspace else None,
-                    'department_name': department_name,
-                    'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
-                    'submitter_name': None,
-                    'requester_name': None,
-                    'approver_name': None,
-                    'workflow_progress': None,
-                    'tat_days': None,
-                    'capex_amount': proposal.amount,  # Default to full amount
-                    'opex_amount': 0,
-                    'attachment_count': 0,
-                    'has_sow': False
-                }
-            
-            # Use batch enrichment for better performance
+            # Use batch enrichment for better performance (includes workflow data fetching)
             logger.info(f"Starting batch enrichment for {len(proposals)} proposals")
             enriched_proposals = await self._enrich_proposals_batch(proposals, workspace)
             logger.info(f"Batch enrichment complete: {len(enriched_proposals)} proposals enriched")
