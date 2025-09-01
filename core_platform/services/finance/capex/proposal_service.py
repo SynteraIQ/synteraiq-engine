@@ -1475,11 +1475,16 @@ class CapExProposalService(BaseService):
         proposal_ids = [p.id for p in proposals]
         user_ids = set()
         for p in proposals:
+            # Audit fields from BaseEntity
             if p.created_by:
                 user_ids.add(p.created_by)
-            if hasattr(p, 'submitted_by') and p.submitted_by:
+            if p.updated_by:
+                user_ids.add(p.updated_by)
+            
+            # Proposal-specific user fields
+            if p.submitted_by:
                 user_ids.add(p.submitted_by)
-            if hasattr(p, 'approved_by') and p.approved_by:
+            if p.approved_by:
                 user_ids.add(p.approved_by)
         
         # Batch fetch all required data
@@ -1501,7 +1506,12 @@ class CapExProposalService(BaseService):
         for proposal in proposals:
             # Get pre-fetched data
             workflow_run = workflow_runs_map.get(proposal.id)
-            submitter = users_map.get(proposal.created_by) if proposal.created_by else None
+            
+            # Get all relevant users
+            creator = users_map.get(proposal.created_by) if proposal.created_by else None
+            updater = users_map.get(proposal.updated_by) if proposal.updated_by else None
+            submitter = users_map.get(proposal.submitted_by) if proposal.submitted_by else None
+            approver = users_map.get(proposal.approved_by) if proposal.approved_by else None
             
             # Get department name
             department_name = None
@@ -1516,9 +1526,14 @@ class CapExProposalService(BaseService):
                 'workspace_name': workspace.name if workspace else None,
                 'department_name': department_name,
                 'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
-                'submitter_name': self._get_user_display_name(submitter),
-                'requester_name': self._get_user_display_name(submitter),  # Same as submitter for now
-                'approver_name': current_approvers_map.get(proposal.id),
+                
+                # User names (properly mapped to actual entity fields)
+                'creator_name': self._get_user_display_name(creator),           # created_by
+                'updater_name': self._get_user_display_name(updater),           # updated_by  
+                'submitter_name': self._get_user_display_name(submitter),       # submitted_by
+                'requester_name': self._get_user_display_name(creator),         # Use creator as requester
+                'approver_name': self._get_user_display_name(approver),         # approved_by (final approver)
+                'current_approver_name': current_approvers_map.get(proposal.id), # Current workflow approver
                 'workflow_progress': workflow_progress_map.get(proposal.id),
                 'tat_days': tat_days_map.get(proposal.id),
                 'capex_amount': proposal.amount,
