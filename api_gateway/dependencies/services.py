@@ -21,7 +21,7 @@ from core_platform.services.core.user_service import UserService
 from core_platform.services.core.account_service import AccountService
 from core_platform.services.core.workspace_service import WorkspaceService
 from core_platform.services.core.role_service import RoleService
-from core_platform.services.core.permission_service import PermissionService
+from core_platform.services.auth.permission_service import PermissionService
 from core_platform.services.finance.capex.proposal_service import CapExProposalService
 from core_platform.services.finance.capex.approval_service import ApprovalService
 from core_platform.services.finance.capex.attachment_service import AttachmentService

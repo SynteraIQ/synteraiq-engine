@@ -54,7 +54,7 @@ class PermissionHandler:
         """Lazy load user permissions."""
         if self._permissions is None:
             try:
-                from core_platform.services.core.permission_service import PermissionService
+                from core_platform.services.auth.permission_service import PermissionService
                 
                 service = PermissionService(self.session)
                 result = await service.get_user_permissions_data(self.user.id)

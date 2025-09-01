@@ -41,7 +41,7 @@ from .core.account_service import AccountService
 from .core.user_service import UserService
 from .core.workspace_service import WorkspaceService
 from .core.membership_service import MembershipService
-from .core.permission_service import PermissionService
+from .auth.permission_service import PermissionService
 
 # System service imports
 from .audit_service import AuditService, AuditSeverity, AuditMaintenanceService

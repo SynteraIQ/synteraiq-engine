@@ -449,3 +449,57 @@ class PermissionService(BaseService):
                 message="Failed to validate permission key",
                 errors=[str(e)]
             )
+
+    async def get_user_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get user permissions using clean architecture patterns.
+        
+        Args:
+            user_id: User UUID
+            filters: Optional filters (account_id, workspace_id, include_inherited)
+            
+        Returns:
+            ServiceResult with user permissions data
+        """
+        logger.info(
+            f"Getting user permissions: {user_id}",
+            extra={
+                'user_id': str(user_id),
+                'filters': filters,
+                'operation': 'get_user_permissions'
+            }
+        )
+        
+        try:
+            filters = filters or {}
+            permissions = await self.get_user_permissions(
+                user_id=user_id,
+                account_id=filters.get('account_id'),
+                workspace_id=filters.get('workspace_id'),
+                include_inherited=filters.get('include_inherited', True)
+            )
+            
+            permissions_data = []
+            for perm in permissions:
+                permissions_data.append({
+                    "id": str(perm.id),
+                    "key": perm.key,
+                    "description": perm.description
+                })
+            
+            return ServiceResult.success_result(
+                message="User permissions retrieved successfully",
+                data={
+                    "permissions": permissions_data,
+                    "total": len(permissions_data)
+                },
+                metadata={"user_id": str(user_id)}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting user permissions: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get user permissions",
+                errors=["SYSTEM_ERROR"],
+                metadata={"user_id": str(user_id)}
+            )

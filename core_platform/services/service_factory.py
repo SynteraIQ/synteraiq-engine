@@ -16,7 +16,7 @@ from .base_service import BaseService
 from .core.account_service import AccountService
 from .core.user_service import UserService
 from .core.workspace_service import WorkspaceService
-from .core.permission_service import PermissionService
+from .auth.permission_service import PermissionService
 from .core.membership_service import MembershipService
 from .audit_service import AuditService
 from .health_check_service import HealthCheckService
