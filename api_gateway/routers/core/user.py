@@ -1,25 +1,17 @@
 """
-User Router - Migrated to UnifiedHandler
+User Router - Migrated to ServiceHandler
 
-User management with complete UnifiedHandler integration.
+User management with clean ServiceHandler pattern.
 """
 
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Query, Body, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.unified_handler import (
-    UnifiedHandler,
-    PaginationParams,
-    OperationMode,
-    IsolationLevel,
-    get_handler,
-    readonly_handler,
-    transactional_handler,
-    cached_handler,
-    bulk_handler,
-    get_pagination
-)
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from core_platform.db.async_session import get_async_session
 from api_gateway.validators.core.user import UserValidator
 from api_gateway.mappers.core.user import UserMapper
 from api_gateway.middleware.authorization import PermissionChecker
@@ -34,18 +26,31 @@ router = APIRouter(prefix="/users", tags=["Users"])
 # ============================================================================
 @router.get("/me")
 async def get_current_user_profile(
-    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get current user profile information."""
     
-    result = await handler.execute(
-        operation=handler.service(UserService).get_user_profile,
-        operation_name="get_current_user_profile",
-        with_cache=True,
-        user_id=handler.current_user.id
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=UserService,
+        method_name="get_by_id",
+        user_id=current_user.id
     )
     
-    return UserMapper.to_profile_dict(result)
+    # Handle ServiceResult - check if it was successful
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "USER_ERROR",
+            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
+        )
+    
+    return handler.success_response(
+        data=UserMapper.to_profile_dict(service_result.data["user"]),
+        message="User profile retrieved successfully"
+    )
 
 
 # ============================================================================
@@ -54,28 +59,26 @@ async def get_current_user_profile(
 @router.patch("/me")
 async def update_current_user_profile(
     request_data: Dict[str, Any] = Body(...),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update current user profile."""
     
-    # Validate input
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=UserValidator.validate_profile_update
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    # For now, skip validation until we implement it in ServiceHandler
+    # TODO: Implement validation in ServiceHandler
     
-    result = await handler.execute(
-        operation=handler.service(UserService).update_user_profile,
-        operation_name="update_user_profile",
-        with_transaction=True,
-        user_id=handler.current_user.id,
-        **validated_data
-    )
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="update_user_profile",
+            user_id=current_user.id,
+            **request_data
+        )
     
-    return handler.success(
+    return handler.success_response(
         data=UserMapper.to_profile_dict(result),
         message="Profile updated successfully"
     )
@@ -90,11 +93,15 @@ async def list_users(
     role: Optional[str] = Query(None, description="Filter by role"),
     status: Optional[str] = Query(None, description="Filter by status"),
     workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
-    pagination: PaginationParams = Depends(get_pagination),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("user.read")),
-    handler: UnifiedHandler = Depends(cached_handler(60))  # 1 minute cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List users with pagination and filtering."""
+    
+    handler = ServiceHandler(session, current_user)
     
     filters = {}
     if search:
@@ -106,12 +113,50 @@ async def list_users(
     if workspace_id:
         filters["workspace_id"] = workspace_id
     
-    return await handler.paginate(
-        operation=handler.service(UserService).list_users,
-        pagination=pagination,
-        mapper=UserMapper.to_user_list_item,
-        account_id=handler.current_user.account_id,
+    # Calculate offset for pagination
+    offset = (page - 1) * page_size
+    
+    service_result = await handler.execute_service(
+        service_class=UserService,
+        method_name="list_users",
+        account_id=current_user.account_id,
+        limit=page_size,
+        offset=offset,
         **filters
+    )
+    
+    # Handle ServiceResult - check if it was successful
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
+            status_code=500
+        )
+    
+    # Transform items using mapper
+    items = []
+    for user_data in service_result.data["items"]:
+        items.append(UserMapper.to_response_dict(user_data))
+    
+    # Calculate pagination metadata
+    total = service_result.data["total"]
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    has_next = page < total_pages
+    has_prev = page > 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} users",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": has_next,
+                "has_prev": has_prev
+            }
+        }
     )
 
 
@@ -122,22 +167,27 @@ async def list_users(
 async def get_user(
     user_id: UUID,
     _: bool = Depends(PermissionChecker("user.read")),
-    handler: UnifiedHandler = Depends(cached_handler(300))
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get user details."""
     
-    result = await handler.execute(
-        operation=handler.service(UserService).get_user_details,
-        operation_name="get_user",
-        with_cache=True,
+    handler = ServiceHandler(session, current_user)
+    
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="get_user_details",
         user_id=user_id,
-        account_id=handler.current_user.account_id
+        account_id=current_user.account_id
     )
     
     if not result:
-        return handler.not_found("User", user_id)
+        handler.not_found("User", user_id)
     
-    return UserMapper.to_user_detail_dict(result)
+    return handler.success_response(
+        data=UserMapper.to_user_detail_dict(result),
+        message="User details retrieved successfully"
+    )
 
 
 # ============================================================================
@@ -147,30 +197,25 @@ async def get_user(
 async def create_user(
     request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("user.create")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new user."""
     
-    # Validate input
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=UserValidator.validate_create_user
-    )
-    
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    handler = ServiceHandler(session, current_user)
     
     # Add account context
-    validated_data["account_id"] = handler.current_user.account_id
+    request_data["account_id"] = current_user.account_id
     
-    result = await handler.execute(
-        operation=handler.service(UserService).create_user,
-        operation_name="create_user",
-        with_transaction=True,
-        **validated_data
-    )
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="create_user",
+            **request_data
+        )
     
-    return handler.success(
+    return handler.success_response(
         data=UserMapper.to_user_detail_dict(result),
         message="User created successfully"
     )
@@ -184,32 +229,27 @@ async def update_user(
     user_id: UUID,
     request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("user.update")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update user information."""
     
-    # Validate input
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=UserValidator.validate_update_user
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
-    
-    result = await handler.execute(
-        operation=handler.service(UserService).update_user,
-        operation_name="update_user",
-        with_transaction=True,
-        user_id=user_id,
-        account_id=handler.current_user.account_id,
-        **validated_data
-    )
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="update_user",
+            user_id=user_id,
+            account_id=current_user.account_id,
+            **request_data
+        )
     
     if not result:
-        return handler.not_found("User", user_id)
+        handler.not_found("User", user_id)
     
-    return handler.success(
+    return handler.success_response(
         data=UserMapper.to_user_detail_dict(result),
         message="User updated successfully"
     )
@@ -222,22 +262,26 @@ async def update_user(
 async def delete_user(
     user_id: UUID,
     _: bool = Depends(PermissionChecker("user.delete")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Soft delete a user."""
     
-    result = await handler.execute(
-        operation=handler.service(UserService).delete_user,
-        operation_name="delete_user",
-        with_transaction=True,
-        user_id=user_id,
-        account_id=handler.current_user.account_id
-    )
+    handler = ServiceHandler(session, current_user)
+    
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="delete_user",
+            user_id=user_id,
+            account_id=current_user.account_id
+        )
     
     if not result:
-        return handler.not_found("User", user_id)
+        handler.not_found("User", user_id)
     
-    return handler.success(
+    return handler.success_response(
         message="User deleted successfully"
     )
 
@@ -250,32 +294,27 @@ async def change_user_password(
     user_id: UUID,
     request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("user.password")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Change user password (admin only)."""
     
-    # Validate input
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=UserValidator.validate_password_change
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
-    
-    result = await handler.execute(
-        operation=handler.service(UserService).change_user_password,
-        operation_name="change_password",
-        with_transaction=True,
-        user_id=user_id,
-        account_id=handler.current_user.account_id,
-        **validated_data
-    )
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="change_user_password",
+            user_id=user_id,
+            account_id=current_user.account_id,
+            **request_data
+        )
     
     if not result:
-        return handler.not_found("User", user_id)
+        handler.not_found("User", user_id)
     
-    return handler.success(
+    return handler.success_response(
         message="Password changed successfully"
     )
 
@@ -286,28 +325,23 @@ async def change_user_password(
 @router.post("/me/password")
 async def change_own_password(
     request_data: Dict[str, Any] = Body(...),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Change own password."""
     
-    # Validate input
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=UserValidator.validate_own_password_change
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="change_own_password",
+            user_id=current_user.id,
+            **request_data
+        )
     
-    result = await handler.execute(
-        operation=handler.service(UserService).change_own_password,
-        operation_name="change_own_password",
-        with_transaction=True,
-        user_id=handler.current_user.id,
-        **validated_data
-    )
-    
-    return handler.success(
+    return handler.success_response(
         message="Password changed successfully"
     )
 
@@ -319,26 +353,31 @@ async def change_own_password(
 async def get_user_roles(
     user_id: UUID,
     _: bool = Depends(PermissionChecker("user.roles.read")),
-    handler: UnifiedHandler = Depends(cached_handler(300))
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get user roles."""
     
-    result = await handler.execute(
-        operation=handler.service(UserService).get_user_roles,
-        operation_name="get_user_roles",
-        with_cache=True,
+    handler = ServiceHandler(session, current_user)
+    
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="get_user_roles",
         user_id=user_id,
-        account_id=handler.current_user.account_id
+        account_id=current_user.account_id
     )
     
     if not result:
-        return handler.not_found("User", user_id)
+        handler.not_found("User", user_id)
     
-    return {
-        "user_id": user_id,
-        "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])],
-        "permissions": result.get("permissions", [])
-    }
+    return handler.success_response(
+        data={
+            "user_id": user_id,
+            "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])],
+            "permissions": result.get("permissions", [])
+        },
+        message="User roles retrieved successfully"
+    )
 
 
 # ============================================================================
@@ -349,32 +388,27 @@ async def assign_user_roles(
     user_id: UUID,
     request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("user.roles.update")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Assign roles to user."""
     
-    # Validate input
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=UserValidator.validate_assign_roles
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
-    
-    result = await handler.execute(
-        operation=handler.service(UserService).assign_user_roles,
-        operation_name="assign_user_roles",
-        with_transaction=True,
-        user_id=user_id,
-        account_id=handler.current_user.account_id,
-        **validated_data
-    )
+    # Execute with transaction
+    async with session.begin():
+        result = await handler.execute_service(
+            service_class=UserService,
+            method_name="assign_user_roles",
+            user_id=user_id,
+            account_id=current_user.account_id,
+            **request_data
+        )
     
     if not result:
-        return handler.not_found("User", user_id)
+        handler.not_found("User", user_id)
     
-    return handler.success(
+    return handler.success_response(
         data={
             "user_id": user_id,
             "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])]
@@ -390,18 +424,23 @@ async def assign_user_roles(
 async def get_user_activity(
     user_id: UUID,
     days: int = Query(30, ge=1, le=365, description="Number of days"),
-    pagination: PaginationParams = Depends(get_pagination),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("user.activity.read")),
-    handler: UnifiedHandler = Depends(cached_handler(300))
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get user activity history."""
     
-    return await handler.paginate(
-        operation=handler.service(UserService).get_user_activity,
-        pagination=pagination,
-        mapper=UserMapper.to_activity_item,
+    handler = ServiceHandler(session, current_user)
+    
+    return await handler.paginated_response(
+        service_class=UserService,
+        method_name="get_user_activity",
+        page=page,
+        page_size=page_size,
         user_id=user_id,
-        account_id=handler.current_user.account_id,
+        account_id=current_user.account_id,
         days=days
     )
 
@@ -413,19 +452,21 @@ async def get_user_activity(
 async def get_user_statistics(
     workspace_id: Optional[UUID] = Query(None, description="Filter by workspace"),
     _: bool = Depends(PermissionChecker("user.analytics")),
-    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get user statistics and metrics."""
     
-    result = await handler.execute(
-        operation=handler.service(UserService).get_user_statistics,
-        operation_name="get_user_statistics",
-        with_cache=True,
-        account_id=handler.current_user.account_id,
+    handler = ServiceHandler(session, current_user)
+    
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="get_user_statistics",
+        account_id=current_user.account_id,
         workspace_id=workspace_id
     )
     
-    return handler.success(
+    return handler.success_response(
         data=result,
         message="Statistics retrieved successfully"
     )

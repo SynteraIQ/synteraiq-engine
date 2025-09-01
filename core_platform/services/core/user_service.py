@@ -1522,24 +1522,98 @@ class UserService(BaseService):
         self,
         account_id: UUID,
         *,
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        role: Optional[str] = None,
+        status: Optional[str] = None,
+        workspace_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
-    ) -> List[User]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
-        List all users for an account.
+        List users for an account with pagination and filtering.
         
         Args:
             account_id: Account ID
+            limit: Number of items per page
+            offset: Number of items to skip
+            search: Search by name or email
+            role: Filter by role
+            status: Filter by status
+            workspace_id: Filter by workspace
             request_id: Request ID for tracing
             
         Returns:
-            List of users
+            ServiceResult with paginated user list
         """
-        with LogContext(request_id=request_id):
-            logger.debug(f"Listing users for account: {account_id}")
-            
-            async with DatabaseContext(async_session, "list_users") as ctx:
-                user_repo = UserRepository(ctx.session)
-                return await user_repo.find_by_account(account_id)
+        logger.info(
+            f"Listing users for account: {account_id}",
+            extra={
+                'account_id': str(account_id),
+                'limit': limit,
+                'offset': offset,
+                'operation': 'list_users'
+            }
+        )
+        
+        try:
+            with LogContext(request_id=request_id):
+                async with DatabaseContext(async_session, "list_users") as ctx:
+                    user_repo = UserRepository(ctx.session)
+                    
+                    # Calculate page from offset and limit
+                    page = (offset // limit) + 1 if limit > 0 else 1
+                    
+                    # Get paginated users with filters using established pattern
+                    users, total, total_pages = await user_repo.find_by_account_with_pagination(
+                        account_id=account_id,
+                        page=page,
+                        page_size=limit,
+                        search=search,
+                        status=status,
+                        workspace_id=workspace_id
+                    )
+                    
+                    # Convert users to dict format
+                    user_list = []
+                    for user in users:
+                        user_list.append({
+                            "id": str(user.id),
+                            "email": user.email,
+                            "first_name": user.first_name,
+                            "last_name": user.last_name,
+                            "display_name": user.display_name,
+                            "status": user.status,
+                            "email_verified": user.email_verified,
+                            "avatar_url": user.avatar_url,
+                            "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                            "created_at": user.created_at.isoformat() if user.created_at else None,
+                            "updated_at": user.updated_at.isoformat() if user.updated_at else None
+                        })
+                    
+                    return ServiceResult.success_result(
+                        message=f"Found {len(user_list)} users",
+                        data={
+                            "items": user_list,
+                            "total": total
+                        },
+                        metadata={
+                            "account_id": str(account_id),
+                            "pagination": {
+                                "limit": limit,
+                                "offset": offset,
+                                "total": total
+                            }
+                        }
+                    )
+                    
+        except Exception as e:
+            logger.error(f"Error listing users: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list users",
+                errors=["LIST_USERS_ERROR"],
+                metadata={"account_id": str(account_id)}
+            )
     
     @log_timing("soft_delete_user")
     @with_retry(max_attempts=3)

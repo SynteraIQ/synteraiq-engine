@@ -2,7 +2,7 @@
 User Repository - Data access layer for user entities
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from uuid import UUID
 from datetime import datetime, timezone
 
@@ -552,3 +552,101 @@ class UserRepository(BaseRepository[User]):
             "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
             "created_at": user.created_at.isoformat() if user.created_at else None
         }
+    
+    async def find_by_account_with_pagination(
+        self,
+        account_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        workspace_id: Optional[UUID] = None
+    ) -> Tuple[List[User], int, int]:
+        """
+        Get users by account with pagination using BaseRepository pattern.
+        
+        Args:
+            account_id: Account ID
+            page: Page number (1-based)
+            page_size: Items per page
+            search: Search by name or email
+            status: Filter by status
+            workspace_id: Filter by workspace
+            
+        Returns:
+            Tuple of (users, total_count, total_pages)
+        """
+        # Build filters
+        filters = {"account_id": account_id}
+        if status:
+            filters["status"] = status
+        if workspace_id:
+            filters["workspace_id"] = workspace_id
+        
+        # Use BaseRepository's pagination with account filtering
+        # For account-scoped users, we need custom query since it involves UserRole join
+        page = max(1, page)
+        page_size = max(1, page_size)
+        
+        # Build base query with UserRole join
+        base_stmt = select(User).join(UserRole, User.id == UserRole.user_id).where(
+            UserRole.account_id == account_id
+        ).distinct()
+        
+        # Add status filter
+        if status:
+            base_stmt = base_stmt.where(User.status == status)
+        
+        # Add workspace filter
+        if workspace_id:
+            base_stmt = base_stmt.where(UserRole.workspace_id == workspace_id)
+        
+        # Add search filter
+        if search:
+            search_term = f"%{search.lower()}%"
+            base_stmt = base_stmt.where(
+                or_(
+                    func.lower(User.first_name).contains(search_term),
+                    func.lower(User.last_name).contains(search_term),
+                    func.lower(User.email).contains(search_term),
+                    func.lower(User.display_name).contains(search_term)
+                )
+            )
+        
+        # Count query
+        count_stmt = select(func.count(func.distinct(User.id))).select_from(
+            User.__table__.join(UserRole.__table__, User.id == UserRole.user_id)
+        ).where(UserRole.account_id == account_id)
+        
+        if status:
+            count_stmt = count_stmt.where(User.status == status)
+        if workspace_id:
+            count_stmt = count_stmt.where(UserRole.workspace_id == workspace_id)
+        if search:
+            search_term = f"%{search.lower()}%"
+            count_stmt = count_stmt.where(
+                or_(
+                    func.lower(User.first_name).contains(search_term),
+                    func.lower(User.last_name).contains(search_term),
+                    func.lower(User.email).contains(search_term),
+                    func.lower(User.display_name).contains(search_term)
+                )
+            )
+        
+        # Execute count
+        count_result = await self.session.execute(count_stmt)
+        total = count_result.scalar() or 0
+        
+        # Calculate pagination
+        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+        offset = (page - 1) * page_size
+        
+        # Execute main query
+        base_stmt = base_stmt.options(selectinload(User.user_roles))
+        base_stmt = base_stmt.order_by(User.created_at.desc())
+        base_stmt = base_stmt.limit(page_size).offset(offset)
+        
+        result = await self.session.execute(base_stmt)
+        users = list(result.scalars().all())
+        
+        return users, total, total_pages
