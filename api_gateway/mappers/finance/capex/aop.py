@@ -70,8 +70,6 @@ class AOPMapper:
                 "name": project.get("name"),
                 "description": project.get("description"),
                 "category": project.get("category"),
-                "dept_code": project.get("dept_code"),
-                "dept_name": project.get("dept_name"),
                 "status": project.get("status"),
                 "priority": project.get("priority"),
                 "start_date": AOPMapper._format_date(project.get("start_date")),
@@ -85,31 +83,60 @@ class AOPMapper:
                 "updated_by": str(project.get("updated_by")) if project.get("updated_by") else None,
                 "workspace_id": str(project.get("workspace_id")) if project.get("workspace_id") else None,
                 "account_id": str(project.get("account_id")) if project.get("account_id") else None,
-                "year_allocations": project.get("year_allocations", [])
+                "year_allocations": project.get("year_allocations", []) or project.get("years", [])
             }
         else:
             return {
+                # Base identifiers
                 "id": str(project.id) if hasattr(project, 'id') else None,
+                "account_id": str(project.account_id) if hasattr(project, 'account_id') and project.account_id else None,
+                "workspace_id": str(project.workspace_id) if hasattr(project, 'workspace_id') and project.workspace_id else None,
+                
+                # Department Association
+                "department_id": str(project.department_id) if hasattr(project, 'department_id') and project.department_id else None,
+                "department_name": project.department_entity.name if hasattr(project, 'department_entity') and project.department_entity else None,
+                
+                # Project Identification
                 "project_no": project.project_no if hasattr(project, 'project_no') else None,
                 "name": project.name if hasattr(project, 'name') else None,
                 "description": project.description if hasattr(project, 'description') else None,
-                "category": project.category if hasattr(project, 'category') else None,
-                "dept_code": project.dept_code if hasattr(project, 'dept_code') else None,
-                "dept_name": project.dept_name if hasattr(project, 'dept_name') else None,
-                "status": project.status if hasattr(project, 'status') else None,
+                
+                # Project Classification
+                "type": project.type if hasattr(project, 'type') else None,
+                "nature": project.nature if hasattr(project, 'nature') else None,
                 "priority": project.priority if hasattr(project, 'priority') else None,
+                "category": project.category if hasattr(project, 'category') else None,
+                "location": project.location if hasattr(project, 'location') else None,
+                "status": project.status if hasattr(project, 'status') else None,
+                
+                # WBS Information
+                "io_wbs_issued": project.io_wbs_issued if hasattr(project, 'io_wbs_issued') else False,
+                "wbs_number": project.wbs_number if hasattr(project, 'wbs_number') else None,
+                
+                # Planning Information
+                "covered_in_mytp": project.covered_in_mytp if hasattr(project, 'covered_in_mytp') else False,
+                "fiscal_year": project.fiscal_year if hasattr(project, 'fiscal_year') else None,
+                
+                # Computed properties
+                "is_active": project.is_active if hasattr(project, 'is_active') else None,
+                "has_wbs": project.has_wbs if hasattr(project, 'has_wbs') else None,
+                
+                # Legacy fields for backward compatibility (if they exist)
                 "start_date": AOPMapper._format_date(project.start_date if hasattr(project, 'start_date') else None),
                 "end_date": AOPMapper._format_date(project.end_date if hasattr(project, 'end_date') else None),
                 "total_budget": float(project.total_budget) if hasattr(project, 'total_budget') and project.total_budget else 0,
                 "total_spent": float(project.total_spent) if hasattr(project, 'total_spent') and project.total_spent else 0,
                 "currency": project.currency if hasattr(project, 'currency') else "INR",
+                
+                # Audit fields
                 "created_at": AOPMapper._format_datetime(project.created_at if hasattr(project, 'created_at') else None),
                 "updated_at": AOPMapper._format_datetime(project.updated_at if hasattr(project, 'updated_at') else None),
                 "created_by": str(project.created_by) if hasattr(project, 'created_by') and project.created_by else None,
                 "updated_by": str(project.updated_by) if hasattr(project, 'updated_by') and project.updated_by else None,
-                "workspace_id": str(project.workspace_id) if hasattr(project, 'workspace_id') and project.workspace_id else None,
-                "account_id": str(project.account_id) if hasattr(project, 'account_id') and project.account_id else None,
-                "year_allocations": []
+                "deleted_at": AOPMapper._format_datetime(project.deleted_at if hasattr(project, 'deleted_at') else None),
+                
+                # Relationships
+                "year_allocations": AOPMapper._get_year_allocations(project)
             }
     
     @staticmethod
@@ -389,6 +416,41 @@ class AOPMapper:
             'created_at': year.created_at,
             'updated_at': year.updated_at
         }
+    
+    @staticmethod
+    def _get_year_allocations(project: Any) -> List[Dict[str, Any]]:
+        """
+        Get year allocations for a project from the years relationship.
+        
+        Args:
+            project: AOPProject entity
+            
+        Returns:
+            List of year allocation dictionaries
+        """
+        if not hasattr(project, 'years') or not project.years:
+            return []
+        
+        year_allocations = []
+        for year in project.years:
+            year_dict = {
+                "id": str(year.id) if hasattr(year, 'id') else None,
+                "fiscal_year": year.fiscal_year if hasattr(year, 'fiscal_year') else None,
+                "planned": float(year.planned) if hasattr(year, 'planned') and year.planned else 0.0,
+                "actuals_till_date": float(year.actuals_till_date) if hasattr(year, 'actuals_till_date') and year.actuals_till_date else 0.0,
+                "estimate": float(year.estimate) if hasattr(year, 'estimate') and year.estimate else 0.0,
+                "likely": float(year.likely) if hasattr(year, 'likely') and year.likely else 0.0,
+                "approved": float(year.approved) if hasattr(year, 'approved') and year.approved else 0.0,
+                "balance": float(year.balance) if hasattr(year, 'balance') else 0.0,
+                "variance": float(year.variance) if hasattr(year, 'variance') else 0.0,
+                "created_at": AOPMapper._format_datetime(year.created_at if hasattr(year, 'created_at') else None),
+                "updated_at": AOPMapper._format_datetime(year.updated_at if hasattr(year, 'updated_at') else None)
+            }
+            year_allocations.append(year_dict)
+        
+        # Sort by fiscal year for consistent ordering
+        return sorted(year_allocations, key=lambda x: x['fiscal_year'] or 0)
+        
     
     @staticmethod
     def to_project_response(project: Any) -> Dict[str, Any]:

@@ -15,6 +15,11 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user, get_user_default_workspace
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.v1.finance.capex.aop import AOPProjectMetadataResponse
+from api_gateway.contracts.v1.common.pagination import (
+    PaginationParams,
+    SearchParams,
+    PaginationMeta
+)
 from api_gateway.validators.finance.capex.aop import AOPValidator
 from api_gateway.mappers.finance.capex.aop import AOPMapper
 from api_gateway.middleware.authorization import PermissionChecker
@@ -32,11 +37,10 @@ router = APIRouter(prefix="/aop", tags=["AOP"])
 # ============================================================================
 @router.get("/projects")
 async def list_aop_projects(
-    search: Optional[str] = Query(None, description="Search term"),
+    pagination: PaginationParams = Depends(),
+    search: SearchParams = Depends(),
     status: Optional[str] = Query(None, description="Filter by status"),
     year: Optional[int] = Query(None, description="Filter by year"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("aop.read"))
@@ -45,19 +49,16 @@ async def list_aop_projects(
 
     handler = ServiceHandler(session, current_user)
 
-    # Calculate offset
-    offset = (page - 1) * page_size
-
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="list_projects",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search=search,
+        search=search.search,
         status=status,
         fiscal_year=year,
-        limit=page_size,
-        offset=offset
+        limit=pagination.limit,
+        offset=pagination.offset
     )
 
     if not service_result.success:
@@ -72,19 +73,21 @@ async def list_aop_projects(
         items.append(AOPMapper.to_project_dict(project))
 
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} AOP projects",
         meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
+            "pagination": PaginationMeta.from_request(
+                page=pagination.page,
+                page_size=pagination.page_size,
+                total=total
+            ).model_dump(),
+            "filters_applied": {
+                "status": status,
+                "year": year,
+                "search": search.search,
+                "search_fields": search.search_fields
             }
         }
     )
