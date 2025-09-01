@@ -109,6 +109,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     async def list_by_account(
         self,
         account_id: UUID,
+        workspace_id: Optional[UUID] = None,
         dept_id: Optional[UUID] = None,
         department: Optional[str] = None,
         status: Optional[str] = None,
@@ -124,6 +125,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         
         Args:
             account_id: Account UUID
+            workspace_id: Optional workspace UUID filter
             dept_id: Optional department UUID filter
             department: Optional department name filter
             status: Optional status filter
@@ -145,6 +147,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             selectinload(AOPProject.years),
             selectinload(AOPProject.department_entity)
         )
+        
+        # Workspace filtering
+        if workspace_id:
+            stmt = stmt.where(AOPProject.workspace_id == workspace_id)
         
         # Department filtering by UUID
         if dept_id:
@@ -358,6 +364,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
     async def count_by_account(
         self,
         account_id: UUID,
+        workspace_id: Optional[UUID] = None,
         dept_id: Optional[UUID] = None,
         status: Optional[str] = None
     ) -> int:
@@ -366,6 +373,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         
         Args:
             account_id: Account UUID
+            workspace_id: Optional workspace filter
             dept_id: Optional department filter
             status: Optional status filter
             
@@ -380,8 +388,11 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             )
         )
         
-        if department:
-            stmt = stmt.where(AOPProject.department == department)
+        if workspace_id:
+            stmt = stmt.where(AOPProject.workspace_id == workspace_id)
+        
+        if dept_id:
+            stmt = stmt.where(AOPProject.department_id == dept_id)
         
         if status:
             stmt = stmt.where(AOPProject.status == status)

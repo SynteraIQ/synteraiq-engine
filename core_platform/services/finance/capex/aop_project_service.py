@@ -371,15 +371,25 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 filters["status"] = status
             # Note: fiscal_year filter would need special handling with join
             
-            # Use repository's find_with_pagination which handles search
-            projects, total, total_pages = await self._project_repo.find_with_pagination(
-                page=page,
-                page_size=page_size,
-                filters=filters,
+            # Use repository's list_by_account method with workspace support
+            projects = await self._project_repo.list_by_account(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                dept_id=department,  # department is actually dept_id
+                status=status,
                 search=search,
-                search_fields=["name", "project_no", "description"] if search else None,
-                order_by=["-created_at"]  # Most recent first
+                limit=limit,
+                offset=offset
             )
+            
+            # Get total count with same filters
+            total = await self._project_repo.count_by_account(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                dept_id=department,
+                status=status
+            )
+            total_pages = (total + page_size - 1) // page_size if total > 0 else 1
             
             # If fiscal_year filter is specified, we need to filter in memory for now
             # TODO: Implement fiscal_year filtering in repository
