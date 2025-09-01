@@ -529,6 +529,39 @@ class AOPMapper:
         return [AOPMapper.to_project_response(project) for project in projects]
     
     @staticmethod
+    def to_upload_response(data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform upload service result to response dictionary.
+        
+        Args:
+            data: Upload result from service
+            
+        Returns:
+            Dictionary formatted for upload response
+        """
+        if not data:
+            return {
+                "success": False,
+                "projects_created": 0,
+                "projects_updated": 0,
+                "errors": []
+            }
+        
+        return {
+            "success": data.get("success", False),
+            "projects_created": data.get("projects_created", 0),
+            "projects_updated": data.get("projects_updated", 0),
+            "total_rows": data.get("total_rows", 0),
+            "processed_rows": data.get("processed_rows", 0),
+            "upload_id": str(data.get("upload_id")) if data.get("upload_id") else None,
+            "errors": data.get("errors", []),
+            "warnings": data.get("warnings", []),
+            "filename": data.get("filename", ""),
+            "fiscal_year": data.get("fiscal_year"),
+            "version_note": data.get("version_note")
+        }
+    
+    @staticmethod
     def to_upload_history_response(entity: Any) -> AOPUploadHistoryResponse:
         """
         Convert AOPUploadHistory entity to response model.

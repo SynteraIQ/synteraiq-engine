@@ -826,9 +826,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             extra={
                 'account_id': str(account_id),
                 'total_processed': len(projects_data),
-                'created': created,
-                'updated': updated,
-                'skipped': skipped,
+                'projects_created': created,
+                'projects_updated': updated,
+                'projects_skipped': skipped,
                 'error_count': len(errors),
                 'success_rate': ((created + updated) / len(projects_data)) * 100 if projects_data else 0
             }

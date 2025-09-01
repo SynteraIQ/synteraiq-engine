@@ -63,16 +63,16 @@ class AOPUploadService(BaseService):
         self._existing_projects: Set[str] = set()
         self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
         self._base_currency: Optional[str] = None
-    
-    def get_service_name(self) -> str:
-        """Return the service name for logging and metrics."""
-        return "AOPUploadService"
-
+        
         # Load column mapping from configuration file
         self._load_column_mapping()
         
         # Initialize column mapping loader (for additional features if needed)
         self.mapping_loader = ColumnMappingLoader(session)
+    
+    def get_service_name(self) -> str:
+        """Return the service name for logging and metrics."""
+        return "AOPUploadService"
     
     def _load_column_mapping(self):
         """Load column mapping configuration from JSON file."""

@@ -263,6 +263,111 @@ async def delete_aop_project(
 
 
 # ============================================================================
+# Upload AOP Projects
+# ============================================================================
+@router.post("/upload")
+async def upload_aop_projects(
+    file: UploadFile = File(...),
+    fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
+    validate_only: bool = Form(False, description="Only validate without uploading"),
+    version_note: Optional[str] = Form(None, description="Version note for this upload"),
+    _: bool = Depends(PermissionChecker("aop.create")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Upload AOP projects from Excel/CSV file with validation and audit."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        handler.error_response(
+            message="User has no workspace access",
+            code="NO_WORKSPACE",
+            status_code=400
+        )
+    
+    # Validate file format
+    if not file.filename:
+        handler.validation_error("File name is required", ["filename"])
+    
+    file_ext = file.filename.lower().split('.')[-1] if '.' in file.filename else ''
+    if file_ext not in ['xlsx', 'xls', 'csv']:
+        handler.validation_error(
+            "Invalid file format. Only Excel (.xlsx, .xls) and CSV files are supported.",
+            [f"Received: .{file_ext}"]
+        )
+    
+    # Validate file size (10MB max)
+    file_content = await file.read()
+    file_size = len(file_content)
+    if file_size > 10 * 1024 * 1024:
+        handler.validation_error(
+            f"File size exceeds 10MB limit. Size: {file_size / (1024*1024):.2f}MB",
+            ["file_size"]
+        )
+    
+    # Validate fiscal year if provided
+    if fiscal_year:
+        if fiscal_year < 2000 or fiscal_year > 3000:
+            handler.validation_error(
+                "Fiscal year must be between 2000 and 3000",
+                [f"fiscal_year: {fiscal_year}"]
+            )
+    
+    logger.info(f"=== AOP Upload Started ===")
+    logger.info(f"User: {current_user.email} (ID: {current_user.id})")
+    logger.info(f"Account: {current_user.account_id}")
+    logger.info(f"Workspace: {workspace_id}")
+    logger.info(f"File: {file.filename} ({file_size} bytes)")
+    
+    if validate_only:
+        # TODO: Implement validation-only mode
+        return handler.success_response(
+            data={"validated": True, "filename": file.filename},
+            message="Validation mode not yet implemented"
+        )
+    
+    # Process upload using service
+    try:
+        service = AOPUploadService(session)
+        service_result = await service.upload_aop(
+            file=file_content,
+            filename=file.filename,
+            account_id=current_user.account_id,
+            user_id=current_user.id,
+            fiscal_year=fiscal_year,
+            version_note=version_note,
+            workspace_id=workspace_id
+        )
+        
+        # Check if service call was successful
+        if not service_result.success:
+            handler.error_response(
+                message=service_result.message,
+                code="UPLOAD_FAILED",
+                status_code=400,
+                details={"errors": service_result.errors} if service_result.errors else None
+            )
+        
+        # Transform result using mapper
+        upload_response = AOPMapper.to_upload_response(service_result.data)
+    except Exception as e:
+        logger.error(f"Upload failed: {str(e)}", exc_info=True)
+        handler.error_response(
+            message=f"Upload failed: {str(e)}",
+            code="UPLOAD_ERROR",
+            status_code=500
+        )
+    
+    return handler.success_response(
+        data=upload_response,
+        message=f"Successfully uploaded {upload_response.get('projects_created', 0)} projects"
+    )
+
+
+# ============================================================================
 # Bulk Import AOP Projects
 # ============================================================================
 @router.post("/import")
