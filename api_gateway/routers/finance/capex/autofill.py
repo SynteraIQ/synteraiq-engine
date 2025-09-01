@@ -1,26 +1,18 @@
 """
-CapEx Autofill Router - Migrated to UnifiedHandler
+CapEx Autofill Router - Migrated to ServiceHandler
 
-AI-powered document extraction with complete UnifiedHandler integration.
+AI-powered document extraction with ServiceHandler integration.
 """
 
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, File, UploadFile, Form, Query, Depends
+from fastapi import APIRouter, File, UploadFile, Form, Query, Depends, Body
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.unified_handler import (
-    UnifiedHandler,
-    PaginationParams,
-    OperationMode,
-    IsolationLevel,
-    get_handler,
-    readonly_handler,
-    transactional_handler,
-    cached_handler,
-    bulk_handler,
-    get_pagination
-)
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.autofill import AutofillValidator
 from api_gateway.mappers.finance.capex.autofill import AutofillMapper
 from api_gateway.middleware.authorization import PermissionChecker
@@ -46,16 +38,19 @@ async def autofill_documents(
     priority: Optional[str] = Form("medium"),
     extract_mode: str = Form("comprehensive", regex="^(quick|comprehensive|detailed)$"),
     _: bool = Depends(PermissionChecker("proposal.create")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Extract proposal information from uploaded documents using AI."""
     
+    handler = ServiceHandler(session, current_user)
+    
     # Validate file uploads
     if len(files) > 10:  # MAX_FILES_PER_REQUEST
-        return handler.error(
-            "Too many files. Maximum 10 files allowed per request.",
-            "TOO_MANY_FILES",
-            400
+        handler.error_response(
+            message="Too many files. Maximum 10 files allowed per request.",
+            code="TOO_MANY_FILES",
+            status_code=400
         )
     
     # Validate form data
@@ -67,13 +62,7 @@ async def autofill_documents(
         "extract_mode": extract_mode
     }
     
-    is_valid, validated_data, errors = handler.validate(
-        data=form_data,
-        validator=AutofillValidator.validate_autofill_request
-    )
-    
-    if not is_valid:
-        return handler.error("Invalid form data", "VALIDATION_ERROR", 422)
+    validated_data = AutofillValidator.validate_autofill_request(form_data)
     
     # Process files
     file_data = []
@@ -82,15 +71,19 @@ async def autofill_documents(
     for file in files:
         # Validate each file
         if not file.filename:
-            return handler.error("File must have a name", "INVALID_FILE", 400)
+            handler.error_response(
+                message="File must have a name",
+                code="INVALID_FILE",
+                status_code=400
+            )
         
         # Check file extension
         allowed_extensions = {'.pdf', '.docx', '.doc', '.txt', '.xlsx', '.xls', '.png', '.jpg', '.jpeg'}
         if not any(file.filename.lower().endswith(ext) for ext in allowed_extensions):
-            return handler.error(
-                f"Unsupported file type: {file.filename}. Allowed: PDF, Word, Excel, Text, Images",
-                "UNSUPPORTED_FILE_TYPE",
-                400
+            handler.error_response(
+                message=f"Unsupported file type: {file.filename}. Allowed: PDF, Word, Excel, Text, Images",
+                code="UNSUPPORTED_FILE_TYPE",
+                status_code=400
             )
         
         # Read file content
@@ -99,10 +92,10 @@ async def autofill_documents(
         
         # Check total size limit (50MB)
         if total_size > 50 * 1024 * 1024:
-            return handler.error(
-                "Total file size exceeds 50MB limit",
-                "FILE_SIZE_EXCEEDED",
-                400
+            handler.error_response(
+                message="Total file size exceeds 50MB limit",
+                code="FILE_SIZE_EXCEEDED",
+                status_code=400
             )
         
         file_data.append({
@@ -111,17 +104,26 @@ async def autofill_documents(
             "content_type": file.content_type or "application/octet-stream"
         })
     
-    # Process with autofill service
-    result = await handler.execute(
-        operation=handler.service(CapExAutofillService).extract_from_documents,
-        operation_name="autofill_documents",
-        with_transaction=True,
-        files=file_data,
-        **validated_data
-    )
+    # Process with autofill service using transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=CapExAutofillService,
+            method_name="extract_from_documents",
+            files=file_data,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            user_id=current_user.id,
+            **validated_data
+        )
     
-    return handler.success(
-        data=AutofillMapper.to_extraction_result_dict(result),
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "EXTRACTION_ERROR"
+        )
+    
+    return handler.success_response(
+        data=AutofillMapper.to_extraction_result_dict(service_result.data),
         message="Document extraction completed successfully"
     )
 
@@ -138,12 +140,20 @@ async def get_autofill_history(
     proposal_type: Optional[str] = Query(None, description="Filter by proposal type"),
     date_from: Optional[str] = Query(None, description="Filter from date (YYYY-MM-DD)"),
     date_to: Optional[str] = Query(None, description="Filter to date (YYYY-MM-DD)"),
-    pagination: PaginationParams = Depends(get_pagination),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get autofill extraction history."""
     
+    handler = ServiceHandler(session, current_user)
+    
+    # Calculate offset
+    offset = (page - 1) * page_size
+    
+    # Build filters
     filters = {}
     if proposal_type:
         filters["proposal_type"] = proposal_type
@@ -152,12 +162,43 @@ async def get_autofill_history(
     if date_to:
         filters["date_to"] = date_to
     
-    return await handler.paginate(
-        operation=handler.service(CapExAutofillService).get_extraction_history,
-        pagination=pagination,
-        mapper=AutofillMapper.to_history_item_dict,
-        workspace_id=handler.current_user.workspace_id,
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="get_extraction_history",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        limit=page_size,
+        offset=offset,
         **filters
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
+        )
+    
+    # Transform items
+    items = []
+    for extraction in service_result.data.get("items", []):
+        items.append(AutofillMapper.to_history_item_dict(extraction))
+    
+    total = service_result.data.get("total", 0)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} extraction records",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            }
+        }
     )
 
 
@@ -172,21 +213,37 @@ async def get_autofill_history(
 async def get_autofill_details(
     extraction_id: UUID,
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get detailed extraction information."""
     
-    result = await handler.execute(
-        operation=handler.service(CapExAutofillService).get_extraction_details,
-        operation_name="get_autofill_details",
-        with_cache=True,
-        extraction_id=extraction_id
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="get_extraction_details",
+        extraction_id=extraction_id,
+        account_id=current_user.account_id
     )
     
-    if not result:
-        return handler.not_found("Extraction", extraction_id)
+    if not service_result.success:
+        if "not found" in service_result.message.lower():
+            handler.error_response(
+                message=f"Extraction {extraction_id} not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        else:
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "GET_ERROR"
+            )
     
-    return AutofillMapper.to_extraction_detail_dict(result)
+    return handler.success_response(
+        data=AutofillMapper.to_extraction_detail_dict(service_result.data),
+        message="Extraction details retrieved"
+    )
 
 
 # ============================================================================
@@ -202,36 +259,46 @@ async def reprocess_extraction(
     extract_mode: str = Form("comprehensive", regex="^(quick|comprehensive|detailed)$"),
     focus_areas: Optional[List[str]] = Form(None, description="Specific areas to focus on"),
     _: bool = Depends(PermissionChecker("proposal.create")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Re-process an existing extraction with different parameters."""
+    
+    handler = ServiceHandler(session, current_user)
     
     form_data = {
         "extract_mode": extract_mode,
         "focus_areas": focus_areas or []
     }
     
-    is_valid, validated_data, errors = handler.validate(
-        data=form_data,
-        validator=AutofillValidator.validate_reprocess_request
-    )
+    validated_data = AutofillValidator.validate_reprocess_request(form_data)
     
-    if not is_valid:
-        return handler.error("Invalid parameters", "VALIDATION_ERROR", 422)
+    # Execute with transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=CapExAutofillService,
+            method_name="reprocess_extraction",
+            extraction_id=extraction_id,
+            account_id=current_user.account_id,
+            user_id=current_user.id,
+            **validated_data
+        )
     
-    result = await handler.execute(
-        operation=handler.service(CapExAutofillService).reprocess_extraction,
-        operation_name="reprocess_extraction",
-        with_transaction=True,
-        extraction_id=extraction_id,
-        **validated_data
-    )
+    if not service_result.success:
+        if "not found" in service_result.message.lower():
+            handler.error_response(
+                message=f"Extraction {extraction_id} not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        else:
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "REPROCESS_ERROR"
+            )
     
-    if not result:
-        return handler.not_found("Extraction", extraction_id)
-    
-    return handler.success(
-        data=AutofillMapper.to_extraction_result_dict(result),
+    return handler.success_response(
+        data=AutofillMapper.to_extraction_result_dict(service_result.data),
         message="Extraction reprocessed successfully"
     )
 
@@ -245,29 +312,128 @@ async def reprocess_extraction(
     description="Validate extracted proposal data before creating proposal"
 )
 async def validate_extracted_data(
-    request_data: Dict[str, Any],
+    request_data: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("proposal.create")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Validate extracted data for proposal creation."""
+    """Validate extracted data before proposal creation."""
     
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=AutofillValidator.validate_extracted_proposal_data
+    handler = ServiceHandler(session, current_user)
+    
+    # Validate the extracted data
+    validated_data = AutofillValidator.validate_extracted_data(request_data)
+    
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="validate_extracted_data",
+        extracted_data=validated_data,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code="VALIDATION_ERROR",
+            status_code=422,
+            details=service_result.errors
+        )
     
-    result = await handler.execute(
-        operation=handler.service(CapExAutofillService).validate_proposal_data,
-        operation_name="validate_extracted_data",
-        **validated_data
+    return handler.success_response(
+        data=service_result.data,
+        message="Data validation successful"
+    )
+
+
+# ============================================================================
+# Create Proposal from Extraction
+# ============================================================================
+@router.post(
+    "/autofill/{extraction_id}/create-proposal",
+    summary="Create proposal from extraction",
+    description="Create a new proposal from extracted data"
+)
+async def create_proposal_from_extraction(
+    extraction_id: UUID,
+    adjustments: Optional[Dict[str, Any]] = Body(None, description="Manual adjustments to extracted data"),
+    _: bool = Depends(PermissionChecker("proposal.create")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Create a proposal from extracted data with optional adjustments."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Execute with transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=CapExAutofillService,
+            method_name="create_proposal_from_extraction",
+            extraction_id=extraction_id,
+            adjustments=adjustments or {},
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            created_by=current_user.id
+        )
+    
+    if not service_result.success:
+        if "not found" in service_result.message.lower():
+            handler.error_response(
+                message=f"Extraction {extraction_id} not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        else:
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
+            )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Proposal created successfully from extraction",
+        status_code=201
+    )
+
+
+# ============================================================================
+# Get AI Suggestions
+# ============================================================================
+@router.post(
+    "/autofill/suggestions",
+    summary="Get AI suggestions",
+    description="Get AI-powered suggestions for proposal fields"
+)
+async def get_ai_suggestions(
+    context: Dict[str, Any] = Body(..., description="Context for generating suggestions"),
+    fields: List[str] = Body(..., description="Fields to generate suggestions for"),
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get AI suggestions for specific proposal fields based on context."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="get_field_suggestions",
+        context=context,
+        fields=fields,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
     
-    return handler.success(
-        data=result,
-        message="Data validation completed"
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SUGGESTION_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Suggestions generated successfully"
     )
 
 
@@ -277,115 +443,32 @@ async def validate_extracted_data(
 @router.get(
     "/autofill/templates",
     summary="Get extraction templates",
-    description="Get available templates for different proposal types"
+    description="Get available templates for different document types"
 )
 async def get_extraction_templates(
-    proposal_type: Optional[str] = Query(None, description="Filter by proposal type"),
+    document_type: Optional[str] = Query(None, description="Filter by document type"),
     _: bool = Depends(PermissionChecker("proposal.read")),
-    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get available extraction templates."""
+    """Get available extraction templates for different document types."""
     
-    result = await handler.execute(
-        operation=handler.service(CapExAutofillService).get_extraction_templates,
-        operation_name="get_templates",
-        with_cache=True,
-        proposal_type=proposal_type
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=CapExAutofillService,
+        method_name="get_extraction_templates",
+        document_type=document_type,
+        account_id=current_user.account_id
     )
     
-    return handler.success(
-        data=result,
-        message="Templates retrieved successfully"
-    )
-
-
-# ============================================================================
-# Update Extraction Confidence
-# ============================================================================
-@router.patch(
-    "/autofill/{extraction_id}/feedback",
-    summary="Provide extraction feedback",
-    description="Provide feedback to improve AI extraction accuracy"
-)
-async def provide_extraction_feedback(
-    extraction_id: UUID,
-    feedback_data: Dict[str, Any],
-    _: bool = Depends(PermissionChecker("proposal.create")),
-    handler: UnifiedHandler = Depends(transactional_handler())
-) -> Dict[str, Any]:
-    """Provide feedback on extraction quality."""
-    
-    is_valid, validated_data, errors = handler.validate(
-        data=feedback_data,
-        validator=AutofillValidator.validate_extraction_feedback
-    )
-    
-    if not is_valid:
-        return handler.error("Invalid feedback data", "VALIDATION_ERROR", 422)
-    
-    result = await handler.execute(
-        operation=handler.service(CapExAutofillService).update_extraction_feedback,
-        operation_name="update_feedback",
-        with_transaction=True,
-        extraction_id=extraction_id,
-        **validated_data
-    )
-    
-    if not result:
-        return handler.not_found("Extraction", extraction_id)
-    
-    return handler.success(
-        message="Feedback recorded successfully"
-    )
-
-
-# ============================================================================
-# Batch Process Documents
-# ============================================================================
-@router.post(
-    "/autofill/batch",
-    summary="Batch process documents",
-    description="Process multiple documents in batch for similar proposal types"
-)
-async def batch_process_documents(
-    files: List[UploadFile] = File(...),
-    proposal_type: str = Form(...),
-    processing_mode: str = Form("parallel", regex="^(parallel|sequential)$"),
-    _: bool = Depends(PermissionChecker("proposal.create")),
-    handler: UnifiedHandler = Depends(bulk_handler())
-) -> Dict[str, Any]:
-    """Batch process multiple documents."""
-    
-    if len(files) > 50:  # Batch limit
-        return handler.error(
-            "Too many files for batch processing. Maximum 50 files allowed.",
-            "BATCH_LIMIT_EXCEEDED",
-            400
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "TEMPLATE_ERROR"
         )
     
-    # Process files
-    file_data = []
-    for file in files:
-        content = await file.read()
-        file_data.append({
-            "filename": file.filename,
-            "content": content,
-            "content_type": file.content_type
-        })
-    
-    result = await handler.bulk_execute(
-        items=file_data,
-        operation=handler.service(CapExAutofillService).extract_from_single_document,
-        batch_size=10 if processing_mode == "parallel" else 1,
-        parallel=processing_mode == "parallel"
-    )
-    
-    return handler.success(
-        data={
-            "total_processed": len(result),
-            "successful": sum(1 for r in result if r.get("success")),
-            "failed": sum(1 for r in result if not r.get("success")),
-            "results": [AutofillMapper.to_extraction_result_dict(r) for r in result]
-        },
-        message="Batch processing completed"
+    return handler.success_response(
+        data=service_result.data,
+        message="Templates retrieved successfully"
     )
