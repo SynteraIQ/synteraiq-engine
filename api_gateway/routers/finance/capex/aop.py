@@ -406,13 +406,14 @@ async def get_upload_history(
             code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
         )
 
-    uploads = service_result.data.get("uploads", [])
+    # Service returns 'history' not 'uploads'
+    history_records = service_result.data.get("history", [])
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    total_pages = service_result.data.get("total_pages", 1)
 
     return handler.success_response(
-        data=uploads,
-        message=f"Found {len(uploads)} upload records",
+        data=history_records,
+        message=f"Found {len(history_records)} upload records",
         meta={
             "pagination": {
                 "page": page,
