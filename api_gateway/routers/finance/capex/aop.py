@@ -361,9 +361,21 @@ async def upload_aop_projects(
             status_code=500
         )
     
+    # Determine appropriate message based on results
+    created = upload_response.get('projects_created', 0)
+    updated = upload_response.get('projects_updated', 0)
+    errors = upload_response.get('errors', [])
+    
+    if errors:
+        message = f"Upload completed with {len(errors)} errors. Created: {created}, Updated: {updated}"
+    elif created > 0 or updated > 0:
+        message = f"Successfully processed upload. Created: {created}, Updated: {updated}"
+    else:
+        message = "Upload processed but no projects were created or updated"
+    
     return handler.success_response(
         data=upload_response,
-        message=f"Successfully uploaded {upload_response.get('projects_created', 0)} projects"
+        message=message
     )
 
 

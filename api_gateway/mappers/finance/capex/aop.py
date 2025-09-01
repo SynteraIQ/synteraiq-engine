@@ -537,18 +537,20 @@ class AOPMapper:
             data: Upload result from service
             
         Returns:
-            Dictionary formatted for upload response
+            Dictionary formatted for upload response (without success field)
         """
         if not data:
             return {
-                "success": False,
                 "projects_created": 0,
                 "projects_updated": 0,
-                "errors": []
+                "total_rows": 0,
+                "processed_rows": 0,
+                "errors": [],
+                "warnings": []
             }
         
+        # Don't include 'success' here - ServiceHandler adds it at the top level
         return {
-            "success": data.get("success", False),
             "projects_created": data.get("projects_created", 0),
             "projects_updated": data.get("projects_updated", 0),
             "total_rows": data.get("total_rows", 0),
