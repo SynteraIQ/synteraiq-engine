@@ -88,11 +88,7 @@ class WorkspaceService(BaseService):
         super().__init__(session, current_user_id, request_id, session_id)
         
         # Initialize enhanced service logger
-        self.service_logger = create_service_logger(
-            service_name="WorkspaceService",
-            service_type="workspace_management",
-            version="1.0.0"
-        )
+        self.service_logger = create_service_logger("WorkspaceService")
         
         # Workspace-specific caches
         self._workspace_cache: Dict[UUID, Workspace] = {}
@@ -1309,24 +1305,72 @@ class WorkspaceService(BaseService):
         self,
         account_id: UUID,
         *,
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        workspace_type: Optional[str] = None,
         request_id: Optional[str] = None,
-    ) -> List[Workspace]:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
-        List all workspaces for an account.
+        List workspaces for an account with pagination and filtering.
         
         Args:
             account_id: Account ID
+            limit: Maximum number of items to return
+            offset: Number of items to skip
+            search: Search by name, slug, or description
+            status: Filter by status
+            workspace_type: Filter by workspace type
             request_id: Request ID for tracing
             
         Returns:
-            List of workspaces
+            ServiceResult containing paginated workspace data
         """
-        with LogContext(request_id=request_id):
-            logger.debug(f"Listing workspaces for account: {account_id}")
-            
-            async with DatabaseContext(async_session, "list_workspaces") as ctx:
-                workspace_repo = WorkspaceRepository(ctx.session)
-                return await workspace_repo.find_by_account(account_id)
+        try:
+            with LogContext(request_id=request_id):
+                logger.debug(f"Listing workspaces for account: {account_id} (limit={limit}, offset={offset})")
+                
+                # Convert offset-based to page-based pagination
+                page = (offset // limit) + 1
+                page_size = limit
+                
+                # Create repository with session (AccountService pattern)
+                workspace_repo = WorkspaceRepository(self.session)
+                
+                # Use repository pagination
+                workspaces, total, total_pages = await workspace_repo.find_by_account_with_pagination(
+                    account_id=account_id,
+                    page=page,
+                    page_size=page_size,
+                    search=search,
+                    status=status,
+                    workspace_type=workspace_type
+                )
+                
+                # Calculate metadata
+                has_next = page < total_pages
+                has_prev = page > 1
+                
+                return ServiceResult.success_result(
+                    data={
+                        "items": workspaces,
+                        "total": total,
+                        "page": page,
+                        "page_size": page_size,
+                        "total_pages": total_pages,
+                        "has_next": has_next,
+                        "has_prev": has_prev
+                    },
+                    message=f"Retrieved {len(workspaces)} workspaces"
+                )
+                
+        except Exception as e:
+            logger.error(f"Error listing workspaces for account {account_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to retrieve workspaces",
+                errors=[str(e)]
+            )
     
     @log_timing("get_workspace")
     async def get_workspace(

@@ -2,7 +2,7 @@
 Workspace Repository - Data access layer for workspace entities
 """
 
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Tuple, Type
 from uuid import UUID
 from datetime import datetime, timezone
 
@@ -426,3 +426,79 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
+
+    async def find_by_account_with_pagination(
+        self,
+        account_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        workspace_type: Optional[str] = None,
+        parent_id: Optional[UUID] = None
+    ) -> Tuple[List[Workspace], int, int]:
+        """
+        Get workspaces by account with pagination using BaseRepository pattern.
+        
+        Args:
+            account_id: Account ID
+            page: Page number (1-based)
+            page_size: Items per page
+            search: Search by name, slug, or description
+            status: Filter by status
+            workspace_type: Filter by workspace type
+            parent_id: Filter by parent workspace
+            
+        Returns:
+            Tuple of (items, total_count, total_pages)
+        """
+        
+        # Build base query with account isolation (CRITICAL for tenant isolation)
+        base_stmt = select(Workspace).where(
+            Workspace.account_id == account_id,  # REQUIRED - Tenant isolation
+        )
+        
+        # Add filters
+        if search:
+            search_pattern = f"%{search}%"
+            base_stmt = base_stmt.where(
+                or_(
+                    Workspace.name.ilike(search_pattern),
+                    Workspace.slug.ilike(search_pattern),
+                    Workspace.description.ilike(search_pattern)
+                )
+            )
+        
+        if status:
+            base_stmt = base_stmt.where(Workspace.status == status)
+            
+        if workspace_type:
+            base_stmt = base_stmt.where(Workspace.type == workspace_type)
+            
+        if parent_id is not None:
+            base_stmt = base_stmt.where(Workspace.parent_id == parent_id)
+        
+        # Get total count
+        count_stmt = select(func.count()).select_from(base_stmt.subquery())
+        count_result = await self.session.execute(count_stmt)
+        total = count_result.scalar() or 0
+        
+        # Calculate pagination
+        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+        offset = (page - 1) * page_size
+        
+        # Apply pagination and ordering
+        items_stmt = base_stmt.order_by(
+            Workspace.name
+        ).limit(page_size).offset(offset)
+        
+        # Load relationships
+        items_stmt = items_stmt.options(
+            selectinload(Workspace.account)
+        )
+        
+        # Execute query
+        items_result = await self.session.execute(items_stmt)
+        items = list(items_result.scalars().all())
+        
+        return items, total, total_pages
