@@ -10,8 +10,11 @@ Migrated from UnifiedHandler to ServiceHandler for:
 from typing import Dict, Any, List, Optional
 from uuid import UUID
 from datetime import datetime
+import json
+import logging
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Body, File, UploadFile
+from fastapi import APIRouter, Depends, Query, Body, File, UploadFile, Form, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -19,6 +22,7 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.contracts.v1.common.pagination import (
     PaginationParams,
@@ -30,7 +34,41 @@ from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.attachment_service import AttachmentService
 from core_platform.services.workflow.execution.submission_service import WorkflowSubmissionService
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/proposals", tags=["Proposals"])
+
+
+def ensure_json_serializable(obj):
+    """Ensure an object is JSON serializable by converting SQLAlchemy objects to dicts"""
+    if obj is None:
+        return None
+    elif hasattr(obj, '__dict__'):
+        # Convert SQLAlchemy objects to dict
+        # Filter out SQLAlchemy internal attributes
+        filtered_dict = {}
+        for key, value in obj.__dict__.items():
+            if not key.startswith('_'):
+                filtered_dict[key] = ensure_json_serializable(value)
+        return filtered_dict
+    elif isinstance(obj, dict):
+        return {k: ensure_json_serializable(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [ensure_json_serializable(item) for item in obj]
+    elif isinstance(obj, (str, int, float, bool)):
+        return obj
+    elif isinstance(obj, datetime):
+        return obj.isoformat()
+    elif hasattr(obj, '__class__') and obj.__class__.__name__ in ['Table', 'MetaData', 'Column', 'Engine', 'Session', 'Query']:
+        # Skip SQLAlchemy schema objects
+        return None
+    elif hasattr(obj, 'isoformat'):  # Handle date/datetime objects
+        return obj.isoformat()
+    elif hasattr(obj, '__str__'):  # Handle objects with string representation
+        return str(obj)
+    else:
+        # For any other type, convert to string
+        return str(obj)
 
 
 # ============================================================================
@@ -135,7 +173,7 @@ async def get_proposal(
         service_class=CapExProposalService,
         method_name="get_proposal",
         proposal_id=proposal_id,
-        account_id=current_user.account_id
+        workspace_id=current_user.workspace_id
     )
     
     if not service_result.success:
@@ -152,36 +190,79 @@ async def get_proposal(
             )
     
     return handler.success_response(
-        data=CapExProposalMapper.to_detail_response(service_result.data),
+        data=service_result.data,
         message="Proposal retrieved successfully"
     )
 
 
 # ============================================================================
-# Create Proposal
+# Create Proposal (Multipart Form Data)
 # ============================================================================
 @router.post("")
 async def create_proposal(
-    request_body: Dict[str, Any] = Body(...),
+    # Frontend sends data as JSON string in 'data' field
+    data: Optional[str] = Form(default=None),
+    # File uploads - frontend sends as 'files'
+    files: List[UploadFile] = File(default=[]),
+    # Authorization and dependencies
     _: bool = Depends(PermissionChecker("proposal.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Create a new CapEx proposal."""
+    """Create a new CapEx proposal with optional file attachments.
+    
+    This endpoint accepts multipart/form-data with:
+    - 'data' field: JSON string containing proposal data
+    - 'files' field: Optional file attachments (multiple files supported)
+    
+    Files are automatically processed and attached to the created proposal.
+    """
     
     handler = ServiceHandler(session, current_user)
     
-    # Validate request
-    validated_data = ProposalValidator.validate_creation(request_body)
+    # Parse request data from JSON data field
+    if not data:
+        handler.error_response(
+            message="Missing 'data' field with proposal information",
+            code="MISSING_DATA_FIELD",
+            status_code=400
+        )
     
-    # Execute with service
+    try:
+        import json
+        request_data = json.loads(data)
+        logger.info("Parsed proposal data from JSON 'data' field")
+    except json.JSONDecodeError as e:
+        handler.error_response(
+            message=f"Invalid JSON in 'data' field: {str(e)}",
+            code="INVALID_JSON_DATA",
+            status_code=400
+        )
+    
+    # Validate request data
+    is_valid, validated_data, error_message = ProposalValidator.validate_creation(request_data)
+    
+    if not is_valid:
+        handler.error_response(
+            message=error_message,
+            code="VALIDATION_ERROR",
+            status_code=400
+        )
+    
+    # Add required fields for service
+    validated_data["workspace_id"] = current_user.workspace_id
+    validated_data["created_by"] = current_user.id
+    
+    # Ensure amount is a Decimal
+    if "amount" in validated_data:
+        from decimal import Decimal
+        validated_data["amount"] = Decimal(str(validated_data["amount"]))
+    
+    # Execute proposal creation with service
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
-        method_name="create_proposal",
-        account_id=current_user.account_id,
-        workspace_id=current_user.workspace_id,
-        user_id=current_user.id,
-        **validated_data
+        method_name="create_proposal_data",
+        data=validated_data
     )
     
     if not service_result.success:
@@ -190,11 +271,119 @@ async def create_proposal(
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
     
-    return handler.success_response(
-        data=CapExProposalMapper.to_detail_response(service_result.data),
-        message="Proposal created successfully",
-        status_code=201
-    )
+    # Get the created proposal ID
+    proposal_id = service_result.data.get("proposal", {}).get("id")
+    if not proposal_id:
+        handler.error_response(
+            message="Failed to get created proposal ID",
+            code="PROPOSAL_ID_MISSING"
+        )
+    
+    # IMPORTANT: Commit the proposal creation transaction before handling attachments
+    # This ensures that if attachment upload fails, the proposal is still saved
+    await session.commit()
+    logger.info(f"Proposal creation committed to database: {proposal_id}")
+    
+    # Handle file attachments if provided
+    uploaded_attachments = []
+    if files and len(files) > 0:
+        for attachment in files:
+            if attachment.filename:
+                # Validate file
+                content = await attachment.read()
+                if len(content) > 10 * 1024 * 1024:  # 10MB limit
+                    handler.error_response(
+                        message=f"File {attachment.filename} exceeds 10MB limit",
+                        code="FILE_TOO_LARGE",
+                        status_code=400
+                    )
+                
+                # Reset file position
+                await attachment.seek(0)
+                
+                # Upload attachment
+                attachment_result = await handler.execute_service(
+                    service_class=AttachmentService,
+                    method_name="upload_attachment",
+                    file=attachment,
+                    proposal_id=proposal_id,
+                    uploaded_by=current_user.id,
+                    account_id=current_user.account_id,
+                    workspace_id=current_user.workspace_id,
+                    description=f"Proposal creation upload: {attachment.filename}",
+                    attachment_type="other"
+                )
+                
+                if attachment_result.success:
+                    # Convert attachment entity to dictionary to avoid JSON serialization issues
+                    attachment_dict = AttachmentMapper.to_attachment_dict(attachment_result.data)
+                    uploaded_attachments.append(ensure_json_serializable(attachment_dict))
+                else:
+                    # Log error but don't fail the entire request
+                    logger.warning(f"Failed to upload attachment {attachment.filename}: {attachment_result.message}")
+    
+    # Build response data - create a clean structure
+    if service_result.success:
+        # Extract only the proposal data from the service result
+        proposal_data = service_result.data.get("proposal", {})
+        
+        # Create clean response structure
+        response_data = {
+            "proposal": {
+                "id": str(proposal_data.get("id", "")),
+                "proposal_no": proposal_data.get("proposal_no", ""),
+                "name": proposal_data.get("name", ""),
+                "description": proposal_data.get("description", ""),
+                "amount": float(proposal_data.get("amount", 0)),
+                "category": proposal_data.get("category", ""),
+                "priority": proposal_data.get("priority", ""),
+                "status": proposal_data.get("status", ""),
+                "department_id": str(proposal_data.get("department_id", "")) if proposal_data.get("department_id") else None,
+                "aop_project_id": str(proposal_data.get("aop_project_id", "")) if proposal_data.get("aop_project_id") else None,
+                "workspace_id": str(proposal_data.get("workspace_id", "")),
+                "created_at": proposal_data.get("created_at", ""),
+                "created_by": str(proposal_data.get("created_by", ""))
+            }
+        }
+    else:
+        # If service failed, create minimal response
+        response_data = {"proposal": {}}
+    
+    # Add attachment information to response
+    if uploaded_attachments:
+        response_data["attachments"] = uploaded_attachments
+    
+    # Create final response and ensure JSON serialization
+    final_response = {
+        "success": True,
+        "data": ensure_json_serializable(response_data),
+        "message": f"Proposal created successfully with {len(uploaded_attachments)} attachment(s)",
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    try:
+        json_content = json.dumps(final_response)
+        return Response(
+            content=json_content,
+            status_code=201,
+            media_type="application/json"
+        )
+    except TypeError as e:
+        logger.error(f"JSON serialization error: {e}")
+        logger.error(f"Final response structure: {type(final_response)}")
+        logger.error(f"Data structure: {type(final_response['data'])}")
+        # Fallback: create a minimal response
+        fallback_response = {
+            "success": True,
+            "data": {"proposal": {"id": str(proposal_id) if proposal_id else "unknown"}},
+            "message": f"Proposal created successfully with {len(uploaded_attachments)} attachment(s)",
+            "timestamp": datetime.now().isoformat()
+        }
+        return Response(
+            content=json.dumps(fallback_response),
+            status_code=201,
+            media_type="application/json"
+        )
 
 
 # ============================================================================
@@ -220,8 +409,7 @@ async def update_proposal(
         service_class=CapExProposalService,
         method_name="update_proposal",
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id,
+        updated_by=current_user.id,
         **validated_data
     )
     
@@ -239,7 +427,7 @@ async def update_proposal(
             )
     
     return handler.success_response(
-        data=CapExProposalMapper.to_detail_response(service_result.data),
+        data=service_result.data,
         message="Proposal updated successfully"
     )
 
@@ -263,8 +451,7 @@ async def delete_proposal(
         service_class=CapExProposalService,
         method_name="delete_proposal",
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        user_id=current_user.id
+        deleted_by=current_user.id
     )
     
     if not service_result.success:
@@ -305,9 +492,7 @@ async def submit_proposal(
         service_class=CapExProposalService,
         method_name="update_proposal_status",
         proposal_id=proposal_id,
-        account_id=current_user.account_id,
-        status="submitted",
-        user_id=current_user.id
+        status="pending_approval"
     )
     
     if not service_result.success:
@@ -337,7 +522,7 @@ async def submit_proposal(
         data={
             "proposal_id": str(proposal_id),
             "workflow_run_id": workflow_result.data.get("workflow_run_id"),
-            "status": "submitted"
+            "status": "pending_approval"
         },
         message="Proposal submitted for approval"
     )

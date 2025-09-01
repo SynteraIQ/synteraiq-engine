@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 import asyncio
 import aiofiles
-from fastapi import UploadFile
+from fastapi import UploadFile, HTTPException
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.exceptions.business import ValidationException, ResourceNotFoundException, DatabaseException
@@ -75,6 +75,10 @@ class AttachmentService(BaseService):
         
         # Log the storage path for debugging
         logger.info(f"Attachment storage configured at: {self.base_storage_path}")
+    
+    def get_service_name(self) -> str:
+        """Get service name for logging and identification."""
+        return "AttachmentService"
     
     def _ensure_storage_directories(self):
         """Ensure all required storage directories exist"""
@@ -193,7 +197,7 @@ class AttachmentService(BaseService):
                 proposal_id=proposal_id,
                 file_name=file_name,
                 file_path=file_path,
-                file_type=file.content_type,
+                file_type=file.content_type[:50] if file.content_type else 'application/octet-stream',
                 file_size=file.size,
                 checksum=checksum,
                 uploaded_by=uploaded_by,
