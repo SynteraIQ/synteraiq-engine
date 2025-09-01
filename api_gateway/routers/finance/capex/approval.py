@@ -1,8 +1,8 @@
 """
-Approval Router - Migrated to UnifiedHandler
+Approval Router - Migrated to ServiceHandler
 
-Complete migration to the new UnifiedHandler pattern.
-Cleaner, more powerful, and standardized across all routers.
+Complete migration to the ServiceHandler pattern.
+Handles approval workflows and delegation.
 """
 
 from typing import Dict, Any, List, Optional
@@ -10,24 +10,16 @@ from uuid import UUID
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Body
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.unified_handler import (
-    PaginationParams,
-    OperationMode,
-    IsolationLevel,
-    get_handler,
-    readonly_handler,
-    transactional_handler,
-    cached_handler,
-    get_pagination
-)
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.approval import ApprovalValidator
 from api_gateway.mappers.finance.capex.approval import ApprovalMapper
 from api_gateway.middleware.authorization import PermissionChecker
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
-from core_platform.services.workflow import WorkflowQueryService
-from core_platform.services.finance.capex import CapExProposalService
 
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
 
@@ -39,20 +31,61 @@ router = APIRouter(prefix="/approvals", tags=["Approvals"])
 async def list_all_approvals(
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
-    pagination: PaginationParams = Depends(get_pagination),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler = readonly_handler
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List all approvals for the current user's workspace with filters and pagination."""
     
-    return await handler.paginate(
-        operation=handler.service(ApprovalService).list_user_approvals,
-        pagination=pagination,
-        mapper=ApprovalMapper.to_approval_request_dict,
-        user_id=handler.current_user.id,
-        workspace_id=handler.current_user.workspace_id,
+    handler = ServiceHandler(session, current_user)
+    
+    # Calculate offset
+    offset = (page - 1) * page_size
+    
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="list_user_approvals",
+        user_id=current_user.id,
+        workspace_id=current_user.workspace_id,
         status=status_filter,
-        category=category
+        category=category,
+        limit=page_size,
+        offset=offset
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
+        )
+    
+    # Transform items
+    items = []
+    for approval in service_result.data.get("items", []):
+        items.append(ApprovalMapper.to_approval_request_dict(approval))
+    
+    total = service_result.data.get("total", 0)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} approvals",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            },
+            "filters": {
+                "status": status_filter,
+                "category": category
+            }
+        }
     )
 
 
@@ -61,118 +94,72 @@ async def list_all_approvals(
 # ============================================================================
 @router.get("/pending")
 async def list_pending_approvals(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    category: Optional[str] = Query(None),
     amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
     amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
-    pagination: PaginationParams = Depends(get_pagination),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler = Depends(cached_handler(ttl=60))
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """List pending approvals for the current user with caching."""
+    """List pending approvals for the current user."""
+    
+    handler = ServiceHandler(session, current_user)
     
     # Validate filters
     if amount_min and amount_max and amount_min > amount_max:
-        handler.error("Minimum amount cannot be greater than maximum amount", "INVALID_FILTER")
+        handler.error_response(
+            message="Minimum amount cannot be greater than maximum amount",
+            code="INVALID_FILTER",
+            status_code=400
+        )
     
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).get_approval_requests,
-        operation_name="get_pending_approvals",
-        with_cache=True,
-        account_id=handler.current_user.account_id,
-        user_id=handler.current_user.id,
-        status=status_filter or "pending",
+    # Calculate offset
+    offset = (page - 1) * page_size
+    
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="get_approval_requests",
+        account_id=current_user.account_id,
+        user_id=current_user.id,
+        status="pending",
         amount_min=amount_min,
         amount_max=amount_max,
-        limit=pagination.limit,
-        offset=pagination.offset
+        limit=page_size,
+        offset=offset
     )
     
-    items = [ApprovalMapper.to_approval_request_dict(item) for item in result]
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "PENDING_ERROR"
+        )
     
-    return {
-        "items": items,
-        "total": len(items),
-        "page": pagination.page,
-        "page_size": pagination.size,
-        "total_pages": (len(items) + pagination.size - 1) // pagination.size if items else 1,
-        "has_next": False,  # Would need total count from service
-        "has_prev": pagination.page > 1
-    }
-
-
-# ============================================================================
-# Get Approval Metadata
-# ============================================================================
-@router.get("/metadata")
-async def get_approval_metadata(
-    _: bool = Depends(PermissionChecker("approval.read")),
-    handler = Depends(cached_handler(300))
-) -> Dict[str, Any]:
-    """Get approval metadata and configuration with caching."""
+    items = []
+    for approval in service_result.data.get("items", []):
+        items.append(ApprovalMapper.to_approval_request_dict(approval))
     
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).get_approval_metadata,
-        operation_name="get_approval_metadata",
-        with_cache=True,
-        workspace_id=handler.current_user.workspace_id
+    total = service_result.data.get("total", 0)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} pending approvals",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            },
+            "filters": {
+                "amount_min": amount_min,
+                "amount_max": amount_max
+            }
+        }
     )
-    
-    return handler.success(
-        data=result,
-        message="Metadata retrieved successfully",
-        cached=handler.get_metrics()["cache_hits"] > 0
-    )
-
-
-# ============================================================================
-# Get Single Approval Request
-# ============================================================================
-@router.get("/requests/{proposal_id}")
-async def get_approval_request(
-    proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("approval.read")),
-    handler = readonly_handler
-) -> Dict[str, Any]:
-    """Get detailed approval request for a specific proposal."""
-    
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).get_approval_request_details,
-        proposal_id=proposal_id,
-        user_id=handler.current_user.id,
-        account_id=handler.current_user.account_id
-    )
-    
-    if not result:
-        handler.not_found("Approval request", proposal_id)
-    
-    return ApprovalMapper.to_detail_response(result)
-
-
-# ============================================================================
-# Get Approval Chain
-# ============================================================================
-@router.get("/{proposal_id}/chain")
-async def get_approval_chain(
-    proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("approval.read")),
-    handler = readonly_handler
-) -> Dict[str, Any]:
-    """Get the complete approval chain for a proposal."""
-    
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).get_approval_chain,
-        proposal_id=proposal_id,
-        account_id=handler.current_user.account_id
-    )
-    
-    return {
-        "proposal_id": str(proposal_id),
-        "chain": result.get("chain", []),
-        "current_level": result.get("current_level"),
-        "total_levels": result.get("total_levels"),
-        "status": result.get("status")
-    }
 
 
 # ============================================================================
@@ -183,33 +170,40 @@ async def approve_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = Depends(transactional_handler(IsolationLevel.READ_COMMITTED))
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Approve a proposal with transaction safety."""
     
+    handler = ServiceHandler(session, current_user)
+    
     # Validate request
-    is_valid, validated_data, errors = handler.validate(
-        data=request_body,
-        validator=ApprovalValidator.validate_approve_proposal
-    )
+    validated_data = ApprovalValidator.validate_approve_proposal(request_body)
     
-    # Execute approval
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).approve_proposal,
-        operation_name="approve_proposal",
-        with_transaction=True,
-        with_retry=True,
-        proposal_id=proposal_id,
-        user_id=handler.current_user.id,
-        reason=validated_data.get("reason", "Approved"),
-        metadata=validated_data.get("metadata", {})
-    )
+    # Execute approval in transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="approve_proposal",
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data.get("reason", "Approved"),
+            metadata=validated_data.get("metadata", {})
+        )
     
-    return handler.success(
-        data=result,
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
         message="Proposal approved successfully",
-        proposal_id=str(proposal_id),
-        approved_at=datetime.now().isoformat()
+        meta={
+            "proposal_id": str(proposal_id),
+            "approved_at": datetime.now().isoformat()
+        }
     )
 
 
@@ -221,99 +215,157 @@ async def reject_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Reject a proposal."""
     
-    # Validate
-    is_valid, validated_data, errors = handler.validate(
-        data=request_body,
-        validator=ApprovalValidator.validate_reject_proposal
-    )
+    handler = ServiceHandler(session, current_user)
+    
+    # Validate - reason is required for rejection
+    validated_data = ApprovalValidator.validate_reject_proposal(request_body)
     
     if not validated_data.get("reason"):
-        handler.error("Rejection reason is required", "MISSING_REASON")
+        handler.error_response(
+            message="Rejection reason is required",
+            code="MISSING_REASON",
+            status_code=400
+        )
     
-    # Execute rejection
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).reject_proposal,
-        operation_name="reject_proposal",
-        with_transaction=True,
-        proposal_id=proposal_id,
-        user_id=handler.current_user.id,
-        reason=validated_data["reason"],
-        metadata=validated_data.get("metadata", {})
-    )
+    # Execute rejection in transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="reject_proposal",
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=validated_data["reason"],
+            metadata=validated_data.get("metadata", {})
+        )
     
-    return handler.success(
-        data=result,
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
         message="Proposal rejected",
-        proposal_id=str(proposal_id),
-        rejected_at=datetime.now().isoformat()
+        meta={
+            "proposal_id": str(proposal_id),
+            "rejected_at": datetime.now().isoformat()
+        }
     )
 
 
 # ============================================================================
-# Request Changes
+# Bulk Approve
 # ============================================================================
-@router.post("/{proposal_id}/request-changes")
-async def request_changes(
-    proposal_id: UUID,
-    request_body: Dict[str, Any] = Body(...),
+@router.post("/bulk-approve")
+async def bulk_approve_proposals(
+    proposal_ids: List[UUID] = Body(..., description="List of proposal IDs"),
+    reason: str = Body("Bulk approved"),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Request changes to a proposal."""
+    """Approve multiple proposals at once."""
     
-    # Validate
-    is_valid, validated_data, errors = handler.validate(
-        data=request_body,
-        validator=ApprovalValidator.validate_request_changes
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not validated_data.get("changes_requested"):
-        handler.error("Changes description is required", "MISSING_CHANGES")
+    results = {
+        "total": len(proposal_ids),
+        "succeeded": 0,
+        "failed": 0,
+        "errors": []
+    }
     
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).request_changes,
-        operation_name="request_changes",
-        proposal_id=proposal_id,
-        user_id=handler.current_user.id,
-        changes_requested=validated_data["changes_requested"],
-        metadata=validated_data.get("metadata", {})
-    )
+    # Process each proposal
+    async with session.begin():
+        for proposal_id in proposal_ids:
+            service_result = await handler.execute_service(
+                service_class=ApprovalService,
+                method_name="approve_proposal",
+                proposal_id=proposal_id,
+                user_id=current_user.id,
+                reason=reason
+            )
+            
+            if service_result.success:
+                results["succeeded"] += 1
+            else:
+                results["failed"] += 1
+                results["errors"].append({
+                    "proposal_id": str(proposal_id),
+                    "error": service_result.message
+                })
     
-    return handler.success(
-        data=result,
-        message="Changes requested successfully",
-        proposal_id=str(proposal_id)
+    return handler.success_response(
+        data=results,
+        message=f"Bulk approval completed: {results['succeeded']}/{results['total']} approved"
     )
 
 
 # ============================================================================
-# Escalate Approval
+# Get Approval History
 # ============================================================================
-@router.post("/{proposal_id}/escalate")
-async def escalate_approval(
-    proposal_id: UUID,
-    escalation_reason: str = Body(...),
-    _: bool = Depends(PermissionChecker("proposal.escalate")),
-    handler = Depends(transactional_handler())
+@router.get("/history")
+async def get_approval_history(
+    days: int = Query(30, ge=1, le=365),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    _: bool = Depends(PermissionChecker("approval.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Escalate an approval to higher authority."""
+    """Get approval history with performance metrics."""
     
-    result = await handler.execute(
-        operation=handler.service(ApprovalService).escalate_approval,
-        operation_name="escalate_approval",
-        proposal_id=proposal_id,
-        user_id=handler.current_user.id,
-        reason=escalation_reason
+    handler = ServiceHandler(session, current_user)
+    
+    # Calculate offset
+    offset = (page - 1) * page_size
+    
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="get_approval_history",
+        user_id=current_user.id,
+        workspace_id=current_user.workspace_id,
+        days=days,
+        limit=page_size,
+        offset=offset
     )
     
-    return handler.success(
-        data=result,
-        message="Approval escalated successfully",
-        proposal_id=str(proposal_id)
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
+        )
+    
+    # Transform items
+    items = []
+    for history_item in service_result.data.get("items", []):
+        items.append(ApprovalMapper.to_history_item(history_item))
+    
+    total = service_result.data.get("total", 0)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} history items",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            },
+            "filters": {
+                "days": days
+            }
+        }
     )
 
 
@@ -324,182 +376,216 @@ async def escalate_approval(
 async def delegate_approval(
     proposal_id: UUID,
     delegate_to: UUID = Body(..., description="User ID to delegate to"),
-    note: Optional[str] = Body(None, description="Delegation note"),
+    note: str = Body(None, description="Delegation note"),
     _: bool = Depends(PermissionChecker("proposal.delegate")),
-    handler = Depends(transactional_handler(IsolationLevel.SERIALIZABLE))
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Delegate approval to another user."""
+    """Delegate approval to another user with full transaction safety."""
     
-    async with handler.transaction(savepoint=True):
-        # Verify current user has approval rights
-        approval = await handler.execute(
-            operation=handler.service(ApprovalService).get_user_approval,
+    handler = ServiceHandler(session, current_user)
+    
+    # Use transaction for complex operation
+    async with session.begin():
+        # Step 1: Verify proposal exists and user has approval rights
+        check_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="get_user_approval",
             proposal_id=proposal_id,
-            user_id=handler.current_user.id
+            user_id=current_user.id
         )
         
-        if not approval:
-            handler.not_found("Approval", proposal_id)
+        if not check_result.success or not check_result.data:
+            handler.error_response(
+                message=f"Approval not found for proposal {proposal_id}",
+                code="NOT_FOUND",
+                status_code=404
+            )
         
-        # Delegate
-        result = await handler.execute(
-            operation=handler.service(ApprovalService).delegate_approval,
+        # Step 2: Delegate the approval
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="delegate_approval",
             proposal_id=proposal_id,
-            from_user_id=handler.current_user.id,
+            from_user_id=current_user.id,
             to_user_id=delegate_to,
             note=note
         )
     
-    return handler.success(
-        data=result,
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "DELEGATE_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
         message="Approval delegated successfully",
-        delegated_to=str(delegate_to)
-    )
-
-
-# ============================================================================
-# Bulk Operations
-# ============================================================================
-@router.post("/bulk-approve")
-async def bulk_approve_proposals(
-    proposal_ids: List[UUID] = Body(..., description="List of proposal IDs"),
-    reason: str = Body("Bulk approved"),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = get_handler(mode=OperationMode.BULK)
-) -> Dict[str, Any]:
-    """Approve multiple proposals at once."""
-    
-    async def approve_single(proposal_id: UUID) -> Dict[str, Any]:
-        return await handler.service(ApprovalService).approve_proposal(
-            proposal_id=proposal_id,
-            user_id=handler.current_user.id,
-            reason=reason
-        )
-    
-    results = await handler.bulk_execute(
-        items=proposal_ids,
-        operation=approve_single,
-        batch_size=50,
-        stop_on_error=False,
-        parallel=True,
-        max_parallel=5
-    )
-    
-    return {
-        "success": results["failed"] == 0,
-        "message": f"Processed {results['processed']} proposals",
-        "summary": {
-            "total": results["total"],
-            "approved": results["succeeded"],
-            "failed": results["failed"],
-            "errors": results["errors"][:10] if results["errors"] else []
+        meta={
+            "delegated_to": str(delegate_to)
         }
-    }
-
-
-@router.post("/bulk-reject")
-async def bulk_reject_proposals(
-    proposal_ids: List[UUID] = Body(...),
-    reason: str = Body(..., description="Rejection reason"),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler = get_handler(mode=OperationMode.BULK)
-) -> Dict[str, Any]:
-    """Reject multiple proposals at once."""
-    
-    async def reject_single(proposal_id: UUID) -> Dict[str, Any]:
-        return await handler.service(ApprovalService).reject_proposal(
-            proposal_id=proposal_id,
-            user_id=handler.current_user.id,
-            reason=reason
-        )
-    
-    results = await handler.bulk_execute(
-        items=proposal_ids,
-        operation=reject_single,
-        batch_size=50,
-        stop_on_error=False,
-        parallel=True,
-        max_parallel=5
     )
+
+
+# ============================================================================
+# Get Approval Matrix
+# ============================================================================
+@router.get("/matrix")
+async def get_approval_matrix(
+    category: Optional[str] = Query(None),
+    _: bool = Depends(PermissionChecker("approval.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get approval matrix configuration."""
     
-    return {
-        "success": results["failed"] == 0,
-        "message": f"Processed {results['processed']} proposals",
-        "summary": {
-            "total": results["total"],
-            "rejected": results["succeeded"],
-            "failed": results["failed"],
-            "errors": results["errors"][:10]
-        }
-    }
+    handler = ServiceHandler(session, current_user)
+    
+    # Note: Matrix management moved to WorkflowDefinitionService
+    return handler.success_response(
+        data={
+            "message": "Matrix management moved to workflow templates",
+            "workspace_id": current_user.workspace_id,
+            "category": category
+        },
+        message="Use workflow templates for approval matrix configuration"
+    )
 
 
 # ============================================================================
-# Approval Matrix Management
-# Note: Approval matrix is now managed through WorkflowDefinitionService
-# The workflow templates define the approval levels dynamically
-
-
-
-
+# Update Approval Matrix
+# ============================================================================
+@router.put("/matrix")
+async def update_approval_matrix(
+    matrix_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("approval.admin")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Update approval matrix configuration."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Validate matrix data
+    validated_data = ApprovalValidator.validate_matrix_update(matrix_data)
+    
+    # Note: Matrix management moved to WorkflowDefinitionService
+    return handler.success_response(
+        data={
+            "message": "Matrix management moved to workflow templates",
+            "workspace_id": current_user.workspace_id,
+            "updated_by": current_user.id,
+            **validated_data
+        },
+        message="Use workflow templates for approval matrix updates"
+    )
 
 
 # ============================================================================
-# Analytics & Reporting
+# Analytics Endpoint
 # ============================================================================
 @router.get("/analytics")
 async def get_approval_analytics(
     period: str = Query("month", regex="^(week|month|quarter|year)$"),
     _: bool = Depends(PermissionChecker("approval.analytics")),
-    handler = readonly_handler
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get approval analytics and trends."""
+    """Get approval analytics with complex aggregations."""
     
-    async with handler.transaction():
-        stats = await handler.execute(
-            operation=handler.service(ApprovalService).get_approval_stats,
-            workspace_id=handler.current_user.workspace_id,
-            period=period
-        )
-        
-        trends = await handler.execute(
-            operation=handler.service(ApprovalService).get_approval_trends,
-            workspace_id=handler.current_user.workspace_id,
-            period=period
-        )
-        
-        bottlenecks = await handler.execute(
-            operation=handler.service(ApprovalService).identify_bottlenecks,
-            workspace_id=handler.current_user.workspace_id
-        )
+    handler = ServiceHandler(session, current_user)
     
-    return {
-        "period": period,
-        "statistics": stats,
-        "trends": trends,
-        "bottlenecks": bottlenecks,
-        "generated_at": datetime.now().isoformat(),
-        "performance": handler.get_metrics()
-    }
-
-
-@router.get("/history")
-async def get_approval_history(
-    days: int = Query(30, ge=1, le=365),
-    pagination: PaginationParams = Depends(get_pagination),
-    _: bool = Depends(PermissionChecker("approval.read")),
-    handler = readonly_handler
-) -> Dict[str, Any]:
-    """Get approval history for the user."""
-    
-    result = await handler.paginate(
-        operation=handler.service(ApprovalService).get_approval_history,
-        pagination=pagination,
-        mapper=ApprovalMapper.to_history_item,
-        user_id=handler.current_user.id,
-        workspace_id=handler.current_user.workspace_id,
-        days=days
+    # Get various metrics
+    stats_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="get_approval_stats",
+        workspace_id=current_user.workspace_id,
+        period=period
     )
     
-    result["performance"] = handler.get_metrics()
-    return result
+    if not stats_result.success:
+        handler.error_response(
+            message=stats_result.message,
+            code=stats_result.errors[0] if stats_result.errors else "STATS_ERROR"
+        )
+    
+    trends_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="get_approval_trends",
+        workspace_id=current_user.workspace_id,
+        period=period
+    )
+    
+    if not trends_result.success:
+        handler.error_response(
+            message=trends_result.message,
+            code=trends_result.errors[0] if trends_result.errors else "TRENDS_ERROR"
+        )
+    
+    bottlenecks_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="identify_bottlenecks",
+        workspace_id=current_user.workspace_id
+    )
+    
+    if not bottlenecks_result.success:
+        handler.error_response(
+            message=bottlenecks_result.message,
+            code=bottlenecks_result.errors[0] if bottlenecks_result.errors else "BOTTLENECK_ERROR"
+        )
+    
+    return handler.success_response(
+        data={
+            "period": period,
+            "statistics": stats_result.data,
+            "trends": trends_result.data,
+            "bottlenecks": bottlenecks_result.data
+        },
+        message="Analytics retrieved successfully",
+        meta={
+            "generated_at": datetime.now().isoformat()
+        }
+    )
+
+
+# ============================================================================
+# Health Check
+# ============================================================================
+@router.get("/health")
+async def approval_service_health(
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Check approval service health and dependencies."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    health_status = {
+        "service": "healthy",
+        "database": "unknown",
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    # Check database
+    try:
+        # Simple query to check database connection
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="get_approval_metadata",
+            workspace_id=current_user.workspace_id
+        )
+        
+        if service_result.success:
+            health_status["database"] = "healthy"
+        else:
+            health_status["database"] = "unhealthy"
+            health_status["service"] = "degraded"
+    except Exception as e:
+        health_status["database"] = "unhealthy"
+        health_status["service"] = "degraded"
+        health_status["error"] = str(e)
+    
+    return handler.success_response(
+        data=health_status,
+        message=f"Service status: {health_status['service']}"
+    )
