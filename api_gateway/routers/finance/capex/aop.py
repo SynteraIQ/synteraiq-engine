@@ -12,8 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import io
 
 from api_gateway.dependencies.service_handler import ServiceHandler
-from api_gateway.dependencies.auth import CurrentUser, get_current_user
-from api_gateway.dependencies.workspace import get_user_default_workspace
+from api_gateway.dependencies.auth import CurrentUser, get_current_user, get_user_default_workspace
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.v1.finance.capex.aop import AOPProjectMetadataResponse
 from api_gateway.validators.finance.capex.aop import AOPValidator
