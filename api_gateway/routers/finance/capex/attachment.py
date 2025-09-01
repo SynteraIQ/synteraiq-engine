@@ -1,7 +1,7 @@
 """
-Attachment Router - Migrated to UnifiedHandler
+Attachment Router - Migrated to ServiceHandler
 
-File serving and attachment management with UnifiedHandler integration.
+File serving and attachment management with ServiceHandler integration.
 """
 
 import os
@@ -11,19 +11,11 @@ from typing import Optional, Dict, Any, List
 from uuid import UUID
 from fastapi import APIRouter, File, UploadFile, Form, Query, Depends, HTTPException
 from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.unified_handler import (
-    UnifiedHandler,
-    PaginationParams,
-    OperationMode,
-    IsolationLevel,
-    get_handler,
-    readonly_handler,
-    transactional_handler,
-    cached_handler,
-    bulk_handler,
-    get_pagination
-)
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.attachment import AttachmentValidator
 from api_gateway.mappers.finance.capex.attachment import AttachmentMapper
 from api_gateway.middleware.authorization import PermissionChecker
@@ -41,28 +33,30 @@ router = APIRouter(prefix="/attachments", tags=["attachments"])
 async def download_attachment(
     attachment_id: UUID,
     _: bool = Depends(PermissionChecker("attachment.read")),
-    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> FileResponse:
     """Download an attachment file."""
     
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).get_attachment_file,
-        operation_name="download_attachment",
-        with_cache=True,
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="get_attachment_file",
         attachment_id=attachment_id,
-        account_id=handler.current_user.account_id,
-        workspace_id=handler.current_user.workspace_id
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
     
-    if not result:
+    if not service_result.success:
         raise HTTPException(
             status_code=404,
             detail={"message": "Attachment not found", "code": "NOT_FOUND"}
         )
     
-    file_path = result.get("file_path")
-    filename = result.get("filename", "attachment")
-    content_type = result.get("content_type", "application/octet-stream")
+    file_path = service_result.data.get("file_path")
+    filename = service_result.data.get("filename", "attachment")
+    content_type = service_result.data.get("content_type", "application/octet-stream")
     
     if not os.path.exists(file_path):
         raise HTTPException(
@@ -84,23 +78,32 @@ async def download_attachment(
 async def get_attachment_info(
     attachment_id: UUID,
     _: bool = Depends(PermissionChecker("attachment.read")),
-    handler: UnifiedHandler = Depends(cached_handler(300))  # 5 minutes cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get attachment metadata without downloading the file."""
     
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).get_attachment_info,
-        operation_name="get_attachment_info",
-        with_cache=True,
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="get_attachment",
         attachment_id=attachment_id,
-        account_id=handler.current_user.account_id,
-        workspace_id=handler.current_user.workspace_id
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
     
-    if not result:
-        return handler.not_found("Attachment", attachment_id)
+    if not service_result.success:
+        handler.error_response(
+            message=f"Attachment {attachment_id} not found",
+            code="NOT_FOUND",
+            status_code=404
+        )
     
-    return AttachmentMapper.to_attachment_info_dict(result)
+    return handler.success_response(
+        data=AttachmentMapper.to_attachment_info_dict(service_result.data),
+        message="Attachment info retrieved"
+    )
 
 
 # ============================================================================
@@ -111,12 +114,17 @@ async def list_attachments(
     entity_type: Optional[str] = Query(None, description="Filter by entity type"),
     entity_id: Optional[UUID] = Query(None, description="Filter by entity ID"),
     file_type: Optional[str] = Query(None, description="Filter by file type"),
-    pagination: PaginationParams = Depends(get_pagination),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("attachment.read")),
-    handler: UnifiedHandler = Depends(cached_handler(60))  # 1 minute cache
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List attachments with pagination and filtering."""
     
+    handler = ServiceHandler(session, current_user)
+    
+    # Build filters
     filters = {}
     if entity_type:
         filters["entity_type"] = entity_type
@@ -125,12 +133,46 @@ async def list_attachments(
     if file_type:
         filters["file_type"] = file_type
     
-    return await handler.paginate(
-        operation=handler.service(AttachmentService).list_attachments,
-        pagination=pagination,
-        mapper=AttachmentMapper.to_attachment_list_item,
-        workspace_id=handler.current_user.workspace_id,
+    # Calculate offset
+    offset = (page - 1) * page_size
+    
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="list_attachments_paginated",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        limit=page_size,
+        offset=offset,
         **filters
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
+        )
+    
+    # Transform items
+    items = []
+    for attachment in service_result.data.get("items", []):
+        items.append(AttachmentMapper.to_attachment_list_item(attachment))
+    
+    total = service_result.data.get("total", 0)
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} attachments",
+        meta={
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            }
+        }
     )
 
 
@@ -145,18 +187,32 @@ async def upload_attachment(
     description: Optional[str] = Form(None),
     category: Optional[str] = Form("document"),
     _: bool = Depends(PermissionChecker("attachment.create")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Upload a new attachment."""
     
+    handler = ServiceHandler(session, current_user)
+    
     # Validate file
     if not file.filename:
-        return handler.error("File must have a filename", "INVALID_FILE", 400)
+        handler.error_response(
+            message="File must have a filename",
+            code="INVALID_FILE",
+            status_code=400
+        )
     
     # Check file size (10MB limit)
     content = await file.read()
     if len(content) > 10 * 1024 * 1024:
-        return handler.error("File size exceeds 10MB limit", "FILE_TOO_LARGE", 400)
+        handler.error_response(
+            message="File size exceeds 10MB limit",
+            code="FILE_TOO_LARGE",
+            status_code=400
+        )
+    
+    # Reset file position for service to read
+    await file.seek(0)
     
     # Validate form data
     form_data = {
@@ -168,26 +224,32 @@ async def upload_attachment(
         "content_type": file.content_type
     }
     
-    is_valid, validated_data, errors = handler.validate(
-        data=form_data,
-        validator=AttachmentValidator.validate_upload_attachment
-    )
+    validated_data = AttachmentValidator.validate_upload_attachment(form_data)
     
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
+    # Upload file with transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=AttachmentService,
+            method_name="upload_attachment",
+            file=file,
+            proposal_id=entity_id if entity_type == "CapExProposal" else None,
+            uploaded_by=current_user.id,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            description=description,
+            category=category
+        )
     
-    # Upload file
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).upload_attachment,
-        operation_name="upload_attachment",
-        with_transaction=True,
-        file_content=content,
-        **validated_data
-    )
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "UPLOAD_ERROR"
+        )
     
-    return handler.success(
-        data=AttachmentMapper.to_attachment_info_dict(result),
-        message="File uploaded successfully"
+    return handler.success_response(
+        data=AttachmentMapper.to_attachment_info_dict(service_result.data),
+        message="File uploaded successfully",
+        status_code=201
     )
 
 
@@ -199,94 +261,82 @@ async def upload_multiple_attachments(
     files: List[UploadFile] = File(...),
     entity_type: str = Form(...),
     entity_id: UUID = Form(...),
-    category: Optional[str] = Form("document"),
     _: bool = Depends(PermissionChecker("attachment.create")),
-    handler: UnifiedHandler = Depends(bulk_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Upload multiple attachments for an entity."""
+    """Upload multiple attachments at once."""
     
-    if len(files) > 20:
-        return handler.error("Too many files. Maximum 20 files allowed.", "TOO_MANY_FILES", 400)
+    handler = ServiceHandler(session, current_user)
     
-    # Process files
-    file_data = []
-    total_size = 0
+    # Validate files
+    if not files:
+        handler.error_response(
+            message="No files provided",
+            code="NO_FILES",
+            status_code=400
+        )
     
-    for file in files:
-        if not file.filename:
-            return handler.error(f"All files must have filenames", "INVALID_FILE", 400)
-        
-        content = await file.read()
-        total_size += len(content)
-        
-        if total_size > 100 * 1024 * 1024:  # 100MB total limit
-            return handler.error("Total file size exceeds 100MB limit", "TOTAL_SIZE_EXCEEDED", 400)
-        
-        file_data.append({
-            "filename": file.filename,
-            "content": content,
-            "content_type": file.content_type,
-            "entity_type": entity_type,
-            "entity_id": str(entity_id),
-            "category": category
-        })
+    if len(files) > 10:
+        handler.error_response(
+            message="Maximum 10 files allowed at once",
+            code="TOO_MANY_FILES",
+            status_code=400
+        )
     
-    # Upload files in bulk
-    results = await handler.bulk_execute(
-        items=file_data,
-        operation=handler.service(AttachmentService).upload_single_attachment,
-        batch_size=5,
-        parallel=True
-    )
+    uploaded = []
+    failed = []
     
-    successful = [r for r in results if r.get("success")]
-    failed = [r for r in results if not r.get("success")]
+    # Process files with transaction
+    async with session.begin():
+        for upload_file in files:
+            if not upload_file.filename:
+                failed.append({
+                    "filename": "unknown",
+                    "error": "File must have a filename"
+                })
+                continue
+            
+            # Check file size
+            content = await upload_file.read()
+            if len(content) > 10 * 1024 * 1024:
+                failed.append({
+                    "filename": upload_file.filename,
+                    "error": "File size exceeds 10MB limit"
+                })
+                continue
+            
+            # Reset file position
+            await upload_file.seek(0)
+            
+            # Upload file
+            service_result = await handler.execute_service(
+                service_class=AttachmentService,
+                method_name="upload_attachment",
+                file=upload_file,
+                proposal_id=entity_id if entity_type == "CapExProposal" else None,
+                uploaded_by=current_user.id,
+                account_id=current_user.account_id,
+                workspace_id=current_user.workspace_id,
+                description=f"Bulk upload: {upload_file.filename}"
+            )
+            
+            if service_result.success:
+                uploaded.append(AttachmentMapper.to_attachment_info_dict(service_result.data))
+            else:
+                failed.append({
+                    "filename": upload_file.filename,
+                    "error": service_result.message
+                })
     
-    return handler.success(
+    return handler.success_response(
         data={
-            "uploaded": len(successful),
-            "failed": len(failed),
-            "attachments": [AttachmentMapper.to_attachment_info_dict(r) for r in successful],
-            "errors": [r.get("error") for r in failed]
+            "uploaded": uploaded,
+            "failed": failed,
+            "total_uploaded": len(uploaded),
+            "total_failed": len(failed)
         },
-        message=f"Uploaded {len(successful)} of {len(files)} files successfully"
-    )
-
-
-# ============================================================================
-# Update Attachment
-# ============================================================================
-@router.patch("/{attachment_id}")
-async def update_attachment(
-    attachment_id: UUID,
-    request_data: Dict[str, Any],
-    _: bool = Depends(PermissionChecker("attachment.update")),
-    handler: UnifiedHandler = Depends(transactional_handler())
-) -> Dict[str, Any]:
-    """Update attachment metadata."""
-    
-    is_valid, validated_data, errors = handler.validate(
-        data=request_data,
-        validator=AttachmentValidator.validate_update_attachment
-    )
-    
-    if not is_valid:
-        return handler.error("Validation failed", "VALIDATION_ERROR", 422)
-    
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).update_attachment,
-        operation_name="update_attachment",
-        with_transaction=True,
-        attachment_id=attachment_id,
-        **validated_data
-    )
-    
-    if not result:
-        return handler.not_found("Attachment", attachment_id)
-    
-    return handler.success(
-        data=AttachmentMapper.to_attachment_info_dict(result),
-        message="Attachment updated successfully"
+        message=f"Uploaded {len(uploaded)} files successfully"
     )
 
 
@@ -296,75 +346,79 @@ async def update_attachment(
 @router.delete("/{attachment_id}")
 async def delete_attachment(
     attachment_id: UUID,
-    permanent: bool = Query(False, description="Permanently delete file from disk"),
     _: bool = Depends(PermissionChecker("attachment.delete")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Delete an attachment."""
     
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).delete_attachment,
-        operation_name="delete_attachment",
-        with_transaction=True,
-        attachment_id=attachment_id,
-        permanent=permanent
-    )
+    handler = ServiceHandler(session, current_user)
     
-    if not result:
-        return handler.not_found("Attachment", attachment_id)
+    # Execute with transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=AttachmentService,
+            method_name="delete_attachment",
+            attachment_id=attachment_id,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            deleted_by=current_user.id
+        )
     
-    return handler.success(
+    if not service_result.success:
+        if "not found" in service_result.message.lower():
+            handler.error_response(
+                message=f"Attachment {attachment_id} not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        else:
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "DELETE_ERROR"
+            )
+    
+    return handler.success_response(
         message="Attachment deleted successfully"
     )
 
 
 # ============================================================================
-# Get Attachment Statistics
+# Get Attachment Analysis (AI Processing)
 # ============================================================================
-@router.get("/statistics/summary")
-async def get_attachment_statistics(
-    entity_type: Optional[str] = Query(None, description="Filter by entity type"),
-    days: int = Query(30, ge=1, le=365, description="Number of days to analyze"),
-    _: bool = Depends(PermissionChecker("attachment.analytics")),
-    handler: UnifiedHandler = Depends(cached_handler(3600))  # 1 hour cache
+@router.get("/{attachment_id}/analysis")
+async def get_attachment_analysis(
+    attachment_id: UUID,
+    _: bool = Depends(PermissionChecker("attachment.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Get attachment statistics and usage metrics."""
+    """Get AI analysis of an attachment."""
     
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).get_attachment_statistics,
-        operation_name="get_attachment_statistics",
-        with_cache=True,
-        workspace_id=handler.current_user.workspace_id,
-        entity_type=entity_type,
-        days=days
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="get_attachment_analysis",
+        attachment_id=attachment_id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
     )
     
-    return handler.success(
-        data=result,
-        message="Statistics retrieved successfully"
-    )
-
-
-# ============================================================================
-# Cleanup Orphaned Attachments
-# ============================================================================
-@router.post("/cleanup/orphaned")
-async def cleanup_orphaned_attachments(
-    dry_run: bool = Query(True, description="Only simulate cleanup without deletion"),
-    _: bool = Depends(PermissionChecker("attachment.admin")),
-    handler: UnifiedHandler = Depends(transactional_handler())
-) -> Dict[str, Any]:
-    """Clean up orphaned attachments that are no longer referenced."""
+    if not service_result.success:
+        if "not found" in service_result.message.lower():
+            handler.error_response(
+                message=f"Attachment {attachment_id} not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        else:
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "ANALYSIS_ERROR"
+            )
     
-    result = await handler.execute(
-        operation=handler.service(AttachmentService).cleanup_orphaned_attachments,
-        operation_name="cleanup_orphaned",
-        with_transaction=not dry_run,
-        workspace_id=handler.current_user.workspace_id,
-        dry_run=dry_run
-    )
-    
-    return handler.success(
-        data=result,
-        message="Cleanup completed successfully" if not dry_run else "Cleanup simulation completed"
+    return handler.success_response(
+        data=service_result.data,
+        message="Analysis retrieved successfully"
     )
