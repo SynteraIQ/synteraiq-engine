@@ -109,7 +109,32 @@ class ApprovalService:
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             
             # Get user roles and permissions for visibility checks
-            user_roles = []  # TODO: Get from user service
+            # Get user roles from the database
+            from sqlalchemy import select
+            from core_platform.entities.core.rbac import UserRole, Role
+            
+            stmt = select(Role.slug).join(UserRole, UserRole.role_id == Role.id).where(
+                UserRole.user_id == user_id,
+                UserRole.account_id == account_id,
+                UserRole.deleted_at.is_(None)
+            )
+            result = await self.session.execute(stmt)
+            user_roles = [row[0] for row in result.fetchall()]
+            
+            # Convert role slugs to simplified role names for approval logic
+            simplified_roles = []
+            for role_slug in user_roles:
+                if role_slug == 'finance-manager':
+                    simplified_roles.append('finance-manager')
+                elif role_slug == 'super-admin':
+                    simplified_roles.append('super-admin')
+                elif role_slug == 'account-admin':
+                    simplified_roles.append('admin')
+                # Add more role mappings as needed
+                else:
+                    simplified_roles.append(role_slug)
+            
+            user_roles = simplified_roles
             user_permissions = ["approval.approve"] if has_permission else []
             
             # Get proposals using proposal service
@@ -1381,3 +1406,306 @@ class ApprovalService:
                 message="Failed to escalate approval",
                 errors=[str(e)]
             )
+
+    async def get_approval_metadata(
+        self,
+        workspace_id: UUID,
+        user_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get comprehensive metadata for approval filtering and analytics.
+        
+        This method encapsulates all business logic for calculating:
+        - Approval statuses, categories, priorities
+        - Unique departments and approvers
+        - Amount ranges and totals
+        - Summary statistics
+        - Workflow levels and statuses
+        
+        Args:
+            workspace_id: Workspace UUID
+            user_id: Optional user filter for personal approvals
+            
+        Returns:
+            ServiceResult containing metadata dictionary
+        """
+        try:
+            logger.info(
+                f"Calculating approval metadata",
+                extra={
+                    'workspace_id': str(workspace_id),
+                    'user_id': str(user_id) if user_id else None,
+                    'operation': 'get_approval_metadata'
+                }
+            )
+            
+            # Get all user approvals for metadata calculation
+            approvals_result = await self.list_user_approvals(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                limit=1000  # Get all for metadata
+            )
+            
+            if not approvals_result.success:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Failed to retrieve approvals for metadata",
+                    errors=approvals_result.errors
+                )
+            
+            # Extract approvals from ServiceResult
+            approvals_data = approvals_result.data.get("items", []) if approvals_result.data else []
+            
+            # Calculate metadata components
+            status_counts = self._calculate_approval_status_counts(approvals_data)
+            statuses = self._format_approval_status_options(status_counts)
+            
+            category_counts = self._calculate_category_counts(approvals_data)
+            categories = self._format_count_options(category_counts, "category")
+            
+            priority_counts = self._calculate_priority_counts(approvals_data)
+            priorities = self._format_count_options(priority_counts, "priority")
+            
+            departments = self._extract_unique_departments(approvals_data)
+            approvers = await self._get_approver_information(approvals_data)
+            
+            amount_range = self._calculate_amount_range(approvals_data)
+            fiscal_years = self._extract_fiscal_years(approvals_data)
+            time_ranges = self._get_approval_time_ranges()
+            
+            approval_levels = self._get_approval_levels()
+            workflow_statuses = self._calculate_workflow_status_counts(approvals_data)
+            
+            # Calculate summary statistics
+            summary = self._calculate_approval_summary(
+                approvals_data,
+                status_counts
+            )
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Approval metadata calculated successfully",
+                data={
+                    "statuses": statuses,
+                    "categories": categories,
+                    "priorities": priorities,
+                    "departments": departments,
+                    "approvers": approvers,
+                    "amount_range": amount_range,
+                    "fiscal_years": fiscal_years,
+                    "time_ranges": time_ranges,
+                    "approval_levels": approval_levels,
+                    "workflow_statuses": workflow_statuses,
+                    "summary": summary
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error calculating approval metadata: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.SERVER_ERROR,
+                message="Failed to calculate approval metadata",
+                errors=[str(e)]
+            )
+
+    # Private helper methods for metadata calculation
+    
+    def _calculate_approval_status_counts(self, approvals: List[Dict]) -> Dict[str, int]:
+        """Calculate counts by approval status."""
+        counts = {}
+        for approval in approvals:
+            status = approval.get('status', 'unknown')
+            counts[status] = counts.get(status, 0) + 1
+        return counts
+    
+    def _format_approval_status_options(self, counts: Dict[str, int]) -> List[Dict[str, Any]]:
+        """Format status counts into UI-friendly options."""
+        status_labels = {
+            'pending': 'Pending',
+            'approved': 'Approved',
+            'rejected': 'Rejected',
+            'on_hold': 'On Hold',
+            'returned': 'Returned',
+            'delegated': 'Delegated',
+            'escalated': 'Escalated',
+            'expired': 'Expired',
+            'cancelled': 'Cancelled'
+        }
+        
+        return [
+            {
+                "value": status,
+                "label": status_labels.get(status, status.title()),
+                "count": count
+            }
+            for status, count in counts.items()
+        ]
+    
+    def _calculate_category_counts(self, approvals: List[Dict]) -> Dict[str, int]:
+        """Calculate counts by proposal category."""
+        counts = {}
+        for approval in approvals:
+            category = approval.get('category', 'unknown')
+            counts[category] = counts.get(category, 0) + 1
+        return counts
+    
+    def _calculate_priority_counts(self, approvals: List[Dict]) -> Dict[str, int]:
+        """Calculate counts by proposal priority."""
+        counts = {}
+        for approval in approvals:
+            priority = approval.get('priority', 'medium')
+            counts[priority] = counts.get(priority, 0) + 1
+        return counts
+    
+    def _format_count_options(self, counts: Dict[str, int], field_type: str) -> List[Dict[str, Any]]:
+        """Format generic count data into UI options."""
+        return [
+            {
+                "value": value,
+                "label": value.title() if value else "Unknown",
+                "count": count
+            }
+            for value, count in counts.items()
+        ]
+    
+    def _extract_unique_departments(self, approvals: List[Dict]) -> List[str]:
+        """Extract unique departments from approvals."""
+        departments = set()
+        for approval in approvals:
+            dept = approval.get('department')
+            if dept:
+                departments.add(dept)
+        return sorted(list(departments))
+    
+    async def _get_approver_information(self, approvals: List[Dict]) -> List[Dict[str, Any]]:
+        """Get unique approver information with roles."""
+        approver_ids = set()
+        for approval in approvals:
+            approver_id = approval.get('assigned_to_id')
+            if approver_id:
+                approver_ids.add(approver_id)
+        
+        approvers = []
+        for approver_id in approver_ids:
+            try:
+                user_info = await self.user_service.get_user_by_id(UUID(approver_id))
+                if user_info:
+                    approvers.append({
+                        "id": approver_id,
+                        "name": f"{user_info.first_name} {user_info.last_name}".strip(),
+                        "email": user_info.email,
+                        "role": getattr(user_info, 'role', 'User'),
+                        "level": 1  # Default level, could be enhanced
+                    })
+            except Exception as e:
+                logger.warning(f"Could not get user info for {approver_id}: {e}")
+                
+        return approvers
+    
+    def _calculate_amount_range(self, approvals: List[Dict]) -> Dict[str, float]:
+        """Calculate min and max amounts from approvals."""
+        amounts = []
+        for approval in approvals:
+            amount = approval.get('amount')
+            if amount:
+                try:
+                    amounts.append(float(amount))
+                except (ValueError, TypeError):
+                    continue
+        
+        if not amounts:
+            return {"min": 0, "max": 0}
+        
+        return {
+            "min": min(amounts),
+            "max": max(amounts)
+        }
+    
+    def _extract_fiscal_years(self, approvals: List[Dict]) -> List[int]:
+        """Extract unique fiscal years from approvals."""
+        years = set()
+        current_year = datetime.now().year
+        
+        # Add current and next year as defaults
+        years.add(current_year)
+        years.add(current_year + 1)
+        
+        # Extract from approval data if available
+        for approval in approvals:
+            submitted_at = approval.get('submitted_at')
+            if submitted_at:
+                try:
+                    if isinstance(submitted_at, str):
+                        year = datetime.fromisoformat(submitted_at.replace('Z', '+00:00')).year
+                    else:
+                        year = submitted_at.year
+                    years.add(year)
+                except (ValueError, TypeError):
+                    continue
+        
+        return sorted(list(years))
+    
+    def _get_approval_time_ranges(self) -> List[Dict[str, str]]:
+        """Get predefined time range options."""
+        return [
+            {"value": "today", "label": "Today"},
+            {"value": "week", "label": "This Week"},
+            {"value": "month", "label": "This Month"},
+            {"value": "quarter", "label": "This Quarter"},
+            {"value": "year", "label": "This Year"},
+            {"value": "custom", "label": "Custom Range"}
+        ]
+    
+    def _get_approval_levels(self) -> List[Dict[str, Any]]:
+        """Get standard approval levels."""
+        return [
+            {"level": 1, "label": "Level 1 - Manager", "role": "manager"},
+            {"level": 2, "label": "Level 2 - Director", "role": "director"},
+            {"level": 3, "label": "Level 3 - VP", "role": "vp"},
+            {"level": 4, "label": "Level 4 - EVP", "role": "evp"},
+            {"level": 5, "label": "Level 5 - CEO", "role": "ceo"}
+        ]
+    
+    def _calculate_workflow_status_counts(self, approvals: List[Dict]) -> List[Dict[str, Any]]:
+        """Calculate workflow status counts."""
+        counts = {}
+        for approval in approvals:
+            workflow_status = approval.get('workflow_status', 'unknown')
+            counts[workflow_status] = counts.get(workflow_status, 0) + 1
+        
+        return [
+            {
+                "value": status,
+                "label": status.title(),
+                "count": count
+            }
+            for status, count in counts.items()
+        ]
+    
+    def _calculate_approval_summary(
+        self, 
+        approvals: List[Dict], 
+        status_counts: Dict[str, int]
+    ) -> Dict[str, Any]:
+        """Calculate summary statistics for approvals."""
+        total = len(approvals)
+        pending = status_counts.get('pending', 0)
+        approved = status_counts.get('approved', 0)
+        rejected = status_counts.get('rejected', 0)
+        
+        approval_rate = (approved / total * 100) if total > 0 else 0
+        
+        # Calculate average approval time (mock for now)
+        avg_approval_time = 48  # hours - could be calculated from actual data
+        
+        return {
+            "total_approvals": total,
+            "pending_approvals": pending,
+            "approved_approvals": approved,
+            "rejected_approvals": rejected,
+            "approval_rate": round(approval_rate, 1),
+            "avg_approval_time_hours": avg_approval_time
+        }

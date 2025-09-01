@@ -137,3 +137,97 @@ class UpdateApprovalRuleRequest(BaseModel):
     conditions: Optional[Dict[str, Any]] = Field(None, description="Rule conditions")
     priority: Optional[int] = Field(None, description="Rule priority")
     is_active: Optional[bool] = Field(None, description="Is rule active")
+
+
+# ============================================================================
+# Response Contracts
+# ============================================================================
+
+class ApprovalMetadataResponse(BaseModel):
+    """Response contract for approval metadata and filter options"""
+    
+    success: bool = Field(default=True, description="Operation success status")
+    message: str = Field(default="Approval metadata retrieved successfully", description="Response message")
+    timestamp: datetime = Field(default_factory=datetime.now, description="Response timestamp")
+    
+    # Filter options
+    statuses: List[Dict[str, Any]] = Field(..., description="Approval status options with counts")
+    categories: List[Dict[str, Any]] = Field(..., description="Proposal category options with counts")
+    priorities: List[Dict[str, Any]] = Field(..., description="Proposal priority options with counts")
+    departments: List[str] = Field(..., description="List of unique department names")
+    approvers: List[Dict[str, Any]] = Field(..., description="Approver information with roles")
+    
+    # Amount ranges
+    amount_range: Dict[str, float] = Field(
+        ..., 
+        description="Min and max proposal amounts"
+    )
+    
+    # Time ranges
+    fiscal_years: List[int] = Field(..., description="Available fiscal years")
+    time_ranges: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description="Predefined time range filters"
+    )
+    
+    # Workflow information  
+    approval_levels: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Available approval levels"
+    )
+    
+    workflow_statuses: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Workflow execution statuses"
+    )
+    
+    # Summary statistics
+    summary: Dict[str, Any] = Field(
+        ...,
+        description="Summary statistics for approvals"
+    )
+    
+    class Config:
+        title = "Approval Metadata Response"
+        description = "Metadata for filtering and displaying approvals"
+        json_schema_extra = {
+            "example": {
+                "success": True,
+                "message": "Approval metadata retrieved successfully",
+                "statuses": [
+                    {"value": "pending", "label": "Pending", "count": 25},
+                    {"value": "approved", "label": "Approved", "count": 150},
+                    {"value": "rejected", "label": "Rejected", "count": 5}
+                ],
+                "categories": [
+                    {"value": "budgeted", "label": "Budgeted", "count": 100},
+                    {"value": "unbudgeted", "label": "Unbudgeted", "count": 80}
+                ],
+                "priorities": [
+                    {"value": "high", "label": "High", "count": 20},
+                    {"value": "medium", "label": "Medium", "count": 120},
+                    {"value": "low", "label": "Low", "count": 40}
+                ],
+                "departments": ["Engineering", "Operations", "Finance", "HR"],
+                "approvers": [
+                    {"id": "123", "name": "John Smith", "role": "Manager", "level": 1},
+                    {"id": "456", "name": "Jane Doe", "role": "Director", "level": 2}
+                ],
+                "amount_range": {"min": 1000, "max": 5000000},
+                "fiscal_years": [2024, 2025, 2026],
+                "approval_levels": [
+                    {"level": 1, "label": "Manager Approval", "role": "manager"},
+                    {"level": 2, "label": "Director Approval", "role": "director"}
+                ],
+                "workflow_statuses": [
+                    {"value": "running", "label": "Running", "count": 30},
+                    {"value": "completed", "label": "Completed", "count": 145}
+                ],
+                "summary": {
+                    "total_approvals": 180,
+                    "pending_approvals": 25,
+                    "avg_approval_time_hours": 48,
+                    "approval_rate": 96.7
+                }
+            }
+        }

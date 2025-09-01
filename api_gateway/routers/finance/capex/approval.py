@@ -299,6 +299,88 @@ async def bulk_approve_proposals(
 
 
 # ============================================================================
+# Hold Proposal
+# ============================================================================
+@router.post("/{proposal_id}/hold")
+async def hold_proposal(
+    proposal_id: UUID,
+    reason: Optional[str] = Body(None, description="Reason for hold"),
+    _: bool = Depends(PermissionChecker("proposal.approve")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Put a proposal on hold."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Execute hold operation in transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="hold_proposal",
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=reason
+        )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Proposal put on hold",
+        meta={
+            "proposal_id": str(proposal_id),
+            "held_at": datetime.now().isoformat()
+        }
+    )
+
+
+# ============================================================================
+# Release Proposal
+# ============================================================================
+@router.post("/{proposal_id}/release")
+async def release_proposal(
+    proposal_id: UUID,
+    reason: Optional[str] = Body(None, description="Reason for release"),
+    _: bool = Depends(PermissionChecker("proposal.approve")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Release a proposal from hold."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Execute release operation in transaction
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="release_proposal",
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=reason
+        )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Proposal released from hold",
+        meta={
+            "proposal_id": str(proposal_id),
+            "released_at": datetime.now().isoformat()
+        }
+    )
+
+
+# ============================================================================
 # Get Approval History
 # ============================================================================
 @router.get("/history")
@@ -527,6 +609,41 @@ async def get_approval_analytics(
         message="Analytics retrieved successfully",
         meta={
             "generated_at": datetime.now().isoformat()
+        }
+    )
+
+
+# ============================================================================
+# Metadata Endpoint
+# ============================================================================
+@router.get("/metadata")
+async def get_approval_metadata(
+    _: bool = Depends(PermissionChecker("approval.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get approval metadata including filter options and summary statistics."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="get_approval_metadata",
+        workspace_id=current_user.workspace_id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Approval metadata retrieved successfully",
+        meta={
+            "generated_at": datetime.now().isoformat(),
+            "workspace_id": str(current_user.workspace_id)
         }
     )
 
