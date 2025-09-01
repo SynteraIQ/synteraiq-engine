@@ -59,7 +59,7 @@ class AutoFillRequest(BaseRequest):
     class Config:
         title = "AutoFill Request Contract"
         description = "Data contract for auto-fill API requests"
-        schema_extra = {
+        json_schema_extra = {
             "examples": [
                 {
                     "proposal_type": "budgeted",
@@ -193,7 +193,7 @@ class AutoFillResponse(BaseRequest):
     class Config:
         title = "AutoFill Response"
         description = "Flattened data contract for auto-fill API responses"
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "proposal_number": "CAPEX-2025-001",
                 "project_name": "Data Center Expansion",

@@ -165,7 +165,7 @@ class CreateAOPProjectRequest(BaseRequest):
     class Config:
         title = "Create AOP Project"
         description = "Contract for creating AOP project with year allocations"
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "name": "IT Infrastructure Upgrade",
                 "description": "Upgrade data center infrastructure",
@@ -626,7 +626,7 @@ class AOPUploadHistoryListResponse(BaseRequest):
     class Config:
         title = "AOP Upload History List"
         description = "Paginated list of upload history"
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "success": True,
                 "history": [

@@ -23,7 +23,7 @@ class CreateWorkflowDefinitionRequest(BaseRequest):
     """Request to create a workflow definition"""
     name: str = Field(..., description="Workflow name")
     description: Optional[str] = Field(None, description="Workflow description")
-    schema_json: Dict[str, Any] = Field(..., description="Workflow schema definition")
+    workflow_schema: Dict[str, Any] = Field(..., description="Workflow schema definition")
     category: Optional[str] = Field(None, description="Workflow category")
     tags: Optional[List[str]] = Field(default_factory=list, description="Workflow tags")
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
@@ -37,7 +37,7 @@ class UpdateWorkflowDefinitionRequest(BaseRequest):
     """Request to update a workflow definition"""
     name: Optional[str] = Field(None, description="Workflow name")
     description: Optional[str] = Field(None, description="Workflow description")
-    schema_json: Optional[Dict[str, Any]] = Field(None, description="Workflow schema definition")
+    workflow_schema: Optional[Dict[str, Any]] = Field(None, description="Workflow schema definition")
     category: Optional[str] = Field(None, description="Workflow category")
     tags: Optional[List[str]] = Field(None, description="Workflow tags")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
@@ -70,7 +70,7 @@ class WorkflowDefinitionResponse(BaseResponse):
     slug: str
     description: Optional[str]
     status: WorkflowDefinitionStatus
-    schema_json: Dict[str, Any]
+    workflow_schema: Dict[str, Any]
     category: Optional[str]
     tags: List[str]
     requires_dop: bool

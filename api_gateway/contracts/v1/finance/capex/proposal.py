@@ -263,7 +263,7 @@ class CreateProposalRequest(BaseRequest):
     class Config:
         title = "Create Proposal Request"
         description = "Contract for creating new CapEx proposals"
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "name": "Data Center Expansion Phase 2",
                 "description": "Expand data center capacity to support growing demand",
