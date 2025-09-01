@@ -6,19 +6,24 @@ Annual Operating Plan router with ServiceHandler integration.
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends, HTTPException
+from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 import io
 
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.workspace import get_user_default_workspace
 from core_platform.db.async_session import get_async_session
+from api_gateway.contracts.v1.finance.capex.aop import AOPProjectMetadataResponse
 from api_gateway.validators.finance.capex.aop import AOPValidator
 from api_gateway.mappers.finance.capex.aop import AOPMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from core_platform.utils.logging import get_logger
 
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/aop", tags=["AOP"])
 
@@ -26,7 +31,7 @@ router = APIRouter(prefix="/aop", tags=["AOP"])
 # ============================================================================
 # List AOP Projects
 # ============================================================================
-@router.get("")
+@router.get("/projects")
 async def list_aop_projects(
     search: Optional[str] = Query(None, description="Search term"),
     status: Optional[str] = Query(None, description="Filter by status"),
@@ -38,12 +43,12 @@ async def list_aop_projects(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List AOP projects with pagination and filtering."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Calculate offset
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="list_projects",
@@ -55,21 +60,21 @@ async def list_aop_projects(
         limit=page_size,
         offset=offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
-    
+
     # Transform items
     items = []
     for project in service_result.data.get("items", []):
         items.append(AOPMapper.to_project_list_item(project))
-    
+
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} AOP projects",
@@ -89,7 +94,7 @@ async def list_aop_projects(
 # ============================================================================
 # Get AOP Project
 # ============================================================================
-@router.get("/{project_id}")
+@router.get("/projects/{project_id}")
 async def get_aop_project(
     project_id: UUID,
     include_years: bool = Query(True, description="Include year allocations"),
@@ -98,16 +103,16 @@ async def get_aop_project(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get AOP project details with year allocations."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_project",
         project_id=project_id,
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -120,7 +125,7 @@ async def get_aop_project(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
-    
+
     return handler.success_response(
         data=AOPMapper.to_project_detail_dict(service_result.data),
         message="AOP project retrieved successfully"
@@ -138,12 +143,12 @@ async def create_aop_project(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new AOP project with year allocations."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate input
     validated_data = AOPValidator.validate_create_project(request_data)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -154,13 +159,13 @@ async def create_aop_project(
             project_data=validated_data,
             user_id=current_user.id
         )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
-    
+
     return handler.success_response(
         data=AOPMapper.to_project_detail_dict(service_result.data),
         message="AOP project created successfully",
@@ -180,12 +185,12 @@ async def update_aop_project(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update AOP project and year allocations."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate input
     validated_data = AOPValidator.validate_update_project(request_data)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -196,7 +201,7 @@ async def update_aop_project(
             update_data=validated_data,
             user_id=current_user.id
         )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -209,7 +214,7 @@ async def update_aop_project(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR"
             )
-    
+
     return handler.success_response(
         data=AOPMapper.to_project_detail_dict(service_result.data),
         message="AOP project updated successfully"
@@ -227,9 +232,9 @@ async def delete_aop_project(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Soft delete an AOP project."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -239,7 +244,7 @@ async def delete_aop_project(
             account_id=current_user.account_id,
             user_id=current_user.id
         )
-    
+
     if not service_result.success:
         if "not found" in service_result.message.lower():
             handler.error_response(
@@ -252,7 +257,7 @@ async def delete_aop_project(
                 message=service_result.message,
                 code=service_result.errors[0] if service_result.errors else "DELETE_ERROR"
             )
-    
+
     return handler.success_response(
         message="AOP project deleted successfully"
     )
@@ -270,9 +275,9 @@ async def import_aop_projects(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Import AOP projects from Excel/CSV file."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Validate file
     if not file.filename.endswith(('.xlsx', '.csv')):
         handler.error_response(
@@ -280,10 +285,10 @@ async def import_aop_projects(
             code="INVALID_FILE_FORMAT",
             status_code=400
         )
-    
+
     # Read file content
     file_content = await file.read()
-    
+
     # Execute with transaction if not validate_only
     if validate_only:
         service_result = await handler.execute_service(
@@ -305,13 +310,13 @@ async def import_aop_projects(
                 workspace_id=current_user.workspace_id,
                 user_id=current_user.id
             )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "IMPORT_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Import completed successfully" if not validate_only else "Validation completed"
@@ -331,9 +336,9 @@ async def export_aop_projects(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> StreamingResponse:
     """Export AOP projects to Excel/CSV."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=AOPUploadService,
         method_name="export_projects_to_file",
@@ -343,7 +348,7 @@ async def export_aop_projects(
         year=year,
         status=status
     )
-    
+
     if not service_result.success:
         raise HTTPException(
             status_code=500,
@@ -352,13 +357,13 @@ async def export_aop_projects(
                 "code": service_result.errors[0] if service_result.errors else "EXPORT_ERROR"
             }
         )
-    
+
     # Get file content and metadata
     file_content = service_result.data.get("content")
     filename = service_result.data.get("filename", f"aop_export.{format}")
-    content_type = service_result.data.get("content_type", 
+    content_type = service_result.data.get("content_type",
                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if format == "xlsx" else "text/csv")
-    
+
     # Return as streaming response
     return StreamingResponse(
         io.BytesIO(file_content),
@@ -381,12 +386,12 @@ async def get_upload_history(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get history of AOP file uploads."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Calculate offset
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=AOPUploadService,
         method_name="get_upload_history",
@@ -395,17 +400,17 @@ async def get_upload_history(
         limit=page_size,
         offset=offset
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
         )
-    
+
     uploads = service_result.data.get("uploads", [])
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    
+
     return handler.success_response(
         data=uploads,
         message=f"Found {len(uploads)} upload records",
@@ -433,9 +438,9 @@ async def get_aop_statistics(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get AOP statistics and summary."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_project_statistics",
@@ -443,18 +448,87 @@ async def get_aop_statistics(
         workspace_id=current_user.workspace_id,
         year=year
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "STATS_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Statistics retrieved successfully"
     )
 
+@router.get(
+    "/metadata",
+    response_model=AOPProjectMetadataResponse,
+    summary="Get Project Metadata",
+    description="Get comprehensive metadata for project filtering and display. Requires AOP read permission.",
+    dependencies=[Depends(PermissionChecker("aop.read"))]
+)
+async def get_project_metadata(
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> AOPProjectMetadataResponse:
+    """
+    Get comprehensive metadata for project filtering including departments,
+    statuses, types, natures, priorities, budget ranges, and summary statistics.
+
+    Args:
+        current_user: Current authenticated user
+        session: Database session
+
+    Returns:
+        Project metadata with filter options and summary
+
+    Raises:
+        401: If not authenticated
+        403: If no account associated
+    """
+    # Get user's default workspace
+    workspace_id = await get_user_default_workspace(current_user, session)
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User has no workspace access"
+        )
+
+    # Initialize service
+    service = AOPProjectService(session)
+
+    # Call service method to get metadata (all business logic is in the service)
+    result = await service.get_project_metadata(
+        account_id=current_user.account_id,
+        workspace_id=workspace_id
+    )
+
+    # Handle service result
+    if not result.success:
+        logger.error(f"Failed to get project metadata: {result.message}")
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": result.message,
+                "errors": result.errors
+            }
+        )
+
+    # Extract data from ServiceResult
+    metadata = result.data
+
+    # Return response using the contract model
+    return AOPProjectMetadataResponse(
+        departments=metadata.get("departments", []),
+        statuses=metadata.get("statuses", []),
+        types=metadata.get("types", []),
+        natures=metadata.get("natures", []),
+        priorities=metadata.get("priorities", []),
+        budget_range=metadata.get("budget_range", {"min": 0, "max": 0}),
+        fiscal_years=metadata.get("fiscal_years", []),
+        time_ranges=metadata.get("time_ranges", []),
+        summary=metadata.get("summary", {})
+    )
 
 # ============================================================================
 # Bulk Update AOP Projects
@@ -467,26 +541,26 @@ async def bulk_update_aop_projects(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Bulk update multiple AOP projects."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     if not updates:
         handler.error_response(
             message="No updates provided",
             code="NO_UPDATES",
             status_code=400
         )
-    
+
     if len(updates) > 100:
         handler.error_response(
             message="Maximum 100 projects can be updated at once",
             code="TOO_MANY_UPDATES",
             status_code=400
         )
-    
+
     successful = []
     failed = []
-    
+
     # Process updates with transaction
     async with session.begin():
         for update_data in updates:
@@ -497,7 +571,7 @@ async def bulk_update_aop_projects(
                     "error": "project_id is required"
                 })
                 continue
-            
+
             # Validate update data
             try:
                 validated_data = AOPValidator.validate_update_project(update_data)
@@ -507,7 +581,7 @@ async def bulk_update_aop_projects(
                     "error": str(e)
                 })
                 continue
-            
+
             # Update project
             service_result = await handler.execute_service(
                 service_class=AOPProjectService,
@@ -517,7 +591,7 @@ async def bulk_update_aop_projects(
                 update_data=validated_data,
                 user_id=current_user.id
             )
-            
+
             if service_result.success:
                 successful.append({
                     "project_id": str(project_id),
@@ -528,7 +602,7 @@ async def bulk_update_aop_projects(
                     "project_id": str(project_id),
                     "error": service_result.message
                 })
-    
+
     return handler.success_response(
         data={
             "successful": successful,
@@ -538,3 +612,5 @@ async def bulk_update_aop_projects(
         },
         message=f"Updated {len(successful)} projects successfully"
     )
+
+
