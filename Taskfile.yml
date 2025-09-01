@@ -10,11 +10,36 @@ tasks:
     desc: "Start development server (type checks, validates imports, auto-runs migrations)"
     deps: [services:up, compile]
     cmds:
+      - |
+        # Check if virtual environment exists
+        if [ ! -d "venv" ] || [ ! -f "venv/bin/python" ]; then
+          echo "❌ Virtual environment not found!"
+          echo ""
+          echo "Please run setup first:"
+          echo "  task setup"
+          echo ""
+          echo "Or if you need a completely fresh environment:"
+          echo "  task setup:fresh"
+          echo ""
+          exit 1
+        fi
+        
+        # Check if requirements are installed
+        if ! ./venv/bin/python -c "import fastapi" 2>/dev/null; then
+          echo "❌ Dependencies not installed or venv is broken!"
+          echo ""
+          echo "Please run setup to fix:"
+          echo "  task setup"
+          echo ""
+          exit 1
+        fi
       - docker compose exec -T postgres createdb -U postgres {{.PROJECT_NAME}} 2>/dev/null || true
       - |
         echo "🚀 Starting API Gateway..."
         echo "📚 Docs: http://localhost:8000/docs"
         echo "🔐 Test: test@example.com / Test@123"
+        echo "🐍 Python: $(./venv/bin/python --version)"
+        echo ""
         ./venv/bin/python run_api_gateway.py
   
   compile:
@@ -219,21 +244,119 @@ tasks:
     silent: false
 
   setup:
-    desc: "Initial project setup"
+    desc: "Initial project setup with automatic Python version detection"
     cmds:
-      - python3 -m venv venv || true
-      - ./venv/bin/pip install --upgrade pip
-      - ./venv/bin/pip install -r requirements.txt
+      - |
+        echo "🐍 Setting up SynteraIQ Engine development environment..."
+        echo ""
+        
+        # Remove existing venv if it exists
+        if [ -d "venv" ]; then
+          echo "🧹 Removing existing virtual environment..."
+          rm -rf venv
+        fi
+        
+        # Function to check Python version compatibility
+        check_python_version() {
+          VERSION=$($1 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null)
+          if [ $? -eq 0 ]; then
+            MAJOR=$(echo $VERSION | cut -d. -f1)
+            MINOR=$(echo $VERSION | cut -d. -f2)
+            if [ "$MAJOR" -eq 3 ] && [ "$MINOR" -ge 10 ]; then
+              return 0
+            fi
+          fi
+          return 1
+        }
+        
+        # Try to find compatible Python version
+        PYTHON_CMD=""
+        for cmd in python3.13 python3.12 python3.11 python3.10 python3; do
+          if command -v $cmd >/dev/null 2>&1; then
+            if check_python_version $cmd; then
+              PYTHON_CMD=$cmd
+              VERSION=$($cmd -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")
+              echo "✅ Found compatible Python: $cmd ($VERSION)"
+              break
+            else
+              VERSION=$($cmd -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>/dev/null || echo "unknown")
+              echo "⚠️  Skipping $cmd ($VERSION) - requires Python 3.10+"
+            fi
+          fi
+        done
+        
+        if [ -z "$PYTHON_CMD" ]; then
+          echo "❌ ERROR: No compatible Python version found!"
+          echo ""
+          echo "This project requires Python 3.10 or higher due to dependency requirements."
+          echo ""
+          echo "Please install Python 3.10+ and try again:"
+          echo "  # Ubuntu/Debian:"
+          echo "  sudo apt update && sudo apt install python3.11 python3.11-venv python3.11-dev"
+          echo ""
+          echo "  # CentOS/RHEL/Fedora:"
+          echo "  sudo dnf install python3.11 python3.11-devel"
+          echo ""
+          echo "  # macOS:"
+          echo "  brew install python@3.11"
+          echo ""
+          exit 1
+        fi
+        
+        # Create virtual environment
+        echo ""
+        echo "📦 Creating virtual environment with $PYTHON_CMD..."
+        $PYTHON_CMD -m venv venv
+        
+        # Activate and upgrade pip
+        echo "📦 Upgrading pip, setuptools, and wheel..."
+        ./venv/bin/pip install --upgrade pip setuptools wheel
+        
+        # Install dependencies
+        echo "📦 Installing dependencies from requirements.txt..."
+        echo "    (This may take a few minutes...)"
+        ./venv/bin/pip install -r requirements.txt
+        
+        echo ""
+        echo "🐍 Python Environment Summary:"
+        echo "  Python: $($PYTHON_CMD --version)"
+        echo "  Virtual Env: $(./venv/bin/python --version)"
+        echo "  Pip: $(./venv/bin/pip --version | cut -d' ' -f2)"
+        echo ""
       - task: services:up
-      - echo "✅ Setup complete! Run 'task dev' to start."
+      - |
+        echo "✅ Setup complete!"
+        echo ""
+        echo "Next steps:"
+        echo "  1. Copy and configure environment: cp .env.example .env"
+        echo "  2. Start development server: task dev"
+        echo ""
+        echo "For troubleshooting, see SETUP_GUIDE.md"
+
+  setup:fresh:
+    desc: "Complete fresh setup - removes venv, data, and reinstalls everything"
+    cmds:
+      - |
+        echo "🧹 Performing complete fresh setup..."
+        echo "   This will remove virtual environment and all data!"
+        echo ""
+      - task: down
+      - docker compose down -v
+      - |
+        if [ -d "venv" ]; then
+          echo "🧹 Removing virtual environment..."
+          rm -rf venv
+        fi
+      - task: setup
+      - echo "✅ Fresh setup complete! Virtual environment recreated and services started."
 
   fresh:
-    desc: "Fresh start - removes all data"
+    desc: "Fresh start - removes all data but keeps venv"
     cmds:
       - task: down
       - docker compose down -v
       - task: services:up
-      - echo "✅ Fresh setup complete! Run 'task dev' to start."
+      - echo "✅ Fresh data setup complete! Run 'task dev' to start."
 
   # Docker services
   services:up:
