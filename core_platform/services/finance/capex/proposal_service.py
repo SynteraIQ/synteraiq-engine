@@ -1511,20 +1511,15 @@ class CapExProposalService(BaseService):
                 attachment_counts[p.id] = 0
                 sow_flags[p.id] = False
         
-        # Financial calculations
+        # Financial data (use entity computed properties)
         financial_data = {}
         for p in proposals:
-            capex_amount = p.amount if p.amount else 0
-            opex_amount = getattr(p, 'opex_amount', 0) or 0
-            total_cost = capex_amount + opex_amount
-            
             financial_data[p.id] = {
-                'capex_amount': capex_amount,
-                'opex_amount': opex_amount,
-                'total_cost': total_cost,
-                'currency': getattr(p, 'currency', 'INR') or 'INR',
-                'exchange_rate': getattr(p, 'exchange_rate', 1.0) or 1.0,
-                'amount_inr': getattr(p, 'amount_inr', capex_amount) or capex_amount
+                'amount': float(p.amount) if p.amount else 0.0,
+                'capex_amount': float(p.total_capex) if hasattr(p, 'total_capex') else float(p.amount or 0),
+                'opex_amount': float(p.total_opex) if hasattr(p, 'total_opex') else 0.0,
+                'total_cost': float(p.total_cost) if hasattr(p, 'total_cost') else float(p.amount or 0),
+                'currency': 'INR',  # Default currency for MVP - TODO: Get from account config
             }
         
         # Business logic flags
