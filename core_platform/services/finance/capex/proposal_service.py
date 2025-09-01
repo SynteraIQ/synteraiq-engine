@@ -25,6 +25,7 @@ from core_platform.repositories.workflow import WorkflowRunRepository
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.core.user_service import UserService
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import (
     get_logger, 
@@ -1500,48 +1501,25 @@ class CapExProposalService(BaseService):
             if p.aop_project_id:
                 aop_project_ids.add(p.aop_project_id)
         
-        # Additional IDs from attachments
+        # Attachment counts (simple aggregation)
         attachment_counts = {}
-        sow_flags = {}
         for p in proposals:
-            if p.attachments:
-                attachment_counts[p.id] = len(p.attachments)
-                sow_flags[p.id] = self._detect_sow_in_attachments(p.attachments)
-            else:
-                attachment_counts[p.id] = 0
-                sow_flags[p.id] = False
+            attachment_counts[p.id] = len(p.attachments) if p.attachments else 0
         
-        # Financial data (use entity computed properties)
-        financial_data = {}
-        for p in proposals:
-            financial_data[p.id] = {
-                'amount': float(p.amount) if p.amount else 0.0,
-                'capex_amount': float(p.total_capex) if hasattr(p, 'total_capex') else float(p.amount or 0),
-                'opex_amount': float(p.total_opex) if hasattr(p, 'total_opex') else 0.0,
-                'total_cost': float(p.total_cost) if hasattr(p, 'total_cost') else float(p.amount or 0),
-                'currency': 'INR',  # Default currency for MVP - TODO: Get from account config
-            }
         
-        # Business logic flags
-        business_flags = {}
-        for p in proposals:
-            business_flags[p.id] = {
-                'is_budgeted': p.category == 'budgeted',
-                'is_draft': p.status == 'draft',
-                'is_submitted': p.status in ['submitted', 'pending_approval'],
-                'is_approved': p.status == 'approved',
-                'is_rejected': p.status == 'rejected',
-                'has_estimate': (p.amount and p.amount > 0),
-                'priority_level': p.priority if p.priority else 'medium',
-                'is_locked': getattr(p, 'is_locked', False),
-                'fiscal_year': getattr(p, 'fiscal_year', None)
-            }
         
         # ========================================
         # Batch fetch all required data
         # ========================================
         workflow_runs_map = await self._get_workflow_runs_batch(proposal_ids)
-        users_map = await self._get_users_batch(list(user_ids)) if user_ids else {}
+        
+        # Fetch users using UserService batch method
+        users_map = {}
+        if user_ids:
+            user_service = UserService(self.session)
+            user_result = await user_service.get_users_batch(list(user_ids))
+            if user_result.success:
+                users_map = user_result.data
         
         # Process workflow progress for all runs
         workflow_progress_map = {}
@@ -1572,9 +1550,6 @@ class CapExProposalService(BaseService):
             elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
                 department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
             
-            # Get pre-calculated data
-            financial = financial_data[proposal.id]
-            flags = business_flags[proposal.id]
             
             # Build enriched data using pre-calculated values
             enriched = {
@@ -1599,49 +1574,13 @@ class CapExProposalService(BaseService):
                 'tat_days': tat_days_map.get(proposal.id),
                 'is_overdue': self._is_proposal_overdue(workflow_run) if workflow_run else False,
                 
-                # Financial data (pre-calculated)
-                **financial,
-                
-                # Business flags (pre-calculated)
-                **flags,
-                
-                # Attachment data (pre-calculated)
+                # Attachment data
                 'attachment_count': attachment_counts[proposal.id],
-                'has_sow': sow_flags[proposal.id],
-                
-                # Computed fields
-                'display_status': self._get_display_status(proposal),
-                'status_color': self._get_status_color(proposal.status),
-                'urgency_score': self._calculate_urgency_score(proposal, workflow_run),
             }
             
             enriched_proposals.append(enriched)
         
         return enriched_proposals
-    
-    async def _get_users_batch(self, user_ids: List[UUID]) -> Dict[UUID, User]:
-        """
-        Batch fetch users by IDs.
-        
-        Args:
-            user_ids: List of user IDs to fetch
-            
-        Returns:
-            Dictionary mapping user ID to User entity
-        """
-        if not user_ids:
-            return {}
-        
-        try:
-            stmt = select(User).where(User.id.in_(user_ids))
-            result = await self.session.execute(stmt)
-            users = result.scalars().all()
-            
-            return {user.id: user for user in users}
-            
-        except Exception as e:
-            logger.warning(f"Error fetching users batch: {e}")
-            return {}
     
     # Helper methods for list_proposals enrichment
     
@@ -1764,35 +1703,35 @@ class CapExProposalService(BaseService):
             logger.warning(f"Error calculating TAT: {e}")
             return None
     
-    def _detect_sow_in_attachments(self, attachments: Optional[List[Any]]) -> bool:
-        """Detect if any attachment is likely a Statement of Work (SOW)."""
-        if not attachments:
-            return False
-        
-        try:
-            sow_keywords = ['sow', 'statement of work', 'work statement', 'scope of work']
-            
-            for attachment in attachments:
-                filename = attachment.filename.lower() if attachment.filename else ''
-                description = attachment.description.lower() if hasattr(attachment, 'description') and attachment.description else ''
-                
-                # Check filename and description for SOW keywords
-                for keyword in sow_keywords:
-                    if keyword in filename or keyword in description:
-                        return True
-            
-            return False
-            
-        except Exception as e:
-            logger.warning(f"Error detecting SOW: {e}")
-            return False
     
-    def _get_user_display_name(self, user: Optional[User]) -> Optional[str]:
-        """Get user display name (full name or email fallback)."""
+    def _get_user_display_name(self, user: Optional[Union[User, Dict[str, Any]]]) -> Optional[str]:
+        """Get user display name (full name or email fallback) from User entity or dict."""
         if not user:
             return None
         
         try:
+            # Handle dict data (from UserService batch method)
+            if isinstance(user, dict):
+                # Try display_name first (computed in UserService)
+                if user.get('display_name'):
+                    return user['display_name']
+                
+                # Try full_name
+                if user.get('full_name'):
+                    return user['full_name']
+                
+                # Try first + last name
+                first_name = user.get('first_name')
+                last_name = user.get('last_name')
+                if first_name and last_name:
+                    return f"{first_name} {last_name}"
+                elif first_name:
+                    return first_name
+                
+                # Fallback to email
+                return user.get('email', 'Unknown User')
+            
+            # Handle User entity (legacy support)
             # Try full name first
             if hasattr(user, 'full_name') and user.full_name:
                 return user.full_name
@@ -1931,82 +1870,4 @@ class CapExProposalService(BaseService):
             logger.error(f"Failed to get proposals for approval: {e}", exc_info=True)
             return []
     
-    # ========================================
-    # UI Display Helper Methods
-    # ========================================
     
-    def _get_display_status(self, proposal: CapExProposal) -> str:
-        """Get user-friendly display status."""
-        status_map = {
-            'draft': 'Draft',
-            'submitted': 'Under Review',
-            'pending_approval': 'Pending Approval',
-            'approved': 'Approved',
-            'rejected': 'Rejected',
-            'on_hold': 'On Hold',
-            'cancelled': 'Cancelled'
-        }
-        return status_map.get(proposal.status, proposal.status.title() if proposal.status else 'Unknown')
-    
-    def _get_status_color(self, status: Optional[str]) -> str:
-        """Get color code for status display."""
-        color_map = {
-            'draft': 'gray',
-            'submitted': 'blue',
-            'pending_approval': 'orange', 
-            'approved': 'green',
-            'rejected': 'red',
-            'on_hold': 'yellow',
-            'cancelled': 'gray'
-        }
-        return color_map.get(status, 'gray')
-    
-    def _calculate_urgency_score(self, proposal: CapExProposal, workflow_run: Optional[WorkflowRun]) -> int:
-        """Calculate urgency score (0-100) based on multiple factors."""
-        try:
-            score = 0
-            
-            # Priority weight (30 points max)
-            priority_scores = {'low': 10, 'medium': 20, 'high': 25, 'critical': 30}
-            score += priority_scores.get(proposal.priority, 15)
-            
-            # Amount weight (25 points max)
-            if proposal.amount:
-                if proposal.amount >= 10000000:  # 10M+
-                    score += 25
-                elif proposal.amount >= 5000000:  # 5M+
-                    score += 20
-                elif proposal.amount >= 1000000:  # 1M+
-                    score += 15
-                else:
-                    score += 10
-            
-            # Time factor (25 points max)
-            if workflow_run and workflow_run.created_at:
-                from datetime import datetime, timezone
-                age_days = (datetime.now(timezone.utc) - workflow_run.created_at).days
-                if age_days >= 7:
-                    score += 25  # Overdue
-                elif age_days >= 5:
-                    score += 20  # Near deadline
-                elif age_days >= 3:
-                    score += 15  # Some urgency
-                else:
-                    score += 10  # New
-            
-            # Status factor (20 points max)
-            status_scores = {
-                'pending_approval': 20,
-                'submitted': 15,
-                'draft': 5,
-                'approved': 0,
-                'rejected': 0,
-                'cancelled': 0
-            }
-            score += status_scores.get(proposal.status, 10)
-            
-            return min(score, 100)  # Cap at 100
-            
-        except Exception as e:
-            logger.warning(f"Error calculating urgency score: {e}")
-            return 50  # Default medium urgency

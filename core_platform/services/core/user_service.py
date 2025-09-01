@@ -1749,6 +1749,58 @@ class UserService(BaseService):
                     logger.info(f"Password changed for user: {user_id}")
                     return True
     
+    # ---------- Batch Operations ----------
+    
+    async def get_users_batch(self, user_ids: List[UUID]) -> ServiceResult[Dict[UUID, Dict[str, Any]]]:
+        """
+        Batch fetch users by IDs for efficient enrichment operations.
+        
+        Args:
+            user_ids: List of user IDs to fetch
+            
+        Returns:
+            ServiceResult with dictionary mapping user ID to user data
+        """
+        if not user_ids:
+            return ServiceResult.success(data={})
+        
+        try:
+            from sqlalchemy import select
+            from core_platform.entities.core.user import User
+            
+            logger.info(f"Batch fetching {len(user_ids)} users")
+            
+            stmt = select(User).where(User.id.in_(user_ids))
+            result = await self.session.execute(stmt)
+            users = result.scalars().all()
+            
+            # Convert to dictionary with user data
+            users_dict = {}
+            for user in users:
+                users_dict[user.id] = {
+                    'id': user.id,
+                    'email': user.email,
+                    'first_name': user.first_name,
+                    'last_name': user.last_name,
+                    'full_name': user.full_name,  # Computed property
+                    'display_name': user.display_name,  # Computed property
+                    'status': user.status
+                }
+            
+            logger.info(f"Successfully fetched {len(users_dict)} users out of {len(user_ids)} requested")
+            
+            return ServiceResult.success(
+                data=users_dict,
+                message=f"Successfully fetched {len(users_dict)} users"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error in batch user fetch: {e}", exc_info=True)
+            return ServiceResult.error(
+                message="Failed to fetch users",
+                errors=["BATCH_FETCH_ERROR"]
+            )
+
     # ---------- Helper Methods ----------
     
     def _generate_temporary_password(self) -> str:
