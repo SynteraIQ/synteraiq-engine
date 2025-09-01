@@ -406,10 +406,18 @@ async def get_upload_history(
             code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
         )
 
-    # Service returns 'history' not 'uploads'
-    history_records = service_result.data.get("history", [])
+    # Service returns 'history' not 'uploads' - transform entities to dicts using mapper
+    history_entities = service_result.data.get("history", [])
     total = service_result.data.get("total", 0)
     total_pages = service_result.data.get("total_pages", 1)
+    
+    # Transform entities to response dicts using mapper
+    history_records = []
+    for entity in history_entities:
+        # Convert entity to response using mapper
+        response_obj = AOPMapper.to_upload_history_response(entity)
+        # Convert Pydantic model to dict for API response
+        history_records.append(response_obj.model_dump())
 
     return handler.success_response(
         data=history_records,
