@@ -58,7 +58,7 @@ class PermissionService(BaseService):
     
     # ---------- Core Permission Checking ----------
     
-    @log_timing("check_permission")
+    # Removed log_timing decorator
     async def check_permission(
         self,
         user_id: UUID,
