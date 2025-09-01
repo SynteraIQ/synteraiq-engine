@@ -70,7 +70,7 @@ async def list_proposals(
     # Transform to response format
     items = []
     for proposal in service_result.data.get("items", []):
-        items.append(CapExProposalMapper.to_list_response(proposal))
+        items.append(CapExProposalMapper.to_list_item_response(proposal))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1

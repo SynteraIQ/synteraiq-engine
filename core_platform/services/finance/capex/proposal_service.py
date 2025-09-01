@@ -642,9 +642,11 @@ class CapExProposalService(BaseService):
 
     async def _get_proposals_base(
         self,
+        account_id: UUID,
         workspace_id: UUID,
         status: Optional[str] = None,
         category: Optional[str] = None,
+        priority: Optional[str] = None,
         created_by: Optional[UUID] = None,
         limit: int = 50,
         offset: int = 0
@@ -652,7 +654,10 @@ class CapExProposalService(BaseService):
         """Internal method to get proposals with eager loading"""
         from sqlalchemy.orm import selectinload, joinedload
         
+        logger.info(f"_get_proposals_base: Querying with account_id={account_id}, workspace_id={workspace_id}")
+        
         stmt = select(CapExProposal).where(
+            CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
             CapExProposal.workspace_id == workspace_id,
             CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
         )
@@ -661,6 +666,8 @@ class CapExProposalService(BaseService):
             stmt = stmt.where(CapExProposal.status == status)
         if category:
             stmt = stmt.where(CapExProposal.category == category)
+        if priority:
+            stmt = stmt.where(CapExProposal.priority == priority)
         if created_by:
             stmt = stmt.where(CapExProposal.created_by == created_by)
         
@@ -681,15 +688,17 @@ class CapExProposalService(BaseService):
     @log_timing("list_proposals")
     async def list_proposals(
         self,
+        account_id: UUID,
         workspace_id: UUID,
         status: Optional[str] = None,
         category: Optional[str] = None,
+        priority: Optional[str] = None,
         created_by: Optional[UUID] = None,
         limit: int = 50,
         offset: int = 0
     ) -> ServiceResult[Dict[str, Any]]:
         """List CapEx proposals with complete data including workflow progress"""
-        logger.info(f"list_proposals called with workspace_id={workspace_id}, status={status}, category={category}, limit={limit}, offset={offset}")
+        logger.info(f"list_proposals called with account_id={account_id}, workspace_id={workspace_id}, status={status}, category={category}, priority={priority}, limit={limit}, offset={offset}")
         try:
             from sqlalchemy import select, func
             from sqlalchemy.orm import selectinload, joinedload
@@ -700,11 +709,13 @@ class CapExProposalService(BaseService):
             from datetime import datetime, timezone
             
             # Get proposals with eager loading
-            logger.info(f"Getting proposals base with workspace_id={workspace_id}")
+            logger.info(f"Getting proposals base with account_id={account_id}, workspace_id={workspace_id}")
             proposals = await self._get_proposals_base(
+                account_id=account_id,
                 workspace_id=workspace_id,
                 status=status,
                 category=category,
+                priority=priority,
                 created_by=created_by,
                 limit=limit,
                 offset=offset
@@ -727,6 +738,7 @@ class CapExProposalService(BaseService):
             
             # Get total count for pagination
             count_stmt = select(func.count()).select_from(CapExProposal).where(
+                CapExProposal.account_id == account_id,  # CRITICAL: Tenant isolation
                 CapExProposal.workspace_id == workspace_id,
                 CapExProposal.deleted_at.is_(None)  # Exclude soft-deleted proposals
             )
@@ -734,6 +746,8 @@ class CapExProposalService(BaseService):
                 count_stmt = count_stmt.where(CapExProposal.status == status)
             if category:
                 count_stmt = count_stmt.where(CapExProposal.category == category)
+            if priority:
+                count_stmt = count_stmt.where(CapExProposal.priority == priority)
             if created_by:
                 count_stmt = count_stmt.where(CapExProposal.created_by == created_by)
             
@@ -741,8 +755,8 @@ class CapExProposalService(BaseService):
             total_count = count_result.scalar() or 0
             
             result_data = {
-                'proposals': enriched_proposals,
-                'total_count': total_count,
+                'items': enriched_proposals,
+                'total': total_count,
                 'workspace': workspace
             }
             
