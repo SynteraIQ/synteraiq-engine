@@ -107,35 +107,24 @@ async def get_current_account(
     """Get current account information."""
     
     handler = ServiceHandler(session, current_user)
-    service = AccountService(session)
     
-    try:
-        account = await service.get_account(current_user.account_id)
-        
-        account_data = {
-            "id": str(account.id),
-            "name": account.name,
-            "display_name": account.display_name,
-            "slug": account.slug,
-            "description": account.description,
-            "type": account.type,
-            "status": account.status,
-            "subscription_tier": account.subscription_tier,
-            "created_at": account.created_at.isoformat() if account.created_at else None,
-            "updated_at": account.updated_at.isoformat() if account.updated_at else None
-        }
-        
-        return handler.success_response(
-            data=account_data,
-            message="Account retrieved successfully"
-        )
-        
-    except Exception as e:
-        handler.error_response(
-            f"Failed to retrieve account: {str(e)}",
-            "ACCOUNT_ERROR",
-            404 if "not found" in str(e).lower() else 500
-        )
+    # Use execute_service for consistency
+    account = await handler.execute_service(
+        service_class=AccountService,
+        method_name="get_account",
+        account_id=current_user.account_id
+    )
+    
+    if not account:
+        handler.not_found("Account", current_user.account_id)
+    
+    # Use mapper for transformation
+    account_data = AccountMapper.to_response_dict(account)
+    
+    return handler.success_response(
+        data=account_data,
+        message="Account retrieved successfully"
+    )
 
 
 # ============================================================================
@@ -151,7 +140,6 @@ async def update_current_account(
     """Update current account information."""
     
     handler = ServiceHandler(session, current_user)
-    service = AccountService(session)
     
     # Filter allowed update fields
     allowed_fields = ['name', 'display_name', 'description', 'settings', 'ui_labels']
@@ -160,35 +148,24 @@ async def update_current_account(
     if not update_data:
         handler.validation_error("No valid fields to update", ["No updateable fields provided"])
     
-    try:
-        updated_account = await service.update_account(
-            account_id=current_user.account_id,
-            update_data=update_data
-        )
-        
-        account_data = {
-            "id": str(updated_account.id),
-            "name": updated_account.name,
-            "display_name": updated_account.display_name,
-            "slug": updated_account.slug,
-            "description": updated_account.description,
-            "type": updated_account.type,
-            "status": updated_account.status,
-            "subscription_tier": updated_account.subscription_tier,
-            "updated_at": updated_account.updated_at.isoformat() if updated_account.updated_at else None
-        }
-        
-        return handler.success_response(
-            data=account_data,
-            message="Account updated successfully"
-        )
-        
-    except Exception as e:
-        handler.error_response(
-            f"Failed to update account: {str(e)}",
-            "UPDATE_ERROR",
-            500
-        )
+    # Use execute_service for consistency
+    updated_account = await handler.execute_service(
+        service_class=AccountService,
+        method_name="update_account",
+        account_id=current_user.account_id,
+        update_data=update_data
+    )
+    
+    if not updated_account:
+        handler.not_found("Account", current_user.account_id)
+    
+    # Use mapper for transformation
+    account_data = AccountMapper.to_response_dict(updated_account)
+    
+    return handler.success_response(
+        data=account_data,
+        message="Account updated successfully"
+    )
 
 
 # ============================================================================
@@ -234,37 +211,24 @@ async def get_account(
     """Get account details (super admin only)."""
     
     handler = ServiceHandler(session, current_user)
-    service = AccountService(session)
     
-    try:
-        account = await service.get_account(account_id)
-        
-        account_data = {
-            "id": str(account.id),
-            "name": account.name,
-            "display_name": account.display_name,
-            "slug": account.slug,
-            "description": account.description,
-            "type": account.type,
-            "status": account.status,
-            "subscription_tier": account.subscription_tier,
-            "max_workspaces": account.max_workspaces,
-            "max_users": account.max_users,
-            "created_at": account.created_at.isoformat() if account.created_at else None,
-            "updated_at": account.updated_at.isoformat() if account.updated_at else None
-        }
-        
-        return handler.success_response(
-            data=account_data,
-            message="Account details retrieved successfully"
-        )
-        
-    except Exception as e:
-        handler.error_response(
-            f"Failed to retrieve account: {str(e)}",
-            "ACCOUNT_ERROR",
-            404 if "not found" in str(e).lower() else 500
-        )
+    # Use execute_service for consistency
+    account = await handler.execute_service(
+        service_class=AccountService,
+        method_name="get_account",
+        account_id=account_id
+    )
+    
+    if not account:
+        handler.not_found("Account", account_id)
+    
+    # Use mapper for transformation with admin details
+    account_data = AccountMapper.to_admin_response_dict(account)
+    
+    return handler.success_response(
+        data=account_data,
+        message="Account details retrieved successfully"
+    )
 
 
 # ============================================================================

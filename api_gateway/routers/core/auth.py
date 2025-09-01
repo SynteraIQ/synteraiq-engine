@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser, get_user_default_workspace
 from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.core import AuthValidator
 from api_gateway.mappers.core.auth import AuthMapper
@@ -227,37 +228,29 @@ async def get_current_user_info(
     
     Returns user profile and account memberships.
     """
-    try:
-        # Create service with session
-        auth_service = AuthService(session)
-        
-        # Get user info through service
-        user_info = await auth_service.get_user_info(current_user.id)
-        
-        # Get user's default workspace
-        default_workspace_id = await get_user_default_workspace(current_user, session)
-        
-        return {
-            "id": str(current_user.id),
-            "email": current_user.email,
-            "first_name": current_user.first_name,
-            "last_name": current_user.last_name,
-            "account_id": str(current_user.account_id) if current_user.account_id else None,
-            "workspace_id": str(default_workspace_id) if default_workspace_id else None,
-            "roles": current_user.roles,
-            "permissions": current_user.permissions,
-            "accounts": user_info.get("accounts", [])
-        }
-        
-    except Exception as e:
-        logger.error(f"Error getting user info: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to get user information",
-                "code": "USER_INFO_ERROR"
-            }
-        )
+    handler = ServiceHandler(session, current_user)
+    
+    # Get user info through service
+    user_info = await handler.execute_service(
+        service_class=AuthService,
+        method_name="get_user_info",
+        user_id=current_user.id
+    )
+    
+    # Get user's default workspace
+    default_workspace_id = await get_user_default_workspace(current_user, session)
+    
+    # Use mapper for transformation
+    response_data = AuthMapper.to_user_info_response(
+        current_user=current_user,
+        user_info=user_info,
+        default_workspace_id=default_workspace_id
+    )
+    
+    return handler.success_response(
+        data=response_data,
+        message="User information retrieved successfully"
+    )
 
 
 @router.post("/logout")

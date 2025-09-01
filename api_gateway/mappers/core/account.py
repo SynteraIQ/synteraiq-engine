@@ -33,11 +33,42 @@ class AccountMapper:
         return {
             "id": str(account.id),
             "name": account.name,
+            "display_name": getattr(account, 'display_name', account.name),
             "slug": account.slug,
-            "created_at": account.created_at.isoformat(),
-            "updated_at": account.updated_at.isoformat(),
-            "is_active": account.is_active,
-            # Basic stats (these would come from service layer)
+            "description": account.description,
+            "type": getattr(account, 'type', 'business'),
+            "status": getattr(account, 'status', 'active'),
+            "subscription_tier": getattr(account, 'subscription_tier', 'trial'),
+            "created_at": account.created_at.isoformat() if account.created_at else None,
+            "updated_at": account.updated_at.isoformat() if account.updated_at else None
+        }
+    
+    @staticmethod
+    def to_admin_response_dict(account: Account) -> Dict[str, Any]:
+        """
+        Transform an Account entity to admin response dictionary with additional details
+        
+        Args:
+            account: Account entity
+            
+        Returns:
+            Dictionary with detailed account data for admin API response
+        """
+        return {
+            "id": str(account.id),
+            "name": account.name,
+            "display_name": getattr(account, 'display_name', account.name),
+            "slug": account.slug,
+            "description": account.description,
+            "type": getattr(account, 'type', 'business'),
+            "status": getattr(account, 'status', 'active'),
+            "subscription_tier": getattr(account, 'subscription_tier', 'trial'),
+            "max_workspaces": getattr(account, 'max_workspaces', None),
+            "max_users": getattr(account, 'max_users', None),
+            "created_at": account.created_at.isoformat() if account.created_at else None,
+            "updated_at": account.updated_at.isoformat() if account.updated_at else None,
+            # Admin-only fields
+            "is_active": getattr(account, 'is_active', True),
             "user_count": getattr(account, 'user_count', 0),
             "workspace_count": getattr(account, 'workspace_count', 0)
         }
