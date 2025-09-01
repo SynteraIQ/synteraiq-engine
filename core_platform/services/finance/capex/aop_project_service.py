@@ -53,6 +53,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         
         # Keep repository for backward compatibility
         self.repository = self._project_repo
+    
+    def get_service_name(self) -> str:
+        """Return the service name for logging and metrics."""
+        return "AOPProjectService"
 
     @transactional()
     @log_timing("create_aop_project")

@@ -18,6 +18,7 @@ import logging
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
+from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 from core_platform.entities.finance import (
@@ -44,7 +45,7 @@ SUPPORTED_FILE_TYPES = ['.xlsx', '.xls', '.csv']
 
 logger = logging.getLogger(__name__)
 
-class AOPUploadService:
+class AOPUploadService(BaseService):
     """Service for processing AOP project uploads with validation."""
 
     # Column mapping loaded from configuration
@@ -52,14 +53,19 @@ class AOPUploadService:
     YEAR_PATTERNS = None
 
     def __init__(self, session: AsyncSession):
-        self.session = session
+        super().__init__(session)
         self._project_repo = AOPProjectRepository(session)
         # self._year_repo = AOPProjectYearRepository(session)  # Not yet implemented
         self._workspace_repo = WorkspaceRepository(session)
         # self.finance_config = get_finance_config_service(session)  # Not yet implemented
         self._existing_projects: Set[str] = set()
+    
         self._existing_project_numbers: Dict[str, UUID] = {}  # Track project_no to id mapping
         self._base_currency: Optional[str] = None
+    
+    def get_service_name(self) -> str:
+        """Return the service name for logging and metrics."""
+        return "AOPUploadService"
 
         # Load column mapping from configuration file
         self._load_column_mapping()

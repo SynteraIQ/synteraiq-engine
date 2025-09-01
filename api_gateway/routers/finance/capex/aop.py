@@ -376,7 +376,6 @@ async def export_aop_projects(
 # ============================================================================
 # Get AOP Upload History
 # ============================================================================
-@router.get("/uploads/history")
 @router.get("/upload-history")  # Alias for backward compatibility
 async def get_upload_history(
     page: int = Query(1, ge=1, description="Page number"),
