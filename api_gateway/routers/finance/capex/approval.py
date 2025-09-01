@@ -12,7 +12,6 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query, Body
 
 from api_gateway.dependencies.unified_handler import (
-    UnifiedHandler,
     PaginationParams,
     OperationMode,
     IsolationLevel,
@@ -42,7 +41,7 @@ async def list_all_approvals(
     category: Optional[str] = Query(None, description="Filter by category"),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = Depends(readonly_handler)
 ) -> Dict[str, Any]:
     """List all approvals for the current user's workspace with filters and pagination."""
     
@@ -68,7 +67,7 @@ async def list_pending_approvals(
     amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = cached_handler(ttl=60)
+    handler = Depends(cached_handler(ttl=60))
 ) -> Dict[str, Any]:
     """List pending approvals for the current user with caching."""
     
@@ -108,7 +107,7 @@ async def list_pending_approvals(
 @router.get("/metadata")
 async def get_approval_metadata(
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(cached_handler(300))
+    handler = Depends(cached_handler(300))
 ) -> Dict[str, Any]:
     """Get approval metadata and configuration with caching."""
     
@@ -133,7 +132,7 @@ async def get_approval_metadata(
 async def get_approval_request(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = Depends(readonly_handler)
 ) -> Dict[str, Any]:
     """Get detailed approval request for a specific proposal."""
     
@@ -157,7 +156,7 @@ async def get_approval_request(
 async def get_approval_chain(
     proposal_id: UUID,
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = Depends(readonly_handler)
 ) -> Dict[str, Any]:
     """Get the complete approval chain for a proposal."""
     
@@ -184,7 +183,7 @@ async def approve_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler: UnifiedHandler = Depends(transactional_handler(IsolationLevel.READ_COMMITTED))
+    handler = Depends(transactional_handler(IsolationLevel.READ_COMMITTED))
 ) -> Dict[str, Any]:
     """Approve a proposal with transaction safety."""
     
@@ -222,7 +221,7 @@ async def reject_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    handler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
     """Reject a proposal."""
     
@@ -262,7 +261,7 @@ async def request_changes(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    handler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
     """Request changes to a proposal."""
     
@@ -299,7 +298,7 @@ async def escalate_approval(
     proposal_id: UUID,
     escalation_reason: str = Body(...),
     _: bool = Depends(PermissionChecker("proposal.escalate")),
-    handler: UnifiedHandler = Depends(transactional_handler())
+    handler = Depends(transactional_handler())
 ) -> Dict[str, Any]:
     """Escalate an approval to higher authority."""
     
@@ -327,7 +326,7 @@ async def delegate_approval(
     delegate_to: UUID = Body(..., description="User ID to delegate to"),
     note: Optional[str] = Body(None, description="Delegation note"),
     _: bool = Depends(PermissionChecker("proposal.delegate")),
-    handler: UnifiedHandler = Depends(transactional_handler(IsolationLevel.SERIALIZABLE))
+    handler = Depends(transactional_handler(IsolationLevel.SERIALIZABLE))
 ) -> Dict[str, Any]:
     """Delegate approval to another user."""
     
@@ -366,7 +365,7 @@ async def bulk_approve_proposals(
     proposal_ids: List[UUID] = Body(..., description="List of proposal IDs"),
     reason: str = Body("Bulk approved"),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler: UnifiedHandler = Depends(get_handler(mode=OperationMode.BULK))
+    handler = Depends(get_handler(mode=OperationMode.BULK))
 ) -> Dict[str, Any]:
     """Approve multiple proposals at once."""
     
@@ -403,7 +402,7 @@ async def bulk_reject_proposals(
     proposal_ids: List[UUID] = Body(...),
     reason: str = Body(..., description="Rejection reason"),
     _: bool = Depends(PermissionChecker("proposal.approve")),
-    handler: UnifiedHandler = Depends(get_handler(mode=OperationMode.BULK))
+    handler = Depends(get_handler(mode=OperationMode.BULK))
 ) -> Dict[str, Any]:
     """Reject multiple proposals at once."""
     
@@ -452,7 +451,7 @@ async def bulk_reject_proposals(
 async def get_approval_analytics(
     period: str = Query("month", regex="^(week|month|quarter|year)$"),
     _: bool = Depends(PermissionChecker("approval.analytics")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = Depends(readonly_handler)
 ) -> Dict[str, Any]:
     """Get approval analytics and trends."""
     
@@ -489,7 +488,7 @@ async def get_approval_history(
     days: int = Query(30, ge=1, le=365),
     pagination: PaginationParams = Depends(get_pagination),
     _: bool = Depends(PermissionChecker("approval.read")),
-    handler: UnifiedHandler = Depends(readonly_handler)
+    handler = Depends(readonly_handler)
 ) -> Dict[str, Any]:
     """Get approval history for the user."""
     
