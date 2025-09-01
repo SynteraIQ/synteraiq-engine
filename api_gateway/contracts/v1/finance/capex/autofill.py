@@ -76,7 +76,7 @@ class AutoFillRequest(BaseRequest):
             ]
         }
 
-class AutoFillResponse(BaseRequest):
+class AutoFillResponse(BaseResponse):
     """Flattened auto-fill response for MVP"""
     
     # Core extracted data (flat fields)

@@ -461,6 +461,36 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         
         return runs, total
     
+    async def get_runs_by_entity_ids(
+        self,
+        entity_ids: List[UUID],
+        entity_type: str
+    ) -> List[WorkflowRun]:
+        """
+        Get workflow runs for multiple entities in a single query.
+        
+        Args:
+            entity_ids: List of entity IDs
+            entity_type: Type of entity
+            
+        Returns:
+            List of WorkflowRun objects
+        """
+        if not entity_ids:
+            return []
+        
+        query = select(WorkflowRun).where(
+            and_(
+                WorkflowRun.entity_id.in_(entity_ids),
+                WorkflowRun.entity_type == entity_type
+            )
+        ).options(
+            selectinload(WorkflowRun.steps)
+        )
+        
+        result = await self.session.execute(query)
+        return list(result.scalars().all())
+    
     async def create_resubmission(
         self,
         original_run_id: UUID,

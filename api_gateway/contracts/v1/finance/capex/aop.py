@@ -298,7 +298,7 @@ class AOPUploadRequest(BaseRequest):
 # Response Contracts
 # ============================================================================
 
-class AOPProjectYearResponse(BaseRequest):
+class AOPProjectYearResponse(BaseResponse):
     """Response contract for year allocation"""
 
     id: UUID
@@ -425,7 +425,7 @@ class AOPProjectResponse(TimestampedContract):
         description = "Complete AOP project with year allocations"
 
 
-class AOPProjectListResponse(BaseRequest):
+class AOPProjectListResponse(BaseResponse):
     """Response contract for paginated AOP project list"""
 
     items: List[AOPProjectResponse] = Field(
@@ -468,7 +468,7 @@ class AOPProjectListResponse(BaseRequest):
         description = "Paginated list of AOP projects"
 
 
-class AOPUploadResponse(BaseRequest):
+class AOPUploadResponse(BaseResponse):
     """Response contract for AOP upload"""
 
     success: bool
@@ -484,7 +484,7 @@ class AOPUploadResponse(BaseRequest):
         description = "Result of AOP data upload"
 
 
-class AOPDashboardMetricsResponse(BaseRequest):
+class AOPDashboardMetricsResponse(BaseResponse):
     """Response contract for AOP dashboard metrics"""
 
     # Currency
@@ -553,7 +553,7 @@ class AOPDashboardMetricsResponse(BaseRequest):
         description = "Dashboard metrics for AOP projects"
 
 
-class AOPUploadHistoryResponse(BaseRequest):
+class AOPUploadHistoryResponse(BaseResponse):
     """Response contract for a single upload history record"""
     
     id: str = Field(..., description="Upload history ID")
@@ -581,7 +581,7 @@ class AOPUploadHistoryResponse(BaseRequest):
         description = "Upload history record for AOP data"
 
 
-class AOPProjectMetadataResponse(BaseRequest):
+class AOPProjectMetadataResponse(BaseResponse):
     """Response contract for project metadata and filter options"""
     
     departments: List[str] = Field(..., description="List of unique department names")
@@ -613,7 +613,7 @@ class AOPProjectMetadataResponse(BaseRequest):
         description = "Metadata for filtering and displaying projects"
 
 
-class AOPUploadHistoryListResponse(BaseRequest):
+class AOPUploadHistoryListResponse(BaseResponse):
     """Response contract for upload history list endpoint"""
     
     success: bool = Field(default=True, description="Operation success status")

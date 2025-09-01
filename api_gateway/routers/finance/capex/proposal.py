@@ -20,6 +20,11 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex import ProposalValidator
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.contracts.v1.common.pagination import (
+    PaginationParams,
+    SearchParams,
+    PaginationMeta
+)
 
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.attachment_service import AttachmentService
@@ -33,11 +38,11 @@ router = APIRouter(prefix="/proposals", tags=["Proposals"])
 # ============================================================================
 @router.get("")
 async def list_proposals(
+    pagination: PaginationParams = Depends(),
+    search: SearchParams = Depends(),
     status_filter: Optional[str] = Query(None, description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
     priority: Optional[str] = Query(None, description="Filter by priority"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     _: bool = Depends(PermissionChecker("proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -46,9 +51,7 @@ async def list_proposals(
     
     handler = ServiceHandler(session, current_user)
     
-    # Calculate offset from page
-    offset = (page - 1) * page_size
-    
+    # Use pagination params properties
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="list_proposals",
@@ -57,8 +60,10 @@ async def list_proposals(
         status=status_filter,
         category=category,
         priority=priority,
-        limit=page_size,
-        offset=offset
+        search_term=search.search,
+        search_fields=search.search_fields,
+        limit=pagination.limit,
+        offset=pagination.offset
     )
     
     if not service_result.success:
@@ -73,21 +78,36 @@ async def list_proposals(
         items.append(CapExProposalMapper.to_list_item_response(proposal))
     
     total = service_result.data.get("total", 0)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+    
+    # Use standardized PaginationMeta
+    pagination_meta = PaginationMeta.from_request(
+        page=pagination.page,
+        page_size=pagination.page_size,
+        total=total
+    )
+    
+    # Build filters applied dict for transparency
+    filters_applied = {}
+    if status_filter:
+        filters_applied["status"] = status_filter
+    if category:
+        filters_applied["category"] = category
+    if priority:
+        filters_applied["priority"] = priority
+    if search.search:
+        filters_applied["search"] = search.search
+    
+    # Include filters in meta if any were applied
+    meta_dict = {
+        "pagination": pagination_meta.model_dump()
+    }
+    if filters_applied:
+        meta_dict["filters_applied"] = filters_applied
     
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} proposals",
-        meta={
-            "pagination": {
-                "page": page,
-                "page_size": page_size,
-                "total": total,
-                "total_pages": total_pages,
-                "has_next": page < total_pages,
-                "has_prev": page > 1
-            }
-        }
+        meta=meta_dict
     )
 
 

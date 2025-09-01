@@ -799,7 +799,7 @@ class ProposalResponse(TimestampedContract):
         description = "Complete proposal data response"
 
 
-class ProposalListItemResponse(BaseRequest):
+class ProposalListItemResponse(BaseResponse):
     """Contract for proposal list item with complete entity fields"""
     
     # ========== Core Identification ==========
@@ -990,7 +990,7 @@ class ProposalListItemResponse(BaseRequest):
         description = "Lightweight proposal for list views"
 
 
-class ProposalListResponse(BaseRequest):
+class ProposalListResponse(BaseResponse):
     """Contract for paginated proposal list"""
     
     items: List[ProposalListItemResponse] = Field(
@@ -1033,7 +1033,7 @@ class ProposalListResponse(BaseRequest):
         description = "Paginated list of proposals"
 
 
-class DashboardMetricsResponse(BaseRequest):
+class DashboardMetricsResponse(BaseResponse):
     """Contract for dashboard metrics"""
     
     # Currency Info
@@ -1127,7 +1127,7 @@ class DashboardMetricsResponse(BaseRequest):
         description = "Dashboard summary metrics"
 
 
-class AttachmentResponse(BaseRequest):
+class AttachmentResponse(BaseResponse):
     """Contract for attachment response"""
     
     id: UUID = Field(
@@ -1214,7 +1214,7 @@ class AttachmentResponse(BaseRequest):
 # Error Response Contracts
 # ============================================================================
 
-class ErrorResponse(BaseRequest):
+class ErrorResponse(BaseResponse):
     """Standard error response"""
     
     detail: str = Field(
@@ -1237,7 +1237,7 @@ class ErrorResponse(BaseRequest):
         description = "Standard error response format"
 
 
-class ValidationErrorResponse(BaseRequest):
+class ValidationErrorResponse(BaseResponse):
     """Validation error response"""
     
     detail: str = Field(

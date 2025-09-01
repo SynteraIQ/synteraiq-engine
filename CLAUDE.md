@@ -450,6 +450,8 @@ pkill -f "run_api_gateway.py" 2>/dev/null
 - Server start scripts (use `task dev`)
 - Files with similar names (e.g., approval_enhanced.py when approval.py exists)
 
+**ARCHITECTURE RULE:** Response models must extend `BaseResponse`, never `BaseRequest` (prevents request metadata leakage)
+
 **ALWAYS clean up:**
 - Test files after use
 - Unused imports

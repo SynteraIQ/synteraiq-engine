@@ -33,8 +33,8 @@ class ProposalValidator:
             # Use Pydantic contract for validation
             contract = CreateProposalRequest(**data)
             
-            # Return validated data as dict
-            return True, contract.dict(), ""
+            # Return validated data as dict, excluding request metadata
+            return True, contract.to_service_dict(), ""
             
         except Exception as e:
             # Return the actual error message from Pydantic validation
@@ -64,8 +64,8 @@ class ProposalValidator:
             # Use Pydantic contract for validation
             contract = UpdateProposalRequest(**data)
             
-            # Return validated data as dict
-            return True, contract.dict(exclude_unset=True), ""
+            # Return validated data as dict, excluding request metadata
+            return True, contract.to_service_dict(exclude_unset=True), ""
             
         except Exception as e:
             # Return the actual error message from Pydantic validation

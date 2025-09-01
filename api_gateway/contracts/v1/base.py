@@ -32,6 +32,25 @@ class BaseRequest(BaseModel):
         if v == '':
             return None
         return v
+    
+    def to_service_dict(self, exclude_unset: bool = False) -> Dict[str, Any]:
+        """
+        Convert to dict for service layer, excluding request metadata.
+        
+        Args:
+            exclude_unset: Only include fields that were explicitly set
+            
+        Returns:
+            Dict with request metadata excluded
+        """
+        # Always exclude request metadata fields
+        base_excludes = {'idempotency_key', 'client_version'}
+        
+        return self.model_dump(
+            exclude=base_excludes,
+            exclude_unset=exclude_unset,
+            exclude_none=False  # Keep explicit None values
+        )
 
 
 # ---------- Pagination ----------

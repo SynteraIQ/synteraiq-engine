@@ -1115,3 +1115,117 @@ class WorkflowExecutionService:
             # Context update committed with service transaction
         
         return updated_run
+    
+    # ========================================
+    # Batch Operations for Performance
+    # ========================================
+    
+    async def get_workflow_runs_batch(
+        self,
+        entity_ids: List[UUID],
+        entity_type: str
+    ) -> Dict[UUID, WorkflowRun]:
+        """
+        Get workflow runs for multiple entities in a single query.
+        
+        Args:
+            entity_ids: List of entity IDs to fetch workflow runs for
+            entity_type: Type of entity (e.g., 'capex_proposal', 'purchase_order')
+            
+        Returns:
+            Dict mapping entity_id to WorkflowRun
+        """
+        if not entity_ids:
+            return {}
+        
+        try:
+            # Use repository pattern
+            runs = await self._run_repo.get_runs_by_entity_ids(
+                entity_ids=entity_ids,
+                entity_type=entity_type
+            )
+            
+            # Map by entity_id
+            runs_map = {}
+            for run in runs:
+                runs_map[run.entity_id] = run
+            
+            return runs_map
+            
+        except Exception as e:
+            self.logger.warning(f"Error getting workflow runs batch: {e}")
+            return {}
+    
+    async def process_workflow_data_batch(
+        self,
+        workflow_runs: Dict[UUID, WorkflowRun]
+    ) -> Dict[UUID, Dict[str, Any]]:
+        """
+        Process workflow data for multiple runs efficiently.
+        
+        Args:
+            workflow_runs: Dict mapping entity_id to WorkflowRun
+            
+        Returns:
+            Dict mapping entity_id to processed workflow data
+        """
+        results = {}
+        
+        for entity_id, workflow_run in workflow_runs.items():
+            results[entity_id] = await self.process_single_workflow_data(workflow_run)
+        
+        return results
+    
+    async def process_single_workflow_data(
+        self,
+        workflow_run: Optional[WorkflowRun]
+    ) -> Dict[str, Any]:
+        """
+        Process workflow metrics data.
+        
+        Args:
+            workflow_run: The workflow run to process
+            
+        Returns:
+            Dict containing progress metrics
+        """
+        if not workflow_run:
+            return {
+                'progress': None,
+                'current_step': None,
+                'workflow_status': None
+            }
+        
+        result = {}
+        
+        # Process workflow progress
+        if workflow_run.steps:
+            total_steps = len(workflow_run.steps)
+            completed_steps = 0
+            current_step = None
+            
+            for step in workflow_run.steps:
+                if step.status == 'completed':
+                    completed_steps += 1
+                elif step.status in ['in_progress', 'pending'] and not current_step:
+                    # Found the current active step
+                    current_step = step
+            
+            # Calculate progress
+            progress_percentage = int((completed_steps / total_steps) * 100) if total_steps > 0 else 0
+            
+            result['progress'] = {
+                'total_steps': total_steps,
+                'completed_steps': completed_steps,
+                'percentage': progress_percentage
+            }
+            result['current_step'] = current_step.step_name if current_step else None
+            result['workflow_status'] = workflow_run.status
+        else:
+            result['progress'] = None
+            result['current_step'] = None
+            result['workflow_status'] = workflow_run.status
+        
+        return result
+    
+    
