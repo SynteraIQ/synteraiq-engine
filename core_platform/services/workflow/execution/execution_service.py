@@ -227,7 +227,7 @@ class WorkflowExecutionService:
             log_workflow_event(
                 event=LogEvent.WORKFLOW_STARTED,
                 message=f"Workflow run {workflow_run.id} started for {target_entity_type} {target_entity_id}",
-                workflow_id=workflow_run.id,
+                workflow_run_id=workflow_run.id,
                 extra={
                     'definition_id': str(definition.id),
                     'definition_version': definition.version,
@@ -602,7 +602,7 @@ class WorkflowExecutionService:
         log_workflow_event(
             event=LogEvent.WORKFLOW_PAUSED,
             message=f"Workflow run {workflow_run_id} paused by user {user_id}: {reason or 'No reason provided'}",
-            workflow_id=workflow_run_id,
+            workflow_run_id=workflow_run_id,
             user_id=str(user_id),
             extra={
                 'pause_reason': reason,
@@ -678,7 +678,7 @@ class WorkflowExecutionService:
         log_workflow_event(
             event=LogEvent.WORKFLOW_RESUMED,
             message=f"Workflow run {workflow_run_id} resumed by user {user_id}",
-            workflow_id=workflow_run_id,
+            workflow_run_id=workflow_run_id,
             user_id=str(user_id),
             extra={
                 'previous_status': 'paused',
@@ -738,7 +738,7 @@ class WorkflowExecutionService:
         log_workflow_event(
             event=LogEvent.WORKFLOW_APPROVAL_DECISION,
             message=f"Sending {decision} signal for step {step_run_id} in workflow {workflow_run_id}",
-            workflow_id=workflow_run_id,
+            workflow_run_id=workflow_run_id,
             user_id=str(user_id),
             extra={
                 'step_run_id': str(step_run_id),
@@ -1348,7 +1348,7 @@ class WorkflowExecutionService:
             log_workflow_event(
                 event=LogEvent.WORKFLOW_CANCELLED,
                 message=f"Workflow run {run_id} cancelled by {cancelled_by_email}: {reason}",
-                workflow_id=run_id,
+                workflow_run_id=run_id,
                 user_id=str(cancelled_by_user_id),
                 extra={
                     'cancellation_reason': reason,
