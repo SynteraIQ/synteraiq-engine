@@ -169,18 +169,24 @@ async def approve_proposal(
     handler = ServiceHandler(session, current_user)
     
     # Validate request
-    validated_data = ApprovalValidator.validate_approve_proposal(request_body)
+    is_valid, validated_data, error_msg = ApprovalValidator.validate_approve_proposal(request_body)
     
-    # Execute approval in transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="approve_proposal",
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=validated_data.get("reason", "Approved"),
-            metadata=validated_data.get("metadata", {})
+    if not is_valid:
+        return handler.error_response(
+            message=error_msg,
+            code="VALIDATION_ERROR",
+            status_code=400
         )
+    
+    # Execute approval (ServiceHandler manages transactions)
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="approve_proposal",
+        proposal_id=proposal_id,
+        user_id=current_user.id,
+        reason=validated_data.get("reason", "Approved"),
+        metadata=validated_data.get("metadata", {})
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -223,16 +229,15 @@ async def reject_proposal(
             status_code=400
         )
     
-    # Execute rejection in transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="reject_proposal",
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=validated_data["reason"],
-            metadata=validated_data.get("metadata", {})
-        )
+    # Execute rejection (ServiceHandler manages transactions)
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="reject_proposal",
+        proposal_id=proposal_id,
+        user_id=current_user.id,
+        reason=validated_data["reason"],
+        metadata=validated_data.get("metadata", {})
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -273,24 +278,24 @@ async def bulk_approve_proposals(
     }
     
     # Process each proposal
-    async with session.begin():
-        for proposal_id in proposal_ids:
-            service_result = await handler.execute_service(
-                service_class=ApprovalService,
-                method_name="approve_proposal",
-                proposal_id=proposal_id,
-                user_id=current_user.id,
-                reason=reason
-            )
-            
-            if service_result.success:
-                results["succeeded"] += 1
-            else:
-                results["failed"] += 1
-                results["errors"].append({
-                    "proposal_id": str(proposal_id),
-                    "error": service_result.message
-                })
+    # ServiceHandler manages transactions
+    for proposal_id in proposal_ids:
+        service_result = await handler.execute_service(
+            service_class=ApprovalService,
+            method_name="approve_proposal",
+            proposal_id=proposal_id,
+            user_id=current_user.id,
+            reason=reason
+        )
+        
+        if service_result.success:
+            results["succeeded"] += 1
+        else:
+            results["failed"] += 1
+            results["errors"].append({
+                "proposal_id": str(proposal_id),
+                "error": service_result.message
+            })
     
     return handler.success_response(
         data=results,
@@ -314,14 +319,14 @@ async def hold_proposal(
     handler = ServiceHandler(session, current_user)
     
     # Execute hold operation in transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="hold_proposal",
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=reason
-        )
+    # ServiceHandler manages transactions
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="hold_proposal",
+        proposal_id=proposal_id,
+        user_id=current_user.id,
+        reason=reason
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -355,14 +360,14 @@ async def release_proposal(
     handler = ServiceHandler(session, current_user)
     
     # Execute release operation in transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="release_proposal",
-            proposal_id=proposal_id,
-            user_id=current_user.id,
-            reason=reason
-        )
+    # ServiceHandler manages transactions
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="release_proposal",
+        proposal_id=proposal_id,
+        user_id=current_user.id,
+        reason=reason
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -451,31 +456,31 @@ async def delegate_approval(
     handler = ServiceHandler(session, current_user)
     
     # Use transaction for complex operation
-    async with session.begin():
-        # Step 1: Verify proposal exists and user has approval rights
-        check_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="get_user_approval",
-            proposal_id=proposal_id,
-            user_id=current_user.id
+    # ServiceHandler manages transactions
+    # Step 1: Verify proposal exists and user has approval rights
+    check_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="get_user_approval",
+        proposal_id=proposal_id,
+        user_id=current_user.id
+    )
+    
+    if not check_result.success or not check_result.data:
+        handler.error_response(
+            message=f"Approval not found for proposal {proposal_id}",
+            code="NOT_FOUND",
+            status_code=404
         )
-        
-        if not check_result.success or not check_result.data:
-            handler.error_response(
-                message=f"Approval not found for proposal {proposal_id}",
-                code="NOT_FOUND",
-                status_code=404
-            )
-        
-        # Step 2: Delegate the approval
-        service_result = await handler.execute_service(
-            service_class=ApprovalService,
-            method_name="delegate_approval",
-            proposal_id=proposal_id,
-            from_user_id=current_user.id,
-            to_user_id=delegate_to,
-            note=note
-        )
+    
+    # Step 2: Delegate the approval
+    service_result = await handler.execute_service(
+        service_class=ApprovalService,
+        method_name="delegate_approval",
+        proposal_id=proposal_id,
+        from_user_id=current_user.id,
+        to_user_id=delegate_to,
+        note=note
+    )
     
     if not service_result.success:
         handler.error_response(
