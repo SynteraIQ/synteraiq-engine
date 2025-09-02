@@ -109,7 +109,7 @@ class CapExProposalService(BaseService):
             ValidationException: If amount validation fails
         """
         # Log validation attempt
-        self.service_logger.logger.debug(
+        self.logger.debug(
             f"Validating proposal amount: {amount} for category {category}",
             extra={
                 'amount': float(amount),
@@ -121,20 +121,26 @@ class CapExProposalService(BaseService):
         
         # Basic amount validation
         if amount < MIN_PROPOSAL_AMOUNT:
-            self.service_logger.log_validation_error(
-                field='amount',
-                value=amount,
-                rule=f'minimum_amount_{MIN_PROPOSAL_AMOUNT}',
-                entity_type='CapExProposal'
+            self.logger.warning(
+                f"Amount validation failed: {amount} < {MIN_PROPOSAL_AMOUNT}",
+                extra={
+                    'field': 'amount',
+                    'value': float(amount),
+                    'rule': f'minimum_amount_{MIN_PROPOSAL_AMOUNT}',
+                    'entity_type': 'CapExProposal'
+                }
             )
             raise ValidationException(f"Amount must be at least {MIN_PROPOSAL_AMOUNT}", field='amount')
         
         if amount > MAX_PROPOSAL_AMOUNT:
-            self.service_logger.log_validation_error(
-                field='amount',
-                value=amount,
-                rule=f'maximum_amount_{MAX_PROPOSAL_AMOUNT}',
-                entity_type='CapExProposal'
+            self.logger.warning(
+                f"Amount validation failed: {amount} > {MAX_PROPOSAL_AMOUNT}",
+                extra={
+                    'field': 'amount',
+                    'value': float(amount),
+                    'rule': f'maximum_amount_{MAX_PROPOSAL_AMOUNT}',
+                    'entity_type': 'CapExProposal'
+                }
             )
             raise ValidationException(f"Amount exceeds maximum of {MAX_PROPOSAL_AMOUNT}", field='amount')
         
@@ -146,10 +152,11 @@ class CapExProposalService(BaseService):
                     available_budget = aop_project.total_allocated - (aop_project.total_current_plan or 0)
                     
                     if amount > available_budget:
-                        self.service_logger.log_business_rule_violation(
-                            rule="aop_budget_limit",
-                            entity_type="CapExProposal",
-                            context={
+                        self.logger.warning(
+                            f"Business rule violation: Amount {amount} exceeds available budget {available_budget}",
+                            extra={
+                                'rule': "aop_budget_limit",
+                                'entity_type': "CapExProposal",
                                 'requested_amount': float(amount),
                                 'available_budget': float(available_budget),
                                 'aop_project_id': str(aop_project_id),
@@ -163,7 +170,7 @@ class CapExProposalService(BaseService):
                         )
                     
                     # Log successful budget validation
-                    self.service_logger.logger.info(
+                    self.logger.info(
                         f"AOP budget validation passed: {amount} <= {available_budget}",
                         extra={
                             'aop_project_id': str(aop_project_id),
@@ -174,7 +181,7 @@ class CapExProposalService(BaseService):
                     
             except Exception as e:
                 # Log AOP validation error but don't fail the entire validation
-                self.service_logger.logger.error(
+                self.logger.error(
                     f"Failed to validate against AOP budget: {str(e)}",
                     extra={
                         'aop_project_id': str(aop_project_id),
@@ -184,7 +191,7 @@ class CapExProposalService(BaseService):
                 # Continue without AOP validation for now
         
         # Log successful validation
-        self.service_logger.logger.debug(
+        self.logger.debug(
             f"Proposal amount validation successful: {amount}",
             extra={
                 'amount': float(amount),
@@ -476,7 +483,7 @@ class CapExProposalService(BaseService):
             now = datetime.now()
             proposal_no = f"CPX-{now.year}-{now.month:02d}-{now.microsecond % 10000:04d}"
             
-            self.service_logger.logger.debug(
+            self.logger.debug(
                 f"Generated proposal number: {proposal_no}",
                 extra={
                     'generated_proposal_no': proposal_no,
@@ -506,7 +513,7 @@ class CapExProposalService(BaseService):
         account_id = result.scalar_one()
         
         # Smart department resolution with logging
-        self.service_logger.logger.debug(
+        self.logger.debug(
             "Resolving department for proposal",
             extra={
                 'provided_department_id': str(department_id) if department_id else None,
@@ -527,7 +534,7 @@ class CapExProposalService(BaseService):
         )
         
         if resolved_department_id != department_id:
-            self.service_logger.logger.info(
+            self.logger.info(
                 f"Department resolution: {department_id} -> {resolved_department_id}",
                 extra={
                     'original_department_id': str(department_id) if department_id else None,
@@ -807,6 +814,27 @@ class CapExProposalService(BaseService):
             workspace = ws_result.scalar_one_or_none()
             
             # Use batch enrichment for better performance (includes workflow data fetching)
+            # Get workflow runs for all proposals at once for better performance
+            proposal_ids = [p.id for p in proposals]
+            workflow_runs_map = {}
+            workflow_data_map = {}
+            
+            if proposal_ids:
+                # Use WorkflowExecutionService for batch workflow operations
+                from core_platform.services.workflow.execution.execution_service import WorkflowExecutionService
+                workflow_service = WorkflowExecutionService(self.session)
+                
+                # Get workflow runs in batch
+                workflow_runs_map = await workflow_service.get_workflow_runs_batch(
+                    entity_ids=proposal_ids,
+                    entity_type='capex_proposal'
+                )
+                
+                # Process workflow data in batch
+                if workflow_runs_map:
+                    workflow_data_map = await workflow_service.process_workflow_data_batch(workflow_runs_map)
+            
+            # Use batch enrichment for better performance
             logger.info(f"Starting batch enrichment for {len(proposals)} proposals")
             enriched_proposals = await self._enrich_proposals_batch(proposals, workspace)
             logger.info(f"Batch enrichment complete: {len(enriched_proposals)} proposals enriched")
@@ -955,14 +983,14 @@ class CapExProposalService(BaseService):
             ServiceResult with submission status and data
         """
         # Enhanced logging for proposal submission
-        self.service_logger.logger.info(
+        self.logger.info(
             f"Submitting proposal {proposal_id} for approval",
-            event=CapExProposalBusinessEvents.PROPOSAL_SUBMITTED,
             extra={
                 'proposal_id': str(proposal_id),
                 'user_id': str(user_id),
                 'has_notes': bool(notes),
-                'notes_length': len(notes) if notes else 0
+                'notes_length': len(notes) if notes else 0,
+                'event': 'PROPOSAL_SUBMITTED'
             }
         )
         
@@ -978,11 +1006,12 @@ class CapExProposalService(BaseService):
             
             # Validate proposal can be submitted with detailed logging
             if proposal.status != "draft":
-                self.service_logger.log_business_rule_violation(
-                    rule="proposal_must_be_draft_for_submission",
-                    entity_type="CapExProposal",
-                    entity_id=proposal_id,
-                    context={
+                self.logger.warning(
+                    f"Business rule violation: Proposal {proposal_id} cannot be submitted from status {proposal.status}",
+                    extra={
+                        'rule': "proposal_must_be_draft_for_submission",
+                        'entity_type': "CapExProposal",
+                        'entity_id': str(proposal_id),
                         'current_status': proposal.status,
                         'expected_status': 'draft',
                         'user_id': str(user_id),
@@ -1012,11 +1041,15 @@ class CapExProposalService(BaseService):
             try:
                 await self._validate_required_fields(proposal_data, for_submission=True)
             except ValidationException as e:
-                self.service_logger.log_validation_error(
-                    field='required_fields_for_submission',
-                    value=proposal_data,
-                    rule='complete_submission_data',
-                    entity_type='CapExProposal'
+                self.logger.warning(
+                    f"Validation error for proposal submission: {str(e)}",
+                    extra={
+                        'field': 'required_fields_for_submission',
+                        'value': proposal_data,
+                        'rule': 'complete_submission_data',
+                        'entity_type': 'CapExProposal',
+                        'proposal_id': str(proposal_id)
+                    }
                 )
                 
                 return ServiceResult.error_result(
@@ -1468,7 +1501,7 @@ class CapExProposalService(BaseService):
         approval_notes: Optional[str] = None,
         rejection_reason: Optional[str] = None,
         workflow_state: Optional[Dict[str, Any]] = None
-    ) -> bool:
+    ) -> ServiceResult[Dict[str, Any]]:
         """
         Update proposal status and related fields.
         
@@ -1482,31 +1515,184 @@ class CapExProposalService(BaseService):
             workflow_state: Workflow state updates
             
         Returns:
-            True if updated successfully
+            ServiceResult with update status
         """
-        proposal = await self.get_proposal(proposal_id)
+        try:
+            proposal = await self.get_proposal(proposal_id)
+            
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Update status
+            proposal.status = status
+            
+            # Update approval fields if approved
+            if status == "approved" and approved_by:
+                proposal.approved_by = approved_by
+                proposal.approved_at = approved_at
+                proposal.approval_notes = approval_notes
+            
+            # Update rejection fields if rejected
+            if status == "rejected" and rejection_reason:
+                proposal.rejection_reason = rejection_reason
+                if workflow_state:
+                    proposal.workflow_state = proposal.workflow_state or {}
+                    proposal.workflow_state.update(workflow_state)
+            
+            await self.session.flush()  # Use flush instead of commit - let transaction decorator handle commit
+            
+            return ServiceResult.success_result(
+                message="Proposal status updated successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "status": status,
+                    "updated_at": datetime.utcnow().isoformat()
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error updating proposal status {proposal_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to update proposal status",
+                errors=[f"Error updating status: {str(e)}"]
+            )
+    
+    @transactional()
+    async def delete_proposal(
+        self,
+        proposal_id: UUID,
+        deleted_by: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Soft delete a CapEx proposal.
         
-        if not proposal:
-            return False
+        Args:
+            proposal_id: Proposal ID to delete
+            deleted_by: User ID who deleted the proposal
+            
+        Returns:
+            ServiceResult with deletion status
+        """
+        try:
+            # Get the proposal
+            proposal = await self.get_proposal(proposal_id)
+            
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Check if proposal can be deleted (only draft or returned proposals)
+            if proposal.status not in ["draft", "returned"]:
+                return ServiceResult.error_result(
+                    message=f"Cannot delete proposal in {proposal.status} status",
+                    errors=["INVALID_STATUS_FOR_DELETION"]
+                )
+            
+            # Check if proposal is locked
+            if proposal.is_locked:
+                return ServiceResult.error_result(
+                    message="Cannot delete locked proposal",
+                    errors=["PROPOSAL_LOCKED"]
+                )
+            
+            # Soft delete by setting status to cancelled
+            proposal.status = "cancelled"
+            proposal.updated_by = deleted_by
+            proposal.updated_at = datetime.utcnow()
+            
+            # Add deletion metadata
+            if not proposal.workflow_state:
+                proposal.workflow_state = {}
+            proposal.workflow_state.update({
+                "deleted_by": str(deleted_by),
+                "deleted_at": datetime.utcnow().isoformat(),
+                "deletion_reason": "User initiated deletion"
+            })
+            
+            await self.session.flush()
+            
+            return ServiceResult.success_result(
+                message="Proposal deleted successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "status": "cancelled",
+                    "deleted_by": str(deleted_by)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting proposal {proposal_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to delete proposal",
+                errors=[f"Error deleting proposal: {str(e)}"]
+            )
+    
+    async def get_workflow_status(
+        self,
+        proposal_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get workflow status for a proposal.
         
-        # Update status
-        proposal.status = status
-        
-        # Update approval fields if approved
-        if status == "approved" and approved_by:
-            proposal.approved_by = approved_by
-            proposal.approved_at = approved_at
-            proposal.approval_notes = approval_notes
-        
-        # Update rejection fields if rejected
-        if status == "rejected" and rejection_reason:
-            proposal.rejection_reason = rejection_reason
-            if workflow_state:
-                proposal.workflow_state = proposal.workflow_state or {}
-                proposal.workflow_state.update(workflow_state)
-        
-        await self.session.flush()  # Use flush instead of commit - let transaction decorator handle commit
-        return True
+        Args:
+            proposal_id: Proposal ID
+            account_id: Account ID for validation
+            
+        Returns:
+            ServiceResult with workflow status information
+        """
+        try:
+            # Get the proposal
+            proposal = await self.get_proposal(proposal_id)
+            
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Check if proposal has a workflow run
+            if not proposal.workflow_run_id:
+                return ServiceResult.success_result(
+                    message="No workflow associated with this proposal",
+                    data={
+                        "proposal_id": str(proposal_id),
+                        "workflow_status": "no_workflow",
+                        "status": proposal.status,
+                        "workflow_run_id": None
+                    }
+                )
+            
+            # Get workflow status using WorkflowService
+            from flow.workflow_execution_engine import WorkflowService
+            workflow_service = WorkflowService(self.session)
+            
+            workflow_status = await workflow_service.get_workflow_status(
+                run_id=str(proposal.workflow_run_id)
+            )
+            
+            return ServiceResult.success_result(
+                message="Workflow status retrieved successfully",
+                data={
+                    "proposal_id": str(proposal_id),
+                    "workflow_run_id": str(proposal.workflow_run_id),
+                    "proposal_status": proposal.status,
+                    "workflow": workflow_status
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting workflow status for proposal {proposal_id}: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get workflow status",
+                errors=[f"Error getting workflow status: {str(e)}"]
+            )
     
     # ========================================
     # Batch Operations for Performance
