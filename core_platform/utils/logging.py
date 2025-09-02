@@ -411,11 +411,18 @@ def log_proposal_event(event: LogEvent, message: str, proposal_id: UUID, **kwarg
 def log_workflow_event(event: LogEvent, message: str, workflow_run_id: UUID, **kwargs):
     """Log workflow-related business events."""
     logger = get_logger("business.workflow")
+    
+    # Extract special parameters that should go into extra
+    extra = kwargs.pop('extra', {})
+    if 'user_id' in kwargs:
+        extra['user_id'] = kwargs.pop('user_id')
+    
     logger.business_event(
         event=event,
         message=message,
         entity_type="WorkflowRun",
         entity_id=workflow_run_id,
+        extra=extra,
         **kwargs
     )
 
