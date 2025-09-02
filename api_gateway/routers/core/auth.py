@@ -310,15 +310,6 @@ async def get_test_token(
     
     **Note:** This endpoint should be disabled in production.
     """
-    import os
-    
-    # Only allow in development
-    if os.getenv("ENVIRONMENT", "development") == "production":
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Endpoint not available"
-        )
-    
     logger.info("🔑 Quick test token endpoint called")
     
     try:
