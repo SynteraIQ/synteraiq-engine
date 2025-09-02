@@ -220,10 +220,17 @@ async def reject_proposal(
     handler = ServiceHandler(session, current_user)
     
     # Validate - reason is required for rejection
-    validated_data = ApprovalValidator.validate_reject_proposal(request_body)
+    is_valid, validated_data, error_msg = ApprovalValidator.validate_reject_proposal(request_body)
+    
+    if not is_valid:
+        return handler.error_response(
+            message=error_msg,
+            code="VALIDATION_ERROR",
+            status_code=400
+        )
     
     if not validated_data.get("reason"):
-        handler.error_response(
+        return handler.error_response(
             message="Rejection reason is required",
             code="MISSING_REASON",
             status_code=400
