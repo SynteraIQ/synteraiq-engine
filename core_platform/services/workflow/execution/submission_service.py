@@ -517,6 +517,11 @@ class WorkflowSubmissionService(BaseService):
             elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential']:
                 step_type = 'action'
             
+            # Resolve assignees for this step
+            assigned_to = await self._resolve_step_assignees(
+                step, account_id, workspace_id, proposal
+            )
+            
             step_run = StepRun(
                 id=step_run_id,
                 workflow_run_id=workflow_run.id,
@@ -530,7 +535,10 @@ class WorkflowSubmissionService(BaseService):
                     'step_config': step,
                     'proposal_id': str(proposal.id),
                     'amount': float(str(proposal.amount)),
-                    'original_type': original_type
+                    'original_type': original_type,
+                    'assigned_to': assigned_to,
+                    'assigned_on': datetime.now(timezone.utc).isoformat(),
+                    'role': step.get('role', 'unknown')
                 },
                 created_by=current_user_id
             )
@@ -577,3 +585,67 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"  Status: {proposal.status}")
         logger.info(f"  Is Locked: {proposal.is_locked}")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
+    
+    async def _resolve_step_assignees(
+        self,
+        step: Dict[str, Any],
+        account_id: UUID,
+        workspace_id: UUID,
+        proposal: CapExProposal
+    ) -> List[str]:
+        """
+        Resolve which users should be assigned to a workflow step.
+        
+        Args:
+            step: Step configuration
+            account_id: Account ID
+            workspace_id: Workspace ID
+            proposal: The proposal being processed
+            
+        Returns:
+            List of user IDs as strings
+        """
+        try:
+            assigned_users = []
+            role = step.get('role', 'unknown')
+            
+            logger.info(f"Resolving assignees for step {step.get('name', 'Unknown')} with role: {role}")
+            
+            # Import here to avoid circular imports
+            from sqlalchemy import select
+            from core_platform.entities.core.rbac import UserRole, Role
+            from core_platform.entities.core.user import User
+            
+            if role and role != 'unknown':
+                # Find users with this role in the account/workspace
+                stmt = select(User.id).join(UserRole, User.id == UserRole.user_id).join(
+                    Role, UserRole.role_id == Role.id
+                ).where(
+                    UserRole.account_id == account_id,
+                    Role.slug == role,
+                    UserRole.deleted_at.is_(None),
+                    User.status == 'active'
+                )
+                
+                # Add workspace filter if needed
+                if role not in ['admin', 'account_admin']:  # Global roles don't need workspace filter
+                    stmt = stmt.where(UserRole.workspace_id == workspace_id)
+                
+                result = await self.session.execute(stmt)
+                user_ids = result.scalars().all()
+                
+                assigned_users = [str(user_id) for user_id in user_ids]
+                logger.info(f"Found {len(assigned_users)} users with role {role}: {assigned_users}")
+            
+            # Fallback: if no users found, assign to proposal creator or admin
+            if not assigned_users:
+                logger.warning(f"No users found for role {role}, falling back to proposal creator")
+                if proposal.created_by:
+                    assigned_users = [str(proposal.created_by)]
+                
+            return assigned_users
+            
+        except Exception as e:
+            logger.error(f"Error resolving step assignees: {e}", exc_info=True)
+            # Fallback to proposal creator
+            return [str(proposal.created_by)] if proposal.created_by else []
