@@ -462,14 +462,8 @@ class ApprovalService:
         Returns:
             Updated approval information
         """
-        # Validate rejection reason
-        if not reason or len(reason.strip()) == 0:
-            return ServiceResult.error_result(
-                message="Rejection reason is required",
-                errors=["REASON_REQUIRED"]
-            )
-        
-        if len(reason) > 1000:
+        # Validate rejection reason if provided
+        if reason and len(reason) > 1000:
             return ServiceResult.error_result(
                 message="Rejection reason is too long (max 1000 characters)",
                 errors=["REASON_TOO_LONG"]
