@@ -27,6 +27,18 @@ class CapExProposalMapper(BaseMapper):
     """
     
     @staticmethod
+    def _safe_cost_breakdown(cost_breakdown) -> Optional[Dict[str, Any]]:
+        """Safely convert cost_breakdown to dict, handling bad data."""
+        if cost_breakdown is None:
+            return None
+        if isinstance(cost_breakdown, dict):
+            return cost_breakdown
+        if isinstance(cost_breakdown, str):
+            # Handle string data (bad data in DB) - return None instead of failing
+            return None
+        return None
+    
+    @staticmethod
     def to_response(proposal: CapExProposal) -> ProposalResponse:
         """
         Convert CapExProposal entity to ProposalResponse.
@@ -219,7 +231,7 @@ class CapExProposalMapper(BaseMapper):
             total_cost=proposal.amount,
             capex=Decimal(str(enriched_data.get('capex_amount', proposal.amount))),
             opex=Decimal(str(enriched_data.get('opex_amount', 0))),
-            cost_breakdown=proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None,
+            cost_breakdown=cls._safe_cost_breakdown(proposal.cost_breakdown) if hasattr(proposal, 'cost_breakdown') else None,
             
             # Submission Information
             submitted_by=proposal.submitted_by if hasattr(proposal, 'submitted_by') else None,
@@ -302,7 +314,7 @@ class CapExProposalMapper(BaseMapper):
             
             # Financial details
             'amount': float(proposal.amount) if proposal.amount else 0.0,
-            'cost_breakdown': proposal.cost_breakdown,
+            'cost_breakdown': cls._safe_cost_breakdown(proposal.cost_breakdown),
             
             # Submission info
             'submitted_by': str(proposal.submitted_by) if proposal.submitted_by else None,
