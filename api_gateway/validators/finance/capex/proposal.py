@@ -186,26 +186,3 @@ class ProposalValidator:
             return False, {}, "Rejection reason too long (max 1000 characters)"
         
         return True, {"reason": reason}, ""
-    
-    @staticmethod
-    def validate_creation(data: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Validate create proposal request - simplified interface for router compatibility
-        
-        Args:
-            data: Plain dictionary with proposal data
-            
-        Returns:
-            Validated data as dict
-            
-        Raises:
-            ValidationException: If validation fails
-        """
-        from core_platform.exceptions.business import ValidationException
-        
-        is_valid, validated_data, error_msg = ProposalValidator.validate_create_proposal(data)
-        
-        if not is_valid:
-            raise ValidationException(error_msg)
-            
-        return validated_data
