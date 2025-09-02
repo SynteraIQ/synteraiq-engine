@@ -41,17 +41,23 @@ class GetProjectBudgetTool(BaseTool):
             # Use actual AOP service if available
             if self.aop_service:
                 # Get all projects in the workspace
-                workspace_projects = await self.aop_service.list_projects(
+                projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
                     workspace_id=workspace_id,
                     limit=100
                 )
                 
-                self.logger.info(f"Projects in workspace {workspace_id}: {len(workspace_projects)}")
+                # Check if the result is successful and extract data
+                if not projects_result.success:
+                    return f"Error fetching projects: {projects_result.message}"
+                
+                projects = projects_result.data.get('items', []) if projects_result.data else []
+                
+                self.logger.info(f"Projects in workspace {workspace_id}: {len(projects)}")
                 
                 # Find project by name (case-insensitive search)
                 matching_projects = [
-                    p for p in workspace_projects 
+                    p for p in projects 
                     if project_name.lower() in p.name.lower()
                 ]
                 
@@ -59,7 +65,6 @@ class GetProjectBudgetTool(BaseTool):
                 
                 if matching_projects:
                     project = matching_projects[0]  # Take first match
-                    self.logger.info(f"Project ===============++>: {project}")
                     
                     # Calculate budget metrics
                     total_budget = getattr(project, 'total_budget', 0) or 0
@@ -77,7 +82,7 @@ class GetProjectBudgetTool(BaseTool):
                     # Return all available projects so AI can see what's available
                     project_list = "\n".join([
                         f"- {p.name} (ID: {p.project_no}, Status: {p.status}, Department: {p.department_entity.name if p.department_entity else 'Unknown'})"
-                        for p in workspace_projects[:15]  # Show first 15 projects
+                        for p in projects[:15]  # Show first 15 projects
                     ])
                     
                     return f"""No project found matching '{project_name}' in workspace {workspace_id}.
@@ -85,7 +90,7 @@ class GetProjectBudgetTool(BaseTool):
 Available projects in this workspace:
 {project_list}
 
-Total projects in workspace: {len(workspace_projects)}
+Total projects in workspace: {len(projects)}
 
 Please try searching with a different project name or check the list above."""
             
@@ -128,15 +133,21 @@ class GetDepartmentBudgetTool(BaseTool):
             # Use actual AOP service if available
             if self.aop_service:
                 # Get all projects in the workspace
-                workspace_projects = await self.aop_service.list_projects(
+                projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
                     workspace_id=workspace_id,
                     limit=100
                 )
                 
+                # Check if the result is successful and extract data
+                if not projects_result.success:
+                    return f"Error fetching projects: {projects_result.message}"
+                
+                projects = projects_result.data.get('items', []) if projects_result.data else []
+                
                 # Filter projects by department
                 dept_projects = [
-                    p for p in workspace_projects 
+                    p for p in projects 
                     if p.department_entity and department_name.lower() in p.department_entity.name.lower()
                 ]
                 
@@ -164,7 +175,7 @@ Individual Project Budgets:
                 else:
                     # Show all available departments if none match
                     all_departments = set()
-                    for p in workspace_projects:
+                    for p in projects:
                         if p.department_entity:
                             all_departments.add(p.department_entity.name)
                     
@@ -175,7 +186,7 @@ Individual Project Budgets:
 Available departments in this workspace:
 {dept_list}
 
-Total projects in workspace: {len(workspace_projects)}
+Total projects in workspace: {len(projects)}
 
 Please try searching with a different department name or check the list above."""
                         
@@ -213,11 +224,17 @@ class ListWorkspaceProjectsTool(BaseTool):
                 self.logger.info(f"Listing projects for workspace: {workspace_id}")
             
             if self.aop_service:
-                projects = await self.aop_service.list_projects(
+                projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
                     workspace_id=workspace_id,
                     limit=100
                 )
+                
+                # Check if the result is successful and extract data
+                if not projects_result.success:
+                    return f"Error fetching projects: {projects_result.message}"
+                
+                projects = projects_result.data.get('items', []) if projects_result.data else []
                 
                 if projects:
                     # Calculate workspace totals
@@ -306,11 +323,17 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
                 self.logger.info(f"Getting budget summary for workspace: {workspace_id}")
             
             if self.aop_service:
-                projects = await self.aop_service.list_projects(
+                projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
                     workspace_id=workspace_id,
                     limit=100
                 )
+                
+                # Check if the result is successful and extract data
+                if not projects_result.success:
+                    return f"Error fetching projects: {projects_result.message}"
+                
+                projects = projects_result.data.get('items', []) if projects_result.data else []
                 
                 if projects:
                     # Calculate workspace totals

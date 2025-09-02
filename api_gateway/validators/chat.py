@@ -56,7 +56,7 @@ class ChatValidator:
         Returns:
             Tuple of (is_valid, error_message)
         """
-        valid_agents = ["general", "capex", "aop"]
+        valid_agents = ["general", "capex", "aop", "projects", "proposals"]
         
         if agent_type not in valid_agents:
             return False, f"Invalid agent type. Must be one of: {', '.join(valid_agents)}"
