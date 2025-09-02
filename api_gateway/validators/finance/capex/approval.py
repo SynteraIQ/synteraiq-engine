@@ -42,11 +42,14 @@ class ApprovalValidator:
             return True, contract.dict(), ""
             
         except Exception as e:
-            # Extract field-specific errors
-            error_msg = str(e)
-            if "comments" in error_msg.lower():
-                return False, {}, "Comments too long (max 1000 characters)"
-            return False, {}, f"Validation error: {error_msg}"
+            # Extract field-specific errors from Pydantic
+            if hasattr(e, 'errors'):
+                errors = e.errors()
+                if errors:
+                    first_error = errors[0]
+                    return False, {}, first_error.get('msg', str(e))
+            
+            return False, {}, f"Validation error: {str(e)}"
     
     @staticmethod
     def validate_reject_proposal(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
@@ -69,11 +72,27 @@ class ApprovalValidator:
         except Exception as e:
             # Extract field-specific errors
             error_msg = str(e)
-            if "reason" in error_msg.lower():
-                if "empty" in error_msg.lower():
-                    return False, {}, "Rejection reason is required"
-                else:
-                    return False, {}, "Rejection reason too long (max 1000 characters)"
+            
+            # Check for Pydantic validation errors
+            if hasattr(e, 'errors'):
+                errors = e.errors()
+                if errors:
+                    first_error = errors[0]
+                    field = first_error.get('loc', [''])[0] if first_error.get('loc') else ''
+                    error_type = first_error.get('type', '')
+                    
+                    if field == 'reason':
+                        if 'missing' in error_type or 'required' in error_msg.lower():
+                            return False, {}, "Rejection reason is required"
+                        elif 'too_long' in error_type or 'max_length' in error_msg.lower():
+                            return False, {}, "Rejection reason too long (max 1000 characters)"
+                        elif 'too_short' in error_type or 'min_length' in error_msg.lower() or 'empty' in error_msg.lower():
+                            return False, {}, "Rejection reason cannot be empty"
+                        else:
+                            return False, {}, f"Invalid reason: {first_error.get('msg', error_msg)}"
+                    else:
+                        return False, {}, first_error.get('msg', error_msg)
+            
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
