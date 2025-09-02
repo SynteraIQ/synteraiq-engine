@@ -27,12 +27,22 @@ class LangChainAgent:
         """Process message using LangChain agent"""
         
         try:
-            # Get available tools based on user permissions
-            user_capabilities = context.get('capabilities', [])
-            available_tools = self.tool_registry.get_tools_by_permissions(user_capabilities)
+            # Get agent type from context
+            agent_type = context.get('agent_type', 'general')
             
+            # Get available tools based on user permissions and agent type
+            user_capabilities = context.get('capabilities', [])
+
+            self.logger.info(f"User capabilities: {user_capabilities}")
+            self.logger.info(f"Agent type: {agent_type}")
+
+            available_tools = self.tool_registry.get_tools_by_permissions(user_capabilities, agent_type)
+            
+
+            self.logger.info(f"available_tools: {available_tools}")
+
             if not available_tools:
-                self.logger.warning("No tools available for user capabilities")
+                self.logger.warning(f"No tools available for user capabilities and agent type: {agent_type}")
                 return {"error": "No tools available", "fallback": True}
             
             # Create and execute agent
@@ -86,7 +96,9 @@ class LangChainAgent:
 
     def _get_system_prompt(self, context: Dict[str, Any]) -> str:
         """Get system prompt for LangChain agent"""
-        return f"""You are a helpful business assistant for SynteraIQ, a platform that manages CapEx proposals, workflows, and financial planning.
+        agent_type = context.get('agent_type', 'general')
+        
+        base_prompt = f"""You are a helpful business assistant for SynteraIQ, a platform that manages CapEx proposals, workflows, and financial planning.
 
     You have access to tools that can help with:
     - Getting project budgets and financial information
@@ -106,7 +118,30 @@ class LangChainAgent:
     - Account: {context.get('account_id', 'unknown')}
     - Workspace: {context.get('workspace_id', 'unknown')}
     - Capabilities: {', '.join(context.get('capabilities', []))}
-
+    - Agent Type: {agent_type}"""
+        
+        if agent_type == "proposals":
+            proposal_guidance = """
+    PROPOSAL TOOLS GUIDANCE:
+    You are a proposal-focused assistant. When users ask about proposals, approvals, or project context:
+    
+    1. For comprehensive proposal context: Use `get_proposal_context` tool first
+    2. For AOP projects available for proposals: Use `list_aop_projects` tool
+    3. For proposal status and amounts: Use `list_proposals` tool
+    4. For approval workflow status: Use `list_approvals` tool
+    5. For detailed information about a specific proposal: Use `get_proposal_details` tool
+    
+    Always provide complete context including:
+    - Available AOP projects and their budgets
+    - Current proposal status and amounts
+    - Approval workflow progress
+    - Department and project relationships
+    - Detailed proposal information when requested
+    
+    Help users understand their proposal landscape and make informed decisions."""
+            return base_prompt + proposal_guidance
+        else:
+            budget_guidance = """
     BUDGET TOOLS GUIDANCE:
     When users ask about budgets, projects, or financial information:
     
@@ -119,6 +154,7 @@ class LangChainAgent:
     - Total budgets, spent amounts, and remaining amounts
     - Number of projects and departments
     - Individual project breakdowns when relevant
-    - Department-level summaries when requested
+    - Department-level summaries when requested"""
+            return base_prompt + budget_guidance + """
     
     Be helpful, accurate, and use tools when needed. If a tool fails, provide a helpful response based on your knowledge."""
