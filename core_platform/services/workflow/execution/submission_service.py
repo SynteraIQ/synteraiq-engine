@@ -26,7 +26,7 @@ from core_platform.entities.finance.capex import CapExProposal
 logger = logging.getLogger(__name__)
 
 # Workflow constants
-WORKFLOW_TYPE_CAPEX = "capex"
+WORKFLOW_TYPE_CAPEX = "capex_approval"
 AUTO_APPROVE_THRESHOLD = 100000  # 1 Lac
 DEFAULT_SLA_DAYS = 7
 
