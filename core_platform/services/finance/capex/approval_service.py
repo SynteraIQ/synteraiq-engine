@@ -43,6 +43,7 @@ class ApprovalService:
 
     def __init__(self, session: AsyncSession):
         self.session = session
+        self.logger = logging.getLogger(__name__)
         self.workflow_query = WorkflowQueryService(session)
         self.workflow_execution = WorkflowExecutionService(session)
         self.proposal_service = CapExProposalService(session)
@@ -921,17 +922,24 @@ class ApprovalService:
             True if user can approve, False otherwise
         """
         try:
-            # Get user roles and permissions
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             
-            # Check if user has general approval permission
-            if "proposal.approve" in user_permissions or "capex.approve" in user_permissions:
+            # If user has basic approval permission, they can approve
+            if has_permission:
                 return True
+            
+            # Get user roles for additional checks
+            user_details = await self.user_service.get_user_by_id(user_id)
+            if not user_details:
+                return False
+                
+            user_roles = await self.user_service.get_user_roles(user_id, account_id)
+            user_role_slugs = [role.slug for role in user_roles] if user_roles else []
             
             # Check if user has any approver role
             approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
-            if any(role in approver_roles for role in user_roles):
+            if any(role in approver_roles for role in user_role_slugs):
                 return True
             
             logger.warning(f"User {user_id} lacks permission to approve step {step_id}")
