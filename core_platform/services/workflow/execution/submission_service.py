@@ -25,6 +25,11 @@ from core_platform.entities.finance.capex import CapExProposal
 
 logger = logging.getLogger(__name__)
 
+# Workflow constants
+WORKFLOW_TYPE_CAPEX = "capex"
+AUTO_APPROVE_THRESHOLD = 100000  # 1 Lac
+DEFAULT_SLA_DAYS = 7
+
 
 class WorkflowSubmissionService(BaseService):
     """
@@ -40,6 +45,55 @@ class WorkflowSubmissionService(BaseService):
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "WorkflowSubmissionService"
+    
+    async def submit_proposal(
+        self,
+        proposal_id: UUID,
+        account_id: UUID,
+        workspace_id: UUID,
+        submitted_by: UUID,
+        notes: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Convenience method for router: Submit a proposal by ID to workflow.
+        
+        Args:
+            proposal_id: Proposal ID to submit
+            account_id: Account ID
+            workspace_id: Workspace ID
+            submitted_by: User ID who is submitting
+            notes: Optional submission notes
+            
+        Returns:
+            ServiceResult with workflow submission results
+        """
+        try:
+            # Get the proposal first
+            from core_platform.services.finance.capex.proposal_service import CapExProposalService
+            proposal_service = CapExProposalService(self.session)
+            
+            proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
+            if not proposal:
+                return ServiceResult.error_result(
+                    message=f"Proposal {proposal_id} not found",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Call the main submission method
+            return await self.submit_proposal_to_workflow(
+                proposal=proposal,
+                current_user_id=submitted_by,
+                account_id=account_id,
+                workspace_id=workspace_id,
+                notes=notes
+            )
+            
+        except Exception as e:
+            logger.error(f"Error in submit_proposal: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to submit proposal to workflow",
+                errors=[str(e)]
+            )
     
     async def submit_proposal_to_workflow(
         self,
