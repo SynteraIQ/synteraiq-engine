@@ -117,7 +117,8 @@ class ChatService(BaseService):
             user_id=user_id,
             workspace_id=workspace_id,
             account_id=account_id,
-            additional_context=context
+            additional_context=context,
+            agent_type=agent_type
         )
 
         # Process message with AI
@@ -186,6 +187,7 @@ class ChatService(BaseService):
         user_id: UUID,
         workspace_id: UUID,
         account_id: UUID,
+        agent_type: str,
         additional_context: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Build comprehensive context for AI processing"""
@@ -195,6 +197,7 @@ class ChatService(BaseService):
             "workspace_id": str(workspace_id),
             "account_id": str(account_id),
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_type": agent_type,
             "capabilities": [
                 "capex_proposals",
                 "workflow_management", 

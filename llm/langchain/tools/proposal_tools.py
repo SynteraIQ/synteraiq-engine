@@ -51,7 +51,7 @@ class ListAOPProjectsTool(BaseTool):
                     # Group projects by department
                     dept_projects = {}
                     for p in projects:
-                        dept_name = p.department_entity.name if p.department_entity else 'Unknown'
+                        dept_name = p.get('department_entity', {}).get('name', 'Unknown') if p.get('department_entity') else 'Unknown'
                         if dept_name not in dept_projects:
                             dept_projects[dept_name] = []
                         dept_projects[dept_name].append(p)
@@ -61,14 +61,14 @@ class ListAOPProjectsTool(BaseTool):
                     for dept_name, dept_proj_list in sorted(dept_projects.items()):
                         project_list.append(f"\n📁 {dept_name}:")
                         
-                        for p in sorted(dept_proj_list, key=lambda x: x.name):
-                            budget = getattr(p, 'total_budget', 0) or 0
-                            spent = getattr(p, 'spent_budget', 0) or 0
+                        for p in sorted(dept_proj_list, key=lambda x: x.get('name', '')):
+                            budget = p.get('total_budget', 0) or 0
+                            spent = p.get('spent_budget', 0) or 0
                             remaining = budget - spent
                             project_list.append(
-                                f"  • {p.name} (ID: {p.project_no})"
+                                f"  • {p.get('name', 'Unknown')} (ID: {p.get('project_no', 'Unknown')})"
                                 f"\n    Budget: ${budget:,.2f} | Spent: ${spent:,.2f} | Remaining: ${remaining:,.2f}"
-                                f"\n    Status: {p.status}"
+                                f"\n    Status: {p.get('status', 'Unknown')}"
                             )
                     
                     project_summary = "\n".join(project_list)
@@ -139,28 +139,36 @@ class ListProposalsTool(BaseTool):
                     # Group proposals by status
                     status_proposals = {}
                     for p in proposals:
-                        status = p.status or 'unknown'
+                        status = p.get('status') or 'unknown'
                         if status not in status_proposals:
                             status_proposals[status] = []
                         status_proposals[status].append(p)
                     
                     # Calculate totals
-                    total_amount = sum(getattr(p, 'total_amount', 0) or 0 for p in proposals)
+                    total_amount = sum(p.get('total_amount', 0) or 0 for p in proposals)
                     total_proposals = len(proposals)
                     
                     # Create proposal list
                     proposal_list = []
                     for status, status_prop_list in sorted(status_proposals.items()):
-                        status_total = sum(getattr(p, 'total_amount', 0) or 0 for p in status_prop_list)
+                        status_total = sum(p.get('total_amount', 0) or 0 for p in status_prop_list)
                         proposal_list.append(f"\n📋 {status.upper()} Proposals ({len(status_prop_list)}):")
                         
-                        for p in sorted(status_prop_list, key=lambda x: x.created_at, reverse=True):
-                            amount = getattr(p, 'total_amount', 0) or 0
-                            created_date = p.created_at.strftime('%Y-%m-%d') if p.created_at else 'Unknown'
+                        for p in sorted(status_prop_list, key=lambda x: x.get('created_at', ''), reverse=True):
+                            amount = p.get('total_amount', 0) or 0
+                            created_date = p.get('created_at', 'Unknown')
+                            if isinstance(created_date, str) and created_date != 'Unknown':
+                                # Try to format the date if it's a string
+                                try:
+                                    from datetime import datetime
+                                    dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
+                                    created_date = dt.strftime('%Y-%m-%d')
+                                except:
+                                    pass
                             proposal_list.append(
-                                f"  • {p.title} (ID: {p.id})"
+                                f"  • {p.get('title', 'Unknown')} (ID: {p.get('id', 'Unknown')})"
                                 f"\n    Amount: ${amount:,.2f} | Created: {created_date}"
-                                f"\n    Category: {p.category} | Priority: {p.priority}"
+                                f"\n    Category: {p.get('category', 'Unknown')} | Priority: {p.get('priority', 'Unknown')}"
                             )
                     
                     proposal_summary = "\n".join(proposal_list)
@@ -232,27 +240,35 @@ class ListApprovalsTool(BaseTool):
                     # Group approvals by status
                     status_approvals = {}
                     for a in approvals:
-                        status = a.status or 'unknown'
+                        status = a.get('status') or 'unknown'
                         if status not in status_approvals:
                             status_approvals[status] = []
                         status_approvals[status].append(a)
                     
                     # Calculate totals
                     total_approvals = len(approvals)
-                    pending_approvals = len([a for a in approvals if a.status == 'pending'])
+                    pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
                     
                     # Create approval list
                     approval_list = []
                     for status, status_app_list in sorted(status_approvals.items()):
                         approval_list.append(f"\n🔍 {status.upper()} Approvals ({len(status_app_list)}):")
                         
-                        for a in sorted(status_app_list, key=lambda x: x.created_at, reverse=True):
-                            created_date = a.created_at.strftime('%Y-%m-%d') if a.created_at else 'Unknown'
-                            proposal_title = a.proposal.title if a.proposal else 'Unknown Proposal'
+                        for a in sorted(status_app_list, key=lambda x: x.get('created_at', ''), reverse=True):
+                            created_date = a.get('created_at', 'Unknown')
+                            if isinstance(created_date, str) and created_date != 'Unknown':
+                                # Try to format the date if it's a string
+                                try:
+                                    from datetime import datetime
+                                    dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
+                                    created_date = dt.strftime('%Y-%m-%d')
+                                except:
+                                    pass
+                            proposal_title = a.get('proposal', {}).get('title', 'Unknown Proposal') if a.get('proposal') else 'Unknown Proposal'
                             approval_list.append(
-                                f"  • {proposal_title} (Approval ID: {a.id})"
-                                f"\n    Requested: {created_date} | Approver: {a.approver.name if a.approver else 'Unknown'}"
-                                f"\n    Amount: ${getattr(a.proposal, 'total_amount', 0) or 0:,.2f}"
+                                f"  • {proposal_title} (Approval ID: {a.get('id', 'Unknown')})"
+                                f"\n    Requested: {created_date} | Approver: {a.get('approver', {}).get('name', 'Unknown') if a.get('approver') else 'Unknown'}"
+                                f"\n    Amount: ${a.get('proposal', {}).get('total_amount', 0) or 0:,.2f}"
                             )
                     
                     approval_summary = "\n".join(approval_list)
@@ -323,7 +339,7 @@ class GetProposalContextTool(BaseTool):
                     if projects_result.success:
                         projects = projects_result.data.get('items', []) if projects_result.data else []
                         total_projects = len(projects)
-                        total_budget = sum(getattr(p, 'total_budget', 0) or 0 for p in projects)
+                        total_budget = sum(p.get('total_budget', 0) or 0 for p in projects)
                         
                         context_parts.append(f"""📊 AOP PROJECTS OVERVIEW:
 - Total Projects: {total_projects}
@@ -346,12 +362,12 @@ class GetProposalContextTool(BaseTool):
                     if proposals_result.success:
                         proposals = proposals_result.data.get('items', []) if proposals_result.data else []
                         total_proposals = len(proposals)
-                        total_amount = sum(getattr(p, 'total_amount', 0) or 0 for p in proposals)
+                        total_amount = sum(p.get('total_amount', 0) or 0 for p in proposals)
                         
                         # Count by status
                         status_counts = {}
                         for p in proposals:
-                            status = p.status or 'unknown'
+                            status = p.get('status') or 'unknown'
                             status_counts[status] = status_counts.get(status, 0) + 1
                         
                         status_summary = ", ".join([f"{status}: {count}" for status, count in status_counts.items()])
@@ -377,7 +393,7 @@ class GetProposalContextTool(BaseTool):
                     if approvals_result.success:
                         approvals = approvals_result.data.get('items', []) if approvals_result.data else []
                         total_approvals = len(approvals)
-                        pending_approvals = len([a for a in approvals if a.status == 'pending'])
+                        pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
                         
                         context_parts.append(f"""🔍 APPROVALS OVERVIEW:
 - Total Approvals: {total_approvals}
@@ -401,6 +417,257 @@ class GetProposalContextTool(BaseTool):
             
         except Exception as e:
             error_msg = f"Error getting proposal context: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return error_msg
+
+class GetProposalDetailsInput(BaseModel):
+    proposal_name: str = Field(description="Name or title of the proposal to get details for")
+    workspace_id: str = Field(description="Workspace ID for multi-tenant isolation")
+    account_id: str = Field(description="Account ID for multi-tenant isolation")
+
+class GetProposalDetailsTool(BaseTool):
+    name: str = "get_proposal_details"
+    description: str = "Get detailed information about a specific proposal by name including status, amounts, workflow, and related data"
+    args_schema: Type[BaseModel] = GetProposalDetailsInput
+    
+    logger: Any = Field(default=None, exclude=True)
+    proposal_service: Any = Field(default=None, exclude=True)
+    approval_service: Any = Field(default=None, exclude=True)
+    
+    def __init__(self, proposal_service=None, approval_service=None, **kwargs):
+        super().__init__(**kwargs)
+        self.proposal_service = proposal_service
+        self.approval_service = approval_service
+        self.logger = get_logger(__name__)
+    
+    def _run(self, proposal_name: str, workspace_id: str, account_id: str) -> str:
+        """Get proposal details synchronously"""
+        return "Use async version for actual data"
+    
+    async def _arun(self, proposal_name: str, workspace_id: str, account_id: str) -> str:
+        """Get detailed information about a specific proposal"""
+        try:
+            if self.logger:
+                self.logger.info(f"Getting details for proposal: {proposal_name} in workspace: {workspace_id}")
+            
+            if self.proposal_service:
+                # First, get all proposals to find the matching one
+                proposals_result = await self.proposal_service.list_proposals(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    limit=100
+                )
+                
+                if not proposals_result.success:
+                    return f"Error fetching proposals: {proposals_result.message}"
+                
+                proposals = proposals_result.data.get('items', []) if proposals_result.data else []
+                
+                                # Find proposal by name (case-insensitive search)
+                matching_proposals = []
+                for p in proposals:
+                    # Handle nested proposal structure
+                    proposal_obj = p.get('proposal', {})
+                    if isinstance(proposal_obj, dict):
+                        title = proposal_obj.get('name', '').lower()
+                    else:
+                        # If it's an object, try to get the name attribute
+                        title = getattr(proposal_obj, 'name', '').lower()
+                    
+                    if proposal_name.lower() in title or title in proposal_name.lower():
+                        matching_proposals.append(p)
+                
+                if matching_proposals:
+                    # Take the first match (most relevant)
+                    proposal_data = matching_proposals[0]
+                    
+                    self.logger.info(f"proposal: {proposal_data}")
+                    
+                    # Extract proposal object and metadata
+                    proposal_obj = proposal_data.get('proposal', {})
+                    
+                    # Get detailed proposal information
+                    if isinstance(proposal_obj, dict):
+                        proposal_id = proposal_obj.get('id')
+                        title = proposal_obj.get('name', 'Unknown')
+                        status = proposal_obj.get('status', 'Unknown')
+                        category = proposal_obj.get('category', 'Unknown')
+                        priority = proposal_obj.get('priority', 'Unknown')
+                        total_amount = proposal_obj.get('total_amount', 0) or 0
+                        description = proposal_obj.get('description', 'No description available')
+                        created_date = proposal_obj.get('created_at', 'Unknown')
+                        updated_date = proposal_obj.get('updated_at', 'Unknown')
+                    else:
+                        # Handle object attributes
+                        proposal_id = getattr(proposal_obj, 'id', 'Unknown')
+                        title = getattr(proposal_obj, 'name', 'Unknown')
+                        status = getattr(proposal_obj, 'status', 'Unknown')
+                        category = getattr(proposal_obj, 'category', 'Unknown')
+                        priority = getattr(proposal_obj, 'priority', 'Unknown')
+                        total_amount = getattr(proposal_obj, 'total_amount', 0) or 0
+                        description = getattr(proposal_obj, 'description', 'No description available')
+                        created_date = getattr(proposal_obj, 'created_at', 'Unknown')
+                        updated_date = getattr(proposal_obj, 'updated_at', 'Unknown')
+                    
+                    # Get metadata from the wrapper
+                    workspace_name = proposal_data.get('workspace_name', 'Unknown')
+                    department_name = proposal_data.get('department_name', 'Unknown')
+                    aop_project_name = proposal_data.get('aop_project_name', 'Not assigned')
+                    creator_name = proposal_data.get('creator_name', 'Unknown')
+                    updater_name = proposal_data.get('updater_name', 'Unknown')
+                    submitter_name = proposal_data.get('submitter_name', 'Unknown')
+                    requester_name = proposal_data.get('requester_name', 'Unknown')
+                    approver_name = proposal_data.get('approver_name', 'Unknown')
+                    workflow_progress = proposal_data.get('workflow_progress', 'Unknown')
+                    current_step = proposal_data.get('current_step', 'Unknown')
+                    workflow_status = proposal_data.get('workflow_status', 'Unknown')
+                    attachment_count = proposal_data.get('attachment_count', 0)
+                    
+                    if isinstance(created_date, str) and created_date != 'Unknown':
+                        try:
+                            from datetime import datetime
+                            dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
+                            created_date = dt.strftime('%Y-%m-%d %H:%M')
+                        except:
+                            pass
+                    
+                    if isinstance(updated_date, str) and updated_date != 'Unknown':
+                        try:
+                            from datetime import datetime
+                            dt = datetime.fromisoformat(updated_date.replace('Z', '+00:00'))
+                            updated_date = dt.strftime('%Y-%m-%d %H:%M')
+                        except:
+                            pass
+                    
+                    # Get creator information
+                    creator_name = 'Unknown'
+                    if isinstance(proposal_obj, dict):
+                        if proposal_obj.get('created_by_user'):
+                            creator_name = proposal_obj.get('created_by_user', {}).get('name', 'Unknown')
+                    else:
+                        # Handle object attributes
+                        creator_name = getattr(proposal_obj, 'created_by_user', None)
+                        if creator_name:
+                            creator_name = getattr(creator_name, 'name', 'Unknown')
+                        else:
+                            creator_name = 'Unknown'
+                    
+                    # Get approval information if available
+                    approval_info = ""
+                    if self.approval_service and proposal_id:
+                        try:
+                            approvals_result = await self.approval_service.list_user_approvals(
+                                user_id=account_id,
+                                workspace_id=workspace_id,
+                                limit=50
+                            )
+                            
+                            if approvals_result.success:
+                                approvals = approvals_result.data.get('items', []) if approvals_result.data else []
+                                # Find approvals for this specific proposal
+                                proposal_approvals = [a for a in approvals if a.get('proposal', {}).get('id') == proposal_id]
+                                
+                                if proposal_approvals:
+                                    approval_info = "\n\n🔍 APPROVAL STATUS:"
+                                    for approval in proposal_approvals:
+                                        approval_status = approval.get('status', 'Unknown')
+                                        approver_name = approval.get('approver', {}).get('name', 'Unknown') if approval.get('approver') else 'Unknown'
+                                        approval_date = approval.get('created_at', 'Unknown')
+                                        
+                                        if isinstance(approval_date, str) and approval_date != 'Unknown':
+                                            try:
+                                                from datetime import datetime
+                                                dt = datetime.fromisoformat(approval_date.replace('Z', '+00:00'))
+                                                approval_date = dt.strftime('%Y-%m-%d')
+                                            except:
+                                                pass
+                                        
+                                        approval_info += f"\n  • Status: {approval_status.upper()}"
+                                        approval_info += f"\n  • Approver: {approver_name}"
+                                        approval_info += f"\n  • Date: {approval_date}"
+                                else:
+                                    approval_info = "\n\n🔍 APPROVAL STATUS: No approval requests found for this proposal"
+                        except Exception as e:
+                            approval_info = f"\n\n🔍 APPROVAL STATUS: Error fetching approval data - {str(e)}"
+                    
+                    # Build detailed response
+                    details = f"""📋 PROPOSAL DETAILS: {title}
+
+🆔 ID: {proposal_id}
+💰 Amount: ${total_amount:,.2f}
+📊 Status: {status.upper()}
+🏷️ Category: {category}
+⚡ Priority: {priority}
+🏢 Workspace: {workspace_name}
+📁 Department: {department_name}
+📂 AOP Project: {aop_project_name}
+📎 Attachments: {attachment_count} file(s)
+
+👥 PEOPLE:
+• Creator: {creator_name}
+• Requester: {requester_name}
+• Submitter: {submitter_name if submitter_name != 'Unknown' else 'Not submitted yet'}
+• Approver: {approver_name if approver_name != 'Unknown' else 'Not assigned yet'}
+• Last Updated by: {updater_name if updater_name != 'Unknown' else creator_name}
+
+📅 TIMELINE:
+• Created: {created_date}
+• Updated: {updated_date}
+
+🔄 WORKFLOW:
+• Progress: {workflow_progress if workflow_progress != 'Unknown' else 'Not started'}
+• Current Step: {current_step if current_step != 'Unknown' else 'Not in workflow'}
+• Workflow Status: {workflow_status if workflow_status != 'Unknown' else 'Not started'}
+
+📝 Description:
+{description}
+
+{approval_info}
+
+---
+💡 This provides comprehensive details about the proposal including workflow status and approval progress."""
+                    
+                    # If there are multiple matches, mention them
+                    if len(matching_proposals) > 1:
+                        other_matches = []
+                        for p in matching_proposals[1:]:
+                            proposal_obj = p.get('proposal', {})
+                            if isinstance(proposal_obj, dict):
+                                title = proposal_obj.get('name', 'Unknown')
+                            else:
+                                title = getattr(proposal_obj, 'name', 'Unknown')
+                            other_matches.append(title)
+                        details += f"\n\n💡 Note: Found {len(matching_proposals)} proposals with similar names. Other matches: {', '.join(other_matches)}"
+                    
+                    return details
+                    
+                else:
+                    # Return available proposals so user can see what's available
+                    available_proposals = []
+                    for p in proposals[:10]:
+                        proposal_obj = p.get('proposal', {})
+                        if isinstance(proposal_obj, dict):
+                            title = proposal_obj.get('name', 'Unknown')
+                        else:
+                            title = getattr(proposal_obj, 'name', 'Unknown')
+                        available_proposals.append(title)
+                    
+                    proposal_list = "\n".join([f"  • {title}" for title in available_proposals])
+                    
+                    return f"""❌ Proposal "{proposal_name}" not found in workspace {workspace_id}.
+
+Available proposals in this workspace:
+{proposal_list}
+
+Total proposals in workspace: {len(proposals)}
+
+Please try searching with a different proposal name or check the list above."""
+            
+            return f"Mock: Detailed information for proposal '{proposal_name}'"
+            
+        except Exception as e:
+            error_msg = f"Error getting proposal details for '{proposal_name}': {str(e)}"
             if self.logger:
                 self.logger.error(error_msg)
             return error_msg
@@ -433,11 +700,19 @@ class ProposalTools:
             approval_service=self.approval_service
         )
     
+    def get_proposal_details_tool(self) -> GetProposalDetailsTool:
+        """Get the proposal details tool instance"""
+        return GetProposalDetailsTool(
+            proposal_service=self.proposal_service,
+            approval_service=self.approval_service
+        )
+    
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
             self.get_list_aop_projects_tool(),
             self.get_list_proposals_tool(),
             self.get_list_approvals_tool(),
-            self.get_proposal_context_tool()
+            self.get_proposal_context_tool(),
+            self.get_proposal_details_tool()
         ]
