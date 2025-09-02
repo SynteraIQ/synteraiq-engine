@@ -384,6 +384,7 @@ async def create_test_token(
 
 @router.post("/quick-login")
 async def quick_login(
+    body: Optional[Dict[str, Any]] = None,
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
