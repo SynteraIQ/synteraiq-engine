@@ -6,7 +6,7 @@ Annual Operating Plan router with ServiceHandler integration.
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends, HTTPException, status
+from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 import io
@@ -151,16 +151,15 @@ async def create_aop_project(
     # Validate input
     validated_data = AOPValidator.validate_create_project(request_data)
 
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=AOPProjectService,
-            method_name="create_project",
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            project_data=validated_data,
-            user_id=current_user.id
-        )
+    # Execute service (ServiceHandler manages transactions)
+    service_result = await handler.execute_service(
+        service_class=AOPProjectService,
+        method_name="create_project",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        project_data=validated_data,
+        user_id=current_user.id
+    )
 
     if not service_result.success:
         handler.error_response(
@@ -193,16 +192,15 @@ async def update_aop_project(
     # Validate input
     validated_data = AOPValidator.validate_update_project(request_data)
 
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=AOPProjectService,
-            method_name="update_project",
-            project_id=project_id,
-            account_id=current_user.account_id,
-            update_data=validated_data,
-            user_id=current_user.id
-        )
+    # Execute service (ServiceHandler manages transactions)
+    service_result = await handler.execute_service(
+        service_class=AOPProjectService,
+        method_name="update_project",
+        project_id=project_id,
+        account_id=current_user.account_id,
+        update_data=validated_data,
+        user_id=current_user.id
+    )
 
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -237,15 +235,14 @@ async def delete_aop_project(
 
     handler = ServiceHandler(session, current_user)
 
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=AOPProjectService,
-            method_name="delete_project",
-            project_id=project_id,
-            account_id=current_user.account_id,
-            user_id=current_user.id
-        )
+    # Execute service (ServiceHandler manages transactions)
+    service_result = await handler.execute_service(
+        service_class=AOPProjectService,
+        method_name="delete_project",
+        project_id=project_id,
+        account_id=current_user.account_id,
+        user_id=current_user.id
+    )
 
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -332,10 +329,11 @@ async def upload_aop_projects(
             message="Validation mode not yet implemented"
         )
     
-    # Process upload using service
+    # Process upload using service handler
     try:
-        service = AOPUploadService(session)
-        service_result = await service.upload_aop(
+        service_result = await handler.execute_service(
+            service_class=AOPUploadService,
+            method_name="upload_aop",
             file=file_content,
             filename=file.filename,
             account_id=current_user.account_id,
@@ -408,7 +406,7 @@ async def import_aop_projects(
     # Read file content
     file_content = await file.read()
 
-    # Execute with transaction if not validate_only
+    # Execute service (ServiceHandler manages transactions)
     if validate_only:
         service_result = await handler.execute_service(
             service_class=AOPUploadService,
@@ -419,16 +417,15 @@ async def import_aop_projects(
             workspace_id=current_user.workspace_id
         )
     else:
-        async with session.begin():
-            service_result = await handler.execute_service(
-                service_class=AOPUploadService,
-                method_name="import_projects_from_file",
-                file_content=file_content,
-                filename=file.filename,
-                account_id=current_user.account_id,
-                workspace_id=current_user.workspace_id,
-                user_id=current_user.id
-            )
+        service_result = await handler.execute_service(
+            service_class=AOPUploadService,
+            method_name="import_projects_from_file",
+            file_content=file_content,
+            filename=file.filename,
+            account_id=current_user.account_id,
+            workspace_id=current_user.workspace_id,
+            user_id=current_user.id
+        )
 
     if not service_result.success:
         handler.error_response(
@@ -469,12 +466,10 @@ async def export_aop_projects(
     )
 
     if not service_result.success:
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "message": service_result.message,
-                "code": service_result.errors[0] if service_result.errors else "EXPORT_ERROR"
-            }
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "EXPORT_ERROR",
+            status_code=500
         )
 
     # Get file content and metadata
@@ -587,7 +582,6 @@ async def get_aop_statistics(
 
 @router.get(
     "/metadata",
-    response_model=AOPProjectMetadataResponse,
     summary="Get Project Metadata",
     description="Get comprehensive metadata for project filtering and display. Requires AOP read permission.",
     dependencies=[Depends(PermissionChecker("aop.read"))]
@@ -595,7 +589,7 @@ async def get_aop_statistics(
 async def get_project_metadata(
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
-) -> AOPProjectMetadataResponse:
+) -> Dict[str, Any]:
     """
     Get comprehensive metadata for project filtering including departments,
     statuses, types, natures, priorities, budget ranges, and summary statistics.
@@ -611,48 +605,51 @@ async def get_project_metadata(
         401: If not authenticated
         403: If no account associated
     """
+    handler = ServiceHandler(session, current_user)
+    
     # Get user's default workspace
     workspace_id = await get_user_default_workspace(current_user, session)
     if not workspace_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User has no workspace access"
+        handler.error_response(
+            message="User has no workspace access",
+            code="NO_WORKSPACE",
+            status_code=400
         )
 
-    # Initialize service
-    service = AOPProjectService(session)
-
-    # Call service method to get metadata (all business logic is in the service)
-    result = await service.get_project_metadata(
+    # Call service method to get metadata using ServiceHandler
+    service_result = await handler.execute_service(
+        service_class=AOPProjectService,
+        method_name="get_project_metadata",
         account_id=current_user.account_id,
         workspace_id=workspace_id
     )
 
     # Handle service result
-    if not result.success:
-        logger.error(f"Failed to get project metadata: {result.message}")
-        raise HTTPException(
-            status_code=500,
-            detail={
-                "message": result.message,
-                "errors": result.errors
-            }
+    if not service_result.success:
+        logger.error(f"Failed to get project metadata: {service_result.message}")
+        handler.error_response(
+            message=service_result.message,
+            code="METADATA_ERROR",
+            status_code=500
         )
 
-    # Extract data from ServiceResult
-    metadata = result.data
+    # Extract and transform data from ServiceResult
+    metadata = service_result.data
 
-    # Return response using the contract model
-    return AOPProjectMetadataResponse(
-        departments=metadata.get("departments", []),
-        statuses=metadata.get("statuses", []),
-        types=metadata.get("types", []),
-        natures=metadata.get("natures", []),
-        priorities=metadata.get("priorities", []),
-        budget_range=metadata.get("budget_range", {"min": 0, "max": 0}),
-        fiscal_years=metadata.get("fiscal_years", []),
-        time_ranges=metadata.get("time_ranges", []),
-        summary=metadata.get("summary", {})
+    # Return response using handler
+    return handler.success_response(
+        data={
+            "departments": metadata.get("departments", []),
+            "statuses": metadata.get("statuses", []),
+            "types": metadata.get("types", []),
+            "natures": metadata.get("natures", []),
+            "priorities": metadata.get("priorities", []),
+            "budget_range": metadata.get("budget_range", {"min": 0, "max": 0}),
+            "fiscal_years": metadata.get("fiscal_years", []),
+            "time_ranges": metadata.get("time_ranges", []),
+            "summary": metadata.get("summary", {})
+        },
+        message="Project metadata retrieved successfully"
     )
 
 # ============================================================================
@@ -686,47 +683,46 @@ async def bulk_update_aop_projects(
     successful = []
     failed = []
 
-    # Process updates with transaction
-    async with session.begin():
-        for update_data in updates:
-            project_id = update_data.get("project_id")
-            if not project_id:
-                failed.append({
-                    "project_id": None,
-                    "error": "project_id is required"
-                })
-                continue
+    # Process updates (ServiceHandler manages transactions)
+    for update_data in updates:
+        project_id = update_data.get("project_id")
+        if not project_id:
+            failed.append({
+                "project_id": None,
+                "error": "project_id is required"
+            })
+            continue
 
-            # Validate update data
-            try:
-                validated_data = AOPValidator.validate_update_project(update_data)
-            except Exception as e:
-                failed.append({
-                    "project_id": str(project_id),
-                    "error": str(e)
-                })
-                continue
+        # Validate update data
+        try:
+            validated_data = AOPValidator.validate_update_project(update_data)
+        except Exception as e:
+            failed.append({
+                "project_id": str(project_id),
+                "error": str(e)
+            })
+            continue
 
-            # Update project
-            service_result = await handler.execute_service(
-                service_class=AOPProjectService,
-                method_name="update_project",
-                project_id=project_id,
-                account_id=current_user.account_id,
-                update_data=validated_data,
-                user_id=current_user.id
-            )
+        # Update project
+        service_result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="update_project",
+            project_id=project_id,
+            account_id=current_user.account_id,
+            update_data=validated_data,
+            user_id=current_user.id
+        )
 
-            if service_result.success:
-                successful.append({
-                    "project_id": str(project_id),
-                    "status": "updated"
-                })
-            else:
-                failed.append({
-                    "project_id": str(project_id),
-                    "error": service_result.message
-                })
+        if service_result.success:
+            successful.append({
+                "project_id": str(project_id),
+                "status": "updated"
+            })
+        else:
+            failed.append({
+                "project_id": str(project_id),
+                "error": service_result.message
+            })
 
     return handler.success_response(
         data={
