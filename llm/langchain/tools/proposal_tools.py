@@ -6,6 +6,7 @@ from typing import Dict, Any, Optional, Type
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
+from ..utils import LocaleAwareFormatter
 
 class ListAOPProjectsInput(BaseModel):
     workspace_id: str = Field(description="Workspace ID to list AOP projects for")
@@ -56,6 +57,28 @@ class ListAOPProjectsTool(BaseTool):
                             dept_projects[dept_name] = []
                         dept_projects[dept_name].append(p)
                     
+                    # Get currency from first available project (project currency takes priority)
+                    project_currency = None
+                    for dept_proj_list in dept_projects.values():
+                        for p in dept_proj_list:
+                            try:
+                                # Try project currency first
+                                if hasattr(p, 'currency') and p.currency:
+                                    project_currency = p.currency
+                                    break
+                                # Fallback to department currency
+                                elif hasattr(p, 'department_entity') and p.department_entity and hasattr(p.department_entity, 'currency'):
+                                    project_currency = p.department_entity.currency
+                                    break
+                            except (AttributeError, TypeError):
+                                continue
+                        if project_currency:
+                            break
+                    
+                    formatter = LocaleAwareFormatter(
+                        department_data={'currency': project_currency} if project_currency else None
+                    )
+                    
                     # Create project list for proposal context
                     project_list = []
                     for dept_name, dept_proj_list in sorted(dept_projects.items()):
@@ -67,7 +90,7 @@ class ListAOPProjectsTool(BaseTool):
                             remaining = budget - spent
                             project_list.append(
                                 f"  • {p.get('name', 'Unknown')} (ID: {p.get('project_no', 'Unknown')})"
-                                f"\n    Budget: ${budget:,.2f} | Spent: ${spent:,.2f} | Remaining: ${remaining:,.2f}"
+                                f"\n    Budget: {formatter.format_amount(budget)} | Spent: {formatter.format_amount(spent)} | Remaining: {formatter.format_amount(remaining)}"
                                 f"\n    Status: {p.get('status', 'Unknown')}"
                             )
                     
@@ -157,25 +180,30 @@ class ListProposalsTool(BaseTool):
                         for p in sorted(status_prop_list, key=lambda x: x.get('created_at', ''), reverse=True):
                             amount = p.get('total_amount', 0) or 0
                             created_date = p.get('created_at', 'Unknown')
+                            formatter = LocaleAwareFormatter()
+                            
                             if isinstance(created_date, str) and created_date != 'Unknown':
                                 # Try to format the date if it's a string
                                 try:
                                     from datetime import datetime
                                     dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                                    created_date = dt.strftime('%Y-%m-%d')
+                                    created_date = formatter.format_date(dt)
                                 except:
                                     pass
+                            
                             proposal_list.append(
                                 f"  • {p.get('title', 'Unknown')} (ID: {p.get('id', 'Unknown')})"
-                                f"\n    Amount: ${amount:,.2f} | Created: {created_date}"
+                                f"\n    Amount: {formatter.format_amount(amount)} | Created: {created_date}"
                                 f"\n    Category: {p.get('category', 'Unknown')} | Priority: {p.get('priority', 'Unknown')}"
                             )
                     
                     proposal_summary = "\n".join(proposal_list)
                     
+                    formatter = LocaleAwareFormatter()
+                    
                     return f"""📊 CapEx Proposals - Workspace {workspace_id}
 
-💰 Total Amount: ${total_amount:,.2f}
+💰 Total Amount: {formatter.format_amount(total_amount)}
 📈 Total Proposals: {total_proposals}
 📋 Status Breakdown: {len(status_proposals)} different statuses
 
@@ -256,19 +284,22 @@ class ListApprovalsTool(BaseTool):
                         
                         for a in sorted(status_app_list, key=lambda x: x.get('created_at', ''), reverse=True):
                             created_date = a.get('created_at', 'Unknown')
+                            formatter = LocaleAwareFormatter()
+                            
                             if isinstance(created_date, str) and created_date != 'Unknown':
                                 # Try to format the date if it's a string
                                 try:
                                     from datetime import datetime
                                     dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                                    created_date = dt.strftime('%Y-%m-%d')
+                                    created_date = formatter.format_date(dt)
                                 except:
                                     pass
                             proposal_title = a.get('proposal', {}).get('title', 'Unknown Proposal') if a.get('proposal') else 'Unknown Proposal'
+                            
                             approval_list.append(
                                 f"  • {proposal_title} (Approval ID: {a.get('id', 'Unknown')})"
                                 f"\n    Requested: {created_date} | Approver: {a.get('approver', {}).get('name', 'Unknown') if a.get('approver') else 'Unknown'}"
-                                f"\n    Amount: ${a.get('proposal', {}).get('total_amount', 0) or 0:,.2f}"
+                                f"\n    Amount: {formatter.format_amount(a.get('proposal', {}).get('total_amount', 0) or 0)}"
                             )
                     
                     approval_summary = "\n".join(approval_list)
@@ -341,9 +372,10 @@ class GetProposalContextTool(BaseTool):
                         total_projects = len(projects)
                         total_budget = sum(p.get('total_budget', 0) or 0 for p in projects)
                         
+                        formatter = LocaleAwareFormatter()
                         context_parts.append(f"""📊 AOP PROJECTS OVERVIEW:
 - Total Projects: {total_projects}
-- Total Budget: ${total_budget:,.2f}
+- Total Budget: {formatter.format_amount(total_budget)}
 - Available for proposals and budget allocation""")
                     else:
                         context_parts.append("📊 AOP PROJECTS: Error fetching data")
@@ -372,9 +404,10 @@ class GetProposalContextTool(BaseTool):
                         
                         status_summary = ", ".join([f"{status}: {count}" for status, count in status_counts.items()])
                         
+                        formatter = LocaleAwareFormatter()
                         context_parts.append(f"""📋 PROPOSALS OVERVIEW:
 - Total Proposals: {total_proposals}
-- Total Amount: ${total_amount:,.2f}
+- Total Amount: {formatter.format_amount(total_amount)}
 - Status Breakdown: {status_summary}""")
                     else:
                         context_parts.append("📋 PROPOSALS: Error fetching data")
@@ -524,11 +557,21 @@ class GetProposalDetailsTool(BaseTool):
                     workflow_status = proposal_data.get('workflow_status', 'Unknown')
                     attachment_count = proposal_data.get('attachment_count', 0)
                     
+                    formatter = LocaleAwareFormatter()
+                    
                     if isinstance(created_date, str) and created_date != 'Unknown':
                         try:
                             from datetime import datetime
                             dt = datetime.fromisoformat(created_date.replace('Z', '+00:00'))
-                            created_date = dt.strftime('%Y-%m-%d %H:%M')
+                            created_date = formatter.format_date(dt)
+                        except:
+                            pass
+                    
+                    if isinstance(updated_date, str) and updated_date != 'Unknown':
+                        try:
+                            from datetime import datetime
+                            dt = datetime.fromisoformat(updated_date.replace('Z', '+00:00'))
+                            updated_date = formatter.format_date(dt)
                         except:
                             pass
                     
@@ -591,11 +634,11 @@ class GetProposalDetailsTool(BaseTool):
                         except Exception as e:
                             approval_info = f"\n\n🔍 APPROVAL STATUS: Error fetching approval data - {str(e)}"
                     
-                    # Build detailed response
+                    # Build detailed response - formatter already created above
                     details = f"""📋 PROPOSAL DETAILS: {title}
 
 🆔 ID: {proposal_id}
-💰 Amount: ${total_amount:,.2f}
+💰 Amount: {formatter.format_amount(total_amount)}
 📊 Status: {status.upper()}
 🏷️ Category: {category}
 ⚡ Priority: {priority}
