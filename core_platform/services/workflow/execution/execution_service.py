@@ -813,10 +813,10 @@ class WorkflowExecutionService:
             return False
         
         self.logger.info(
-            message=f"Sending pause signal for workflow {workflow_run_id}",
-            workflow_id=workflow_run_id,
-            user_id=str(user_id),
+            f"Sending pause signal for workflow {workflow_run_id}",
             extra={
+                'workflow_id': str(workflow_run_id),
+                'user_id': str(user_id),
                 'reason': reason,
                 'workflow_status': workflow_run.status
             }
