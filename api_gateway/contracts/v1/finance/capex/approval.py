@@ -45,16 +45,19 @@ class ApproveProposalRequest(BaseModel):
 
 class RejectProposalRequest(BaseModel):
     """Request model for rejecting a proposal"""
-    reason: str = Field(..., min_length=1, max_length=1000, description="Rejection reason")
+    reason: Optional[str] = Field(None, min_length=1, max_length=1000, description="Rejection reason", alias="notes")
     return_to_step: Optional[str] = Field(None, description="Step to return to for revision")
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     
+    class Config:
+        populate_by_name = True  # Allow both 'reason' and 'notes' field names
+    
     @validator('reason')
-    def validate_reason(cls, v: str) -> str:
-        """Ensure reason is not empty after stripping"""
-        if not v.strip():
+    def validate_reason(cls, v: Optional[str]) -> Optional[str]:
+        """Ensure reason is not empty after stripping if provided"""
+        if v and not v.strip():
             raise ValueError("Rejection reason cannot be empty")
-        return v.strip()
+        return v.strip() if v else v
 
 
 class ReturnProposalRequest(BaseModel):

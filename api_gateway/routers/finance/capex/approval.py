@@ -229,12 +229,8 @@ async def reject_proposal(
             status_code=400
         )
     
-    if not validated_data.get("reason"):
-        return handler.error_response(
-            message="Rejection reason is required",
-            code="MISSING_REASON",
-            status_code=400
-        )
+    # Reason is optional but pass empty string if not provided
+    rejection_reason = validated_data.get("reason", "")
     
     # Execute rejection (ServiceHandler manages transactions)
     service_result = await handler.execute_service(
@@ -242,7 +238,7 @@ async def reject_proposal(
         method_name="reject_proposal",
         proposal_id=proposal_id,
         user_id=current_user.id,
-        reason=validated_data["reason"],
+        reason=rejection_reason,
         metadata=validated_data.get("metadata", {})
     )
     
