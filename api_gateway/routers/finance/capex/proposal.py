@@ -279,10 +279,9 @@ async def create_proposal(
             code="PROPOSAL_ID_MISSING"
         )
     
-    # IMPORTANT: Commit the proposal creation transaction before handling attachments
-    # This ensures that if attachment upload fails, the proposal is still saved
-    await session.commit()
-    logger.info(f"Proposal creation committed to database: {proposal_id}")
+    # Note: Transaction is automatically managed by ServiceHandler
+    # The proposal creation is already committed when service returns
+    logger.info(f"Proposal created with ID: {proposal_id}")
     
     # Handle file attachments if provided
     uploaded_attachments = []
