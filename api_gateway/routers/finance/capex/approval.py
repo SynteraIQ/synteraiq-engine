@@ -309,7 +309,7 @@ async def bulk_approve_proposals(
 @router.post("/{proposal_id}/hold")
 async def hold_proposal(
     proposal_id: UUID,
-    reason: Optional[str] = Body(None, description="Reason for hold"),
+    request: Optional[Dict[str, Any]] = Body(None),
     _: bool = Depends(PermissionChecker("proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -317,6 +317,11 @@ async def hold_proposal(
     """Put a proposal on hold."""
     
     handler = ServiceHandler(session, current_user)
+    
+    # Extract reason from request body
+    reason = None
+    if request and isinstance(request, dict):
+        reason = request.get("reason")
     
     # Execute hold operation in transaction
     # ServiceHandler manages transactions
@@ -350,7 +355,7 @@ async def hold_proposal(
 @router.post("/{proposal_id}/release")
 async def release_proposal(
     proposal_id: UUID,
-    reason: Optional[str] = Body(None, description="Reason for release"),
+    request: Optional[Dict[str, Any]] = Body(None),
     _: bool = Depends(PermissionChecker("proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -358,6 +363,11 @@ async def release_proposal(
     """Release a proposal from hold."""
     
     handler = ServiceHandler(session, current_user)
+    
+    # Extract reason from request body
+    reason = None
+    if request and isinstance(request, dict):
+        reason = request.get("reason")
     
     # Execute release operation in transaction
     # ServiceHandler manages transactions
