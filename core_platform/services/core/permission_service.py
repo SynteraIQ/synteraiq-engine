@@ -19,7 +19,6 @@ from core_platform.repositories import UserRoleRepository, PermissionRepository
 from core_platform.entities.core.rbac import Permission
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.exceptions.business import ValidationException, DuplicateResourceException, ResourceNotFoundException
-from core_platform.utils.slug import generate_slug
 
 logger = get_logger(__name__)
 
