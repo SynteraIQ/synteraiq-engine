@@ -52,6 +52,8 @@ def transform_upload_entities_to_response(entities: List[Any]) -> List[Dict[str,
     Returns:
         List of transformed response dictionaries
     """
+    from datetime import datetime
+    
     transformed_items = []
     
     for entity in entities:
@@ -63,27 +65,44 @@ def transform_upload_entities_to_response(entities: List[Any]) -> List[Dict[str,
                 
                 def __getattr__(self, name):
                     value = self._data.get(name)
+                    
                     # Provide defaults for fields the mapper expects
                     if value is None:
-                        if name == 'error_details':
+                        if name in ['error_details', 'errors']:
                             return []
-                        elif name == 'projects_skipped':
+                        elif name in ['projects_skipped', 'projects_created', 'projects_updated', 'error_count', 'file_size']:
                             return 0
-                        elif name == 'processed_at':
+                        elif name in ['processed_at', 'uploaded_at', 'created_at']:
+                            # For datetime fields, return None explicitly
                             return None
+                        elif name in ['processing_notes', 'filename', 'original_filename']:
+                            return ""
+                    
+                    # Convert string timestamps to datetime objects if needed
+                    if value and name in ['processed_at', 'uploaded_at', 'created_at'] and isinstance(value, str):
+                        try:
+                            return datetime.fromisoformat(value.replace('Z', '+00:00'))
+                        except:
+                            return None
+                    
                     return value
             
             entity = DictWrapper(entity)
         
-        # Use mapper to transform
-        response_obj = AOPMapper.to_upload_history_response(entity)
-        item_dict = response_obj.model_dump()
-        
-        # Remove base response fields that shouldn't be in items
-        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-            item_dict.pop(field, None)
-        
-        transformed_items.append(item_dict)
+        try:
+            # Use mapper to transform
+            response_obj = AOPMapper.to_upload_history_response(entity)
+            item_dict = response_obj.model_dump()
+            
+            # Remove base response fields that shouldn't be in items
+            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                item_dict.pop(field, None)
+            
+            transformed_items.append(item_dict)
+        except Exception as e:
+            logger.warning(f"Failed to transform entity: {e}")
+            # Skip this item if transformation fails
+            continue
     
     return transformed_items
 
