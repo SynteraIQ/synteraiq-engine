@@ -114,8 +114,14 @@ class CreateProposalRequest(BaseRequest):
     amount: Decimal = Field(
         ..., 
         gt=0,
-        description="Total estimated cost in base currency",
+        description="Budget Requested amount (in Lacs by default)",
         example=500000.00
+    )
+    
+    currency: Optional[str] = Field(
+        "Lacs",
+        description="Currency unit for the amount (Lacs, CR, USD, INR, etc.)",
+        example="Lacs"
     )
     
     # Cost Breakdown - can be string or dict
@@ -160,6 +166,26 @@ class CreateProposalRequest(BaseRequest):
             logger.error(f"[VALIDATOR] amount - FAILED: Must be positive, got {v}")
             raise ValueError(f"Amount must be positive, got {v}")
         logger.info(f"[VALIDATOR] amount - PASSED")
+        return v
+    
+    @field_validator('currency')
+    @classmethod
+    def validate_currency(cls, v: Optional[str]) -> str:
+        """Validate currency field"""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info(f"[VALIDATOR] currency - Input: '{v}'")
+        
+        if v is None or v == '':
+            v = 'Lacs'  # Default to Lacs
+            logger.info(f"[VALIDATOR] currency - Using default: '{v}'")
+        
+        valid_currencies = ['Lacs', 'CR', 'USD', 'EUR', 'GBP', 'INR', 'JPY']
+        if v not in valid_currencies:
+            logger.error(f"[VALIDATOR] currency - FAILED: Invalid currency '{v}'")
+            raise ValueError(f"Currency must be one of {valid_currencies}, got '{v}'")
+        
+        logger.info(f"[VALIDATOR] currency - PASSED: '{v}'")
         return v
     
     @field_validator('category', mode='before')

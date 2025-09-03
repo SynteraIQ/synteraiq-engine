@@ -3,10 +3,87 @@ Proposal-related tools for LangChain
 """
 
 from typing import Dict, Any, Optional, Type
+from decimal import Decimal
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
 from ..utils import LocaleAwareFormatter
+
+
+def format_currency_amount(amount: float, currency: str = None) -> str:
+    """
+    Format amount with proper currency conversion and display.
+    
+    Business Rule: 100 Lacs = 1 CR
+    - Amounts in Lacs: Display as is
+    - Amounts in CR: Display as is  
+    - Auto-convert for better readability when appropriate
+    
+    Args:
+        amount: The amount to format
+        currency: The currency ('Lacs', 'CR', 'USD', etc.)
+        
+    Returns:
+        Formatted string with amount and currency
+    """
+    if not amount and amount != 0:
+        return "₹0.00"
+    
+    amount = float(amount)
+    
+    # Default to Lacs if no currency specified
+    if not currency:
+        currency = 'Lacs'
+    
+    currency = currency.upper()
+    
+    # If amount is in Lacs and >= 100, also show CR equivalent
+    if currency == 'LACS' and amount >= 100:
+        cr_amount = amount / 100
+        return f"₹{amount:,.2f} Lacs (₹{cr_amount:,.2f} CR)"
+    elif currency == 'CR':
+        return f"₹{amount:,.2f} CR"
+    elif currency == 'LACS':
+        return f"₹{amount:,.2f} Lacs"
+    elif currency in ['USD', 'EUR', 'GBP']:
+        symbols = {'USD': '$', 'EUR': '€', 'GBP': '£'}
+        return f"{symbols.get(currency, currency)}{amount:,.2f}"
+    else:
+        return f"{currency} {amount:,.2f}"
+
+
+def get_currency_context(proposals: list) -> dict:
+    """
+    Get currency context from a list of proposals to understand the mix of currencies.
+    
+    Args:
+        proposals: List of proposal data
+        
+    Returns:
+        Dictionary with currency statistics and context
+    """
+    currency_counts = {}
+    total_by_currency = {}
+    
+    for p in proposals:
+        # Extract currency from proposal entity
+        proposal_entity = p.get('proposal')
+        currency = 'Lacs'  # Default
+        amount = 0
+        
+        if proposal_entity:
+            currency = getattr(proposal_entity, 'currency', 'Lacs').upper()
+            amount = float(getattr(proposal_entity, 'amount', 0) or 0)
+        
+        # Count currencies
+        currency_counts[currency] = currency_counts.get(currency, 0) + 1
+        total_by_currency[currency] = total_by_currency.get(currency, 0) + amount
+    
+    return {
+        'currency_counts': currency_counts,
+        'total_by_currency': total_by_currency,
+        'mixed_currencies': len(currency_counts) > 1
+    }
 
 class ListAOPProjectsInput(BaseModel):
     workspace_id: str = Field(description="Workspace ID to list AOP projects for")
@@ -217,34 +294,12 @@ class ListProposalsTool(BaseTool):
                             status_proposals[status] = []
                         status_proposals[status].append(p)
                     
-                    # Calculate totals - extract from nested proposal entity
-                    total_amount = 0
-                    for p in proposals:
-                        proposal_entity = p.get('proposal')
-                        if proposal_entity:
-                            amount = getattr(proposal_entity, 'amount', 0) or 0
-                            total_amount += float(amount)
-                    
+                    # Get currency context and calculate totals by currency
+                    currency_context = get_currency_context(proposals)
                     total_proposals = len(proposals)
-                    
-                        # Detect currency from proposal entity directly
-                    detected_currency = None
-                    for p in proposals:
-                        # Check proposal entity currency (primary source)
-                        proposal_entity = p.get('proposal')
-                        if proposal_entity and hasattr(proposal_entity, 'currency'):
-                            detected_currency = getattr(proposal_entity, 'currency', 'Lacs')
-                            break
-                        # Fallback to enriched data
-                        elif 'currency' in p:
-                            detected_currency = p.get('currency')
-                            break
                     
                     # Create markdown formatted proposal list
                     proposal_sections = []
-                    formatter = LocaleAwareFormatter(
-                        department_data={'currency': detected_currency} if detected_currency else None
-                    )
                     
                     for status, status_prop_list in sorted(status_proposals.items()):
                         status_display = status.replace('_', ' ').title()
@@ -262,6 +317,7 @@ class ListProposalsTool(BaseTool):
                                     continue
                                     
                                 amount = getattr(proposal_entity, 'amount', 0) or 0
+                                currency = getattr(proposal_entity, 'currency', 'Lacs')
                                 title = getattr(proposal_entity, 'name', 'Unknown')
                                 category = getattr(proposal_entity, 'category', 'Unknown')
                                 priority = getattr(proposal_entity, 'priority', 'Medium')
@@ -287,8 +343,11 @@ class ListProposalsTool(BaseTool):
                                 # Priority emoji
                                 priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
                                 
+                                # Format amount with currency awareness
+                                formatted_amount = format_currency_amount(amount, currency)
+                                
                                 proposal_sections.append(
-                                    f"| **{title}** | {formatter.format_amount(amount)} | {priority_emoji} {priority} | {department_name} | {created_date} |"
+                                    f"| **{title}** | {formatted_amount} | {priority_emoji} {priority} | {department_name} | {created_date} |"
                                 )
                 
                     proposal_summary = "\n".join(proposal_sections)
@@ -304,14 +363,26 @@ class ListProposalsTool(BaseTool):
                     
                     header_title = f"{' '.join(filters)} CapEx Proposals" if filters else "CapEx Proposals"
                     
-                    # Summary statistics
+                    # Build currency breakdown for summary
+                    currency_breakdown = []
+                    for currency, total in currency_context['total_by_currency'].items():
+                        count = currency_context['currency_counts'][currency]
+                        formatted_total = format_currency_amount(total, currency)
+                        currency_breakdown.append(f"  - {formatted_total} ({count} proposals)")
+                    
+                    currency_summary = "\n".join(currency_breakdown) if currency_breakdown else "  - No amounts found"
+                    
+                    # Summary statistics with currency breakdown
+                    mixed_currency_note = "\n- 🌍 **Mixed Currencies:** Yes" if currency_context['mixed_currencies'] else ""
+                    
                     summary_stats = f"""
 ## 📊 {header_title}
 
 **Summary:**
-- 💰 **Total Amount:** {formatter.format_amount(total_amount)}
 - 📈 **Total Proposals:** {total_proposals}
 - 📋 **Status Groups:** {len(status_proposals)}
+- 💰 **Amounts by Currency:**
+{currency_summary}{mixed_currency_note}
 """
                     
                     # Add contextual insights
@@ -478,7 +549,6 @@ class ListProposalsByProjectTool(BaseTool):
     args_schema: Type[BaseModel] = ListProposalsByProjectInput
     
     logger: Any = Field(default=None, exclude=True)
-    LocaleAwareFormatter
     proposal_service: Any = Field(default=None, exclude=True)
     
     def __init__(self, proposal_service=None, **kwargs):
@@ -526,30 +596,8 @@ class ListProposalsByProjectTool(BaseTool):
                         project_proposals.append(p)
                 
                 if project_proposals:
-                    # Calculate total amount from proposal entities
-                    total_amount = 0
-                    for p in project_proposals:
-                        proposal_entity = p.get('proposal')
-                        if proposal_entity:
-                            amount = getattr(proposal_entity, 'amount', 0) or 0
-                            total_amount += float(amount)
-                    
-                    # Detect currency from proposal entity directly
-                    detected_currency = None
-                    for p in project_proposals:
-                        # Check proposal entity currency (primary source)
-                        proposal_entity = p.get('proposal')
-                        if proposal_entity and hasattr(proposal_entity, 'currency'):
-                            detected_currency = getattr(proposal_entity, 'currency', 'Lacs')
-                            break
-                        # Fallback to enriched data
-                        elif 'currency' in p:
-                            detected_currency = p.get('currency')
-                            break
-                    
-                    formatter = LocaleAwareFormatter(
-                        department_data={'currency': detected_currency} if detected_currency else None
-                    )
+                    # Get currency context for the project proposals
+                    currency_context = get_currency_context(project_proposals)
                     
                     # Create markdown formatted proposal table
                     if len(project_proposals) > 0:
@@ -564,6 +612,7 @@ class ListProposalsByProjectTool(BaseTool):
                                 continue
                                 
                             amount = getattr(proposal_entity, 'amount', 0) or 0
+                            currency = getattr(proposal_entity, 'currency', 'Lacs')
                             title = getattr(proposal_entity, 'name', 'Unknown')
                             proposal_status = getattr(proposal_entity, 'status', 'Unknown').replace('_', ' ').title()
                             priority = getattr(proposal_entity, 'priority', 'Medium')
@@ -586,20 +635,34 @@ class ListProposalsByProjectTool(BaseTool):
                             
                             priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
                             
+                            # Format amount with currency awareness
+                            formatted_amount = format_currency_amount(amount, currency)
+                            
                             proposal_table.append(
-                                f"| **{title}** | {formatter.format_amount(amount)} | {status_emoji} {proposal_status} | {priority_emoji} {priority} | {created_date} |"
+                                f"| **{title}** | {formatted_amount} | {status_emoji} {proposal_status} | {priority_emoji} {priority} | {created_date} |"
                             )
                         
                         proposal_summary = "\n".join(proposal_table)
                     else:
                         proposal_summary = "\n*No proposals found for this project.*"
                     
+                    # Build currency breakdown for the project
+                    currency_breakdown = []
+                    for currency, total in currency_context['total_by_currency'].items():
+                        count = currency_context['currency_counts'][currency]
+                        formatted_total = format_currency_amount(total, currency)
+                        currency_breakdown.append(f"  - {formatted_total} ({count} proposals)")
+                    
+                    currency_summary = "\n".join(currency_breakdown) if currency_breakdown else "  - No amounts found"
+                    mixed_currency_note = "\n- 🌍 **Mixed Currencies:** Yes" if currency_context['mixed_currencies'] else ""
+                    
                     return f"""## 📊 Proposals for Project: {project_name}
 
 **Summary:**
-- 💰 **Total Amount:** {formatter.format_amount(total_amount)}
 - 📈 **Total Proposals:** {len(project_proposals)}
 - 🏗️ **Project:** {project_name}
+- 💰 **Amounts by Currency:**
+{currency_summary}{mixed_currency_note}
 
 {proposal_summary}
 
@@ -816,6 +879,7 @@ class GetProposalDetailsTool(BaseTool):
                         category = getattr(proposal_entity, 'category', 'Unknown')
                         priority = getattr(proposal_entity, 'priority', 'Unknown')
                         total_amount = getattr(proposal_entity, 'amount', 0) or 0  # Entity uses 'amount' not 'total_amount'
+                        currency = getattr(proposal_entity, 'currency', 'Lacs')
                         description = getattr(proposal_entity, 'description', 'No description available')
                         created_date = getattr(proposal_entity, 'created_at', 'Unknown')
                         updated_date = getattr(proposal_entity, 'updated_at', 'Unknown')
@@ -827,6 +891,7 @@ class GetProposalDetailsTool(BaseTool):
                         category = 'Unknown'
                         priority = 'Unknown'
                         total_amount = 0
+                        currency = 'Lacs'
                         description = 'No description available'
                         created_date = 'Unknown'
                         updated_date = 'Unknown'
@@ -925,11 +990,11 @@ class GetProposalDetailsTool(BaseTool):
                     
                     # Build focused response based on focus parameter
                     if focus == 'business_case':
-                        return self._format_business_case(title, description, category, priority, total_amount, formatter)
+                        return self._format_business_case(title, description, category, priority, total_amount, currency)
                     elif focus == 'key_features':
-                        return self._format_key_features(title, description, total_amount, formatter)
+                        return self._format_key_features(title, description, total_amount, currency)
                     elif focus == 'budget':
-                        return self._format_budget_analysis(title, proposal_data, total_amount, formatter)
+                        return self._format_budget_analysis(title, proposal_data, total_amount, currency)
                     elif focus == 'timeline':
                         return self._format_timeline(title, proposal_data, created_date, updated_date)
                     else:
@@ -942,12 +1007,16 @@ class GetProposalDetailsTool(BaseTool):
                         
                         priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
                         
+                        # Format amount with currency awareness
+                        formatted_amount = format_currency_amount(total_amount, currency)
+                        
                         details = f"""# 📋 {title}
 
 ## Overview
 | Field | Value |
 |-------|-------|
-| **Amount** | {formatter.format_amount(total_amount)} |
+| **Amount** | {formatted_amount} |
+| **Currency** | {currency} |
 | **Status** | {status_emoji} {status.replace('_', ' ').title()} |
 | **Priority** | {priority_emoji} {priority} |
 | **Category** | {category} |
@@ -1021,8 +1090,9 @@ Please try searching with a different proposal name or check the list above."""
                 self.logger.error(error_msg)
             return error_msg
     
-    def _format_business_case(self, title: str, description: str, category: str, priority: str, amount: float, formatter) -> str:
+    def _format_business_case(self, title: str, description: str, category: str, priority: str, amount: float, currency: str) -> str:
         """Format business case focused response"""
+        formatted_amount = format_currency_amount(amount, currency)
         return f"""💼 BUSINESS USE CASE: {title}
 
 🎯 PURPOSE & JUSTIFICATION:
@@ -1031,7 +1101,7 @@ Please try searching with a different proposal name or check the list above."""
 📊 BUSINESS CONTEXT:
 • Category: {category}
 • Priority: {priority}
-• Investment Amount: {formatter.format_amount(amount)}
+• Investment Amount: {formatted_amount}
 
 🔍 BUSINESS VALUE:
 {self._extract_business_value(description)}
@@ -1042,11 +1112,12 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 This proposal's business case focuses on strategic value and operational improvements."""
 
-    def _format_key_features(self, title: str, description: str, amount: float, formatter) -> str:
+    def _format_key_features(self, title: str, description: str, amount: float, currency: str) -> str:
         """Format key features focused response"""
+        formatted_amount = format_currency_amount(amount, currency)
         return f"""🔧 KEY FEATURES: {title}
 
-💰 Investment: {formatter.format_amount(amount)}
+💰 Investment: {formatted_amount}
 
 🚀 MAIN FEATURES:
 {self._extract_key_features(description)}
@@ -1060,20 +1131,22 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 These are the core features and capabilities this proposal will deliver."""
 
-    def _format_budget_analysis(self, title: str, proposal_data: dict, amount: float, formatter) -> str:
+    def _format_budget_analysis(self, title: str, proposal_data: dict, amount: float, currency: str) -> str:
         """Format budget analysis focused response"""
         aop_project_name = proposal_data.get('aop_project_name', 'Not assigned')
         department_name = proposal_data.get('department_name', 'Unknown')
+        formatted_amount = format_currency_amount(amount, currency)
         
         return f"""💰 BUDGET ANALYSIS: {title}
 
 🏦 FINANCIAL OVERVIEW:
-• Requested Amount: {formatter.format_amount(amount)}
+• Requested Amount: {formatted_amount}
+• Currency: {currency}
 • AOP Project: {aop_project_name}
 • Department: {department_name}
 
 📊 BUDGET ALLOCATION:
-{self._analyze_budget_breakdown(amount, formatter)}
+{self._analyze_budget_breakdown(amount, currency)}
 
 🎯 FUNDING STATUS:
 • Budget Status: {'Budgeted' if aop_project_name != 'Not assigned' else 'Unbudgeted'}
@@ -1179,7 +1252,7 @@ Please try searching with a different proposal name or check the list above."""
         
         return '\n'.join(deliverable_parts) if deliverable_parts else "• Deliverables to be specified in proposal"
 
-    def _analyze_budget_breakdown(self, amount: float, formatter) -> str:
+    def _analyze_budget_breakdown(self, amount: float, currency: str) -> str:
         """Analyze budget breakdown"""
         # Simple breakdown estimation
         categories = {
@@ -1192,7 +1265,8 @@ Please try searching with a different proposal name or check the list above."""
         breakdown = []
         for category, percentage in categories.items():
             allocation = amount * percentage
-            breakdown.append(f"• {category}: {formatter.format_amount(allocation)} ({percentage:.0%})")
+            formatted_allocation = format_currency_amount(allocation, currency)
+            breakdown.append(f"• {category}: {formatted_allocation} ({percentage:.0%})")
         
         return '\n'.join(breakdown)
 

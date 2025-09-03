@@ -265,6 +265,36 @@ class CapExProposalService(BaseService):
                 f"Missing required fields: {', '.join(missing_fields)}"
             )
     
+    def _convert_currency_if_needed(self, amount: Decimal, currency: Optional[str] = None) -> tuple[Decimal, str]:
+        """
+        Convert currency based on business rules:
+        - If amount > 100 in Lacs, convert to Crores (amount/100, currency='CR')
+        
+        Args:
+            amount: Original amount
+            currency: Original currency (defaults to 'Lacs')
+            
+        Returns:
+            Tuple of (converted_amount, final_currency)
+        """
+        # Default to 'Lacs' if no currency specified
+        if currency is None or currency == '':
+            currency = 'Lacs'
+        
+        logger.info(f"Currency conversion check: {amount} {currency}")
+        
+        # Apply conversion rule: if amount > 100 Lacs, convert to Crores
+        if currency == 'Lacs' and amount > 100:
+            converted_amount = amount / 100
+            final_currency = 'CR'
+            
+            logger.info(f"Currency converted: {amount} Lacs → {converted_amount} CR")
+            
+            return converted_amount, final_currency
+        else:
+            logger.info(f"No currency conversion applied: {amount} {currency}")
+            return amount, currency
+    
     @log_timing("create_proposal_clean")
     async def create_proposal_data(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
@@ -300,12 +330,20 @@ class CapExProposalService(BaseService):
                 aop_project_id=data.get('aop_project_id')
             )
             
+            # Apply currency conversion if needed
+            original_amount = Decimal(str(data['amount']))
+            original_currency = data.get('currency', 'Lacs')
+            converted_amount, final_currency = self._convert_currency_if_needed(original_amount, original_currency)
+            
+            logger.info(f"Amount conversion: {original_amount} {original_currency} → {converted_amount} {final_currency}")
+            
             # Call existing create_proposal method
             proposal = await self.create_proposal(
                 session=self.session,
                 name=data['name'],
                 description=data.get('description', ''),
-                requested_amount=data['amount'],
+                requested_amount=converted_amount,
+                currency=final_currency,
                 category=data.get('category', 'unbudgeted'),
                 priority=data.get('priority', 'medium'),
                 justification=data.get('justification', ''),
@@ -315,7 +353,7 @@ class CapExProposalService(BaseService):
                 department_id=data.get('department_id'),
                 department_name=data.get('department_name'),
                 **{k: v for k, v in data.items() if k not in [
-                    'name', 'description', 'amount', 'category', 'priority',
+                    'name', 'description', 'amount', 'currency', 'category', 'priority',
                     'justification', 'workspace_id', 'created_by', 
                     'aop_project_id', 'department_id', 'department_name'
                 ]}
@@ -329,6 +367,7 @@ class CapExProposalService(BaseService):
                     "name": proposal.name,
                     "description": proposal.description,
                     "amount": float(proposal.amount),
+                    "currency": proposal.currency,
                     "category": proposal.category,
                     "priority": proposal.priority,
                     "status": proposal.status,
@@ -472,6 +511,7 @@ class CapExProposalService(BaseService):
         aop_project_id: Optional[UUID] = None,
         department_id: Optional[UUID] = None,
         department_name: Optional[str] = None,
+        currency: Optional[str] = None,
         **additional_data
     ) -> CapExProposal:
         """Create a new CapEx proposal with comprehensive logging and error handling."""
@@ -492,9 +532,30 @@ class CapExProposalService(BaseService):
                 }
             )
         
+        # Apply currency conversion logic
+        if currency is None:
+            currency = 'Lacs'  # Default currency
+        
+        converted_amount, final_currency = self._convert_currency_if_needed(requested_amount, currency)
+        
+        logger.info(
+            f"Currency conversion in create_proposal: {requested_amount} {currency} → {converted_amount} {final_currency}",
+            extra={
+                'original_amount': str(requested_amount),
+                'original_currency': currency,
+                'final_amount': str(converted_amount),
+                'final_currency': final_currency,
+                'workspace_id': str(workspace_id)
+            }
+        )
+        
+        # Use converted values
+        requested_amount = converted_amount
+        currency = final_currency
+        
         # Filter out fields that don't exist in the entity or are passed explicitly
         invalid_fields = {
-            'alternatives_considered', 'risk_assessment', 'currency', 'expected_completion_date'
+            'alternatives_considered', 'risk_assessment', 'expected_completion_date'
         }
         explicit_fields = {
             'name', 'description', 'amount', 'category', 'priority', 'justification',
@@ -547,6 +608,7 @@ class CapExProposalService(BaseService):
             name=name,  # Correct field name
             description=description,
             amount=requested_amount,  # Entity field is 'amount'
+            currency=currency,  # Add currency field
             category=category,
             priority=priority,
             justification=justification,

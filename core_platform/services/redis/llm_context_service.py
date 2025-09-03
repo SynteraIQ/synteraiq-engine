@@ -127,6 +127,8 @@ class LLMContextService:
     - Context-aware message history (configurable, default 5 pairs)
     - Intelligent context compression
     - Response caching with content-based keys
+    - Tool result caching for function calls
+    - Agent creation caching for faster instantiation
     - Performance monitoring
     """
     
@@ -139,11 +141,18 @@ class LLMContextService:
         self.max_context_tokens = 4000  # Max tokens in context
         self.context_ttl = 3600  # 1 hour TTL for contexts
         self.response_ttl = 7200  # 2 hours TTL for responses
+        self.tool_result_ttl = 1800  # 30 minutes TTL for tool results
+        self.agent_cache_ttl = 3600  # 1 hour TTL for agent instances
+        self.agent_config_ttl = 7200  # 2 hours TTL for agent configurations
         
         # Performance tracking
         self._cache_hits = 0
         self._cache_misses = 0
         self._context_builds = 0
+        self._tool_cache_hits = 0
+        self._tool_cache_misses = 0
+        self._agent_cache_hits = 0
+        self._agent_cache_misses = 0
     
     async def initialize(self) -> bool:
         """Initialize the service"""
@@ -160,6 +169,22 @@ class LLMContextService:
     def _get_response_key(self, prompt_hash: str, model: str, params_hash: str) -> str:
         """Generate response cache key"""
         return self.key_config.get_key("llm", "response", model, prompt_hash, params_hash)
+    
+    def _get_tool_result_key(self, tool_name: str, args_hash: str) -> str:
+        """Generate tool result cache key"""
+        return self.key_config.get_key("llm", "tool", tool_name, args_hash)
+    
+    def _get_agent_instance_key(self, agent_name: str, config_hash: str) -> str:
+        """Generate agent instance cache key"""
+        return self.key_config.get_key("llm", "agent", "instance", agent_name, config_hash)
+    
+    def _get_agent_config_key(self, agent_name: str, config_hash: str) -> str:
+        """Generate agent configuration cache key"""
+        return self.key_config.get_key("llm", "agent", "config", agent_name, config_hash)
+    
+    def _get_agent_metadata_key(self, agent_name: str) -> str:
+        """Generate agent metadata cache key"""
+        return self.key_config.get_key("llm", "agent", "metadata", agent_name)
     
     def _hash_content(self, content: str) -> str:
         """Generate hash for content"""
@@ -580,10 +605,514 @@ class LLMContextService:
             logger.error(f"Error listing conversations: {e}")
             return []
     
+    # ============================================================================
+    # TOOL RESULT CACHING METHODS
+    # ============================================================================
+    
+    async def get_cached_tool_result(
+        self,
+        tool_name: str,
+        tool_args: Dict[str, Any]
+    ) -> Optional[Any]:
+        """
+        Get cached tool result
+        
+        Args:
+            tool_name: Name of the tool/function
+            tool_args: Tool arguments dictionary
+            
+        Returns:
+            Cached result if found, None otherwise
+        """
+        try:
+            # Generate cache key from tool name and args
+            args_json = json.dumps(tool_args, sort_keys=True)
+            args_hash = self._hash_content(args_json)
+            cache_key = self._get_tool_result_key(tool_name, args_hash)
+            
+            # Get from cache
+            cached_data = await self.redis.get(cache_key)
+            
+            if cached_data:
+                self._tool_cache_hits += 1
+                logger.info(f"🔧 Tool cache HIT: {tool_name}")
+                logger.debug(f"   Cache key: {cache_key}")
+                logger.debug(f"   Args: {tool_args}")
+                return cached_data.get("result")
+            
+            self._tool_cache_misses += 1
+            logger.debug(f"🔧 Tool cache MISS: {tool_name}")
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error getting cached tool result for {tool_name}: {e}")
+            self._tool_cache_misses += 1
+            return None
+    
+    async def cache_tool_result(
+        self,
+        tool_name: str,
+        tool_args: Dict[str, Any],
+        result: Any,
+        ttl: Optional[int] = None
+    ) -> bool:
+        """
+        Cache tool result
+        
+        Args:
+            tool_name: Name of the tool/function
+            tool_args: Tool arguments dictionary
+            result: Tool execution result
+            ttl: Optional TTL override (uses default if not provided)
+            
+        Returns:
+            True if cached successfully
+        """
+        try:
+            # Generate cache key
+            args_json = json.dumps(tool_args, sort_keys=True)
+            args_hash = self._hash_content(args_json)
+            cache_key = self._get_tool_result_key(tool_name, args_hash)
+            
+            # Prepare cache data
+            cache_data = {
+                "tool_name": tool_name,
+                "args": tool_args,
+                "args_hash": args_hash,
+                "result": result,
+                "cached_at": datetime.utcnow().isoformat(),
+                "cache_version": "1.0"
+            }
+            
+            # Use provided TTL or default
+            cache_ttl = ttl or self.tool_result_ttl
+            
+            # Cache the result
+            success = await self.redis.set(cache_key, cache_data, ttl=cache_ttl)
+            
+            if success:
+                logger.info(f"💾 Tool result cached: {tool_name}")
+                logger.debug(f"   Cache key: {cache_key}")
+                logger.debug(f"   TTL: {cache_ttl}s")
+                logger.debug(f"   Args: {tool_args}")
+                logger.debug(f"   Result type: {type(result).__name__}")
+            else:
+                logger.error(f"❌ Failed to cache tool result: {tool_name}")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"Error caching tool result for {tool_name}: {e}")
+            return False
+    
+    async def invalidate_tool_cache(
+        self,
+        tool_name: Optional[str] = None,
+        tool_args: Optional[Dict[str, Any]] = None
+    ) -> int:
+        """
+        Invalidate tool cache entries
+        
+        Args:
+            tool_name: Specific tool name to invalidate (all tools if None)
+            tool_args: Specific tool args to invalidate (all args if None)
+            
+        Returns:
+            Number of cache entries invalidated
+        """
+        try:
+            if tool_name and tool_args:
+                # Invalidate specific tool call
+                args_json = json.dumps(tool_args, sort_keys=True)
+                args_hash = self._hash_content(args_json)
+                cache_key = self._get_tool_result_key(tool_name, args_hash)
+                
+                deleted = await self.redis.delete(cache_key)
+                if deleted:
+                    logger.info(f"🗑️ Invalidated tool cache: {tool_name} with specific args")
+                
+                return deleted
+                
+            elif tool_name:
+                # Invalidate all cache entries for a specific tool
+                pattern = self.key_config.get_key("llm", "tool", tool_name, "*")
+                keys = await self.redis.scan_keys(pattern)
+                
+                if keys:
+                    deleted = await self.redis.delete(*keys)
+                    logger.info(f"🗑️ Invalidated {deleted} cache entries for tool: {tool_name}")
+                    return deleted
+                
+                return 0
+                
+            else:
+                # Invalidate all tool cache entries
+                pattern = self.key_config.get_key("llm", "tool", "*")
+                keys = await self.redis.scan_keys(pattern)
+                
+                if keys:
+                    deleted = await self.redis.delete(*keys)
+                    logger.info(f"🗑️ Invalidated {deleted} tool cache entries (all tools)")
+                    return deleted
+                
+                return 0
+                
+        except Exception as e:
+            logger.error(f"Error invalidating tool cache: {e}")
+            return 0
+    
+    def get_tool_cache_stats(self) -> Dict[str, Any]:
+        """Get tool cache statistics"""
+        total_tool_requests = self._tool_cache_hits + self._tool_cache_misses
+        tool_hit_rate = (self._tool_cache_hits / total_tool_requests * 100) if total_tool_requests > 0 else 0
+        
+        return {
+            "tool_cache_hits": self._tool_cache_hits,
+            "tool_cache_misses": self._tool_cache_misses,
+            "tool_hit_rate_percent": round(tool_hit_rate, 2),
+            "total_tool_requests": total_tool_requests
+        }
+    
+    # ============================================================================
+    # AGENT CREATION CACHING METHODS
+    # ============================================================================
+    
+    async def get_cached_agent_instance(
+        self,
+        agent_name: str,
+        agent_config: Optional[Dict[str, Any]] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get cached agent instance data
+        
+        Args:
+            agent_name: Name/type of the agent
+            agent_config: Agent configuration dictionary
+            
+        Returns:
+            Cached agent instance data if found, None otherwise
+        """
+        try:
+            # Generate cache key from agent name and config
+            config_json = json.dumps(agent_config or {}, sort_keys=True)
+            config_hash = self._hash_content(config_json)
+            cache_key = self._get_agent_instance_key(agent_name, config_hash)
+            
+            # Get from cache
+            cached_data = await self.redis.get(cache_key)
+            
+            if cached_data:
+                self._agent_cache_hits += 1
+                logger.info(f"🤖 Agent cache HIT: {agent_name}")
+                logger.debug(f"   Cache key: {cache_key}")
+                logger.debug(f"   Config hash: {config_hash}")
+                return cached_data
+            
+            self._agent_cache_misses += 1
+            logger.debug(f"🤖 Agent cache MISS: {agent_name}")
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error getting cached agent instance for {agent_name}: {e}")
+            self._agent_cache_misses += 1
+            return None
+    
+    async def cache_agent_instance(
+        self,
+        agent_name: str,
+        agent_config: Optional[Dict[str, Any]] = None,
+        instance_data: Optional[Dict[str, Any]] = None,
+        agent_class: Optional[str] = None,
+        initialization_time: Optional[float] = None,
+        ttl: Optional[int] = None
+    ) -> bool:
+        """
+        Cache agent instance data for faster re-creation
+        
+        Args:
+            agent_name: Name/type of the agent
+            agent_config: Agent configuration dictionary
+            instance_data: Serializable instance data (state, settings, etc.)
+            agent_class: Full class path for the agent
+            initialization_time: Time taken for initialization
+            ttl: Optional TTL override (uses default if not provided)
+            
+        Returns:
+            True if cached successfully
+        """
+        try:
+            # Generate cache key
+            config_json = json.dumps(agent_config or {}, sort_keys=True)
+            config_hash = self._hash_content(config_json)
+            cache_key = self._get_agent_instance_key(agent_name, config_hash)
+            
+            # Prepare cache data
+            cache_data = {
+                "agent_name": agent_name,
+                "agent_class": agent_class,
+                "config": agent_config or {},
+                "config_hash": config_hash,
+                "instance_data": instance_data or {},
+                "initialization_time": initialization_time,
+                "cached_at": datetime.utcnow().isoformat(),
+                "cache_version": "1.0"
+            }
+            
+            # Use provided TTL or default
+            cache_ttl = ttl or self.agent_cache_ttl
+            
+            # Cache the agent data
+            success = await self.redis.set(cache_key, cache_data, ttl=cache_ttl)
+            
+            if success:
+                logger.info(f"💾 Agent instance cached: {agent_name}")
+                logger.debug(f"   Cache key: {cache_key}")
+                logger.debug(f"   TTL: {cache_ttl}s")
+                logger.debug(f"   Config hash: {config_hash}")
+                if initialization_time:
+                    logger.debug(f"   Init time: {initialization_time:.3f}s")
+            else:
+                logger.error(f"❌ Failed to cache agent instance: {agent_name}")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"Error caching agent instance for {agent_name}: {e}")
+            return False
+    
+    async def get_cached_agent_config(
+        self,
+        agent_name: str,
+        config_signature: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get cached agent configuration
+        
+        Args:
+            agent_name: Name/type of the agent
+            config_signature: Unique signature for the configuration
+            
+        Returns:
+            Cached configuration if found, None otherwise
+        """
+        try:
+            config_hash = self._hash_content(config_signature)
+            cache_key = self._get_agent_config_key(agent_name, config_hash)
+            
+            cached_config = await self.redis.get(cache_key)
+            
+            if cached_config:
+                logger.info(f"⚙️ Agent config cache HIT: {agent_name}")
+                return cached_config.get("config")
+            
+            logger.debug(f"⚙️ Agent config cache MISS: {agent_name}")
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error getting cached agent config for {agent_name}: {e}")
+            return None
+    
+    async def cache_agent_config(
+        self,
+        agent_name: str,
+        config_signature: str,
+        config: Dict[str, Any],
+        ttl: Optional[int] = None
+    ) -> bool:
+        """
+        Cache agent configuration
+        
+        Args:
+            agent_name: Name/type of the agent
+            config_signature: Unique signature for the configuration
+            config: Configuration dictionary to cache
+            ttl: Optional TTL override
+            
+        Returns:
+            True if cached successfully
+        """
+        try:
+            config_hash = self._hash_content(config_signature)
+            cache_key = self._get_agent_config_key(agent_name, config_hash)
+            
+            cache_data = {
+                "agent_name": agent_name,
+                "config": config,
+                "config_signature": config_signature,
+                "config_hash": config_hash,
+                "cached_at": datetime.utcnow().isoformat()
+            }
+            
+            cache_ttl = ttl or self.agent_config_ttl
+            success = await self.redis.set(cache_key, cache_data, ttl=cache_ttl)
+            
+            if success:
+                logger.info(f"💾 Agent config cached: {agent_name}")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"Error caching agent config for {agent_name}: {e}")
+            return False
+    
+    async def get_cached_agent_metadata(
+        self,
+        agent_name: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get cached agent metadata (capabilities, requirements, etc.)
+        
+        Args:
+            agent_name: Name/type of the agent
+            
+        Returns:
+            Cached metadata if found, None otherwise
+        """
+        try:
+            cache_key = self._get_agent_metadata_key(agent_name)
+            cached_metadata = await self.redis.get(cache_key)
+            
+            if cached_metadata:
+                logger.debug(f"📋 Agent metadata cache HIT: {agent_name}")
+                return cached_metadata
+            
+            logger.debug(f"📋 Agent metadata cache MISS: {agent_name}")
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error getting cached agent metadata for {agent_name}: {e}")
+            return None
+    
+    async def cache_agent_metadata(
+        self,
+        agent_name: str,
+        metadata: Dict[str, Any],
+        ttl: Optional[int] = None
+    ) -> bool:
+        """
+        Cache agent metadata
+        
+        Args:
+            agent_name: Name/type of the agent
+            metadata: Metadata dictionary (capabilities, requirements, etc.)
+            ttl: Optional TTL override
+            
+        Returns:
+            True if cached successfully
+        """
+        try:
+            cache_key = self._get_agent_metadata_key(agent_name)
+            
+            cache_data = {
+                "agent_name": agent_name,
+                "metadata": metadata,
+                "cached_at": datetime.utcnow().isoformat()
+            }
+            
+            cache_ttl = ttl or self.agent_config_ttl  # Use config TTL for metadata
+            success = await self.redis.set(cache_key, cache_data, ttl=cache_ttl)
+            
+            if success:
+                logger.debug(f"💾 Agent metadata cached: {agent_name}")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"Error caching agent metadata for {agent_name}: {e}")
+            return False
+    
+    async def invalidate_agent_cache(
+        self,
+        agent_name: Optional[str] = None,
+        agent_config: Optional[Dict[str, Any]] = None
+    ) -> int:
+        """
+        Invalidate agent cache entries
+        
+        Args:
+            agent_name: Specific agent name to invalidate (all agents if None)
+            agent_config: Specific agent config to invalidate (all configs if None)
+            
+        Returns:
+            Number of cache entries invalidated
+        """
+        try:
+            if agent_name and agent_config:
+                # Invalidate specific agent instance
+                config_json = json.dumps(agent_config, sort_keys=True)
+                config_hash = self._hash_content(config_json)
+                
+                keys_to_delete = [
+                    self._get_agent_instance_key(agent_name, config_hash),
+                    self._get_agent_config_key(agent_name, config_hash)
+                ]
+                
+                deleted = 0
+                for key in keys_to_delete:
+                    deleted += await self.redis.delete(key)
+                
+                if deleted > 0:
+                    logger.info(f"🗑️ Invalidated {deleted} agent cache entries for {agent_name}")
+                
+                return deleted
+                
+            elif agent_name:
+                # Invalidate all cache entries for a specific agent
+                patterns = [
+                    self.key_config.get_key("llm", "agent", "instance", agent_name, "*"),
+                    self.key_config.get_key("llm", "agent", "config", agent_name, "*"),
+                    self._get_agent_metadata_key(agent_name)
+                ]
+                
+                deleted = 0
+                for pattern in patterns:
+                    keys = await self.redis.scan_keys(pattern)
+                    if keys:
+                        deleted += await self.redis.delete(*keys)
+                
+                if deleted > 0:
+                    logger.info(f"🗑️ Invalidated {deleted} cache entries for agent: {agent_name}")
+                
+                return deleted
+                
+            else:
+                # Invalidate all agent cache entries
+                pattern = self.key_config.get_key("llm", "agent", "*")
+                keys = await self.redis.scan_keys(pattern)
+                
+                if keys:
+                    deleted = await self.redis.delete(*keys)
+                    logger.info(f"🗑️ Invalidated {deleted} agent cache entries (all agents)")
+                    return deleted
+                
+                return 0
+                
+        except Exception as e:
+            logger.error(f"Error invalidating agent cache: {e}")
+            return 0
+    
+    def get_agent_cache_stats(self) -> Dict[str, Any]:
+        """Get agent cache statistics"""
+        total_agent_requests = self._agent_cache_hits + self._agent_cache_misses
+        agent_hit_rate = (self._agent_cache_hits / total_agent_requests * 100) if total_agent_requests > 0 else 0
+        
+        return {
+            "agent_cache_hits": self._agent_cache_hits,
+            "agent_cache_misses": self._agent_cache_misses,
+            "agent_hit_rate_percent": round(agent_hit_rate, 2),
+            "total_agent_requests": total_agent_requests
+        }
+    
     def get_service_stats(self) -> Dict[str, Any]:
         """Get service performance statistics"""
         total_requests = self._cache_hits + self._cache_misses
         hit_rate = (self._cache_hits / total_requests * 100) if total_requests > 0 else 0
+        
+        # Tool cache stats
+        tool_stats = self.get_tool_cache_stats()
+        
+        # Agent cache stats
+        agent_stats = self.get_agent_cache_stats()
         
         return {
             "cache_hits": self._cache_hits,
@@ -591,11 +1120,16 @@ class LLMContextService:
             "hit_rate_percent": round(hit_rate, 2),
             "context_builds": self._context_builds,
             "total_requests": total_requests,
+            "tool_cache": tool_stats,
+            "agent_cache": agent_stats,
             "configuration": {
                 "max_context_pairs": self.max_context_pairs,
                 "max_context_tokens": self.max_context_tokens,
                 "context_ttl": self.context_ttl,
-                "response_ttl": self.response_ttl
+                "response_ttl": self.response_ttl,
+                "tool_result_ttl": self.tool_result_ttl,
+                "agent_cache_ttl": self.agent_cache_ttl,
+                "agent_config_ttl": self.agent_config_ttl
             }
         }
     
