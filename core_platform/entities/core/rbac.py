@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import datetime
 from sqlalchemy import Column, String, ForeignKey, UniqueConstraint, Index, CheckConstraint, text, DateTime
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -150,6 +151,14 @@ class UserRole(BaseEntity, SoftDeleteMixin, AuditMixin):
     role_id      = Column(UUID(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), nullable=False)
     account_id   = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=True)   # NULL => global/workspace scope
     workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True) # NULL => global/account scope
+    
+    # Extended fields for comprehensive RBAC
+    scope = Column(String(50), nullable=False, default="account")  # account/workspace/resource
+    resource_type = Column(String(100), nullable=True)  # For resource-level permissions
+    resource_id = Column(UUID(as_uuid=True), nullable=True)  # Specific resource ID
+    assigned_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    assigned_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.utcnow())
+    expires_at = Column(DateTime(timezone=True), nullable=True)  # Optional expiration
 
     __table_args__ = (
         # Check constraints

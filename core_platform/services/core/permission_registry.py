@@ -1,0 +1,720 @@
+"""
+Permission Registry - Centralized permission management
+
+Maintains a registry of all available permissions in the system,
+supporting dynamic discovery, registration, and validation.
+"""
+
+from typing import Dict, List, Set, Optional, Any
+from dataclasses import dataclass, field
+from enum import Enum
+import re
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult
+from core_platform.repositories import PermissionRepository
+from core_platform.entities.core.rbac import Permission
+from core_platform.utils.logging import get_logger
+from core_platform.exceptions.business import ValidationException, DuplicateResourceException
+
+logger = get_logger(__name__)
+
+
+class PermissionLevel(Enum):
+    """Permission hierarchy levels."""
+    SYSTEM = "system"      # Platform-level permissions
+    PLATFORM = "platform"  # Cross-domain permissions
+    DOMAIN = "domain"      # Domain-specific permissions
+    CUSTOM = "custom"      # Account-specific permissions
+
+
+@dataclass
+class PermissionDefinition:
+    """
+    Definition of a permission in the registry.
+    
+    Attributes:
+        key: Unique permission key (e.g., "proposal.approve")
+        name: Human-readable name
+        description: Detailed description
+        level: Permission level
+        category: Category for grouping
+        dependencies: Other permissions this depends on
+        implies: Permissions this automatically grants
+        requires_context: Required context (workspace, resource)
+        metadata: Additional metadata
+    """
+    key: str
+    name: str
+    description: str
+    level: PermissionLevel
+    category: str
+    dependencies: List[str] = field(default_factory=list)
+    implies: List[str] = field(default_factory=list)
+    requires_context: List[str] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+class PermissionRegistry(BaseService):
+    """
+    Central registry for all system permissions.
+    
+    Maintains a complete catalog of available permissions,
+    their relationships, and validation rules.
+    """
+    
+    # Singleton instance
+    _instance: Optional['PermissionRegistry'] = None
+    _initialized: bool = False
+    
+    # Registry storage
+    _permissions: Dict[str, PermissionDefinition] = {}
+    _categories: Dict[str, List[str]] = {}
+    _dependencies: Dict[str, Set[str]] = {}
+    _implications: Dict[str, Set[str]] = {}
+    
+    def __new__(cls, session: Optional[AsyncSession] = None):
+        """Ensure singleton instance."""
+        if not cls._instance:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+    
+    def __init__(self, session: Optional[AsyncSession] = None):
+        """Initialize registry (only once)."""
+        if not self._initialized:
+            super().__init__(session)
+            self._initialize_registry()
+            self.__class__._initialized = True
+    
+    def get_service_name(self) -> str:
+        """Get service name for logging."""
+        return "PermissionRegistry"
+    
+    def _initialize_registry(self):
+        """Initialize with default system permissions."""
+        # System-level permissions
+        self._register_system_permissions()
+        
+        # Platform-level permissions
+        self._register_platform_permissions()
+        
+        # Domain-specific permissions
+        self._register_finance_permissions()
+        self._register_workflow_permissions()
+        
+        logger.info(f"Permission registry initialized with {len(self._permissions)} permissions")
+    
+    def _register_system_permissions(self):
+        """Register system-level permissions."""
+        system_perms = [
+            PermissionDefinition(
+                key="system.admin",
+                name="System Administrator",
+                description="Full system administration access",
+                level=PermissionLevel.SYSTEM,
+                category="system",
+                implies=["*"]
+            ),
+            PermissionDefinition(
+                key="system.config",
+                name="System Configuration",
+                description="Manage system configuration",
+                level=PermissionLevel.SYSTEM,
+                category="system",
+                dependencies=["system.admin"]
+            ),
+            PermissionDefinition(
+                key="system.audit",
+                name="System Audit",
+                description="View system audit logs",
+                level=PermissionLevel.SYSTEM,
+                category="system"
+            ),
+        ]
+        
+        for perm in system_perms:
+            self.register(perm)
+    
+    def _register_platform_permissions(self):
+        """Register platform-level permissions."""
+        platform_perms = [
+            # Account management
+            PermissionDefinition(
+                key="account.create",
+                name="Create Account",
+                description="Create new accounts",
+                level=PermissionLevel.PLATFORM,
+                category="account"
+            ),
+            PermissionDefinition(
+                key="account.read",
+                name="View Account",
+                description="View account information",
+                level=PermissionLevel.PLATFORM,
+                category="account"
+            ),
+            PermissionDefinition(
+                key="account.update",
+                name="Update Account",
+                description="Update account settings",
+                level=PermissionLevel.PLATFORM,
+                category="account"
+            ),
+            PermissionDefinition(
+                key="account.delete",
+                name="Delete Account",
+                description="Delete accounts",
+                level=PermissionLevel.PLATFORM,
+                category="account",
+                dependencies=["account.admin"]
+            ),
+            PermissionDefinition(
+                key="account.admin",
+                name="Account Administrator",
+                description="Full account administration",
+                level=PermissionLevel.PLATFORM,
+                category="account",
+                implies=["account.read", "account.update", "workspace.*", "user.*", "role.*"]
+            ),
+            
+            # User management
+            PermissionDefinition(
+                key="user.create",
+                name="Create User",
+                description="Create new users",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.read",
+                name="View Users",
+                description="View user information",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.update",
+                name="Update User",
+                description="Update user profiles",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.delete",
+                name="Delete User",
+                description="Delete users",
+                level=PermissionLevel.PLATFORM,
+                category="user",
+                dependencies=["user.admin"]
+            ),
+            PermissionDefinition(
+                key="user.admin",
+                name="User Administrator",
+                description="Full user management",
+                level=PermissionLevel.PLATFORM,
+                category="user",
+                implies=["user.read", "user.create", "user.update", "user.delete", "role.assign"]
+            ),
+            
+            # Role management
+            PermissionDefinition(
+                key="role.create",
+                name="Create Role",
+                description="Create custom roles",
+                level=PermissionLevel.PLATFORM,
+                category="role"
+            ),
+            PermissionDefinition(
+                key="role.read",
+                name="View Roles",
+                description="View role information",
+                level=PermissionLevel.PLATFORM,
+                category="role"
+            ),
+            PermissionDefinition(
+                key="role.update",
+                name="Update Role",
+                description="Modify role permissions",
+                level=PermissionLevel.PLATFORM,
+                category="role"
+            ),
+            PermissionDefinition(
+                key="role.delete",
+                name="Delete Role",
+                description="Delete custom roles",
+                level=PermissionLevel.PLATFORM,
+                category="role"
+            ),
+            PermissionDefinition(
+                key="role.assign",
+                name="Assign Roles",
+                description="Assign roles to users",
+                level=PermissionLevel.PLATFORM,
+                category="role"
+            ),
+            
+            # Workspace management
+            PermissionDefinition(
+                key="workspace.create",
+                name="Create Workspace",
+                description="Create new workspaces",
+                level=PermissionLevel.PLATFORM,
+                category="workspace"
+            ),
+            PermissionDefinition(
+                key="workspace.read",
+                name="View Workspace",
+                description="View workspace information",
+                level=PermissionLevel.PLATFORM,
+                category="workspace"
+            ),
+            PermissionDefinition(
+                key="workspace.update",
+                name="Update Workspace",
+                description="Update workspace settings",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.delete",
+                name="Delete Workspace",
+                description="Delete workspaces",
+                level=PermissionLevel.PLATFORM,
+                category="workspace"
+            ),
+            PermissionDefinition(
+                key="workspace.admin",
+                name="Workspace Administrator",
+                description="Full workspace administration",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                implies=["workspace.read", "workspace.update", "workspace.invite"],
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.invite",
+                name="Invite to Workspace",
+                description="Invite users to workspace",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+        ]
+        
+        for perm in platform_perms:
+            self.register(perm)
+    
+    def _register_finance_permissions(self):
+        """Register finance domain permissions."""
+        finance_perms = [
+            # Capital Expenditure
+            PermissionDefinition(
+                key="proposal.create",
+                name="Create Proposal",
+                description="Create CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="proposal.read",
+                name="View Proposals",
+                description="View CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="proposal.update",
+                name="Update Proposal",
+                description="Edit CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="proposal.delete",
+                name="Delete Proposal",
+                description="Delete CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                dependencies=["proposal.admin"]
+            ),
+            PermissionDefinition(
+                key="proposal.approve",
+                name="Approve Proposal",
+                description="Approve CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="proposal.reject",
+                name="Reject Proposal",
+                description="Reject CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="proposal.admin",
+                name="Proposal Administrator",
+                description="Full proposal management",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                implies=["proposal.create", "proposal.read", "proposal.update", "proposal.delete", "proposal.approve", "proposal.reject"]
+            ),
+            
+            # Annual Operating Plan
+            PermissionDefinition(
+                key="aop.upload",
+                name="Upload AOP",
+                description="Upload AOP data",
+                level=PermissionLevel.DOMAIN,
+                category="finance.aop",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="aop.read",
+                name="View AOP",
+                description="View AOP data",
+                level=PermissionLevel.DOMAIN,
+                category="finance.aop",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="aop.update",
+                name="Update AOP",
+                description="Modify AOP data",
+                level=PermissionLevel.DOMAIN,
+                category="finance.aop",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="aop.delete",
+                name="Delete AOP",
+                description="Delete AOP data",
+                level=PermissionLevel.DOMAIN,
+                category="finance.aop",
+                dependencies=["aop.admin"]
+            ),
+            PermissionDefinition(
+                key="aop.admin",
+                name="AOP Administrator",
+                description="Full AOP management",
+                level=PermissionLevel.DOMAIN,
+                category="finance.aop",
+                implies=["aop.upload", "aop.read", "aop.update", "aop.delete"]
+            ),
+        ]
+        
+        for perm in finance_perms:
+            self.register(perm)
+    
+    def _register_workflow_permissions(self):
+        """Register workflow domain permissions."""
+        workflow_perms = [
+            PermissionDefinition(
+                key="workflow.create",
+                name="Create Workflow",
+                description="Create workflow definitions",
+                level=PermissionLevel.DOMAIN,
+                category="workflow"
+            ),
+            PermissionDefinition(
+                key="workflow.read",
+                name="View Workflows",
+                description="View workflow definitions",
+                level=PermissionLevel.DOMAIN,
+                category="workflow"
+            ),
+            PermissionDefinition(
+                key="workflow.execute",
+                name="Execute Workflow",
+                description="Start workflow instances",
+                level=PermissionLevel.DOMAIN,
+                category="workflow",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workflow.approve",
+                name="Approve in Workflow",
+                description="Approve workflow steps",
+                level=PermissionLevel.DOMAIN,
+                category="workflow",
+                requires_context=["resource"]
+            ),
+            PermissionDefinition(
+                key="workflow.admin",
+                name="Workflow Administrator",
+                description="Full workflow management",
+                level=PermissionLevel.DOMAIN,
+                category="workflow",
+                implies=["workflow.create", "workflow.read", "workflow.execute", "workflow.approve"]
+            ),
+        ]
+        
+        for perm in workflow_perms:
+            self.register(perm)
+    
+    # ---------- Registration Methods ----------
+    
+    def register(self, definition: PermissionDefinition) -> None:
+        """
+        Register a permission in the registry.
+        
+        Args:
+            definition: Permission definition to register
+        """
+        if definition.key in self._permissions:
+            logger.warning(f"Permission {definition.key} already registered, updating")
+        
+        self._permissions[definition.key] = definition
+        
+        # Update category index
+        if definition.category not in self._categories:
+            self._categories[definition.category] = []
+        if definition.key not in self._categories[definition.category]:
+            self._categories[definition.category].append(definition.key)
+        
+        # Update dependency graph
+        if definition.dependencies:
+            self._dependencies[definition.key] = set(definition.dependencies)
+        
+        # Update implication graph
+        if definition.implies:
+            self._implications[definition.key] = set(definition.implies)
+    
+    def register_batch(self, definitions: List[PermissionDefinition]) -> None:
+        """
+        Register multiple permissions at once.
+        
+        Args:
+            definitions: List of permission definitions
+        """
+        for definition in definitions:
+            self.register(definition)
+    
+    # ---------- Query Methods ----------
+    
+    def get(self, key: str) -> Optional[PermissionDefinition]:
+        """Get a permission definition by key."""
+        return self._permissions.get(key)
+    
+    def exists(self, key: str) -> bool:
+        """Check if a permission exists in the registry."""
+        return key in self._permissions
+    
+    def list_all(self) -> List[PermissionDefinition]:
+        """List all registered permissions."""
+        return list(self._permissions.values())
+    
+    def list_by_category(self, category: str) -> List[PermissionDefinition]:
+        """List permissions in a category."""
+        keys = self._categories.get(category, [])
+        return [self._permissions[key] for key in keys if key in self._permissions]
+    
+    def list_by_level(self, level: PermissionLevel) -> List[PermissionDefinition]:
+        """List permissions by level."""
+        return [p for p in self._permissions.values() if p.level == level]
+    
+    def get_categories(self) -> List[str]:
+        """Get all permission categories."""
+        return list(self._categories.keys())
+    
+    # ---------- Dependency Resolution ----------
+    
+    def get_dependencies(self, key: str, recursive: bool = True) -> Set[str]:
+        """
+        Get all dependencies for a permission.
+        
+        Args:
+            key: Permission key
+            recursive: Include transitive dependencies
+            
+        Returns:
+            Set of dependency permission keys
+        """
+        if key not in self._permissions:
+            return set()
+        
+        if not recursive:
+            return self._dependencies.get(key, set())
+        
+        # Resolve transitive dependencies
+        resolved = set()
+        to_process = [key]
+        
+        while to_process:
+            current = to_process.pop()
+            if current in resolved:
+                continue
+            
+            resolved.add(current)
+            deps = self._dependencies.get(current, set())
+            to_process.extend(deps - resolved)
+        
+        resolved.remove(key)  # Don't include self
+        return resolved
+    
+    def get_implications(self, key: str, recursive: bool = True) -> Set[str]:
+        """
+        Get all permissions implied by this permission.
+        
+        Args:
+            key: Permission key
+            recursive: Include transitive implications
+            
+        Returns:
+            Set of implied permission keys
+        """
+        if key not in self._permissions:
+            return set()
+        
+        if not recursive:
+            return self._implications.get(key, set())
+        
+        # Resolve transitive implications
+        resolved = set()
+        to_process = [key]
+        
+        while to_process:
+            current = to_process.pop()
+            if current in resolved:
+                continue
+            
+            resolved.add(current)
+            
+            # Handle wildcards
+            implications = self._implications.get(current, set())
+            for impl in implications:
+                if impl == "*":
+                    # Grant all permissions
+                    resolved.update(self._permissions.keys())
+                elif impl.endswith(".*"):
+                    # Grant all in category
+                    prefix = impl[:-2]
+                    resolved.update(
+                        k for k in self._permissions.keys()
+                        if k.startswith(prefix + ".")
+                    )
+                else:
+                    to_process.append(impl)
+        
+        resolved.remove(key)  # Don't include self
+        return resolved
+    
+    # ---------- Validation ----------
+    
+    def validate_key(self, key: str) -> bool:
+        """
+        Validate a permission key format.
+        
+        Args:
+            key: Permission key to validate
+            
+        Returns:
+            True if valid format
+        """
+        # Allow wildcards
+        if key == "*" or key.endswith(".*"):
+            return True
+        
+        # Check format: category.action
+        pattern = r"^[a-z]+(\.[a-z]+)+$"
+        return bool(re.match(pattern, key))
+    
+    def validate_dependencies(self) -> List[str]:
+        """
+        Validate all dependency relationships.
+        
+        Returns:
+            List of validation errors
+        """
+        errors = []
+        
+        for key, deps in self._dependencies.items():
+            for dep in deps:
+                if dep not in self._permissions and not dep.endswith(".*"):
+                    errors.append(f"Permission '{key}' depends on undefined '{dep}'")
+        
+        for key, impls in self._implications.items():
+            for impl in impls:
+                if impl != "*" and not impl.endswith(".*") and impl not in self._permissions:
+                    errors.append(f"Permission '{key}' implies undefined '{impl}'")
+        
+        return errors
+    
+    # ---------- Database Sync ----------
+    
+    async def sync_to_database(self, session: AsyncSession) -> ServiceResult[Dict[str, Any]]:
+        """
+        Synchronize registry with database.
+        
+        Creates missing permissions and updates existing ones.
+        
+        Args:
+            session: Database session
+            
+        Returns:
+            ServiceResult with sync results
+        """
+        try:
+            perm_repo = PermissionRepository(session)
+            
+            created = []
+            updated = []
+            errors = []
+            
+            for definition in self._permissions.values():
+                try:
+                    # Check if exists
+                    existing = await perm_repo.get_by_key(definition.key)
+                    
+                    if existing:
+                        # Update if description changed
+                        if existing.description != definition.description:
+                            existing.description = definition.description
+                            existing.category = definition.category
+                            updated.append(definition.key)
+                    else:
+                        # Create new
+                        permission = Permission(
+                            key=definition.key,
+                            description=definition.description,
+                            category=definition.category,
+                            is_system_permission=(definition.level == PermissionLevel.SYSTEM)
+                        )
+                        session.add(permission)
+                        created.append(definition.key)
+                
+                except Exception as e:
+                    errors.append(f"Error syncing {definition.key}: {e}")
+            
+            await session.commit()
+            
+            return ServiceResult.success_result(
+                message=f"Synced permissions: {len(created)} created, {len(updated)} updated",
+                data={
+                    "created": created,
+                    "updated": updated,
+                    "errors": errors,
+                    "total_in_registry": len(self._permissions)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error syncing permissions to database: {e}", exc_info=True)
+            await session.rollback()
+            return ServiceResult.error_result(
+                message="Failed to sync permissions",
+                errors=[str(e)]
+            )
+
+
+# Global registry instance
+registry = PermissionRegistry()
