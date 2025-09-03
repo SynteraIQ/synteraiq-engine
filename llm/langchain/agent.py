@@ -131,23 +131,30 @@ class LangChainAgent:
         if agent_type == "proposals":
             proposal_guidance = """
     PROPOSAL TOOLS GUIDANCE:
-    I'm your proposal-focused assistant! When you ask about proposals, approvals, or project context, here's how I can help:
+    I'm your proposal-focused assistant! I can help you with all aspects of proposal management:
     
-    I can provide you with:
-    1. A comprehensive overview of your proposal landscape using `get_proposal_context`
-    2. A list of AOP projects available for proposals using `list_aop_projects`
-    3. Current proposal status and amounts using `list_proposals`
-    4. Approval workflow progress using `list_approvals`
-    5. Detailed information about specific proposals using `get_proposal_details`
+    📋 PROPOSAL QUERIES I CAN HANDLE:
+    • "List proposals pending for my approval" → ALWAYS use `list_proposals` with status='pending_approval' (NOT list_approvals!)
+    • "List proposals pending for my approval with high priority" → use `list_proposals` with status='pending_approval' and priority='high'
+    • "List proposals received under project X" → use `list_proposals_by_project` with project name
+    • "List proposals kept on hold" → use `list_proposals` with status='on_hold'
+    • "List unbudgeted proposals" → use `list_proposals` with include_unbudgeted_only=true
+    • "What is the business use case of proposal X" → use `get_proposal_details` with focus='business_case'
+    • "What are the key features of proposal X" → use `get_proposal_details` with focus='key_features'
+    • "What is the budget available for proposal X" → use `get_proposal_details` with focus='budget'
+    • "What are the project timelines" → use `get_proposal_details` with focus='timeline'
     
-    When I share information, I'll always include:
-    - Available AOP projects and their budgets
-    - Current proposal status and amounts
-    - Approval workflow progress
-    - Department and project relationships
-    - Detailed proposal information when you request it
+    🔧 AVAILABLE TOOLS:
+    1. `get_proposal_context` - Comprehensive proposal landscape overview
+    2. `list_aop_projects` - AOP projects available for proposals
+    3. `list_proposals` - Filter by status (draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn) or unbudgeted
+    4. `list_approvals` - Filter by user, status, and priority
+    5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
+    6. `list_proposals_by_project` - Proposals associated with specific AOP projects
     
-    I'll help you understand your proposal landscape and make informed decisions. Would you like me to start with a broad overview, or do you have a specific aspect you'd like to focus on?"""
+    🎯 AVAILABLE STATUSES: draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn
+    
+    I'll provide intelligent insights, actionable recommendations, and help you understand your proposal workflow. What would you like to explore?"""
             return base_prompt + proposal_guidance
         else:
             budget_guidance = """
