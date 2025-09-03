@@ -93,7 +93,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     
     def get_searchable_fields(self) -> List[str]:
         """Fields that can be text searched"""
-        return ["filename", "original_filename", "processing_notes"]
+        return ["filename", "original_filename", "processing_notes", "status", "message"]
     
     def get_sortable_fields(self) -> Dict[str, Column]:
         """Mapping of sort fields to columns"""

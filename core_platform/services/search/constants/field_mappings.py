@@ -10,7 +10,8 @@ SEARCHABLE_FIELDS: Dict[str, List[str]] = {
         "filename",
         "original_filename",
         "processing_notes",
-        "message"
+        "message",
+        "status"
     ],
     "AOPProject": [
         "project_no",
