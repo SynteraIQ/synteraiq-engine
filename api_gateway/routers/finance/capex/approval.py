@@ -192,7 +192,87 @@ async def list_pending_approvals(
 
 
 # ============================================================================
-# Search Approvals
+# Search Approvals (GET)
+# ============================================================================
+@router.get("/search")
+async def search_approvals_get(
+    # Text search
+    search: Optional[str] = Query(None, description="Search in approval description"),
+    # Filters
+    status: Optional[str] = Query(None, description="Filter by status"),
+    level: Optional[str] = Query(None, description="Filter by approval level"),
+    approver_id: Optional[UUID] = Query(None, description="Filter by approver"),
+    entity_type: Optional[str] = Query(None, description="Filter by entity type"),
+    entity_id: Optional[UUID] = Query(None, description="Filter by entity ID"),
+    # Date range
+    date_from: Optional[datetime] = Query(None, description="Filter approvals from date"),
+    date_to: Optional[datetime] = Query(None, description="Filter approvals to date"),
+    # Sorting
+    sort_by: str = Query("created_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    # Pagination
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    # Dependencies
+    _: bool = Depends(PermissionChecker("approval.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Search approvals with query parameters."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Use service to build search request - no business logic in router
+    search_req = ApprovalSearchService.build_search_request_from_params(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search=search,
+        status=status,
+        level=level,
+        approver_id=approver_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        date_from=date_from,
+        date_to=date_to,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        page=page,
+        page_size=page_size
+    )
+    
+    # Execute search
+    search_service = ApprovalSearchService(session)
+    service_result = await search_service.search(search_req)
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+        )
+    
+    # Transform results using common helper
+    items = transform_approval_entities_to_response(service_result.data.get("items", []))
+    
+    # Build response with metadata
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} approvals matching search criteria",
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total", 0),
+                "total_pages": service_result.data.get("total_pages", 1)
+            },
+            "search": {
+                "term": search,
+                "filters": search_req.filters
+            }
+        }
+    )
+
+
+# Search Approvals (POST)
 # ============================================================================
 @router.post("/search")
 async def search_approvals(
@@ -221,18 +301,11 @@ async def search_approvals(
     
     handler = ServiceHandler(session, current_user)
     
-    # Build SearchRequest object
-    from core_platform.services.base_search_service import SearchRequest
-    
-    search_req = SearchRequest(
+    # Use service to build search request - no business logic in router
+    search_req = ApprovalSearchService.build_search_request_from_body(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search_term=search_request.get("search_term", ""),
-        filters=search_request.get("filters", {}),
-        sort_by=search_request.get("sort_by", "created_at"),
-        sort_order=search_request.get("sort_order", "desc"),
-        page=search_request.get("page", 1),
-        page_size=search_request.get("page_size", 20)
+        search_body=search_request
     )
     
     # Execute search
@@ -756,7 +829,47 @@ async def get_approval_analytics(
 
 
 # ============================================================================
-# Metadata Endpoint
+# Get Search Metadata
+# ============================================================================
+@router.get("/search/metadata")
+async def get_approval_search_metadata(
+    _: bool = Depends(PermissionChecker("approval.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get search metadata for approvals.
+    
+    Returns available filter options, field mappings, and statistics
+    that can be used to build search interfaces.
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get metadata from search service
+    search_service = ApprovalSearchService(session)
+    service_result = await search_service.get_search_metadata(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Search metadata retrieved successfully",
+        meta={
+            "generated_at": datetime.now().isoformat(),
+            "workspace_id": str(current_user.workspace_id)
+        }
+    )
+
+# ============================================================================
+# Legacy Metadata Endpoint (for backward compatibility)
 # ============================================================================
 @router.get("/metadata")
 async def get_approval_metadata(

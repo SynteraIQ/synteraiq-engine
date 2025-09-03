@@ -13,7 +13,7 @@ from sqlalchemy import select, and_, Column
 from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.services.base_search_service import BaseSearchService
+from core_platform.services.base_search_service import BaseSearchService, SearchRequest
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.utils.logging import get_logger
@@ -102,6 +102,46 @@ class AOPProjectSearchService(BaseSearchService[AOPProject]):
         return ServiceResult.success_result(
             message="Search metadata retrieved successfully",
             data=metadata
+        )
+    
+    @staticmethod
+    def build_search_request_from_params(
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        # Text search
+        search: Optional[str] = None,
+        # Filters
+        status: Optional[str] = None,
+        priority: Optional[str] = None,
+        type: Optional[str] = None,
+        nature: Optional[str] = None,
+        # Sorting and pagination
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        page: int = 1,
+        page_size: int = 20
+    ) -> SearchRequest:
+        """Build SearchRequest from query parameters (GET endpoint)"""
+        filters = {}
+        
+        if status:
+            filters["status"] = status
+        if priority:
+            filters["priority"] = priority
+        if type:
+            filters["type"] = type
+        if nature:
+            filters["nature"] = nature
+        
+        return SearchRequest(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            search_term=search or "",
+            filters=filters,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size
         )
 
 

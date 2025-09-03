@@ -13,7 +13,7 @@ from sqlalchemy import select, and_, func, Column
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.services.base_search_service import BaseSearchService
+from core_platform.services.base_search_service import BaseSearchService, SearchRequest
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance import CapExProposal
 from core_platform.utils.logging import get_logger
@@ -130,6 +130,82 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
         return ServiceResult.success_result(
             message="Search metadata retrieved successfully",
             data=metadata
+        )
+    
+    @staticmethod
+    def build_search_request_from_params(
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        # Text search
+        search: Optional[str] = None,
+        # Filters
+        status: Optional[str] = None,
+        priority: Optional[str] = None,
+        department_id: Optional[UUID] = None,
+        # Amount range
+        amount_min: Optional[float] = None,
+        amount_max: Optional[float] = None,
+        # Date range
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        # Sorting and pagination
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        page: int = 1,
+        page_size: int = 20
+    ) -> SearchRequest:
+        """Build SearchRequest from query parameters (GET endpoint)"""
+        filters = {}
+        
+        if status:
+            filters["status"] = status
+        if priority:
+            filters["priority"] = priority
+        if department_id:
+            filters["department_id"] = str(department_id)
+        if amount_min or amount_max:
+            filters["amount"] = {}
+            if amount_min:
+                filters["amount"]["gte"] = amount_min
+            if amount_max:
+                filters["amount"]["lte"] = amount_max
+        if date_from or date_to:
+            filters["created_at"] = {}
+            if date_from:
+                filters["created_at"]["gte"] = date_from.isoformat()
+            if date_to:
+                filters["created_at"]["lte"] = date_to.isoformat()
+        
+        return SearchRequest(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            search_term=search or "",
+            filters=filters,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size
+        )
+    
+    @staticmethod
+    def build_search_request_from_body(
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        search_body: Dict[str, Any] = None
+    ) -> SearchRequest:
+        """Build SearchRequest from request body (POST endpoint)"""
+        if not search_body:
+            search_body = {}
+        
+        return SearchRequest(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            search_term=search_body.get("search_term", ""),
+            filters=search_body.get("filters", {}),
+            sort_by=search_body.get("sort_by", "created_at"),
+            sort_order=search_body.get("sort_order", "desc"),
+            page=search_body.get("page", 1),
+            page_size=search_body.get("page_size", 20)
         )
 
 

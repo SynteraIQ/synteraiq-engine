@@ -365,3 +365,27 @@ class BaseSearchService(BaseService, Generic[T], ABC):
                 message="Failed to get search metadata",
                 errors=[str(e)]
             )
+    
+    @staticmethod
+    def build_search_request_from_body(
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        search_body: Dict[str, Any] = None
+    ) -> SearchRequest:
+        """
+        Build SearchRequest from request body (POST endpoint).
+        This is a base implementation that can be used by all search services.
+        """
+        if not search_body:
+            search_body = {}
+        
+        return SearchRequest(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            search_term=search_body.get("search_term", ""),
+            filters=search_body.get("filters", {}),
+            sort_by=search_body.get("sort_by", "created_at"),
+            sort_order=search_body.get("sort_order", "desc"),
+            page=search_body.get("page", 1),
+            page_size=search_body.get("page_size", 20)
+        )

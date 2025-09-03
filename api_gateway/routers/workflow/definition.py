@@ -6,6 +6,7 @@ Workflow definition management with ServiceHandler pattern.
 
 from typing import Dict, Any, List, Optional
 from uuid import UUID
+from datetime import datetime
 from fastapi import APIRouter, Query, Body, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +17,11 @@ from api_gateway.validators.workflow.definition import WorkflowDefinitionValidat
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
 from api_gateway.middleware.authorization import PermissionChecker
 
-from core_platform.services.workflow import WorkflowAuthoringService, WorkflowExecutionService
+from core_platform.services.workflow import (
+    WorkflowAuthoringService, 
+    WorkflowExecutionService,
+    WorkflowDefinitionSearchService
+)
 
 router = APIRouter(
     prefix="/workflows/definitions",
@@ -183,6 +188,195 @@ async def list_workflow_definitions(
                 "category": category,
                 "search": search
             }
+        }
+    )
+
+
+# ============================================================================
+# Search Workflow Definitions (GET)
+# ============================================================================
+@router.get("/search")
+async def search_workflow_definitions_get(
+    # Text search
+    search: Optional[str] = Query(None, description="Search in name, description"),
+    # Filters
+    status: Optional[str] = Query(None, description="Filter by status"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    is_active: Optional[bool] = Query(None, description="Filter by active status"),
+    version: Optional[str] = Query(None, description="Filter by version"),
+    # Date range
+    date_from: Optional[datetime] = Query(None, description="Filter definitions from date"),
+    date_to: Optional[datetime] = Query(None, description="Filter definitions to date"),
+    # Sorting
+    sort_by: str = Query("created_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    # Pagination
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    # Dependencies
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Search workflow definitions with query parameters."""
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Use service to build search request - no business logic in router
+    search_req = WorkflowDefinitionSearchService.build_search_request_from_params(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search=search,
+        status=status,
+        category=category,
+        is_active=is_active,
+        version=version,
+        date_from=date_from,
+        date_to=date_to,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        page=page,
+        page_size=page_size
+    )
+    
+    # Execute search
+    search_service = WorkflowDefinitionSearchService(session)
+    service_result = await search_service.search(search_req)
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+        )
+    
+    # Transform results using common helper
+    items = transform_definitions_to_response(service_result.data.get("items", []))
+    
+    # Build response with metadata
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} workflow definitions matching search criteria",
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total", 0),
+                "total_pages": service_result.data.get("total_pages", 1)
+            },
+            "search": {
+                "term": search,
+                "filters": search_req.filters
+            }
+        }
+    )
+
+
+# ============================================================================
+# Search Workflow Definitions (POST)
+# ============================================================================
+@router.post("/search")
+async def search_workflow_definitions(
+    search_request: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Search workflow definitions with advanced filtering and text search.
+    
+    Request body example:
+    {
+        "search_term": "approval",
+        "filters": {
+            "status": "published",
+            "category": "finance",
+            "is_active": true
+        },
+        "sort_by": "created_at",
+        "sort_order": "desc",
+        "page": 1,
+        "page_size": 20
+    }
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Use service to build search request - no business logic in router
+    search_req = WorkflowDefinitionSearchService.build_search_request_from_body(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search_body=search_request
+    )
+    
+    # Execute search
+    search_service = WorkflowDefinitionSearchService(session)
+    service_result = await search_service.search(search_req)
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+        )
+    
+    # Transform results using common helper
+    items = transform_definitions_to_response(service_result.data.get("items", []))
+    
+    # Build response with metadata
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} workflow definitions matching search criteria",
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total", 0),
+                "total_pages": service_result.data.get("total_pages", 1)
+            },
+            "search": {
+                "term": search_request.get("search_term"),
+                "filters": search_request.get("filters", {})
+            }
+        }
+    )
+
+
+# ============================================================================
+# Get Search Metadata
+# ============================================================================
+@router.get("/search/metadata")
+async def get_workflow_definition_search_metadata(
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get search metadata for workflow definitions.
+    
+    Returns available filter options, field mappings, and statistics
+    that can be used to build search interfaces.
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get metadata from search service
+    search_service = WorkflowDefinitionSearchService(session)
+    service_result = await search_service.get_search_metadata(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Search metadata retrieved successfully",
+        meta={
+            "generated_at": datetime.now().isoformat(),
+            "workspace_id": str(current_user.workspace_id)
         }
     )
 

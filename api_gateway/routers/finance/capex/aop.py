@@ -28,8 +28,7 @@ from core_platform.utils.logging import get_logger
 
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.services.finance.capex.aop_project_search_service import (
-    AOPProjectSearchService,
-    build_search_request
+    AOPProjectSearchService
 )
 from core_platform.services.finance.capex.aop_upload_search_service import (
     AOPUploadHistorySearchService
@@ -199,10 +198,10 @@ async def list_aop_projects(
 
 
 # ============================================================================
-# Search AOP Projects with Advanced Filters (MUST BE BEFORE {project_id})
+# Search AOP Projects (GET) - Query Parameters
 # ============================================================================
 @router.get("/projects/search")
-async def search_aop_projects(
+async def search_aop_projects_get(
     # Text search
     search: Optional[str] = Query(None, description="Search in project number, name, description"),
     # Filters
@@ -221,30 +220,119 @@ async def search_aop_projects(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Search AOP projects with advanced filters and sorting."""
-
+    """Search AOP projects with query parameters."""
+    
     handler = ServiceHandler(session, current_user)
-
-    # Build search request
-    search_request = build_search_request(
+    
+    # Build SearchRequest from query params
+    from core_platform.services.base_search_service import SearchRequest
+    
+    filters = {}
+    if status:
+        filters["status"] = status
+    if priority:
+        filters["priority"] = priority
+    if type:
+        filters["type"] = type
+    if nature:
+        filters["nature"] = nature
+    
+    search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search=search,
-        status=status,
-        priority=priority,
+        search_term=search or "",
+        filters=filters,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,
-        page_size=page_size,
-        type=type,
-        nature=nature
+        page_size=page_size
+    )
+    
+    # Execute search
+    service_result = await handler.execute_service(
+        service_class=AOPProjectSearchService,
+        method_name="search",
+        request=search_req
+    )
+    
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code="SEARCH_ERROR"
+        )
+    
+    # Transform results using the helper function
+    items = service_result.data.get("items", [])
+    transformed_items = transform_project_entities_to_response(items)
+    
+    return handler.success_response(
+        data=transformed_items,
+        message=service_result.message,
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "pageSize": service_result.data.get("page_size", 20),
+                "totalCount": service_result.data.get("total_count", 0),
+                "totalPages": service_result.data.get("total_pages", 1),
+                "hasNext": service_result.data.get("has_next", False),
+                "hasPrev": service_result.data.get("has_prev", False)
+            },
+            "applied_filters": service_result.data.get("applied_filters", {}),
+            "search_metadata": service_result.data.get("metadata", {})
+        }
+    )
+
+
+# ============================================================================
+# Search AOP Projects (POST) - Request Body
+# ============================================================================
+@router.post("/projects/search")
+async def search_aop_projects(
+    search_request: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("aop.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Search AOP projects with advanced filters and sorting.
+    
+    Request body example:
+    {
+        "search_term": "project name",
+        "filters": {
+            "status": "active",
+            "priority": "high",
+            "type": "infrastructure",
+            "nature": "new"
+        },
+        "sort_by": "created_at",
+        "sort_order": "desc",
+        "page": 1,
+        "page_size": 20
+    }
+    """
+
+    handler = ServiceHandler(session, current_user)
+
+    # Build search request from body
+    from core_platform.services.base_search_service import SearchRequest
+    
+    search_req = SearchRequest(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search_term=search_request.get("search_term", ""),
+        filters=search_request.get("filters", {}),
+        sort_by=search_request.get("sort_by", "created_at"),
+        sort_order=search_request.get("sort_order", "desc"),
+        page=search_request.get("page", 1),
+        page_size=search_request.get("page_size", 20)
     )
 
     # Execute search
     service_result = await handler.execute_service(
         service_class=AOPProjectSearchService,
         method_name="search",
-        request=search_request
+        request=search_req
     )
 
     if not service_result.success:
@@ -271,6 +359,47 @@ async def search_aop_projects(
             },
             "applied_filters": service_result.data.get("applied_filters", {}),
             "search_metadata": service_result.data.get("metadata", {})
+        }
+    )
+
+
+# ============================================================================
+# Get Search Metadata for AOP Projects
+# ============================================================================
+@router.get("/projects/search/metadata")
+async def get_aop_project_search_metadata(
+    _: bool = Depends(PermissionChecker("aop.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get search metadata for AOP projects.
+    
+    Returns available filter options, field mappings, and statistics
+    that can be used to build search interfaces.
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get metadata from search service
+    search_service = AOPProjectSearchService(session)
+    service_result = await search_service.get_search_metadata(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Search metadata retrieved successfully",
+        meta={
+            "generated_at": datetime.now().isoformat(),
+            "workspace_id": str(current_user.workspace_id)
         }
     )
 
@@ -721,10 +850,10 @@ async def get_upload_history(
 
 
 # ============================================================================
-# Search Upload History with Advanced Filters
+# Search Upload History (GET) - Query Parameters
 # ============================================================================
 @router.get("/uploads/search")
-async def search_upload_history(
+async def search_upload_history_get(
     # Text search
     search: Optional[str] = Query(None, description="Search in filename, notes"),
     # Date filters
@@ -743,29 +872,109 @@ async def search_upload_history(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Search upload history with advanced filters and sorting."""
-
+    """Search upload history with query parameters."""
+    
     handler = ServiceHandler(session, current_user)
-
-    # Build search request
-    search_request = build_search_request(
+    
+    # Build SearchRequest from query params
+    from core_platform.services.base_search_service import SearchRequest
+    
+    filters = {}
+    if status:
+        filters["status"] = status
+    if uploaded_after:
+        filters["date_from"] = uploaded_after.isoformat()
+    if uploaded_before:
+        filters["date_to"] = uploaded_before.isoformat()
+    
+    search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        search=search,
-        status=status,
-        date_from=uploaded_after,
-        date_to=uploaded_before,
+        search_term=search or "",
+        filters=filters,
         sort_by=sort_by,
         sort_order=sort_order,
         page=page,
         page_size=page_size
+    )
+    
+    # Execute search
+    service_result = await handler.execute_service(
+        service_class=AOPUploadHistorySearchService,
+        method_name="search",
+        request=search_req
+    )
+    
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code="SEARCH_ERROR"
+        )
+    
+    # Get items from search service
+    items = service_result.data.get("items", [])
+    transformed_items = transform_upload_entities_to_response(items)
+    
+    return handler.success_response(
+        data=transformed_items,
+        message=service_result.message,
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "pageSize": service_result.data.get("page_size", 20),
+                "totalCount": service_result.data.get("total_count", 0),
+                "totalPages": service_result.data.get("total_pages", 1),
+                "hasNext": service_result.data.get("has_next", False),
+                "hasPrev": service_result.data.get("has_prev", False)
+            },
+            "appliedFilters": service_result.data.get("applied_filters", {}),
+            "searchMetadata": service_result.data.get("metadata", {})
+        }
+    )
+
+
+# ============================================================================
+# Search Upload History (POST) - Request Body
+# ============================================================================
+@router.post("/uploads/search")
+async def search_upload_history(
+    search_request: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("aop.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Search upload history with advanced filters and sorting.
+    
+    Request body example:
+    {
+        "search_term": "filename",
+        "filters": {
+            "status": "completed",
+            "uploaded_after": "2024-01-01T00:00:00Z",
+            "uploaded_before": "2024-12-31T23:59:59Z"
+        },
+        "sort_by": "uploaded_at",
+        "sort_order": "desc",
+        "page": 1,
+        "page_size": 20
+    }
+    """
+
+    handler = ServiceHandler(session, current_user)
+
+    # Use service to build search request - no business logic in router  
+    search_req = AOPUploadHistorySearchService.build_search_request_from_body(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search_body=search_request
     )
 
     # Execute search
     service_result = await handler.execute_service(
         service_class=AOPUploadHistorySearchService,
         method_name="search",
-        request=search_request
+        request=search_req
     )
 
     if not service_result.success:

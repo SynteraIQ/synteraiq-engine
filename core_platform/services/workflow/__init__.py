@@ -29,6 +29,7 @@ from .initialization.initialization_service import WorkflowInitializationService
 
 # Search Services
 from .workflow_search_service import WorkflowSearchService
+from .workflow_definition_search_service import WorkflowDefinitionSearchService
 
 # Backward compatibility - keep old import paths working
 from .management.definition_service import WorkflowDefinitionService as WorkflowService
@@ -54,6 +55,7 @@ __all__ = [
     
     # Search
     "WorkflowSearchService",
+    "WorkflowDefinitionSearchService",
     
     # Backward compatibility
     "WorkflowService"

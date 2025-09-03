@@ -13,7 +13,7 @@ from sqlalchemy import select, and_, Column
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_platform.services.base_search_service import BaseSearchService
+from core_platform.services.base_search_service import BaseSearchService, SearchRequest
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.workflow import WorkflowRun
 from core_platform.utils.logging import get_logger
@@ -53,10 +53,9 @@ class WorkflowSearchService(BaseSearchService[WorkflowRun]):
         if workspace_id:
             query = query.where(WorkflowRun.workspace_id == workspace_id)
 
-        # Include related entities
+        # Include related entities if they exist
         query = query.options(
-            selectinload(WorkflowRun.workflow_definition),
-            selectinload(WorkflowRun.stages)
+            selectinload(WorkflowRun.workflow_definition)
         )
 
         return query
@@ -101,6 +100,58 @@ class WorkflowSearchService(BaseSearchService[WorkflowRun]):
         return ServiceResult.success_result(
             message="Search metadata retrieved successfully",
             data=metadata
+        )
+    
+    @staticmethod
+    def build_search_request_from_params(
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        # Text search
+        search: Optional[str] = None,
+        # Filters
+        status: Optional[str] = None,
+        workflow_type: Optional[str] = None,
+        entity_id: Optional[UUID] = None,
+        current_stage: Optional[str] = None,
+        definition_id: Optional[UUID] = None,
+        # Date range
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        # Sorting and pagination
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        page: int = 1,
+        page_size: int = 20
+    ) -> SearchRequest:
+        """Build SearchRequest from query parameters (GET endpoint)"""
+        filters = {}
+        
+        if status:
+            filters["status"] = status
+        if workflow_type:
+            filters["workflow_type"] = workflow_type
+        if entity_id:
+            filters["entity_id"] = str(entity_id)
+        if current_stage:
+            filters["current_stage"] = current_stage
+        if definition_id:
+            filters["definition_id"] = str(definition_id)
+        if date_from or date_to:
+            filters["created_at"] = {}
+            if date_from:
+                filters["created_at"]["gte"] = date_from.isoformat()
+            if date_to:
+                filters["created_at"]["lte"] = date_to.isoformat()
+        
+        return SearchRequest(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            search_term=search or "",
+            filters=filters,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size
         )
 
 

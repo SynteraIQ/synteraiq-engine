@@ -317,3 +317,41 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 message="Failed to get upload trends",
                 errors=[str(e)]
             )
+    
+    @staticmethod
+    def build_search_request_from_params(
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        # Text search
+        search: Optional[str] = None,
+        # Filters
+        status: Optional[str] = None,
+        # Date range
+        uploaded_after: Optional[datetime] = None,
+        uploaded_before: Optional[datetime] = None,
+        # Sorting and pagination
+        sort_by: str = "uploaded_at",
+        sort_order: str = "desc",
+        page: int = 1,
+        page_size: int = 20
+    ) -> SearchRequest:
+        """Build SearchRequest from query parameters (GET endpoint)"""
+        filters = {}
+        
+        if status:
+            filters["status"] = status
+        if uploaded_after:
+            filters["date_from"] = uploaded_after.isoformat()
+        if uploaded_before:
+            filters["date_to"] = uploaded_before.isoformat()
+        
+        return SearchRequest(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            search_term=search or "",
+            filters=filters,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            page=page,
+            page_size=page_size
+        )
