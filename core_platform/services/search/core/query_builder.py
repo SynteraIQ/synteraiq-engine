@@ -168,11 +168,11 @@ class QueryBuilder:
             query = query.join(join_class, condition)
         
         # Apply conditions
+        # IMPORTANT: When adding conditions to a query that already has WHERE clauses,
+        # we need to add them as additional AND conditions, not replace them
         if self.conditions:
-            if len(self.conditions) == 1:
-                query = query.where(self.conditions[0])
-            else:
-                query = query.where(and_(*self.conditions))
+            for condition in self.conditions:
+                query = query.where(condition)
         
         # Apply sorting
         for sort_expr in self.sort_expressions:

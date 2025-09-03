@@ -17,12 +17,12 @@ from sqlalchemy.orm import selectinload, joinedload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_search_service import (
-    BaseSearchService, 
+    BaseSearchService,
     SearchRequest
 )
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance import (
-    AOPUploadHistory, 
+    AOPUploadHistory,
     AOPProject,
     CapExProposal
 )
@@ -39,18 +39,18 @@ logger = get_logger(__name__)
 
 class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     """Search service for AOP upload history"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session, AOPUploadHistory)
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging"""
         return "AOPUploadHistorySearchService"
-    
+
     def get_entity_name(self) -> str:
         """Get entity name for field mappings"""
         return "AOPUploadHistory"
-    
+
     def transform_result(self, entity: AOPUploadHistory) -> Dict[str, Any]:
         """Transform entity to response format"""
         from core_platform.services.search import ResultTransformer
@@ -58,43 +58,51 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             entity,
             exclude_fields=["deleted_at", "created_by", "updated_by"]
         )
-        
+
         # Add computed fields that UI expects
         result['total_projects'] = (
-            (result.get('projects_created') or 0) + 
-            (result.get('projects_updated') or 0) + 
+            (result.get('projects_created') or 0) +
+            (result.get('projects_updated') or 0) +
             (result.get('projects_skipped') or 0)
         )
         result['has_errors'] = (result.get('error_count') or 0) > 0
-        
-        # Add uploader info if available
-        if hasattr(entity, 'uploader') and entity.uploader:
-            result['uploader_name'] = f"{entity.uploader.first_name} {entity.uploader.last_name}".strip() or entity.uploader.email
-            result['uploader_email'] = entity.uploader.email
-        
+
+        # Add uploader info if available (relationship is called 'user' not 'uploader')
+        if hasattr(entity, 'user') and entity.user:
+            result['uploader_name'] = f"{entity.user.first_name} {entity.user.last_name}".strip() or entity.user.email
+            result['uploader_email'] = entity.user.email
+        else:
+            result['uploader_name'] = "Unknown User"
+            result['uploader_email'] = None
+
+        # Add upload date (using uploaded_at or created_at)
+        result['upload_date'] = result.get('uploaded_at') or result.get('created_at')
+
         return result
-        
+
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with tenant isolation"""
+        from sqlalchemy.orm import selectinload
+
         query = select(AOPUploadHistory).where(
             and_(
                 AOPUploadHistory.account_id == account_id,
                 AOPUploadHistory.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             query = query.where(AOPUploadHistory.workspace_id == workspace_id)
-        
-        # Don't include uploader here as it's not a relationship on the entity
-        # We'll fetch user info separately in enrich_results if needed
-        
+
+        # Include user relationship for uploader info
+        query = query.options(selectinload(AOPUploadHistory.user))
+
         return query
-    
+
     def get_searchable_fields(self) -> List[str]:
         """Fields that can be text searched"""
         return ["filename", "original_filename", "processing_notes", "status", "message"]
-    
+
     def get_sortable_fields(self) -> Dict[str, Column]:
         """Mapping of sort fields to columns"""
         return {
@@ -103,11 +111,11 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             "filename": AOPUploadHistory.filename,
             "status": AOPUploadHistory.status,
             "projects_processed": (
-                AOPUploadHistory.projects_created + 
+                AOPUploadHistory.projects_created +
                 AOPUploadHistory.projects_updated
             )
         }
-    
+
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Add uploader information to results"""
         # Items are now dictionaries from transform_result
@@ -118,27 +126,27 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             if 'uploader_email' not in item:
                 item['uploader_email'] = None
         return items
-    
+
     async def get_search_metadata(self, account_id: UUID, workspace_id: Optional[UUID] = None) -> ServiceResult[Dict[str, Any]]:
         """Get enhanced metadata for upload search"""
         # Get base metadata
         base_result = await super().get_search_metadata(account_id, workspace_id)
-        
+
         if not base_result.success:
             return base_result
-        
+
         metadata = base_result.data
-        
+
         try:
             # Add upload-specific metadata
             base_filter = [
                 AOPUploadHistory.account_id == account_id,
                 AOPUploadHistory.deleted_at.is_(None)
             ]
-            
+
             if workspace_id:
                 base_filter.append(AOPUploadHistory.workspace_id == workspace_id)
-            
+
             # Get status distribution
             status_query = select(
                 AOPUploadHistory.status,
@@ -146,7 +154,7 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
             ).where(
                 and_(*base_filter)
             ).group_by(AOPUploadHistory.status)
-            
+
             status_result = await self.session.execute(status_query)
             metadata["statuses"] = [
                 {
@@ -156,13 +164,13 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 }
                 for row in status_result
             ]
-            
+
             # Get file type distribution (simplified for now)
             metadata["file_types"] = [
                 {"value": "XLSX", "label": "Excel (.xlsx)", "filter": "*.xlsx"},
                 {"value": "CSV", "label": "CSV (.csv)", "filter": "*.csv"}
             ]
-            
+
             # Date range presets
             metadata["date_presets"] = [
                 {"value": "today", "label": "Today"},
@@ -172,12 +180,12 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 {"value": "thisMonth", "label": "This month"},
                 {"value": "custom", "label": "Custom range"}
             ]
-            
+
             return ServiceResult.success_result(
                 message="Upload search metadata retrieved",
                 data=metadata
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting upload metadata: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -192,18 +200,18 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
 
 class ProposalSearchService(BaseSearchService[CapExProposal]):
     """Search service for CapEx proposals"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session, CapExProposal)
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging"""
         return "ProposalSearchService"
-    
+
     def get_entity_name(self) -> str:
         """Get entity name for field mappings"""
         return "CapExProposal"
-    
+
     def transform_result(self, entity: CapExProposal) -> Dict[str, Any]:
         """Transform entity to response format"""
         from core_platform.services.search import ResultTransformer
@@ -219,7 +227,7 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
             result['workflow_status'] = latest_run.status
             result['workflow_stage'] = latest_run.current_stage
         return result
-        
+
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with eager loading"""
         query = select(CapExProposal).where(
@@ -228,29 +236,29 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
                 CapExProposal.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             query = query.where(CapExProposal.workspace_id == workspace_id)
-        
+
         # Include related entities
         query = query.options(
             selectinload(CapExProposal.department),
             selectinload(CapExProposal.workflow_runs),
             selectinload(CapExProposal.attachments)
         )
-        
+
         return query
-    
+
     def get_searchable_fields(self) -> List[str]:
         """Fields that can be text searched"""
         return [
-            "proposal_no", 
-            "name", 
-            "description", 
+            "proposal_no",
+            "name",
+            "description",
             "justification",
             "benefits"
         ]
-    
+
     def get_sortable_fields(self) -> Dict[str, Column]:
         """Mapping of sort fields to columns"""
         return {
@@ -263,30 +271,30 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
             "priority": CapExProposal.priority,
             "submission_date": CapExProposal.submission_date
         }
-    
+
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Add computed fields to proposals"""
         # Items are already transformed to dicts in transform_result
         # Computed fields are already added there, so just return
         return items
-    
+
     async def get_search_metadata(self, account_id: UUID, workspace_id: Optional[UUID] = None) -> ServiceResult[Dict[str, Any]]:
         """Get proposal-specific metadata"""
         base_result = await super().get_search_metadata(account_id, workspace_id)
-        
+
         if not base_result.success:
             return base_result
-        
+
         metadata = base_result.data
-        
+
         # Add proposal-specific filters
         metadata["categories"] = ["budgeted", "unbudgeted"]
         metadata["priorities"] = ["low", "medium", "high", "critical"]
         metadata["statuses"] = [
-            "draft", "pending_approval", "approved", 
+            "draft", "pending_approval", "approved",
             "rejected", "on_hold", "cancelled"
         ]
-        
+
         # Amount ranges
         amount_query = select(
             func.min(CapExProposal.amount).label('min'),
@@ -297,18 +305,18 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
                 CapExProposal.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             amount_query = amount_query.where(CapExProposal.workspace_id == workspace_id)
-        
+
         amount_result = await self.session.execute(amount_query)
         amount_row = amount_result.one()
-        
+
         metadata["amount_range"] = {
             "min": float(amount_row.min or 0),
             "max": float(amount_row.max or 0)
         }
-        
+
         return ServiceResult.success_result(
             message="Proposal search metadata retrieved",
             data=metadata
@@ -321,18 +329,18 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
 
 class AOPProjectSearchService(BaseSearchService[AOPProject]):
     """Search service for AOP projects"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session, AOPProject)
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging"""
         return "AOPProjectSearchService"
-    
+
     def get_entity_name(self) -> str:
         """Get entity name for field mappings"""
         return "AOPProject"
-    
+
     def transform_result(self, entity: AOPProject) -> Dict[str, Any]:
         """Transform entity to response format"""
         from core_platform.services.search import ResultTransformer
@@ -340,7 +348,7 @@ class AOPProjectSearchService(BaseSearchService[AOPProject]):
             entity,
             exclude_fields=["deleted_at", "created_by", "updated_by"]
         )
-        
+
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with related data"""
         query = select(AOPProject).where(
@@ -349,22 +357,22 @@ class AOPProjectSearchService(BaseSearchService[AOPProject]):
                 AOPProject.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             query = query.where(AOPProject.workspace_id == workspace_id)
-        
+
         # Include related entities
         query = query.options(
             selectinload(AOPProject.years),
             joinedload(AOPProject.department_entity)
         )
-        
+
         return query
-    
+
     def get_searchable_fields(self) -> List[str]:
         """Fields that can be text searched"""
         return ["project_no", "name", "description", "wbs_number", "location"]
-    
+
     def get_sortable_fields(self) -> Dict[str, Column]:
         """Mapping of sort fields to columns"""
         return {
@@ -376,7 +384,7 @@ class AOPProjectSearchService(BaseSearchService[AOPProject]):
             "type": AOPProject.type,
             "nature": AOPProject.nature
         }
-    
+
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Add computed fields to projects"""
         # Items are already dictionaries from transform_result
@@ -390,18 +398,18 @@ class AOPProjectSearchService(BaseSearchService[AOPProject]):
 
 class WorkflowSearchService(BaseSearchService[WorkflowRun]):
     """Search service for workflow runs"""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session, WorkflowRun)
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging"""
         return "WorkflowSearchService"
-    
+
     def get_entity_name(self) -> str:
         """Get entity name for field mappings"""
         return "WorkflowRun"
-    
+
     def transform_result(self, entity: WorkflowRun) -> Dict[str, Any]:
         """Transform entity to response format"""
         from core_platform.services.search import ResultTransformer
@@ -413,7 +421,7 @@ class WorkflowSearchService(BaseSearchService[WorkflowRun]):
         if entity.completed_at and entity.started_at:
             result['duration_seconds'] = (entity.completed_at - entity.started_at).total_seconds()
         return result
-        
+
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with related data"""
         query = select(WorkflowRun).where(
@@ -422,22 +430,22 @@ class WorkflowSearchService(BaseSearchService[WorkflowRun]):
                 WorkflowRun.deleted_at.is_(None)
             )
         )
-        
+
         if workspace_id:
             query = query.where(WorkflowRun.workspace_id == workspace_id)
-        
+
         # Include related entities
         query = query.options(
             selectinload(WorkflowRun.workflow_definition),
             selectinload(WorkflowRun.stages)
         )
-        
+
         return query
-    
+
     def get_searchable_fields(self) -> List[str]:
         """Fields that can be text searched"""
         return ["entity_id", "current_stage", "error_message"]
-    
+
     def get_sortable_fields(self) -> Dict[str, Column]:
         """Mapping of sort fields to columns"""
         return {
@@ -447,7 +455,7 @@ class WorkflowSearchService(BaseSearchService[WorkflowRun]):
             "current_stage": WorkflowRun.current_stage,
             "priority": WorkflowRun.priority
         }
-    
+
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Add computed fields to workflow runs"""
         # Items are already transformed to dicts in transform_result
@@ -475,7 +483,7 @@ def build_search_request(
 ) -> SearchRequest:
     """
     Build a SearchRequest from common API parameters
-    
+
     This helper function makes it easy to convert API parameters
     to the SearchRequest format needed by search services.
     """
@@ -486,7 +494,7 @@ def build_search_request(
         page=page,
         page_size=page_size
     )
-    
+
     # Add status filter
     if status:
         request.filters.append({
@@ -494,7 +502,7 @@ def build_search_request(
             "operator": "eq",
             "value": status
         })
-    
+
     # Add priority filter
     if priority:
         request.filters.append({
@@ -502,7 +510,7 @@ def build_search_request(
             "operator": "eq",
             "value": priority
         })
-    
+
     # Add date range filters
     if date_from:
         request.filters.append({
@@ -516,11 +524,11 @@ def build_search_request(
             "operator": "lte",
             "value": date_to.isoformat() if hasattr(date_to, 'isoformat') else date_to
         })
-    
+
     # Set sorting
     request.sort_by = sort_by
     request.sort_order = sort_order
-    
+
     # Add any additional filters from kwargs
     for key, value in kwargs.items():
         if value is not None:
@@ -529,5 +537,5 @@ def build_search_request(
                 "operator": "eq",
                 "value": value
             })
-    
+
     return request

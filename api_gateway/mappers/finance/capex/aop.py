@@ -638,9 +638,10 @@ class AOPMapper:
         """
         # Map status to frontend expected values
         status_map = {
-            'SUCCESS': 'active',
+            'SUCCESS': 'success',
             'PROCESSING': 'processing',
-            'FAILED': 'failed'
+            'FAILED': 'failed',
+            'PARTIAL': 'partial'
         }
         
         # Calculate total projects
@@ -684,7 +685,7 @@ class AOPMapper:
             uploadDate=entity.uploaded_at.isoformat() if entity.uploaded_at else entity.created_at.isoformat(),
             uploadedBy=uploader_display,
             size=size,
-            status=status_map.get(entity.status, 'active'),
+            status=status_map.get(entity.status, entity.status.lower() if entity.status else 'unknown'),
             version=1,  # Version tracking will be added later
             versionNote=entity.processing_notes[:100] if entity.processing_notes else None,
             projectCount=total_projects,
