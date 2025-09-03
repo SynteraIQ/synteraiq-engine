@@ -41,6 +41,35 @@ router = APIRouter(prefix="/aop", tags=["AOP"])
 # ============================================================================
 # Helper Functions
 # ============================================================================
+def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Transform project entities (or dict-like objects) to response format using mapper.
+    This ensures consistency between list and search endpoints.
+    """
+    transformed_items = []
+    
+    for entity in entities:
+        try:
+            # If it's already a dict from the search service
+            if isinstance(entity, dict):
+                # Use the mapper's to_project_dict method which handles dicts
+                response_dict = AOPMapper.to_project_dict(entity)
+            else:
+                # It's an entity, use to_project_response which returns a dict
+                response_dict = AOPMapper.to_project_response(entity)
+            
+            # Remove any response metadata fields that shouldn't be in list items
+            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                response_dict.pop(field, None)
+            
+            transformed_items.append(response_dict)
+        except Exception as e:
+            logger.warning(f"Failed to transform project entity: {e}")
+            continue
+    
+    return transformed_items
+
+
 def transform_upload_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
     """
     Transform upload entities (or dict-like objects) to response format using mapper.
@@ -142,16 +171,15 @@ async def list_aop_projects(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
 
-    # Transform items using the correct mapper method
-    items = []
-    for project in service_result.data.get("items", []):
-        items.append(AOPMapper.to_project_dict(project))
+    # Transform items using the helper function
+    items = service_result.data.get("items", [])
+    transformed_items = transform_project_entities_to_response(items)
 
     total = service_result.data.get("total", 0)
 
     return handler.success_response(
-        data=items,
-        message=f"Found {len(items)} AOP projects",
+        data=transformed_items,
+        message=f"Found {len(transformed_items)} AOP projects",
         meta={
             "pagination": PaginationMeta.from_request(
                 page=pagination.page,
@@ -223,20 +251,9 @@ async def search_aop_projects(
             code="SEARCH_ERROR"
         )
 
-    # Transform results
+    # Transform results using the helper function
     items = service_result.data.get("items", [])
-    transformed_items = []
-    for item in items:
-        response_obj = AOPMapper.to_project_response(item)
-        # Check if it's a Pydantic model or dict
-        if hasattr(response_obj, 'model_dump'):
-            item_dict = response_obj.model_dump()
-        else:
-            item_dict = response_obj if isinstance(response_obj, dict) else {}
-        # Remove response metadata that shouldn't be in list items
-        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-            item_dict.pop(field, None)
-        transformed_items.append(item_dict)
+    transformed_items = transform_project_entities_to_response(items)
 
     return handler.success_response(
         data=transformed_items,
@@ -244,13 +261,14 @@ async def search_aop_projects(
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total_count": service_result.data.get("total_count", 0),
-                "total_pages": service_result.data.get("total_pages", 1),
-                "has_next": service_result.data.get("has_next", False),
-                "has_prev": service_result.data.get("has_prev", False)
+                "pageSize": service_result.data.get("page_size", 20),
+                "totalCount": service_result.data.get("total_count", 0),
+                "totalPages": service_result.data.get("total_pages", 1),
+                "hasNext": service_result.data.get("has_next", False),
+                "hasPrev": service_result.data.get("has_prev", False)
             },
-            "applied_filters": service_result.data.get("applied_filters", {})
+            "applied_filters": service_result.data.get("applied_filters", {}),
+            "search_metadata": service_result.data.get("metadata", {})
         }
     )
 

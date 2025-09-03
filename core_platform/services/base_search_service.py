@@ -126,8 +126,8 @@ class BaseSearchService(BaseService, Generic[T], ABC):
         pass
     
     @abstractmethod
-    def transform_result(self, entity: T) -> Dict[str, Any]:
-        """Transform entity to response format"""
+    def transform_result(self, entity: T) -> Any:
+        """Transform entity to response format - can return entity or dict"""
         pass
     
     async def search(self, request: SearchRequest) -> ServiceResult[SearchResponse]:

@@ -216,7 +216,47 @@ synteraiq-engine/
 - Account: Example Corporation
 - Slug: `example-corp` (use for lookups, NOT hardcoded IDs)
 
-### 6. Database Patterns
+### 6. Search and List Endpoint Consistency
+
+**CRITICAL: Consistent Data Transformation Pattern**
+
+All search and list endpoints MUST follow this pattern for consistency:
+
+1. **Service Layer (Search/List services):**
+   ```python
+   def transform_result(self, entity: T) -> Any:
+       """Return entity as-is - router will handle transformation"""
+       return entity  # Return the RAW ENTITY, not a dict
+   ```
+
+2. **Router Layer (API endpoints):**
+   ```python
+   # Use common transform functions for both list and search
+   items = service_result.data.get("items", [])
+   transformed_items = transform_project_entities_to_response(items)  # Handles both entities and dicts
+   ```
+
+3. **Transform Helper Functions:**
+   ```python
+   def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
+       for entity in entities:
+           if isinstance(entity, dict):
+               response_dict = AOPMapper.to_project_dict(entity)  # Dict input
+           else:
+               response_dict = AOPMapper.to_project_response(entity)  # Entity input
+   ```
+
+**Why this pattern:**
+- Ensures ALL fields are included (workspace_id, created_by, updated_by, department_name, fiscal_year, etc.)
+- Single transformation logic in mappers - no duplication
+- Consistent response format between list and search endpoints
+- Easy to maintain and debug
+
+**Common mistake to avoid:**
+- DON'T transform to dict in service layer - it causes missing fields and serialization errors
+- DON'T return different formats from search vs list - use the same mapper methods
+
+### 7. Database Patterns
 
 **USE TRANSACTION FRAMEWORK:**
 ```python
@@ -237,7 +277,7 @@ async def get_account(self, account_id: UUID):
     return result.scalar_one_or_none()
 ```
 
-### 7. Multi-Tenancy Architecture
+### 8. Multi-Tenancy Architecture
 
 **CRITICAL Security Model:**
 - **Account** = Customer/Company (e.g., GMR, United Airlines) - COMPLETE ISOLATION
@@ -288,7 +328,7 @@ stmt = select(Entity).where(Entity.name == name)
 2. **workspace_id** - Second for workspace-scoped entities
 3. **Other filters** - Business logic filters come after tenant filters
 
-### 8. Repository Patterns (BaseRepository Standards)
+### 9. Repository Patterns (BaseRepository Standards)
 
 **✅ ESTABLISHED PATTERN - USE FOR ALL REPOSITORIES:**
 
@@ -325,7 +365,7 @@ class UserRepository(BaseRepository[User]):
 3. **Account isolation FIRST**: Always filter by account_id for tenant isolation
 4. **Use BaseRepository methods when possible**: Avoid duplicating pagination logic
 
-### 9. API Development Standards
+### 10. API Development Standards
 
 **Structured Error Responses:**
 ```python
@@ -362,7 +402,7 @@ class AccountCreatedResponse(BaseResponse):
 return {"account": account}  # Bad practice
 ```
 
-### 10. Database Management & Migration
+### 11. Database Management & Migration
 
 **✅ PROPER DATABASE MIGRATIONS:**
 - **Alembic** for all schema changes (industry standard)

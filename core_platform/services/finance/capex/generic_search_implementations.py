@@ -51,34 +51,11 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
         """Get entity name for field mappings"""
         return "AOPUploadHistory"
 
-    def transform_result(self, entity: AOPUploadHistory) -> Dict[str, Any]:
-        """Transform entity to response format"""
-        from core_platform.services.search import ResultTransformer
-        result = ResultTransformer.transform_entity_to_dict(
-            entity,
-            exclude_fields=["deleted_at", "created_by", "updated_by"]
-        )
-
-        # Add computed fields that UI expects
-        result['total_projects'] = (
-            (result.get('projects_created') or 0) +
-            (result.get('projects_updated') or 0) +
-            (result.get('projects_skipped') or 0)
-        )
-        result['has_errors'] = (result.get('error_count') or 0) > 0
-
-        # Add uploader info if available (relationship is called 'user' not 'uploader')
-        if hasattr(entity, 'user') and entity.user:
-            result['uploader_name'] = f"{entity.user.first_name} {entity.user.last_name}".strip() or entity.user.email
-            result['uploader_email'] = entity.user.email
-        else:
-            result['uploader_name'] = "Unknown User"
-            result['uploader_email'] = None
-
-        # Add upload date (using uploaded_at or created_at)
-        result['upload_date'] = result.get('uploaded_at') or result.get('created_at')
-
-        return result
+    def transform_result(self, entity: AOPUploadHistory) -> Any:
+        """Return entity as-is - router will handle transformation using AOPMapper"""
+        # Just return the entity - the router's transform_upload_entities_to_response
+        # will handle it the same way as list uploads
+        return entity
 
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with tenant isolation"""
@@ -341,13 +318,11 @@ class AOPProjectSearchService(BaseSearchService[AOPProject]):
         """Get entity name for field mappings"""
         return "AOPProject"
 
-    def transform_result(self, entity: AOPProject) -> Dict[str, Any]:
-        """Transform entity to response format"""
-        from core_platform.services.search import ResultTransformer
-        return ResultTransformer.transform_entity_to_dict(
-            entity,
-            exclude_fields=["deleted_at", "created_by", "updated_by"]
-        )
+    def transform_result(self, entity: AOPProject) -> Any:
+        """Return entity as-is - router will handle transformation using AOPMapper"""
+        # Just return the entity - the router's transform_project_entities_to_response
+        # will handle it the same way as list projects
+        return entity
 
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with related data"""

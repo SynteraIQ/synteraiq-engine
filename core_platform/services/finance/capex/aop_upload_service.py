@@ -437,7 +437,7 @@ class ImprovedAOPUploadService(BaseService):
         filename: str,
         account_id: UUID,
         user_id: UUID,
-        fiscal_year: Optional[str] = None,
+        fiscal_year: Optional[int] = None,
         version_note: Optional[str] = None,
         workspace_id: Optional[UUID] = None,
         enable_rollback: bool = True
@@ -466,6 +466,8 @@ class ImprovedAOPUploadService(BaseService):
         try:
             # Phase 1: Parse and validate (no transaction)
             logger.info(f"=== AOP Upload Started (Session: {upload_session.session_id}) ===")
+            if fiscal_year:
+                logger.info(f"Upload includes fiscal_year: {fiscal_year}")
             await self.audit_manager.log_upload_start(upload_session)
             
             # Parse file
@@ -482,7 +484,7 @@ class ImprovedAOPUploadService(BaseService):
             # Validate and prepare data
             upload_session.stage = ProcessingStage.VALIDATION
             validated_projects, validation_errors = await self._validate_and_prepare_data(
-                rows, account_id, upload_session
+                rows, account_id, upload_session, fiscal_year
             )
             
             if not validated_projects and validation_errors:
@@ -653,7 +655,8 @@ class ImprovedAOPUploadService(BaseService):
         self,
         rows: List[Dict[str, Any]],
         account_id: UUID,
-        upload_session: UploadSession
+        upload_session: UploadSession,
+        fiscal_year: Optional[int] = None
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
         """Validate and prepare data without database transactions"""
         
@@ -696,6 +699,11 @@ class ImprovedAOPUploadService(BaseService):
                 # Set default department if missing
                 if 'department' not in project_data or not project_data.get('department'):
                     project_data['department'] = 'General'
+                
+                # Add fiscal_year if provided
+                if fiscal_year:
+                    project_data['fiscal_year'] = fiscal_year
+                    self.logger.debug(f"Added fiscal_year {fiscal_year} to project {project_no}")
                 
                 validated_projects.append(project_data)
                 
