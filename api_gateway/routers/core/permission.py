@@ -13,10 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.utils.error_responses import APIErrorResponse, handle_service_result_error
 from core_platform.db.async_session import get_async_session
 from core_platform.services.core.permission_service import PermissionService
 from core_platform.services.core.permission_registry import registry, PermissionLevel
 from core_platform.utils.logging import get_logger
+from core_platform.utils.rbac_validation import RBACValidation, PermissionValidation
 
 logger = get_logger(__name__)
 
@@ -48,6 +50,12 @@ async def list_permissions(
     Requires: role.read permission
     """
     try:
+        # Validate pagination parameters
+        pagination = RBACValidation.validate_pagination_params(page, page_size)
+        
+        # Validate and sanitize search
+        search = RBACValidation.validate_search_params(search)
+        
         service = PermissionService(session)
         
         filters = {}
@@ -60,15 +68,12 @@ async def list_permissions(
         
         result = await service.list_permissions(
             filters=filters,
-            page=page,
-            page_size=page_size
+            page=pagination["page"],
+            page_size=pagination["page_size"]
         )
         
         if not result.success:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=result.message
-            )
+            raise handle_service_result_error(result, "Failed to list permissions")
         
         return result.data
         
@@ -76,9 +81,10 @@ async def list_permissions(
         raise
     except Exception as e:
         logger.error(f"Error listing permissions: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to list permissions"
+        raise APIErrorResponse.internal_error(
+            message="An unexpected error occurred while listing permissions",
+            details={"operation": "list_permissions"},
+            error_id=str(e)[:50]
         )
 
 
@@ -421,15 +427,18 @@ async def check_permission(
     try:
         permission_key = request_body.get("permission_key")
         if not permission_key:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Permission key is required"
+            raise APIErrorResponse.validation_error(
+                message="Permission key is required",
+                field="permission_key"
             )
+        
+        # Validate permission key format
+        RBACValidation.validate_permission_key_format(permission_key)
         
         # Default to current user if not specified
         user_id = request_body.get("user_id")
         if user_id:
-            user_id = UUID(user_id)
+            user_id = RBACValidation.validate_uuid_format(user_id, "user_id")
         else:
             user_id = current_user.id
         
@@ -504,16 +513,13 @@ async def check_permissions_batch(
     """
     try:
         permission_keys = request_body.get("permission_keys", [])
-        if not permission_keys:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Permission keys are required"
-            )
+        # Validate permission keys
+        permission_keys = PermissionValidation.validate_permission_batch(permission_keys)
         
         # Default to current user if not specified
         user_id = request_body.get("user_id")
         if user_id:
-            user_id = UUID(user_id)
+            user_id = RBACValidation.validate_uuid_format(user_id, "user_id")
         else:
             user_id = current_user.id
         
