@@ -11,14 +11,15 @@ from datetime import datetime, timedelta
 import fnmatch
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
+from sqlalchemy import select, and_, func
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.repositories import UserRoleRepository, PermissionRepository
 from core_platform.entities.core.rbac import Permission
 from core_platform.utils.logging import get_logger, log_timing
-from core_platform.exceptions.business import ValidationException
+from core_platform.exceptions.business import ValidationException, DuplicateResourceException, ResourceNotFoundException
+from core_platform.utils.slug import generate_slug
 
 logger = get_logger(__name__)
 
@@ -450,6 +451,333 @@ class PermissionService(BaseService):
                 errors=[str(e)]
             )
 
+    # ---------- CRUD Operations ----------
+    
+    async def create_permission(
+        self,
+        key: str,
+        description: str,
+        category: str = "custom",
+        is_system: bool = False,
+        created_by: Optional[UUID] = None
+    ) -> ServiceResult[Permission]:
+        """
+        Create a new permission.
+        
+        Args:
+            key: Permission key (e.g., "proposal.approve")
+            description: Human-readable description
+            category: Permission category (system/platform/domain/custom)
+            is_system: Whether this is a system permission
+            created_by: User creating the permission
+            
+        Returns:
+            ServiceResult with created permission
+        """
+        try:
+            # Validate permission key format
+            validation_result = await self.validate_permission_key(key)
+            if not validation_result.success and key != '*':
+                # Only fail if it's an invalid format, not just missing
+                if validation_result.errors:
+                    return validation_result
+            
+            # Check for duplicates
+            perm_repo = PermissionRepository(self.session)
+            existing = await perm_repo.get_by_key(key)
+            if existing:
+                raise DuplicateResourceException(f"Permission '{key}' already exists")
+            
+            # Create permission
+            permission = Permission(
+                key=key,
+                description=description,
+                category=category,
+                is_system_permission=is_system,
+                created_by=created_by
+            )
+            
+            self.session.add(permission)
+            await self.session.commit()
+            await self.session.refresh(permission)
+            
+            # Clear cache for all users
+            self.clear_cache()
+            
+            logger.info(f"Created permission: {key}")
+            
+            return ServiceResult.success_result(
+                message=f"Permission '{key}' created successfully",
+                data=permission,
+                metadata={"permission_id": str(permission.id)}
+            )
+            
+        except DuplicateResourceException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["DUPLICATE_PERMISSION"],
+                metadata={"key": key}
+            )
+        except Exception as e:
+            logger.error(f"Error creating permission: {e}", exc_info=True)
+            await self.session.rollback()
+            return ServiceResult.error_result(
+                message="Failed to create permission",
+                errors=[str(e)]
+            )
+    
+    async def update_permission(
+        self,
+        permission_id: UUID,
+        data: Dict[str, Any],
+        updated_by: Optional[UUID] = None
+    ) -> ServiceResult[Permission]:
+        """
+        Update an existing permission.
+        
+        Args:
+            permission_id: Permission ID to update
+            data: Fields to update
+            updated_by: User updating the permission
+            
+        Returns:
+            ServiceResult with updated permission
+        """
+        try:
+            perm_repo = PermissionRepository(self.session)
+            permission = await perm_repo.get_by_id(permission_id)
+            
+            if not permission:
+                raise ResourceNotFoundException(f"Permission {permission_id} not found")
+            
+            # Don't allow updating system permissions
+            if permission.is_system_permission:
+                return ServiceResult.error_result(
+                    message="Cannot modify system permissions",
+                    errors=["PERMISSION_IMMUTABLE"],
+                    metadata={"permission_id": str(permission_id)}
+                )
+            
+            # Update allowed fields
+            allowed_fields = ['description', 'category']
+            for field in allowed_fields:
+                if field in data:
+                    setattr(permission, field, data[field])
+            
+            if updated_by:
+                permission.updated_by = updated_by
+            
+            await self.session.commit()
+            await self.session.refresh(permission)
+            
+            # Clear cache for all users
+            self.clear_cache()
+            
+            logger.info(f"Updated permission: {permission.key}")
+            
+            return ServiceResult.success_result(
+                message=f"Permission updated successfully",
+                data=permission,
+                metadata={"permission_id": str(permission_id)}
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["PERMISSION_NOT_FOUND"],
+                metadata={"permission_id": str(permission_id)}
+            )
+        except Exception as e:
+            logger.error(f"Error updating permission: {e}", exc_info=True)
+            await self.session.rollback()
+            return ServiceResult.error_result(
+                message="Failed to update permission",
+                errors=[str(e)]
+            )
+    
+    async def delete_permission(
+        self,
+        permission_id: UUID
+    ) -> ServiceResult[bool]:
+        """
+        Delete a permission.
+        
+        Args:
+            permission_id: Permission ID to delete
+            
+        Returns:
+            ServiceResult with success status
+        """
+        try:
+            perm_repo = PermissionRepository(self.session)
+            permission = await perm_repo.get_by_id(permission_id)
+            
+            if not permission:
+                raise ResourceNotFoundException(f"Permission {permission_id} not found")
+            
+            # Don't allow deleting system permissions
+            if permission.is_system_permission:
+                return ServiceResult.error_result(
+                    message="Cannot delete system permissions",
+                    errors=["PERMISSION_IMMUTABLE"],
+                    metadata={"permission_id": str(permission_id)}
+                )
+            
+            # Check if permission is in use by any roles
+            # This would require checking role_permissions table
+            # For now, we'll proceed with deletion
+            
+            await self.session.delete(permission)
+            await self.session.commit()
+            
+            # Clear cache for all users
+            self.clear_cache()
+            
+            logger.info(f"Deleted permission: {permission.key}")
+            
+            return ServiceResult.success_result(
+                message=f"Permission deleted successfully",
+                data=True,
+                metadata={"permission_id": str(permission_id)}
+            )
+            
+        except ResourceNotFoundException as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["PERMISSION_NOT_FOUND"],
+                metadata={"permission_id": str(permission_id)}
+            )
+        except Exception as e:
+            logger.error(f"Error deleting permission: {e}", exc_info=True)
+            await self.session.rollback()
+            return ServiceResult.error_result(
+                message="Failed to delete permission",
+                errors=[str(e)]
+            )
+    
+    async def list_permissions(
+        self,
+        filters: Optional[Dict[str, Any]] = None,
+        page: int = 1,
+        page_size: int = 50
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List permissions with optional filtering.
+        
+        Args:
+            filters: Optional filters (category, is_system, search)
+            page: Page number
+            page_size: Items per page
+            
+        Returns:
+            ServiceResult with paginated permissions
+        """
+        try:
+            perm_repo = PermissionRepository(self.session)
+            filters = filters or {}
+            
+            # Build query
+            stmt = select(Permission)
+            
+            # Apply filters
+            if 'category' in filters:
+                stmt = stmt.where(Permission.category == filters['category'])
+            
+            if 'is_system' in filters:
+                stmt = stmt.where(Permission.is_system_permission == filters['is_system'])
+            
+            if 'search' in filters and filters['search']:
+                search_term = f"%{filters['search']}%"
+                stmt = stmt.where(
+                    (Permission.key.ilike(search_term)) |
+                    (Permission.description.ilike(search_term))
+                )
+            
+            # Order by category and key
+            stmt = stmt.order_by(Permission.category, Permission.key)
+            
+            # Execute count query
+            count_result = await self.session.execute(
+                select(func.count()).select_from(stmt.subquery())
+            )
+            total = count_result.scalar()
+            
+            # Apply pagination
+            offset = (page - 1) * page_size
+            stmt = stmt.offset(offset).limit(page_size)
+            
+            # Execute query
+            result = await self.session.execute(stmt)
+            permissions = result.scalars().all()
+            
+            # Format response
+            permissions_data = []
+            for perm in permissions:
+                permissions_data.append({
+                    "id": str(perm.id),
+                    "key": perm.key,
+                    "description": perm.description,
+                    "category": perm.category,
+                    "is_system": perm.is_system_permission,
+                    "created_at": perm.created_at.isoformat() if perm.created_at else None
+                })
+            
+            return ServiceResult.success_result(
+                message=f"Retrieved {len(permissions_data)} permissions",
+                data={
+                    "permissions": permissions_data,
+                    "total": total,
+                    "page": page,
+                    "page_size": page_size,
+                    "total_pages": (total + page_size - 1) // page_size
+                },
+                metadata={"filters": filters}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing permissions: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to list permissions",
+                errors=[str(e)]
+            )
+    
+    async def get_permission_by_key(
+        self,
+        key: str
+    ) -> ServiceResult[Optional[Permission]]:
+        """
+        Get permission by key.
+        
+        Args:
+            key: Permission key
+            
+        Returns:
+            ServiceResult with permission or None
+        """
+        try:
+            perm_repo = PermissionRepository(self.session)
+            permission = await perm_repo.get_by_key(key)
+            
+            if not permission:
+                return ServiceResult.warning_result(
+                    message=f"Permission '{key}' not found",
+                    data=None,
+                    warnings=[f"Permission key '{key}' does not exist"]
+                )
+            
+            return ServiceResult.success_result(
+                message="Permission retrieved successfully",
+                data=permission,
+                metadata={"key": key}
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting permission by key: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get permission",
+                errors=[str(e)]
+            )
+    
     async def get_user_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Get user permissions using clean architecture patterns.
