@@ -5,6 +5,8 @@ Comprehensive LLM abstraction layer with intelligent routing, prompt management,
 memory system, and FinOps-specific features.
 """
 
+from typing import Optional
+
 from .base import (
     BaseLLMProvider,
     LLMRequest,
@@ -23,6 +25,12 @@ from .client import (
     EnhancedLLMClient,
     LLMExecutorRequest,
     TaskType,
+)
+
+# Import context-aware client for Redis integration
+from .enhanced_client import (
+    ContextAwareLLMClient,
+    create_context_aware_client,
 )
 
 from .router import (
@@ -133,6 +141,45 @@ def create_llm_client(
     return client
 
 
+async def create_context_aware_llm_client(
+    provider: str = "openai",
+    api_key: Optional[str] = None,
+    enable_routing: bool = True,
+    enable_cache: bool = True,
+    budget_limit: Optional[float] = None,
+    preset: str = "production",
+    enable_redis_context: bool = True,
+    max_context_pairs: int = 5
+) -> "ContextAwareLLMClient":
+    """
+    Create a context-aware LLM client with Redis caching
+    
+    Args:
+        provider: Primary LLM provider (claude/openai)
+        api_key: API key for provider (uses env var if not provided)
+        enable_routing: Enable intelligent routing
+        enable_cache: Enable response caching
+        budget_limit: Optional budget limit in USD
+        preset: Config preset (production/development/quality)
+        enable_redis_context: Enable Redis-based context caching
+        max_context_pairs: Maximum context pairs to maintain
+        
+    Returns:
+        Configured ContextAwareLLMClient instance
+    """
+    # Create the context-aware client
+    client = await create_context_aware_client()
+    
+    # Configure context behavior
+    client.configure_context(
+        max_pairs=max_context_pairs,
+        enable_response_caching=enable_cache,
+        enable_context_caching=enable_redis_context
+    )
+    
+    return client
+
+
 __all__ = [
     # Client
     "LLMClient",
@@ -140,6 +187,11 @@ __all__ = [
     "LLMExecutorRequest",
     "TaskType",
     "create_llm_client",
+    
+    # Context-aware client with Redis caching
+    "ContextAwareLLMClient",
+    "create_context_aware_client",
+    "create_context_aware_llm_client",
     
     # Base classes
     "BaseLLMProvider",
