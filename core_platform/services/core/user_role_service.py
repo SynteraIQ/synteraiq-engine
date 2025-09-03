@@ -124,7 +124,8 @@ class UserRoleService(BaseService):
                 resource_id=resource_id,
                 assigned_by=assigned_by,
                 assigned_at=datetime.utcnow(),
-                expires_at=expires_at
+                expires_at=expires_at,
+                created_by=assigned_by  # Also set created_by for audit trail
             )
             
             self.session.add(user_role)

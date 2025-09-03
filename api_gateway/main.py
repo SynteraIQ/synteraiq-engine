@@ -38,6 +38,8 @@ from api_gateway.routers.core.auth import router as auth_router
 from api_gateway.routers.core.workspace import router as workspace_router
 from api_gateway.routers.core.user import router as user_router
 from api_gateway.routers.core.role import router as role_router  # Clean version without Pydantic in signatures
+from api_gateway.routers.core.permission import router as permission_router  # Permission management
+from api_gateway.routers.core.user_role import router as user_role_router  # User-role assignments
 # from api_gateway.routers.core.rbac import router as rbac_router  # Functionality handled by role router
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
@@ -436,6 +438,8 @@ app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
 app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
+app.include_router(permission_router, prefix=f"{API_V1_STR}/core")
+app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
 
