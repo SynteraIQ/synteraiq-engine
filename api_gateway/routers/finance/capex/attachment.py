@@ -27,6 +27,19 @@ router = APIRouter(prefix="/attachments", tags=["attachments"])
 
 
 # ============================================================================
+# Helper Functions for Consistent Data Transformation
+# ============================================================================
+def transform_attachment_to_response(attachment: Any) -> Dict[str, Any]:
+    """Transform attachment entity to response with consistent enrichment."""
+    return AttachmentMapper.to_attachment_dict(attachment)
+
+
+def transform_attachments_to_response(attachments: List[Any]) -> List[Dict[str, Any]]:
+    """Transform multiple attachment entities to response list."""
+    return [transform_attachment_to_response(attachment) for attachment in attachments]
+
+
+# ============================================================================
 # Download Attachment
 # ============================================================================
 @router.get("/{attachment_id}/download")
@@ -101,7 +114,7 @@ async def get_attachment_info(
         )
     
     return handler.success_response(
-        data=AttachmentMapper.to_attachment_info_dict(service_result.data),
+        data=transform_attachment_to_response(service_result.data),
         message="Attachment info retrieved"
     )
 
@@ -155,7 +168,7 @@ async def list_attachments(
     # Transform items
     items = []
     for attachment in service_result.data.get("items", []):
-        items.append(AttachmentMapper.to_attachment_list_item(attachment))
+        items.append(transform_attachment_to_response(attachment))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
@@ -247,7 +260,7 @@ async def upload_attachment(
         )
     
     return handler.success_response(
-        data=AttachmentMapper.to_attachment_info_dict(service_result.data),
+        data=transform_attachment_to_response(service_result.data),
         message="File uploaded successfully",
         status_code=201
     )
@@ -322,7 +335,7 @@ async def upload_multiple_attachments(
             )
             
             if service_result.success:
-                uploaded.append(AttachmentMapper.to_attachment_info_dict(service_result.data))
+                uploaded.append(transform_attachment_to_response(service_result.data))
             else:
                 failed.append({
                     "filename": upload_file.filename,

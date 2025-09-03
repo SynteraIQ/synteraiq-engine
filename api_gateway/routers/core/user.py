@@ -22,6 +22,37 @@ router = APIRouter(prefix="/users", tags=["Users"])
 
 
 # ============================================================================
+# Helper Functions for Consistent Data Transformation
+# ============================================================================
+def transform_user_entity_to_response(user: Any) -> Dict[str, Any]:
+    """Transform user entity to response with consistent enrichment."""
+    return UserMapper.to_response_dict(user)
+
+
+def transform_user_entities_to_response(users: List[Any]) -> List[Dict[str, Any]]:
+    """Transform multiple user entities to response list."""
+    return [transform_user_entity_to_response(user) for user in users]
+
+
+def transform_role_to_response(role: Any) -> Dict[str, Any]:
+    """Transform role entity/dict to response."""
+    if isinstance(role, dict):
+        return {
+            "id": str(role.get("id")) if role.get("id") else None,
+            "name": role.get("name"),
+            "description": role.get("description"),
+            "permissions": role.get("permissions", [])
+        }
+    else:
+        return {
+            "id": str(role.id) if hasattr(role, 'id') else None,
+            "name": role.name if hasattr(role, 'name') else None,
+            "description": role.description if hasattr(role, 'description') else None,
+            "permissions": role.permissions if hasattr(role, 'permissions') else []
+        }
+
+
+# ============================================================================
 # Get Current User Profile
 # ============================================================================
 @router.get("/me")
@@ -185,7 +216,7 @@ async def get_user(
         handler.not_found("User", user_id)
     
     return handler.success_response(
-        data=UserMapper.to_user_detail_dict(result),
+        data=transform_user_entity_to_response(result),
         message="User details retrieved successfully"
     )
 
@@ -216,7 +247,7 @@ async def create_user(
         )
     
     return handler.success_response(
-        data=UserMapper.to_user_detail_dict(result),
+        data=transform_user_entity_to_response(result),
         message="User created successfully"
     )
 
@@ -250,7 +281,7 @@ async def update_user(
         handler.not_found("User", user_id)
     
     return handler.success_response(
-        data=UserMapper.to_user_detail_dict(result),
+        data=transform_user_entity_to_response(result),
         message="User updated successfully"
     )
 
@@ -373,7 +404,7 @@ async def get_user_roles(
     return handler.success_response(
         data={
             "user_id": user_id,
-            "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])],
+            "roles": [transform_role_to_response(role) for role in result.get("roles", [])],
             "permissions": result.get("permissions", [])
         },
         message="User roles retrieved successfully"
@@ -411,7 +442,7 @@ async def assign_user_roles(
     return handler.success_response(
         data={
             "user_id": user_id,
-            "roles": [UserMapper.to_role_dict(role) for role in result.get("roles", [])]
+            "roles": [transform_role_to_response(role) for role in result.get("roles", [])]
         },
         message="Roles assigned successfully"
     )

@@ -27,6 +27,9 @@ from .analytics.audit_service import WorkflowAuditService
 # Initialization Services
 from .initialization.initialization_service import WorkflowInitializationService
 
+# Search Services
+from .workflow_search_service import WorkflowSearchService
+
 # Backward compatibility - keep old import paths working
 from .management.definition_service import WorkflowDefinitionService as WorkflowService
 from typing import Any, Set
@@ -48,6 +51,9 @@ __all__ = [
     
     # Initialization
     "WorkflowInitializationService",
+    
+    # Search
+    "WorkflowSearchService",
     
     # Backward compatibility
     "WorkflowService"

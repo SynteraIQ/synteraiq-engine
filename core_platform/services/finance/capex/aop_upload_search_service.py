@@ -32,7 +32,7 @@ class UploadStatus(str, Enum):
     PROCESSING = "processing"
 
 
-class AOPUploadSearchService(BaseSearchService[AOPUploadHistory]):
+class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
     """Service for searching and analyzing AOP upload history"""
     
     def __init__(self, session: AsyncSession):
@@ -41,7 +41,7 @@ class AOPUploadSearchService(BaseSearchService[AOPUploadHistory]):
         
     def get_service_name(self) -> str:
         """Return service name for logging"""
-        return "AOPUploadSearchService"
+        return "AOPUploadHistorySearchService"
     
     def get_entity_name(self) -> str:
         """Get entity name for field mappings"""
@@ -59,8 +59,7 @@ class AOPUploadSearchService(BaseSearchService[AOPUploadHistory]):
         if workspace_id:
             query = query.where(AOPUploadHistory.workspace_id == workspace_id)
         
-        # Include user information
-        query = query.options(selectinload(AOPUploadHistory.uploader))
+        # No eager loading needed for this entity
         
         return query
     
@@ -81,26 +80,11 @@ class AOPUploadSearchService(BaseSearchService[AOPUploadHistory]):
             "processing_time": AOPUploadHistory.processing_time
         }
     
-    def transform_result(self, entity: AOPUploadHistory) -> Dict[str, Any]:
-        """Transform entity to response format"""
-        result = ResultTransformer.transform_entity_to_dict(
-            entity,
-            exclude_fields=["deleted_at", "created_by", "updated_by"]
-        )
-        
-        # Add uploader information
-        if hasattr(entity, 'uploader') and entity.uploader:
-            result["uploader_name"] = f"{entity.uploader.first_name} {entity.uploader.last_name}".strip() or entity.uploader.email
-            result["uploader_email"] = entity.uploader.email
-        else:
-            result["uploader_name"] = "Unknown User"
-            result["uploader_email"] = None
-        
-        # Add computed fields
-        result["total_projects"] = (entity.projects_created or 0) + (entity.projects_updated or 0)
-        result["has_errors"] = (entity.error_count or 0) > 0
-        
-        return result
+    def transform_result(self, entity: AOPUploadHistory) -> Any:
+        """Return entity as-is - router will handle transformation"""
+        # Just return the entity - the router will handle transformation
+        # using transform_upload_entities_to_response for consistency
+        return entity
     
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Enrich results with additional data"""

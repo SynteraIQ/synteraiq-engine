@@ -22,6 +22,58 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 
 # ============================================================================
+# Helper Functions for Consistent Data Transformation
+# ============================================================================
+def transform_workspace_entity_to_response(workspace: Any) -> Dict[str, Any]:
+    """Transform workspace entity to response with consistent enrichment."""
+    return WorkspaceMapper.to_response_dict(workspace)
+
+
+def transform_workspace_entities_to_response(workspaces: List[Any]) -> List[Dict[str, Any]]:
+    """Transform multiple workspace entities to response list."""
+    return [transform_workspace_entity_to_response(workspace) for workspace in workspaces]
+
+
+def transform_workspace_detail_to_response(workspace_data: Any) -> Dict[str, Any]:
+    """Transform workspace detail data to response."""
+    if isinstance(workspace_data, dict):
+        return WorkspaceMapper.to_detail_dict(workspace_data)
+    else:
+        return WorkspaceMapper.to_response_dict(workspace_data)
+
+
+def transform_member_to_response(member: Any) -> Dict[str, Any]:
+    """Transform workspace member to response."""
+    if isinstance(member, dict):
+        return WorkspaceMapper.to_member_dict(member)
+    else:
+        # Convert entity to dict
+        member_dict = {
+            "user_id": str(member.user_id) if hasattr(member, 'user_id') else None,
+            "workspace_id": str(member.workspace_id) if hasattr(member, 'workspace_id') else None,
+            "email": member.email if hasattr(member, 'email') else None,
+            "first_name": member.first_name if hasattr(member, 'first_name') else None,
+            "last_name": member.last_name if hasattr(member, 'last_name') else None,
+            "role": member.role if hasattr(member, 'role') else None,
+            "permissions": member.permissions if hasattr(member, 'permissions') else [],
+            "is_active": member.is_active if hasattr(member, 'is_active') else True,
+            "joined_at": member.joined_at if hasattr(member, 'joined_at') else None
+        }
+        return WorkspaceMapper.to_member_dict(member_dict)
+
+
+def transform_settings_to_response(settings_data: Any) -> Dict[str, Any]:
+    """Transform workspace settings to response."""
+    if isinstance(settings_data, dict):
+        return settings_data
+    else:
+        return {
+            "settings": settings_data.settings if hasattr(settings_data, 'settings') else {},
+            "metadata": settings_data.metadata if hasattr(settings_data, 'metadata') else {}
+        }
+
+
+# ============================================================================
 # List Workspaces
 # ============================================================================
 @router.get("")
@@ -68,7 +120,7 @@ async def list_workspaces(
     # Transform items using mapper
     items = []
     for workspace_data in service_result.data["items"]:
-        items.append(WorkspaceMapper.to_workspace_list_item(workspace_data))
+        items.append(transform_workspace_entity_to_response(workspace_data))
     
     # Calculate pagination metadata
     total = service_result.data["total"]
@@ -126,7 +178,7 @@ async def get_current_workspace(
         handler.not_found("Workspace", current_user.workspace_id)
     
     return handler.success_response(
-        data=WorkspaceMapper.to_workspace_detail_dict(service_result.data),
+        data=transform_workspace_detail_to_response(service_result.data),
         message="Current workspace retrieved successfully"
     )
 
@@ -164,7 +216,7 @@ async def get_workspace(
         handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
-        data=WorkspaceMapper.to_workspace_detail_dict(service_result.data),
+        data=transform_workspace_detail_to_response(service_result.data),
         message="Workspace details retrieved successfully"
     )
 
@@ -207,7 +259,7 @@ async def create_workspace(
         )
     
     return handler.success_response(
-        data=WorkspaceMapper.to_workspace_detail_dict(service_result.data),
+        data=transform_workspace_detail_to_response(service_result.data),
         message="Workspace created successfully"
     )
 
@@ -252,7 +304,7 @@ async def update_workspace(
         handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
-        data=WorkspaceMapper.to_workspace_detail_dict(service_result.data),
+        data=transform_workspace_detail_to_response(service_result.data),
         message="Workspace updated successfully"
     )
 
@@ -344,7 +396,7 @@ async def get_workspace_members(
     # Transform items using mapper
     items = []
     for member_data in service_result.data["items"]:
-        items.append(WorkspaceMapper.to_member_list_item(member_data))
+        items.append(transform_member_to_response(member_data))
     
     # Calculate pagination metadata
     total = service_result.data["total"]
@@ -405,7 +457,7 @@ async def add_workspace_member(
         )
     
     return handler.success_response(
-        data=WorkspaceMapper.to_member_detail_dict(service_result.data),
+        data=transform_member_to_response(service_result.data),
         message="Member added to workspace successfully"
     )
 
@@ -452,7 +504,7 @@ async def update_workspace_member(
         handler.not_found("Workspace member", user_id)
     
     return handler.success_response(
-        data=WorkspaceMapper.to_member_detail_dict(service_result.data),
+        data=transform_member_to_response(service_result.data),
         message="Member updated successfully"
     )
 
@@ -531,7 +583,7 @@ async def get_workspace_settings(
         handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
-        data=WorkspaceMapper.to_settings_dict(service_result.data),
+        data=transform_settings_to_response(service_result.data),
         message="Settings retrieved successfully"
     )
 
@@ -576,7 +628,7 @@ async def update_workspace_settings(
         handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
-        data=WorkspaceMapper.to_settings_dict(service_result.data),
+        data=transform_settings_to_response(service_result.data),
         message="Settings updated successfully"
     )
 

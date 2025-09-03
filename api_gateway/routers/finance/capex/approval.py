@@ -25,8 +25,49 @@ from api_gateway.contracts.v1.common.pagination import (
 )
 
 from core_platform.services.finance.capex.approval_service import ApprovalService
+from core_platform.services.finance.capex.approval_search_service import ApprovalSearchService
 
 router = APIRouter(prefix="/approvals", tags=["Approvals"])
+
+
+# ============================================================================
+# Helper Functions for Consistent Transformation
+# ============================================================================
+def transform_approval_entity_to_response(entity: Any) -> Dict[str, Any]:
+    """
+    Transform a single approval entity to response format using mapper.
+    Ensures consistency between all endpoints.
+    """
+    if entity is None:
+        return None
+    
+    # Use the appropriate mapper method based on the type of data
+    if isinstance(entity, dict):
+        # Already a dict from service - use to_approval_request_dict
+        return ApprovalMapper.to_approval_request_dict(entity)
+    else:
+        # Raw entity - convert to dict first then transform
+        entity_dict = {
+            "approval": entity,
+            "proposal": getattr(entity, 'proposal', None),
+            "workflow": getattr(entity, 'workflow', None)
+        }
+        return ApprovalMapper.to_approval_request_dict(entity_dict)
+
+
+def transform_approval_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Transform multiple approval entities to response format using mapper.
+    Ensures consistency between list and search endpoints.
+    """
+    transformed_items = []
+    
+    for entity in entities:
+        transformed = transform_approval_entity_to_response(entity)
+        if transformed:
+            transformed_items.append(transformed)
+    
+    return transformed_items
 
 
 # ============================================================================
@@ -63,10 +104,8 @@ async def list_all_approvals(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
     
-    # Transform items
-    items = []
-    for approval in service_result.data.get("approvals", []):
-        items.append(ApprovalMapper.to_approval_request_dict(approval))
+    # Transform items using consistent helper
+    items = transform_approval_entities_to_response(service_result.data.get("approvals", []))
     
     total = service_result.data.get("total_count", 0)
     
@@ -129,9 +168,8 @@ async def list_pending_approvals(
             code=service_result.errors[0] if service_result.errors else "PENDING_ERROR"
         )
     
-    items = []
-    for approval in service_result.data.get("items", []):
-        items.append(ApprovalMapper.to_approval_request_dict(approval))
+    # Transform items using consistent helper
+    items = transform_approval_entities_to_response(service_result.data.get("items", []))
     
     total = service_result.data.get("total", 0)
     
@@ -148,6 +186,82 @@ async def list_pending_approvals(
                 "status": "pending",
                 "amount_min": amount_min,
                 "amount_max": amount_max
+            }
+        }
+    )
+
+
+# ============================================================================
+# Search Approvals
+# ============================================================================
+@router.post("/search")
+async def search_approvals(
+    search_request: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("approval.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Search approvals with advanced filtering and text search.
+    
+    Request body example:
+    {
+        "search_term": "budget",
+        "filters": {
+            "status": "pending",
+            "level": "L2",
+            "approver_id": "uuid-string"
+        },
+        "sort_by": "created_at",
+        "sort_order": "desc",
+        "page": 1,
+        "page_size": 20
+    }
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Build SearchRequest object
+    from core_platform.services.base_search_service import SearchRequest
+    
+    search_req = SearchRequest(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search_term=search_request.get("search_term", ""),
+        filters=search_request.get("filters", {}),
+        sort_by=search_request.get("sort_by", "created_at"),
+        sort_order=search_request.get("sort_order", "desc"),
+        page=search_request.get("page", 1),
+        page_size=search_request.get("page_size", 20)
+    )
+    
+    # Execute search
+    search_service = ApprovalSearchService(session)
+    service_result = await search_service.search(search_req)
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+        )
+    
+    # Transform results using common helper
+    items = transform_approval_entities_to_response(service_result.data.get("items", []))
+    
+    # Build response with metadata
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} approvals matching search criteria",
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total", 0),
+                "total_pages": service_result.data.get("total_pages", 1)
+            },
+            "search": {
+                "term": search_request.get("search_term"),
+                "filters": search_request.get("filters", {})
             }
         }
     )
@@ -194,8 +308,11 @@ async def approve_proposal(
             code=service_result.errors[0] if service_result.errors else "APPROVE_ERROR"
         )
     
+    # Transform using consistent helper
+    transformed_data = transform_approval_entity_to_response(service_result.data)
+    
     return handler.success_response(
-        data=service_result.data,
+        data=transformed_data,
         message="Proposal approved successfully",
         meta={
             "proposal_id": str(proposal_id),
@@ -248,8 +365,11 @@ async def reject_proposal(
             code=service_result.errors[0] if service_result.errors else "REJECT_ERROR"
         )
     
+    # Transform using consistent helper
+    transformed_data = transform_approval_entity_to_response(service_result.data)
+    
     return handler.success_response(
-        data=service_result.data,
+        data=transformed_data,
         message="Proposal rejected",
         meta={
             "proposal_id": str(proposal_id),
@@ -342,8 +462,11 @@ async def hold_proposal(
             code=service_result.errors[0] if service_result.errors else "HOLD_ERROR"
         )
     
+    # Transform using consistent helper
+    transformed_data = transform_approval_entity_to_response(service_result.data)
+    
     return handler.success_response(
-        data=service_result.data,
+        data=transformed_data,
         message="Proposal put on hold",
         meta={
             "proposal_id": str(proposal_id),
@@ -388,8 +511,11 @@ async def release_proposal(
             code=service_result.errors[0] if service_result.errors else "RELEASE_ERROR"
         )
     
+    # Transform using consistent helper
+    transformed_data = transform_approval_entity_to_response(service_result.data)
+    
     return handler.success_response(
-        data=service_result.data,
+        data=transformed_data,
         message="Proposal released from hold",
         meta={
             "proposal_id": str(proposal_id),
@@ -429,10 +555,8 @@ async def get_approval_history(
             code=service_result.errors[0] if service_result.errors else "HISTORY_ERROR"
         )
     
-    # Transform items
-    items = []
-    for history_item in service_result.data.get("items", []):
-        items.append(ApprovalMapper.to_history_item(history_item))
+    # Transform items using consistent helper (history items are also approval-related)
+    items = transform_approval_entities_to_response(service_result.data.get("items", []))
     
     total = service_result.data.get("total", 0)
     

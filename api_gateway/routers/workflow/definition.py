@@ -29,6 +29,34 @@ router = APIRouter(
 
 
 # ============================================================================
+# Helper Functions for Consistent Transformation
+# ============================================================================
+def transform_definition_to_response(definition: Any) -> Dict[str, Any]:
+    """
+    Transform a single workflow definition to response format using mapper.
+    Ensures consistency between get, list, and search endpoints.
+    """
+    if definition is None:
+        return None
+    
+    # Check if it's already a dict with enriched data or raw entity
+    if isinstance(definition, dict):
+        # Already enriched from service
+        return WorkflowMapper.to_definition_detail_dict(definition)
+    else:
+        # Raw entity - use to_definition_dict for basic transformation
+        return WorkflowMapper.to_definition_dict(definition)
+
+
+def transform_definitions_to_response(definitions: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Transform multiple workflow definitions to response format using mapper.
+    Ensures consistency between list and search endpoints.
+    """
+    return [transform_definition_to_response(d) for d in definitions if d]
+
+
+# ============================================================================
 # Create Workflow Definition
 # ============================================================================
 @router.post(
@@ -77,8 +105,11 @@ async def create_workflow_definition(
             code=service_result.errors[0] if service_result.errors else "CREATE_ERROR"
         )
     
+    # Transform using consistent helper
+    transformed_data = transform_definition_to_response(service_result.data)
+    
     return handler.success_response(
-        data=WorkflowMapper.to_definition_detail_dict(service_result.data),
+        data=transformed_data,
         message="Workflow definition created successfully",
         status_code=201
     )
@@ -129,10 +160,8 @@ async def list_workflow_definitions(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
     
-    # Transform items
-    items = []
-    for definition in service_result.data.get("items", []):
-        items.append(WorkflowMapper.to_definition_list_item_dict(definition))
+    # Transform items using consistent helper
+    items = transform_definitions_to_response(service_result.data.get("items", []))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
@@ -201,7 +230,7 @@ async def get_workflow_definition(
             )
     
     return handler.success_response(
-        data=WorkflowMapper.to_definition_detail_dict(service_result.data),
+        data=transform_definition_to_response(service_result.data),
         message="Workflow definition retrieved"
     )
 
@@ -263,7 +292,7 @@ async def update_workflow_definition(
             )
     
     return handler.success_response(
-        data=WorkflowMapper.to_definition_detail_dict(service_result.data),
+        data=transform_definition_to_response(service_result.data),
         message="Workflow definition updated successfully"
     )
 
@@ -377,7 +406,7 @@ async def publish_workflow_definition(
             )
     
     return handler.success_response(
-        data=WorkflowMapper.to_definition_detail_dict(service_result.data),
+        data=transform_definition_to_response(service_result.data),
         message="Workflow definition published successfully"
     )
 
@@ -488,7 +517,7 @@ async def clone_workflow_definition(
             )
     
     return handler.success_response(
-        data=WorkflowMapper.to_definition_detail_dict(service_result.data),
+        data=transform_definition_to_response(service_result.data),
         message="Workflow definition cloned successfully",
         status_code=201
     )
@@ -678,7 +707,7 @@ async def import_workflow_definition(
         )
     
     return handler.success_response(
-        data=WorkflowMapper.to_definition_detail_dict(service_result.data),
+        data=transform_definition_to_response(service_result.data),
         message="Workflow definition imported successfully",
         status_code=201
     )

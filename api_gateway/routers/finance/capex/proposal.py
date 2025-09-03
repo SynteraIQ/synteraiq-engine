@@ -29,6 +29,7 @@ from api_gateway.contracts.v1.common.pagination import (
     SearchParams,
     PaginationMeta
 )
+from core_platform.services.finance.capex.proposal_search_service import ProposalSearchService
 
 from core_platform.services.finance.capex import CapExProposalService
 from core_platform.services.finance.capex.attachment_service import AttachmentService
@@ -37,6 +38,51 @@ from core_platform.services.workflow.execution.submission_service import Workflo
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/proposals", tags=["Proposals"])
+
+
+# ============================================================================
+# Helper Functions for Consistent Transformation
+# ============================================================================
+def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
+    """
+    Transform a single proposal entity to response format using mapper.
+    Ensures consistency between get, list, and search endpoints.
+    """
+    if entity is None:
+        return None
+    
+    # Check if it's already enriched data (dict with 'proposal' key) or raw entity
+    if isinstance(entity, dict) and 'proposal' in entity:
+        # Already enriched from service
+        response = CapExProposalMapper.to_list_item_response(entity)
+    else:
+        # Raw entity - use to_response for consistent transformation
+        response = CapExProposalMapper.to_response(entity)
+    
+    # Convert to dict if it's a Pydantic model
+    if hasattr(response, 'model_dump'):
+        response_dict = response.model_dump()
+        # Remove response metadata that shouldn't be in individual items
+        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+            response_dict.pop(field, None)
+        return response_dict
+    
+    return response
+
+
+def transform_proposal_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Transform multiple proposal entities to response format using mapper.
+    Ensures consistency between list and search endpoints.
+    """
+    transformed_items = []
+    
+    for entity in entities:
+        transformed = transform_proposal_entity_to_response(entity)
+        if transformed:
+            transformed_items.append(transformed)
+    
+    return transformed_items
 
 
 def ensure_json_serializable(obj):
@@ -110,16 +156,8 @@ async def list_proposals(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
     
-    # Transform to response format
-    items = []
-    for proposal in service_result.data.get("items", []):
-        item_response = CapExProposalMapper.to_list_item_response(proposal)
-        # Convert to dict and remove response metadata fields
-        item_dict = item_response.model_dump()
-        # Remove response metadata that shouldn't be in list items
-        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-            item_dict.pop(field, None)
-        items.append(item_dict)
+    # Transform using common helper for consistency
+    items = transform_proposal_entities_to_response(service_result.data.get("items", []))
     
     total = service_result.data.get("total", 0)
     
@@ -152,6 +190,82 @@ async def list_proposals(
         data=items,
         message=f"Found {len(items)} proposals",
         meta=meta_dict
+    )
+
+
+# ============================================================================
+# Search Proposals
+# ============================================================================
+@router.post("/search")
+async def search_proposals(
+    search_request: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Search proposals with advanced filtering and text search.
+    
+    Request body example:
+    {
+        "search_term": "budget",
+        "filters": {
+            "status": "approved",
+            "priority": "high",
+            "amount": {"gte": 10000, "lte": 50000}
+        },
+        "sort_by": "created_at",
+        "sort_order": "desc",
+        "page": 1,
+        "page_size": 20
+    }
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Build SearchRequest object
+    from core_platform.services.base_search_service import SearchRequest
+    
+    search_req = SearchRequest(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search_term=search_request.get("search_term", ""),
+        filters=search_request.get("filters", {}),
+        sort_by=search_request.get("sort_by", "created_at"),
+        sort_order=search_request.get("sort_order", "desc"),
+        page=search_request.get("page", 1),
+        page_size=search_request.get("page_size", 20)
+    )
+    
+    # Execute search
+    search_service = ProposalSearchService(session)
+    service_result = await search_service.search(search_req)
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
+        )
+    
+    # Transform results using common helper
+    items = transform_proposal_entities_to_response(service_result.data.get("items", []))
+    
+    # Build response with metadata
+    return handler.success_response(
+        data=items,
+        message=f"Found {len(items)} proposals matching search criteria",
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total", 0),
+                "total_pages": service_result.data.get("total_pages", 1)
+            },
+            "search": {
+                "term": search_request.get("search_term"),
+                "filters": search_request.get("filters", {})
+            }
+        }
     )
 
 
@@ -189,8 +303,11 @@ async def get_proposal(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
     
+    # Transform using common helper for consistency
+    transformed_data = transform_proposal_entity_to_response(service_result.data)
+    
     return handler.success_response(
-        data=service_result.data,
+        data=transformed_data,
         message="Proposal retrieved successfully"
     )
 
@@ -321,28 +438,11 @@ async def create_proposal(
                     # Log error but don't fail the entire request
                     logger.warning(f"Failed to upload attachment {attachment.filename}: {attachment_result.message}")
     
-    # Build response data - create a clean structure
+    # Transform using consistent mapper
     if service_result.success:
-        # Extract only the proposal data from the service result
-        proposal_data = service_result.data.get("proposal", {})
-        
-        # Create clean response structure
+        # Use the common transformation helper for consistency
         response_data = {
-            "proposal": {
-                "id": str(proposal_data.get("id", "")),
-                "proposal_no": proposal_data.get("proposal_no", ""),
-                "name": proposal_data.get("name", ""),
-                "description": proposal_data.get("description", ""),
-                "amount": float(proposal_data.get("amount", 0)),
-                "category": proposal_data.get("category", ""),
-                "priority": proposal_data.get("priority", ""),
-                "status": proposal_data.get("status", ""),
-                "department_id": str(proposal_data.get("department_id", "")) if proposal_data.get("department_id") else None,
-                "aop_project_id": str(proposal_data.get("aop_project_id", "")) if proposal_data.get("aop_project_id") else None,
-                "workspace_id": str(proposal_data.get("workspace_id", "")),
-                "created_at": proposal_data.get("created_at", ""),
-                "created_by": str(proposal_data.get("created_by", ""))
-            }
+            "proposal": transform_proposal_entity_to_response(service_result.data)
         }
     else:
         # If service failed, create minimal response
@@ -425,8 +525,11 @@ async def update_proposal(
                 code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR"
             )
     
+    # Transform using common helper for consistency
+    transformed_data = transform_proposal_entity_to_response(service_result.data)
+    
     return handler.success_response(
-        data=service_result.data,
+        data=transformed_data,
         message="Proposal updated successfully"
     )
 

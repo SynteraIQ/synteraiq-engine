@@ -216,45 +216,89 @@ synteraiq-engine/
 - Account: Example Corporation
 - Slug: `example-corp` (use for lookups, NOT hardcoded IDs)
 
-### 6. Search and List Endpoint Consistency
+### 6. Consistent Data Transformation Pattern (GET, LIST, SEARCH)
 
-**CRITICAL: Consistent Data Transformation Pattern**
+**CRITICAL: All GET, LIST, and SEARCH endpoints MUST use the same transformation**
 
-All search and list endpoints MUST follow this pattern for consistency:
+This pattern ensures that whether users fetch a single item, list items, or search items, they always get the same enriched data with all fields.
 
-1. **Service Layer (Search/List services):**
-   ```python
-   def transform_result(self, entity: T) -> Any:
-       """Return entity as-is - router will handle transformation"""
-       return entity  # Return the RAW ENTITY, not a dict
-   ```
+#### 1. Router Helper Functions (REQUIRED for each domain):
 
-2. **Router Layer (API endpoints):**
-   ```python
-   # Use common transform functions for both list and search
-   items = service_result.data.get("items", [])
-   transformed_items = transform_project_entities_to_response(items)  # Handles both entities and dicts
-   ```
+```python
+# In each router file, create domain-specific helpers
+def transform_project_entity_to_response(entity: Any) -> Dict[str, Any]:
+    """Transform single entity - used by GET endpoints"""
+    if entity is None:
+        return None
+    return AOPMapper.to_project_response(entity)  # Or appropriate mapper method
 
-3. **Transform Helper Functions:**
-   ```python
-   def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
-       for entity in entities:
-           if isinstance(entity, dict):
-               response_dict = AOPMapper.to_project_dict(entity)  # Dict input
-           else:
-               response_dict = AOPMapper.to_project_response(entity)  # Entity input
-   ```
+def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
+    """Transform multiple entities - used by LIST and SEARCH endpoints"""
+    return [transform_project_entity_to_response(e) for e in entities if e]
+```
+
+#### 2. Service Layer Pattern:
+
+```python
+# Search services MUST return entities (not dicts)
+class AOPProjectSearchService(BaseSearchService[AOPProject]):
+    def transform_result(self, entity: T) -> Any:
+        return entity  # Return RAW ENTITY - router handles transformation
+```
+
+#### 3. Router Endpoint Pattern:
+
+```python
+# GET endpoint
+async def get_project(project_id: UUID):
+    result = await service.get_project(project_id)
+    transformed = transform_project_entity_to_response(result.data)
+    return handler.success_response(data=transformed)
+
+# LIST endpoint  
+async def list_projects():
+    result = await service.list_projects()
+    items = transform_project_entities_to_response(result.data.get("items", []))
+    return handler.success_response(data=items)
+
+# SEARCH endpoint
+async def search_projects():
+    result = await search_service.search(request)
+    items = transform_project_entities_to_response(result.data.get("items", []))
+    return handler.success_response(data=items)
+```
+
+#### 4. Mapper Pattern:
+
+```python
+class AOPMapper:
+    @staticmethod
+    def to_project_response(entity: AOPProject) -> Dict[str, Any]:
+        """Single source of truth for entity transformation
+        Used by GET, LIST, and SEARCH endpoints for consistency"""
+        return {
+            # ALL fields including enrichments
+            "id": entity.id,
+            "workspace_id": entity.workspace_id,
+            "created_by": entity.created_by,
+            "updated_by": entity.updated_by,
+            "department_name": entity.department_entity.name if entity.department_entity else None,
+            # ... all other fields
+        }
+```
 
 **Why this pattern:**
-- Ensures ALL fields are included (workspace_id, created_by, updated_by, department_name, fiscal_year, etc.)
-- Single transformation logic in mappers - no duplication
-- Consistent response format between list and search endpoints
-- Easy to maintain and debug
+- **Consistency**: Users get same data structure from GET, LIST, and SEARCH
+- **No missing fields**: All enrichments (department_name, user info, etc.) always included
+- **Single source of truth**: One mapper method handles all transformation
+- **Easy debugging**: If a field is missing, check ONE place (the mapper)
+- **No duplication**: Same transformation logic reused everywhere
 
-**Common mistake to avoid:**
-- DON'T transform to dict in service layer - it causes missing fields and serialization errors
-- DON'T return different formats from search vs list - use the same mapper methods
+**Common mistakes to avoid:**
+- DON'T use different mappers for GET vs LIST vs SEARCH
+- DON'T transform in service layer - causes serialization errors
+- DON'T forget enriched fields (department_name, workspace_id, etc.)
+- DON'T return raw service data without transformation
 
 ### 7. Database Patterns
 

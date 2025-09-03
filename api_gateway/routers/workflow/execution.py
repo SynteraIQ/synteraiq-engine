@@ -32,6 +32,48 @@ router = APIRouter(
 
 
 # ============================================================================
+# Helper Functions for Consistent Transformation
+# ============================================================================
+def transform_workflow_run_to_response(run: Any) -> Dict[str, Any]:
+    """
+    Transform a single workflow run to response format using mapper.
+    Ensures consistency between get, list, and search endpoints.
+    """
+    if run is None:
+        return None
+    
+    # Use the mapper's method to transform
+    return WorkflowMapper.to_run_dict(run)
+
+
+def transform_workflow_runs_to_response(runs: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Transform multiple workflow runs to response format using mapper.
+    Ensures consistency between list and search endpoints.
+    """
+    return [transform_workflow_run_to_response(run) for run in runs if run]
+
+
+def transform_step_to_response(step: Any) -> Dict[str, Any]:
+    """
+    Transform a single workflow step to response format using mapper.
+    Ensures consistency for step-related endpoints.
+    """
+    if step is None:
+        return None
+    
+    return WorkflowMapper.to_step_dict(step)
+
+
+def transform_steps_to_response(steps: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Transform multiple workflow steps to response format using mapper.
+    Ensures consistency for step listing endpoints.
+    """
+    return [transform_step_to_response(step) for step in steps if step]
+
+
+# ============================================================================
 # Start Workflow Run
 # ============================================================================
 @router.post(
@@ -110,8 +152,11 @@ async def start_workflow_run(
             status_code=422
         )
     
+    # Transform using consistent helper
+    transformed_data = transform_workflow_run_to_response(service_result.data)
+    
     return handler.success_response(
-        data=WorkflowMapper.to_run_dict(service_result.data),
+        data=transformed_data,
         message="Workflow run started successfully",
         status_code=201
     )
@@ -161,10 +206,8 @@ async def list_workflow_runs(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
     
-    # Transform items
-    items = []
-    for run in service_result.data.get("items", []):
-        items.append(WorkflowMapper.to_run_dict(run))
+    # Transform items using consistent helper
+    items = transform_workflow_runs_to_response(service_result.data.get("items", []))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
@@ -346,8 +389,11 @@ async def retry_workflow_run(
                 code=service_result.errors[0] if service_result.errors else "RETRY_ERROR"
             )
     
+    # Transform using consistent helper
+    transformed_data = transform_workflow_run_to_response(service_result.data)
+    
     return handler.success_response(
-        data=WorkflowMapper.to_run_dict(service_result.data),
+        data=transformed_data,
         message="Workflow run retried successfully",
         status_code=201
     )
@@ -395,8 +441,11 @@ async def get_step_run(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
     
+    # Transform using consistent helper
+    transformed_data = transform_step_to_response(service_result.data)
+    
     return handler.success_response(
-        data=WorkflowMapper.to_step_dict(service_result.data),
+        data=transformed_data,
         message="Step run retrieved"
     )
 
@@ -549,9 +598,8 @@ async def get_pending_actions(
         )
     
     # Transform items
-    items = []
-    for action in service_result.data.get("items", []):
-        items.append(WorkflowMapper.to_step_dict(action))
+    # Transform items using consistent helper
+    items = transform_steps_to_response(service_result.data.get("items", []))
     
     total = service_result.data.get("total", 0)
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1

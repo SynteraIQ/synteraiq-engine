@@ -27,10 +27,12 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.utils.logging import get_logger
 
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
-from core_platform.services.finance.capex.generic_search_implementations import (
-    AOPUploadHistorySearchService,
+from core_platform.services.finance.capex.aop_project_search_service import (
     AOPProjectSearchService,
     build_search_request
+)
+from core_platform.services.finance.capex.aop_upload_search_service import (
+    AOPUploadHistorySearchService
 )
 
 logger = get_logger(__name__)
@@ -309,7 +311,7 @@ async def get_aop_project(
             )
 
     return handler.success_response(
-        data=AOPMapper.to_project_detail_dict(service_result.data),
+        data=AOPMapper.to_project_response(service_result.data),
         message="AOP project retrieved successfully"
     )
 
@@ -348,7 +350,7 @@ async def create_aop_project(
         )
 
     return handler.success_response(
-        data=AOPMapper.to_project_detail_dict(service_result.data),
+        data=AOPMapper.to_project_response(service_result.data),
         message="AOP project created successfully",
         status_code=201
     )
@@ -396,7 +398,7 @@ async def update_aop_project(
             )
 
     return handler.success_response(
-        data=AOPMapper.to_project_detail_dict(service_result.data),
+        data=AOPMapper.to_project_response(service_result.data),
         message="AOP project updated successfully"
     )
 
