@@ -6,6 +6,7 @@ Annual Operating Plan router with ServiceHandler integration.
 
 from typing import List, Optional, Dict, Any
 from uuid import UUID
+from datetime import datetime
 from fastapi import APIRouter, Query, Body, File, UploadFile, Form, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +27,11 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.utils.logging import get_logger
 
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
+from core_platform.services.finance.capex.generic_search_implementations import (
+    AOPUploadHistorySearchService,
+    AOPProjectSearchService,
+    build_search_request
+)
 
 logger = get_logger(__name__)
 
@@ -89,6 +95,93 @@ async def list_aop_projects(
                 "search": search.search,
                 "search_fields": search.search_fields
             }
+        }
+    )
+
+
+# ============================================================================
+# Search AOP Projects with Advanced Filters (MUST BE BEFORE {project_id})
+# ============================================================================
+@router.get("/projects/search")
+async def search_aop_projects(
+    # Text search
+    search: Optional[str] = Query(None, description="Search in project number, name, description"),
+    # Filters
+    status: Optional[str] = Query(None, description="Filter by status"),
+    priority: Optional[str] = Query(None, description="Filter by priority"),
+    type: Optional[str] = Query(None, description="Filter by type"),
+    nature: Optional[str] = Query(None, description="Filter by nature"),
+    # Sorting
+    sort_by: str = Query("created_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    # Pagination
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    # Dependencies
+    _: bool = Depends(PermissionChecker("aop.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Search AOP projects with advanced filters and sorting."""
+
+    handler = ServiceHandler(session, current_user)
+
+    # Build search request
+    search_request = build_search_request(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search=search,
+        status=status,
+        priority=priority,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        page=page,
+        page_size=page_size,
+        type=type,
+        nature=nature
+    )
+
+    # Execute search
+    service_result = await handler.execute_service(
+        service_class=AOPProjectSearchService,
+        method_name="search",
+        request=search_request
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code="SEARCH_ERROR"
+        )
+
+    # Transform results
+    items = service_result.data.get("items", [])
+    transformed_items = []
+    for item in items:
+        response_obj = AOPMapper.to_project_response(item)
+        # Check if it's a Pydantic model or dict
+        if hasattr(response_obj, 'model_dump'):
+            item_dict = response_obj.model_dump()
+        else:
+            item_dict = response_obj if isinstance(response_obj, dict) else {}
+        # Remove response metadata that shouldn't be in list items
+        for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+            item_dict.pop(field, None)
+        transformed_items.append(item_dict)
+
+    return handler.success_response(
+        data=transformed_items,
+        message=service_result.message,
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total_count": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
+            },
+            "applied_filters": service_result.data.get("applied_filters", {})
         }
     )
 
@@ -276,9 +369,9 @@ async def upload_aop_projects(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Upload AOP projects from Excel/CSV file with validation and audit."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get user's default workspace
     workspace_id = await get_user_default_workspace(current_user, session)
     if not workspace_id:
@@ -287,18 +380,18 @@ async def upload_aop_projects(
             code="NO_WORKSPACE",
             status_code=400
         )
-    
+
     # Validate file format
     if not file.filename:
         handler.validation_error("File name is required", ["filename"])
-    
+
     file_ext = file.filename.lower().split('.')[-1] if '.' in file.filename else ''
     if file_ext not in ['xlsx', 'xls', 'csv']:
         handler.validation_error(
             "Invalid file format. Only Excel (.xlsx, .xls) and CSV files are supported.",
             [f"Received: .{file_ext}"]
         )
-    
+
     # Validate file size (10MB max)
     file_content = await file.read()
     file_size = len(file_content)
@@ -307,7 +400,7 @@ async def upload_aop_projects(
             f"File size exceeds 10MB limit. Size: {file_size / (1024*1024):.2f}MB",
             ["file_size"]
         )
-    
+
     # Validate fiscal year if provided
     if fiscal_year:
         if fiscal_year < 2000 or fiscal_year > 3000:
@@ -315,20 +408,20 @@ async def upload_aop_projects(
                 "Fiscal year must be between 2000 and 3000",
                 [f"fiscal_year: {fiscal_year}"]
             )
-    
+
     logger.info(f"=== AOP Upload Started ===")
     logger.info(f"User: {current_user.email} (ID: {current_user.id})")
     logger.info(f"Account: {current_user.account_id}")
     logger.info(f"Workspace: {workspace_id}")
     logger.info(f"File: {file.filename} ({file_size} bytes)")
-    
+
     if validate_only:
         # TODO: Implement validation-only mode
         return handler.success_response(
             data={"validated": True, "filename": file.filename},
             message="Validation mode not yet implemented"
         )
-    
+
     # Process upload using service handler
     try:
         service_result = await handler.execute_service(
@@ -342,7 +435,7 @@ async def upload_aop_projects(
             version_note=version_note,
             workspace_id=workspace_id
         )
-        
+
         # Check if service call was successful
         if not service_result.success:
             handler.error_response(
@@ -351,7 +444,7 @@ async def upload_aop_projects(
                 status_code=400,
                 details={"errors": service_result.errors} if service_result.errors else None
             )
-        
+
         # Transform result using mapper
         upload_response = AOPMapper.to_upload_response(service_result.data)
     except Exception as e:
@@ -361,19 +454,19 @@ async def upload_aop_projects(
             code="UPLOAD_ERROR",
             status_code=500
         )
-    
+
     # Determine appropriate message based on results
     created = upload_response.get('projects_created', 0)
     updated = upload_response.get('projects_updated', 0)
     errors = upload_response.get('errors', [])
-    
+
     if errors:
         message = f"Upload completed with {len(errors)} errors. Created: {created}, Updated: {updated}"
     elif created > 0 or updated > 0:
         message = f"Successfully processed upload. Created: {created}, Updated: {updated}"
     else:
         message = "Upload processed but no projects were created or updated"
-    
+
     return handler.success_response(
         data=upload_response,
         message=message
@@ -491,7 +584,7 @@ async def export_aop_projects(
 # ============================================================================
 # Get AOP Upload History
 # ============================================================================
-@router.get("/upload-history")  # Alias for backward compatibility
+@router.get("/uploads")  # Alias for backward compatibility
 async def get_upload_history(
     pagination: PaginationParams = Depends(),
     _: bool = Depends(PermissionChecker("aop.read")),
@@ -520,7 +613,7 @@ async def get_upload_history(
     # Service returns 'history' not 'uploads' - transform entities to dicts using mapper
     history_entities = service_result.data.get("history", [])
     total = service_result.data.get("total", 0)
-    
+
     # Transform entities to response dicts using mapper
     history_records = []
     for entity in history_entities:
@@ -544,6 +637,113 @@ async def get_upload_history(
             ).model_dump(),
             "filters_applied": {}
         }
+    )
+
+
+# ============================================================================
+# Search Upload History with Advanced Filters
+# ============================================================================
+@router.get("/uploads/search")
+async def search_upload_history(
+    # Text search
+    search: Optional[str] = Query(None, description="Search in filename, notes"),
+    # Date filters
+    uploaded_after: Optional[datetime] = Query(None, description="Filter uploads after date"),
+    uploaded_before: Optional[datetime] = Query(None, description="Filter uploads before date"),
+    # Status filter
+    status: Optional[str] = Query(None, description="Filter by status"),
+    # Sorting
+    sort_by: str = Query("uploaded_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    # Pagination
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    # Dependencies
+    _: bool = Depends(PermissionChecker("aop.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Search upload history with advanced filters and sorting."""
+
+    handler = ServiceHandler(session, current_user)
+
+    # Build search request
+    search_request = build_search_request(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        search=search,
+        status=status,
+        date_from=uploaded_after,
+        date_to=uploaded_before,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        page=page,
+        page_size=page_size
+    )
+
+    # Execute search
+    service_result = await handler.execute_service(
+        service_class=AOPUploadHistorySearchService,
+        method_name="search",
+        request=search_request
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code="SEARCH_ERROR"
+        )
+
+    # Items are already transformed dictionaries from the search service
+    items = service_result.data.get("items", [])
+    
+    return handler.success_response(
+        data=items,
+        message=service_result.message,
+        meta={
+            "pagination": {
+                "page": service_result.data.get("page", 1),
+                "page_size": service_result.data.get("page_size", 20),
+                "total_count": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
+            },
+            "applied_filters": service_result.data.get("applied_filters", {}),
+            "metadata": service_result.data.get("metadata", {})
+        }
+    )
+
+
+# ============================================================================
+# Get Upload Search Metadata
+# ============================================================================
+@router.get("/uploads/metadata")
+async def get_upload_metadata(
+    _: bool = Depends(PermissionChecker("aop.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get metadata for upload search filters and options."""
+
+    handler = ServiceHandler(session, current_user)
+
+    service_result = await handler.execute_service(
+        service_class=AOPUploadHistorySearchService,
+        method_name="get_search_metadata",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+
+    if not service_result.success:
+        return handler.error_response(
+            message=service_result.message,
+            code="METADATA_ERROR"
+        )
+
+    return handler.success_response(
+        data=service_result.data,
+        message="Upload metadata retrieved successfully"
     )
 
 
@@ -606,7 +806,7 @@ async def get_project_metadata(
         403: If no account associated
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # Get user's default workspace
     workspace_id = await get_user_default_workspace(current_user, session)
     if not workspace_id:
