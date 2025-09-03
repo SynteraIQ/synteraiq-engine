@@ -90,8 +90,19 @@ if [ ! -f ".env" ]; then
 # Database
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/synteraiq_engine
 
-# Redis
-REDIS_URL=redis://localhost:6379
+# Redis Configuration
+REDIS_URL=redis://localhost:6379/0
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_DB=0
+REDIS_MAX_CONNECTIONS=20
+
+# Cache Configuration  
+CACHE_ENABLED=true
+CACHE_DEFAULT_TTL=3600
+CACHE_SESSION_TTL=86400
+CACHE_RBAC_TTL=1800
+CACHE_LLM_TTL=7200
 
 # Security
 SECRET_KEY=your-secret-key-here-change-in-production

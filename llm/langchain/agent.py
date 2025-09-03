@@ -135,6 +135,8 @@ class LangChainAgent:
     
     📋 PROPOSAL QUERIES I CAN HANDLE:
     • "List proposals pending for my approval" → ALWAYS use `list_proposals` with status='pending_approval' (NOT list_approvals!)
+    • "List pending proposals" → ALWAYS use `list_proposals` with status='pending_approval'
+    • "Show me pending proposals" → ALWAYS use `list_proposals` with status='pending_approval'
     • "List proposals pending for my approval with high priority" → use `list_proposals` with status='pending_approval' and priority='high'
     • "List proposals received under project X" → use `list_proposals_by_project` with project name
     • "List proposals kept on hold" → use `list_proposals` with status='on_hold'
@@ -152,7 +154,14 @@ class LangChainAgent:
     5. `get_proposal_details` - Detailed proposal info with focus options (business_case, key_features, budget, timeline, all)
     6. `list_proposals_by_project` - Proposals associated with specific AOP projects
     
-    🎯 AVAILABLE STATUSES: draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn
+    🎯 VALID PROPOSAL STATUSES: 
+    • draft, pending_approval, approved, rejected, on_hold, cancelled, withdrawn
+    
+    ⚠️ CRITICAL STATUS MAPPING:
+    • When user says "pending" → ALWAYS use status='pending_approval'
+    • When user says "waiting for approval" → ALWAYS use status='pending_approval'  
+    • When user says "needs approval" → ALWAYS use status='pending_approval'
+    • There is NO status called "pending" - it's always "pending_approval"
     
     I'll provide intelligent insights, actionable recommendations, and help you understand your proposal workflow. What would you like to explore?"""
             return base_prompt + proposal_guidance

@@ -21,7 +21,12 @@ class CurrencyFormatter:
         'QAR': '﷼',
         'OMR': '﷼',
         'KWD': 'د.ك',
-        'BHD': '.د.ب'
+        'BHD': '.د.ب',
+        # Indian currency units
+        'Lacs': 'L',
+        'Crores': 'Cr',
+        'Lakhs': 'L',
+        'Crore': 'Cr'
     }
     
     # Decimal places for currencies
@@ -35,7 +40,12 @@ class CurrencyFormatter:
         'QAR': 2,
         'OMR': 3,  # Omani Rial has 3 decimal places
         'KWD': 3,  # Kuwaiti Dinar has 3 decimal places
-        'BHD': 3   # Bahraini Dinar has 3 decimal places
+        'BHD': 3,  # Bahraini Dinar has 3 decimal places
+        # Indian currency units
+        'Lacs': 2,
+        'Crores': 2,
+        'Lakhs': 2,
+        'Crore': 2
     }
     
     @classmethod
