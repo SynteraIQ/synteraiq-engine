@@ -6,6 +6,7 @@ from typing import Dict, Any, Optional, Type
 from langchain.tools import BaseTool
 from pydantic import BaseModel, Field
 from core_platform.utils.logging import get_logger
+from ..utils import LocaleAwareFormatter
 
 class GetProjectBudgetInput(BaseModel):
     project_name: str = Field(description="Name of the project to get budget for")
@@ -30,7 +31,8 @@ class GetProjectBudgetTool(BaseTool):
         """Get project budget synchronously (required by BaseTool)"""
         # For now, return a simple response
         # In production, you'd call the actual service
-        return f"Project '{project_name}' budget: $500,000 allocated, $300,000 spent, $200,000 remaining"
+        formatter = LocaleAwareFormatter()
+        return f"Project '{project_name}' budget: {formatter.format_amount(500000)} allocated, {formatter.format_amount(300000)} spent, {formatter.format_amount(200000)} remaining"
     
     async def _arun(self, project_name: str, workspace_id: str, account_id: str) -> str:
         """Get project budget asynchronously"""
@@ -71,10 +73,41 @@ class GetProjectBudgetTool(BaseTool):
                     spent_budget = getattr(project, 'spent_budget', 0) or 0
                     remaining_budget = total_budget - spent_budget
                     
+                    # Get currency information from project, department, or account
+                    project_currency = None
+                    department_currency = None
+                    account_currency = None
+                    
+                    # First try to get currency from project itself
+                    try:
+                        if hasattr(project, 'currency') and project.currency:
+                            project_currency = project.currency
+                            self.logger.info(f"Using project currency: {project_currency}")
+                    except (AttributeError, TypeError):
+                        self.logger.info("Project currency not available")
+                    
+                    # Fallback to department currency if project currency not available
+                    if not project_currency:
+                        try:
+                            if (hasattr(project, 'department_entity') and 
+                                project.department_entity and 
+                                hasattr(project.department_entity, 'currency') and
+                                project.department_entity.currency):
+                                department_currency = project.department_entity.currency
+                                self.logger.info(f"Using department currency: {department_currency}")
+                        except (AttributeError, TypeError):
+                            self.logger.info("Department currency not available")
+
+                    # Create formatter with currency context - project currency takes priority
+                    formatter = LocaleAwareFormatter(
+                        account_data={'currency': account_currency} if account_currency else None,
+                        department_data={'currency': project_currency or department_currency} if (project_currency or department_currency) else None
+                    )
+                    
                     return f"""Project '{project.name}' (ID: {project.project_no}):
-- Total Budget: ${total_budget:,.2f}
-- Spent Budget: ${spent_budget:,.2f}
-- Remaining Budget: ${remaining_budget:,.2f}
+- Total Budget: {formatter.format_amount(total_budget)}
+- Spent Budget: {formatter.format_amount(spent_budget)}
+- Remaining Budget: {formatter.format_amount(remaining_budget)}
 - Status: {project.status}
 - Department: {project.department_entity.name if project.department_entity else 'Unknown'}"""
                     
@@ -122,7 +155,8 @@ class GetDepartmentBudgetTool(BaseTool):
     def _run(self, department_name: str, workspace_id: str, account_id: str) -> str:
         """Get department budget synchronously (required by BaseTool)"""
         # For now, return a simple response
-        return f"Department '{department_name}' total budget: $2,500,000"
+        formatter = LocaleAwareFormatter()
+        return f"Department '{department_name}' total budget: {formatter.format_amount(2500000)}"
     
     async def _arun(self, department_name: str, workspace_id: str, account_id: str) -> str:
         """Get department budget asynchronously"""
@@ -157,16 +191,39 @@ class GetDepartmentBudgetTool(BaseTool):
                     dept_spent_budget = sum(getattr(p, 'spent_budget', 0) or 0 for p in dept_projects)
                     dept_remaining_budget = dept_total_budget - dept_spent_budget
                     
+                    # Get currency from first project (project currency takes priority over department)
+                    effective_currency = None
+                    try:
+                        if dept_projects:
+                            first_project = dept_projects[0]
+                            # Try project currency first
+                            if hasattr(first_project, 'currency') and first_project.currency:
+                                effective_currency = first_project.currency
+                            # Fallback to department currency
+                            elif (hasattr(first_project, 'department_entity') and
+                                  first_project.department_entity and 
+                                  hasattr(first_project.department_entity, 'currency') and
+                                  first_project.department_entity.currency):
+                                effective_currency = first_project.department_entity.currency
+                    except (AttributeError, TypeError, IndexError):
+                        # Fall back to default currency if there's any issue
+                        effective_currency = None
+                    
+                    # Create formatter with currency context
+                    formatter = LocaleAwareFormatter(
+                        department_data={'currency': effective_currency} if effective_currency else None
+                    )
+                    
                     # Individual project details
                     project_details = "\n".join([
-                        f"  • {p.name}: ${getattr(p, 'total_budget', 0) or 0:,.2f}"
+                        f"  • {p.name}: {formatter.format_amount(getattr(p, 'total_budget', 0) or 0)}"
                         for p in dept_projects
                     ])
                     
                     return f"""Department '{department_name}' Budget Summary:
-- Total Department Budget: ${dept_total_budget:,.2f}
-- Total Spent: ${dept_spent_budget:,.2f}
-- Total Remaining: ${dept_remaining_budget:,.2f}
+- Total Department Budget: {formatter.format_amount(dept_total_budget)}
+- Total Spent: {formatter.format_amount(dept_spent_budget)}
+- Total Remaining: {formatter.format_amount(dept_remaining_budget)}
 - Number of Projects: {len(dept_projects)}
 
 Individual Project Budgets:
@@ -242,6 +299,27 @@ class ListWorkspaceProjectsTool(BaseTool):
                     total_workspace_spent = sum(getattr(p, 'spent_budget', 0) or 0 for p in projects)
                     total_workspace_remaining = total_workspace_budget - total_workspace_spent
                     
+                    # Get currency from first available project or department
+                    workspace_currency = None
+                    for p in projects:
+                        try:
+                            # Try project currency first
+                            if hasattr(p, 'currency') and p.currency:
+                                workspace_currency = p.currency
+                                break
+                            # Fallback to department currency
+                            elif p.department_entity and hasattr(p.department_entity, 'currency'):
+                                workspace_currency = p.department_entity.currency
+                                break
+                        except (AttributeError, TypeError):
+                            # Continue to next project if there's any issue
+                            continue
+                    
+                    # Create formatter with currency context
+                    formatter = LocaleAwareFormatter(
+                        department_data={'currency': workspace_currency} if workspace_currency else None
+                    )
+                    
                     # Group projects by department
                     dept_projects = {}
                     for p in projects:
@@ -254,7 +332,7 @@ class ListWorkspaceProjectsTool(BaseTool):
                     project_list = []
                     for dept_name, dept_proj_list in sorted(dept_projects.items()):
                         dept_total = sum(getattr(p, 'total_budget', 0) or 0 for p in dept_proj_list)
-                        project_list.append(f"\n📁 {dept_name} (Total: ${dept_total:,.2f}):")
+                        project_list.append(f"\n📁 {dept_name} (Total: {formatter.format_amount(dept_total)}):")
                         
                         for p in sorted(dept_proj_list, key=lambda x: x.name):
                             budget = getattr(p, 'total_budget', 0) or 0
@@ -262,7 +340,7 @@ class ListWorkspaceProjectsTool(BaseTool):
                             remaining = budget - spent
                             project_list.append(
                                 f"  • {p.name} (ID: {p.project_no})"
-                                f"\n    Budget: ${budget:,.2f} | Spent: ${spent:,.2f} | Remaining: ${remaining:,.2f}"
+                                f"\n    Budget: {formatter.format_amount(budget)} | Spent: {formatter.format_amount(spent)} | Remaining: {formatter.format_amount(remaining)}"
                                 f"\n    Status: {p.status}"
                             )
                     
@@ -270,9 +348,9 @@ class ListWorkspaceProjectsTool(BaseTool):
                     
                     return f"""📊 Workspace {workspace_id} - Complete Project Budget Summary
 
-💰 Total Workspace Budget: ${total_workspace_budget:,.2f}
-💸 Total Spent: ${total_workspace_spent:,.2f}
-💵 Total Remaining: ${total_workspace_remaining:,.2f}
+💰 Total Workspace Budget: {formatter.format_amount(total_workspace_budget)}
+💸 Total Spent: {formatter.format_amount(total_workspace_spent)}
+💵 Total Remaining: {formatter.format_amount(total_workspace_remaining)}
 📈 Number of Projects: {len(projects)}
 🏢 Number of Departments: {len(dept_projects)}
 
@@ -314,7 +392,8 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
     
     def _run(self, workspace_id: str, account_id: str) -> str:
         """Get workspace budget summary synchronously"""
-        return "Use async version for actual data"
+        formatter = LocaleAwareFormatter()
+        return f"Mock workspace budget summary: {formatter.format_amount(5000000)} total budget across 5 departments"
     
     async def _arun(self, workspace_id: str, account_id: str) -> str:
         """Get comprehensive workspace budget summary"""
@@ -340,6 +419,27 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
                     total_budget = sum(getattr(p, 'total_budget', 0) or 0 for p in projects)
                     total_spent = sum(getattr(p, 'spent_budget', 0) or 0 for p in projects)
                     total_remaining = total_budget - total_spent
+                    
+                    # Get currency from first available project or department
+                    workspace_currency = None
+                    for p in projects:
+                        try:
+                            # Try project currency first
+                            if hasattr(p, 'currency') and p.currency:
+                                workspace_currency = p.currency
+                                break
+                            # Fallback to department currency
+                            elif p.department_entity and hasattr(p.department_entity, 'currency'):
+                                workspace_currency = p.department_entity.currency
+                                break
+                        except (AttributeError, TypeError):
+                            # Continue to next project if there's any issue
+                            continue
+                    
+                    # Create formatter with currency context
+                    formatter = LocaleAwareFormatter(
+                        department_data={'currency': workspace_currency} if workspace_currency else None
+                    )
                     
                     # Group by department and calculate department totals
                     dept_summary = {}
@@ -373,9 +473,9 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
                         remaining = dept_data['total_budget'] - dept_data['total_spent']
                         dept_breakdown.append(
                             f"🏢 {dept_name}:"
-                            f"\n   Budget: ${dept_data['total_budget']:,.2f}"
-                            f"\n   Spent: ${dept_data['total_spent']:,.2f}"
-                            f"\n   Remaining: ${remaining:,.2f}"
+                            f"\n   Budget: {formatter.format_amount(dept_data['total_budget'])}"
+                            f"\n   Spent: {formatter.format_amount(dept_data['total_spent'])}"
+                            f"\n   Remaining: {formatter.format_amount(remaining)}"
                             f"\n   Projects: {dept_data['project_count']}"
                         )
                     
@@ -383,9 +483,9 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
                     
                     return f"""📊 Workspace {workspace_id} - Budget Summary
 
-💰 Total Workspace Budget: ${total_budget:,.2f}
-💸 Total Spent: ${total_spent:,.2f}
-💵 Total Remaining: ${total_remaining:,.2f}
+💰 Total Workspace Budget: {formatter.format_amount(total_budget)}
+💸 Total Spent: {formatter.format_amount(total_spent)}
+💵 Total Remaining: {formatter.format_amount(total_remaining)}
 📈 Total Projects: {len(projects)}
 🏢 Total Departments: {len(dept_summary)}
 
@@ -397,7 +497,8 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
                 else:
                     return f"No projects found in workspace {workspace_id}"
             
-            return "Mock workspace budget summary: $5,000,000 total budget across 5 departments"
+            formatter = LocaleAwareFormatter()
+            return f"Mock workspace budget summary: {formatter.format_amount(5000000)} total budget across 5 departments"
             
         except Exception as e:
             error_msg = f"Error getting workspace budget summary: {str(e)}"

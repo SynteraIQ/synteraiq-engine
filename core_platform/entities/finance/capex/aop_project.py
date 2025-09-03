@@ -89,6 +89,9 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin, AuditMixin):
     # Fiscal Year for the project
     fiscal_year = Column(Integer, nullable=True)
     
+    # Currency for budget amounts
+    currency = Column(String(3), nullable=False, default="INR", comment="Currency code (ISO 4217)")
+    
     # Relationships
     years = relationship(
         "AOPProjectYear",
