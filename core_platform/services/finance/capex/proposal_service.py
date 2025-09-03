@@ -1818,6 +1818,8 @@ class CapExProposalService(BaseService):
                 'workspace_name': workspace.name if workspace else None,
                 'department_name': department_name,
                 'aop_project_name': proposal.aop_project.name if proposal.aop_project else None,
+                'aop_project_currency': proposal.aop_project.currency if proposal.aop_project else None,
+                'currency': proposal.currency if hasattr(proposal, 'currency') else 'Lacs',
                 
                 # User names (properly mapped to actual entity fields)
                 'creator_name': self._get_user_display_name(creator),           # created_by
