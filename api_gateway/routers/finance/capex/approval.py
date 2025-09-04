@@ -208,7 +208,7 @@ async def search_approvals_get(
     date_from: Optional[datetime] = Query(None, description="Filter approvals from date"),
     date_to: Optional[datetime] = Query(None, description="Filter approvals to date"),
     # Sorting
-    sort_by: str = Query("created_at", description="Sort field"),
+    sort_by: str = Query("started_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
     # Pagination
     page: int = Query(1, ge=1),
@@ -292,7 +292,7 @@ async def search_approvals(
             "level": "L2",
             "approver_id": "uuid-string"
         },
-        "sort_by": "created_at",
+        "sort_by": "started_at",
         "sort_order": "desc",
         "page": 1,
         "page_size": 20
