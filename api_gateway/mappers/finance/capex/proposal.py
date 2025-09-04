@@ -53,10 +53,9 @@ class CapExProposalMapper(BaseMapper):
         proposal_dict = {
             'id': proposal.id,
             'account_id': proposal.account_id,
+            'workspace_id': proposal.workspace_id,
             'proposal_no': proposal.proposal_no,
-            'proposal_type': proposal.proposal_type,
             'aop_project_id': proposal.aop_project_id,
-            'aop_project_no': proposal.aop_project_no,
             
             # Basic information
             'name': proposal.name,
@@ -66,43 +65,36 @@ class CapExProposalMapper(BaseMapper):
             'priority': proposal.priority,
             'status': proposal.status,
             
-            # Dates
-            'submission_date': proposal.submission_date,
-            'required_by_date': proposal.required_by_date,
-            
-            # Department
+            # Department and fiscal year
             'department_id': proposal.department_id,
-            'department_name': proposal.department_name,
+            'fiscal_year': proposal.fiscal_year,
             
             # Financial details
             'amount': float(proposal.amount) if proposal.amount else 0.0,
             'currency': proposal.currency or 'INR',
-            'exchange_rate': float(proposal.exchange_rate) if proposal.exchange_rate else 1.0,
-            'amount_inr': float(proposal.amount_inr) if proposal.amount_inr else 0.0,
             
-            # ROI and payback
-            'payback_period_months': proposal.payback_period_months,
+            # ROI and payback (if exists)
             'payback_roi': proposal.payback_roi,
             
-            # Cost details
-            'cost_category': proposal.cost_category,
-            'cost_subcategory': proposal.cost_subcategory,
+            # Notes and submission info
+            'notes_for_approval': proposal.notes_for_approval,
+            'submitted_by': proposal.submitted_by,
+            'submitted_at': proposal.submitted_at,
+            'submission_count': proposal.submission_count,
             
-            # Vendor information
-            'vendor_name': proposal.vendor_name,
-            'vendor_justification': proposal.vendor_justification,
+            # Approval info
+            'approved_by': proposal.approved_by,
+            'approved_at': proposal.approved_at,
+            'approval_notes': proposal.approval_notes,
+            'rejection_reason': proposal.rejection_reason,
             
-            # Terms
-            'payment_terms': proposal.payment_terms,
-            'warranty_terms': proposal.warranty_terms,
-            'delivery_terms': proposal.delivery_terms,
+            # Workflow info
+            'workflow_definition_id': proposal.workflow_definition_id,
+            'workflow_run_id': proposal.workflow_run_id,
+            'workflow_state': proposal.workflow_state,
             
-            # Implementation details
-            'location_site': proposal.location_site,
-            'implementation_timeline': proposal.implementation_timeline,
-            'it_system_impact': proposal.it_system_impact,
-            'manpower_requirements': proposal.manpower_requirements,
-            'training_requirements': proposal.training_requirements,
+            # Cost breakdown (JSONB field)
+            'cost_breakdown': proposal.cost_breakdown,
             
             # Version information (if versioned entity)
             'version': proposal.version if hasattr(proposal, 'version') else None,
