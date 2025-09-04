@@ -199,9 +199,9 @@ class BaseDisplayMapper:
         if currency == "INR":
             # Indian number format with lacs/crores
             if amount >= 10000000:  # 1 crore or more
-                return f"₹{amount/10000000:.1f} Cr"
+                return f"₹{amount/10000000:.1f}Cr"
             elif amount >= 100000:  # 1 lac or more
-                return f"₹{amount/100000:.1f} L"
+                return f"₹{amount/100000:.1f}L"
             elif amount >= 1000:  # Thousands
                 return f"₹{amount/1000:.1f}K"
             else:
