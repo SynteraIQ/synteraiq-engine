@@ -39,6 +39,53 @@ class CapExProposalMapper(BaseMapper):
         return None
     
     @staticmethod
+    def _extract_workflow_progress(workflow_progress) -> float:
+        """Safely extract workflow progress as float."""
+        if workflow_progress is None:
+            return 0.0
+        
+        # Handle various data types
+        if isinstance(workflow_progress, (int, float)):
+            return float(workflow_progress)
+        
+        if isinstance(workflow_progress, dict):
+            # Try common keys for progress percentage
+            for key in ['progress', 'percentage', 'completion', 'percent']:
+                if key in workflow_progress:
+                    try:
+                        return float(workflow_progress[key] or 0)
+                    except (ValueError, TypeError):
+                        continue
+            return 0.0
+        
+        if isinstance(workflow_progress, str):
+            try:
+                # Try to parse string as number
+                return float(workflow_progress)
+            except (ValueError, TypeError):
+                return 0.0
+        
+        return 0.0
+    
+    @staticmethod 
+    def _extract_current_step_name(current_step) -> Optional[str]:
+        """Safely extract current step name."""
+        if current_step is None:
+            return None
+        
+        if isinstance(current_step, dict):
+            # Try common keys for step name
+            for key in ['name', 'step_name', 'title', 'label']:
+                if key in current_step and current_step[key]:
+                    return str(current_step[key])
+            return None
+            
+        if isinstance(current_step, str):
+            return current_step
+            
+        return None
+    
+    @staticmethod
     def to_response(proposal: CapExProposal) -> ProposalResponse:
         """
         Convert CapExProposal entity to ProposalResponse.
@@ -194,86 +241,187 @@ class CapExProposalMapper(BaseMapper):
         proposal = enriched_data['proposal']
         workflow_progress = enriched_data.get('workflow_progress') or {}
         
+        # Helper functions for display formatting
+        def format_amount_display(amount, currency='Lacs'):
+            """Format amount for display"""
+            if not amount:
+                return '₹0'
+            try:
+                amount_val = float(amount)
+                if currency == 'Lacs':
+                    return f'₹{amount_val:,.1f} Lacs'
+                elif currency == 'CR':
+                    return f'₹{amount_val:,.1f} CR'
+                else:
+                    return f'₹{amount_val:,.0f}'
+            except (ValueError, TypeError):
+                return '₹0'
+        
+        def get_status_semantic(status):
+            """Get semantic status for UI styling"""
+            status_map = {
+                'draft': 'info',
+                'submitted': 'warning', 
+                'pending_approval': 'warning',
+                'under_review': 'warning',
+                'approved': 'success',
+                'rejected': 'error',
+                'on_hold': 'warning',
+                'cancelled': 'error'
+            }
+            return status_map.get(status, 'info')
+        
+        def get_status_label(status):
+            """Get human-readable status label"""
+            status_map = {
+                'draft': 'Draft',
+                'submitted': 'Submitted',
+                'pending_approval': 'Pending Approval',
+                'under_review': 'Under Review',
+                'approved': 'Approved',
+                'rejected': 'Rejected',
+                'on_hold': 'On Hold',
+                'cancelled': 'Cancelled'
+            }
+            return status_map.get(status, status.title() if status else 'Unknown')
+        
+        def get_priority_semantic(priority):
+            """Get semantic priority for UI styling"""
+            priority_map = {
+                'low': 'low',
+                'medium': 'medium',
+                'high': 'high',
+                'critical': 'critical'
+            }
+            return priority_map.get(priority, 'medium')
+        
+        def get_priority_label(priority):
+            """Get human-readable priority label"""
+            priority_map = {
+                'low': 'Low',
+                'medium': 'Medium',
+                'high': 'High',
+                'critical': 'Critical'
+            }
+            return priority_map.get(priority, priority.title() if priority else 'Medium')
+        
+        def get_category_label(category):
+            """Get human-readable category label"""
+            category_map = {
+                'budgeted': 'Budgeted',
+                'unbudgeted': 'Unbudgeted'
+            }
+            return category_map.get(category, category.title() if category else 'Unbudgeted')
+        
+        def get_fiscal_year_display(fiscal_year=None):
+            """Get fiscal year display"""
+            if fiscal_year:
+                return f'FY{fiscal_year}'
+            # Default to current fiscal year
+            from datetime import datetime
+            current_year = datetime.now().year
+            return f'FY{current_year}'
+        
+        def format_date_display(dt):
+            """Format date for display"""
+            if not dt:
+                return None
+            try:
+                return dt.strftime('%d %b %Y')
+            except:
+                return str(dt)
+        
+        def format_date_relative(dt):
+            """Format date as relative time"""
+            if not dt:
+                return None
+            try:
+                from datetime import datetime, timezone
+                now = datetime.now(timezone.utc)
+                if hasattr(dt, 'tzinfo') and dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                elif not hasattr(dt, 'tzinfo'):
+                    return 'Recently'
+                
+                diff = now - dt
+                days = diff.days
+                
+                if days == 0:
+                    hours = diff.seconds // 3600
+                    if hours == 0:
+                        return 'Just now'
+                    elif hours == 1:
+                        return '1 hour ago'
+                    else:
+                        return f'{hours} hours ago'
+                elif days == 1:
+                    return '1 day ago'
+                else:
+                    return f'{days} days ago'
+            except:
+                return 'Recently'
+        
+        # Get currency from enriched data or default
+        currency = enriched_data.get('currency', 'Lacs')
+        amount = proposal.amount if hasattr(proposal, 'amount') else 0
+        
         return ProposalListItemResponse(
             # Core Identification
-            id=proposal.id,
+            id=str(proposal.id),  # Convert UUID to string
             proposal_no=proposal.proposal_no,
             name=proposal.name,
             description=proposal.description if hasattr(proposal, 'description') else None,
             
-            # Business Fields
-            justification=proposal.justification if hasattr(proposal, 'justification') else None,
-            payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
-            notes_for_approval=proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') else None,
-            
-            # Category and Status
-            category=proposal.category,
+            # Status & Priority with display fields
             status=proposal.status,
+            status_semantic=get_status_semantic(proposal.status),
+            status_label=get_status_label(proposal.status),
             priority=proposal.priority,
-            fiscal_year=proposal.fiscal_year if hasattr(proposal, 'fiscal_year') else None,
+            priority_label=get_priority_label(proposal.priority),
+            priority_semantic=get_priority_semantic(proposal.priority),
+            
+            # Category & Budget with display fields
+            category_label=get_category_label(proposal.category),
+            is_budgeted=proposal.category == 'budgeted',
+            fiscal_year_display=get_fiscal_year_display(getattr(proposal, 'fiscal_year', None)),
             
             # Organization
-            workspace_id=proposal.workspace_id if hasattr(proposal, 'workspace_id') else None,
+            department_name=enriched_data.get('department_name') or 'Unknown Department',
             workspace_name=enriched_data.get('workspace_name'),
-            department_id=proposal.department_id if hasattr(proposal, 'department_id') else None,
-            department=enriched_data.get('department_name'),
-            
-            # AOP Linkage
-            aop_project_id=proposal.aop_project_id,
             aop_project_name=enriched_data.get('aop_project_name'),
-            is_budgeted=proposal.category == 'budgeted',
             
-            # Financial Information
-            amount=proposal.amount,
-            budget_base=proposal.amount,
-            base_currency='INR',  # TODO: Get from account config
-            original_currency='INR',  # Single currency for MVP
-            total_cost=proposal.amount,
-            capex=Decimal(str(enriched_data.get('capex_amount', proposal.amount))),
-            opex=Decimal(str(enriched_data.get('opex_amount', 0))),
-            cost_breakdown=CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown) if hasattr(proposal, 'cost_breakdown') else None,
+            # Financial Display fields
+            amount_display=format_amount_display(amount, currency),
+            capex_display=format_amount_display(enriched_data.get('capex_amount', amount), currency),
+            opex_display=format_amount_display(enriched_data.get('opex_amount', 0), currency),
+            total_cost_display=format_amount_display(amount, currency),  # Total cost same as amount for MVP
             
-            # Submission Information
-            submitted_by=proposal.submitted_by if hasattr(proposal, 'submitted_by') else None,
+            # People
+            requester_name=enriched_data.get('requester_name') or 'Unknown User',
             submitter_name=enriched_data.get('submitter_name'),
-            submitted_at=proposal.submitted_at if hasattr(proposal, 'submitted_at') else None,
-            submission_count=proposal.submission_count if hasattr(proposal, 'submission_count') else 0,
-            
-            # Requester Information
-            created_by=proposal.created_by if hasattr(proposal, 'created_by') else None,
-            requester_name=enriched_data.get('requester_name'),
-            
-            # Approval Information
-            approved_by=proposal.approved_by if hasattr(proposal, 'approved_by') else None,
             approver_name=enriched_data.get('approver_name'),
-            approved_at=proposal.approved_at if hasattr(proposal, 'approved_at') else None,
-            approval_notes=proposal.approval_notes if hasattr(proposal, 'approval_notes') else None,
-            rejection_reason=proposal.rejection_reason if hasattr(proposal, 'rejection_reason') else None,
             
-            # Workflow Information
-            workflow_definition_id=proposal.workflow_definition_id if hasattr(proposal, 'workflow_definition_id') else None,
-            workflow_run_id=proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else None,
-            workflow_state=proposal.workflow_state if hasattr(proposal, 'workflow_state') else None,
-            current_step=workflow_progress.get('completed_steps') + 1 if workflow_progress and workflow_progress.get('completed_steps') is not None else None,
-            total_steps=workflow_progress.get('total_steps') if workflow_progress else None,
+            # Dates with display formatting
+            created_at_display=format_date_display(proposal.created_at),
+            created_at_relative=format_date_relative(proposal.created_at),
+            submitted_at_display=format_date_display(getattr(proposal, 'submitted_at', None)),
+            approved_at_display=format_date_display(getattr(proposal, 'approved_at', None)),
             
-            # Lock Information
-            is_locked=proposal.is_locked if hasattr(proposal, 'is_locked') else False,
-            unlocked=not proposal.is_locked if hasattr(proposal, 'is_locked') else True,
-            locked_at=proposal.locked_at if hasattr(proposal, 'locked_at') else None,
-            locked_by=proposal.locked_by if hasattr(proposal, 'locked_by') else None,
-            lock_reason=proposal.lock_reason if hasattr(proposal, 'lock_reason') else None,
+            # Workflow Progress
+            workflow_progress=CapExProposalMapper._extract_workflow_progress(enriched_data.get('workflow_progress')),
+            workflow_status=enriched_data.get('workflow_status', 'not_started') or 'not_started',
+            current_step_name=CapExProposalMapper._extract_current_step_name(enriched_data.get('current_step')),
             
-            # Metrics and Flags
-            tat=enriched_data.get('tat_days'),
-            has_estimate=proposal.amount > 0,
+            # Metrics
+            tat_display=f"{enriched_data.get('tat_days')} days" if enriched_data.get('tat_days') else None,
+            submission_count=getattr(proposal, 'submission_count', 0),
+            
+            # Flags
+            has_attachments=enriched_data.get('attachment_count', 0) > 0,
             attachment_count=enriched_data.get('attachment_count', 0),
-            has_sow=enriched_data.get('has_sow', False),
-            
-            # Audit Fields
-            created_at=proposal.created_at,
-            updated_at=proposal.updated_at,
-            updated_by=proposal.updated_by if hasattr(proposal, 'updated_by') else None
+            is_editable=proposal.status in ['draft', 'pending'],
+            is_urgent=proposal.priority == 'critical',
+            has_notes=bool(getattr(proposal, 'approval_notes', None))
         )
     
     @staticmethod
