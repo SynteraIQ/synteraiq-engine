@@ -34,6 +34,9 @@ from .audit import (
 # Workflow locking mixin
 from .locked_mixin import LockedMixin
 
+# Display formatting mixin
+from .display_formatting import DisplayFormattingMixin
+
 __all__ = [
     # Base mixins
     "TenantScopedMixin",
@@ -52,4 +55,7 @@ __all__ = [
     
     # Workflow mixins
     "LockedMixin",
+    
+    # Display formatting
+    "DisplayFormattingMixin",
 ]

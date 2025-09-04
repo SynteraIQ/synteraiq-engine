@@ -71,70 +71,11 @@ def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str
     return transformed_items
 
 
-def transform_upload_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
-    """
-    Transform upload entities (or dict-like objects) to response format using mapper.
-    This ensures consistency between list and search endpoints.
-    
-    Args:
-        entities: List of entities or dict-like objects
-        
-    Returns:
-        List of transformed response dictionaries
-    """
-    from datetime import datetime
-    
-    transformed_items = []
-    
-    for entity in entities:
-        # If it's a dictionary from search, wrap it to look like an entity
-        if isinstance(entity, dict):
-            class DictWrapper:
-                def __init__(self, data):
-                    self._data = data
-                
-                def __getattr__(self, name):
-                    value = self._data.get(name)
-                    
-                    # Provide defaults for fields the mapper expects
-                    if value is None:
-                        if name in ['error_details', 'errors']:
-                            return []
-                        elif name in ['projects_skipped', 'projects_created', 'projects_updated', 'error_count', 'file_size']:
-                            return 0
-                        elif name in ['processed_at', 'uploaded_at', 'created_at']:
-                            # For datetime fields, return None explicitly
-                            return None
-                        elif name in ['processing_notes', 'filename', 'original_filename']:
-                            return ""
-                    
-                    # Convert string timestamps to datetime objects if needed
-                    if value and name in ['processed_at', 'uploaded_at', 'created_at'] and isinstance(value, str):
-                        try:
-                            return datetime.fromisoformat(value.replace('Z', '+00:00'))
-                        except:
-                            return None
-                    
-                    return value
-            
-            entity = DictWrapper(entity)
-        
-        try:
-            # Use mapper to transform
-            response_obj = AOPMapper.to_upload_history_response(entity)
-            item_dict = response_obj.model_dump()
-            
-            # Remove base response fields that shouldn't be in items
-            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
-                item_dict.pop(field, None)
-            
-            transformed_items.append(item_dict)
-        except Exception as e:
-            logger.warning(f"Failed to transform entity: {e}")
-            # Skip this item if transformation fails
-            continue
-    
-    return transformed_items
+# REMOVED: User lookup moved to service layer
+
+
+# REMOVED: Transformation logic moved to service layer
+# The service now handles all transformation internally using AOPMapper
 
 
 # ============================================================================
@@ -832,8 +773,10 @@ async def get_upload_history(
     history_entities = service_result.data.get("history", [])
     total = service_result.data.get("total", 0)
 
-    # Use the shared helper to transform entities
-    history_records = transform_upload_entities_to_response(history_entities)
+    # Transform entities using the service method
+    search_service = AOPUploadHistorySearchService(session)
+    user_lookup = await search_service._get_user_lookup(history_entities)
+    history_records = await search_service._transform_entities_to_response(history_entities, user_lookup)
 
     return handler.success_response(
         data=history_records,
@@ -898,10 +841,10 @@ async def search_upload_history_get(
         page_size=page_size
     )
     
-    # Execute search
+    # Execute search with formatting
     service_result = await handler.execute_service(
         service_class=AOPUploadHistorySearchService,
-        method_name="search",
+        method_name="search_formatted",
         request=search_req
     )
     
@@ -911,9 +854,9 @@ async def search_upload_history_get(
             code="SEARCH_ERROR"
         )
     
-    # Get items from search service
-    items = service_result.data.get("items", [])
-    transformed_items = transform_upload_entities_to_response(items)
+    # Items are already transformed in service when return_formatted=True
+    # But this endpoint might not have that, so get uploads directly
+    transformed_items = service_result.data.get("uploads", [])
     
     return handler.success_response(
         data=transformed_items,
@@ -970,10 +913,10 @@ async def search_upload_history(
         search_body=search_request
     )
 
-    # Execute search
+    # Execute search with formatting
     service_result = await handler.execute_service(
         service_class=AOPUploadHistorySearchService,
-        method_name="search",
+        method_name="search_formatted",
         request=search_req
     )
 
@@ -983,11 +926,8 @@ async def search_upload_history(
             code="SEARCH_ERROR"
         )
 
-    # Get items from search service (they come as dictionaries)
-    items = service_result.data.get("items", [])
-    
-    # Use the shared helper to transform - it handles both entities and dicts
-    transformed_items = transform_upload_entities_to_response(items)
+    # Items are already transformed in service when return_formatted=True
+    transformed_items = service_result.data.get("uploads", [])
     
     # Return using the same format as list endpoint
     return handler.success_response(
@@ -1006,6 +946,7 @@ async def search_upload_history(
             "searchMetadata": service_result.data.get("metadata", {})
         }
     )
+
 
 
 # ============================================================================

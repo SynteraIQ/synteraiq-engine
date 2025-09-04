@@ -90,7 +90,8 @@ class APIErrorResponse:
     def validation_error(
         message: str,
         field: Optional[str] = None,
-        details: Optional[Any] = None
+        details: Optional[Any] = None,
+        suggestions: Optional[List[str]] = None
     ) -> HTTPException:
         """Create a standardized validation error."""
         return HTTPException(
@@ -99,7 +100,8 @@ class APIErrorResponse:
                 code=ErrorCode.VALIDATION_ERROR,
                 message=message,
                 field=field,
-                details=details
+                details=details,
+                suggestions=suggestions
             )
         )
     

@@ -9,11 +9,11 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 
 from core_platform.entities.base import BaseEntity
-from core_platform.entities.mixins import WorkspaceEntityMixin
+from core_platform.entities.mixins import WorkspaceEntityMixin, DisplayFormattingMixin
 from typing import Any
 
 
-class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin):
+class AOPUploadHistory(BaseEntity, WorkspaceEntityMixin, DisplayFormattingMixin):
     """
     Track AOP upload history with error summary.
 

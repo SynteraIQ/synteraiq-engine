@@ -21,6 +21,10 @@ from core_platform.entities.core import User
 from core_platform.utils.logging import get_logger
 from core_platform.services.search import ResultTransformer
 
+# Import mapper for transformation
+from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+from api_gateway.contracts.v1.finance.capex.aop import AOPUploadHistoryResponse
+
 logger = get_logger(__name__)
 
 
@@ -81,15 +85,95 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
         }
     
     def transform_result(self, entity: AOPUploadHistory) -> Any:
-        """Return entity as-is - router will handle transformation"""
-        # Just return the entity - the router will handle transformation
-        # using transform_upload_entities_to_response for consistency
+        """Transform entity to response format using mapper"""
+        # This method is called for each entity during search
+        # We'll return the entity for now and do batch transformation later
         return entity
     
     async def enrich_results(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Enrich results with additional data"""
         # Results are already enriched in transform_result
         return items
+    
+    async def _get_user_lookup(self, entities: List[AOPUploadHistory]) -> Dict[str, str]:
+        """Get user lookup dictionary for display names"""
+        user_ids = set()
+        for entity in entities:
+            if hasattr(entity, 'uploaded_by') and entity.uploaded_by:
+                user_ids.add(entity.uploaded_by)
+            if hasattr(entity, 'created_by') and entity.created_by:
+                user_ids.add(entity.created_by)
+        
+        if not user_ids:
+            return {}
+        
+        try:
+            # Get users from database
+            stmt = select(User.id, User.email, User.first_name, User.last_name).where(
+                User.id.in_(list(user_ids))
+            )
+            result = await self.session.execute(stmt)
+            
+            user_lookup = {}
+            for row in result:
+                user_name = row.email
+                if row.first_name:
+                    user_name = f"{row.first_name} {row.last_name or ''}".strip()
+                user_lookup[str(row.id)] = user_name
+            
+            return user_lookup
+        except Exception as e:
+            logger.warning(f"Failed to get user lookup: {e}")
+            return {}
+    
+    async def _transform_entities_to_response(self, entities: List[Any], user_lookup: Dict[str, str] = None) -> List[Dict[str, Any]]:
+        """Transform entities to response format using mapper"""
+        transformed_items = []
+        
+        for entity in entities:
+            # If it's a dictionary from search, wrap it to look like an entity
+            if isinstance(entity, dict):
+                class DictWrapper:
+                    def __init__(self, data):
+                        self._data = data
+                    
+                    def __getattr__(self, name):
+                        value = self._data.get(name)
+                        
+                        # Provide defaults for fields the mapper expects
+                        if value is None:
+                            if name in ['error_details', 'errors']:
+                                return []
+                            elif name in ['projects_skipped', 'projects_created', 'projects_updated', 'error_count', 'file_size']:
+                                return 0
+                            elif name in ['processed_at', 'uploaded_at', 'created_at']:
+                                return None
+                            elif name in ['processing_notes', 'filename', 'original_filename']:
+                                return ""
+                        
+                        # Convert string timestamps to datetime objects if needed
+                        if value and name in ['processed_at', 'uploaded_at', 'created_at'] and isinstance(value, str):
+                            try:
+                                return datetime.fromisoformat(value.replace('Z', '+00:00'))
+                            except:
+                                return None
+                        
+                        return value
+                
+                entity = DictWrapper(entity)
+            
+            # Use the mapper to transform
+            response_obj = AOPMapper.to_upload_history_response(entity, user_lookup)
+            item_dict = response_obj.model_dump()
+            
+            # Remove base response fields that shouldn't be in items
+            for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
+                item_dict.pop(field, None)
+            
+            transformed_items.append(item_dict)
+        
+        return transformed_items
+    
     
     async def search_uploads(
         self,
@@ -100,7 +184,8 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
         sort_by: str = "uploaded_at",
         sort_order: str = "desc",
         page: int = 1,
-        page_size: int = 20
+        page_size: int = 20,
+        return_formatted: bool = True  # New parameter to control formatting
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Search upload history using the modular search system
@@ -126,12 +211,20 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
         if not result.success:
             return result
         
-        # Transform response format for backward compatibility
         response_data = result.data
+        items = response_data["items"]
+        
+        # Transform items if requested (for router endpoints)
+        if return_formatted:
+            # Get user lookup for display names
+            user_lookup = await self._get_user_lookup(items)
+            # Transform entities to response format
+            items = await self._transform_entities_to_response(items, user_lookup)
+        
         return ServiceResult.success_result(
             message=result.message,
             data={
-                "uploads": response_data["items"],
+                "uploads": items,
                 "pagination": {
                     "page": response_data["page"],
                     "page_size": response_data["page_size"],
@@ -317,6 +410,44 @@ class AOPUploadHistorySearchService(BaseSearchService[AOPUploadHistory]):
                 message="Failed to get upload trends",
                 errors=[str(e)]
             )
+    
+    async def search_formatted(self, request: SearchRequest) -> ServiceResult[Dict[str, Any]]:
+        """
+        Search with automatic formatting of results.
+        This is what routers should call to get formatted data.
+        """
+        # Execute base search
+        result = await self.search(request)
+        
+        if not result.success:
+            return result
+        
+        # Get items and format them
+        items = result.data.get("items", [])
+        
+        # Get user lookup for display names
+        user_lookup = await self._get_user_lookup(items)
+        # Transform entities to response format
+        formatted_items = await self._transform_entities_to_response(items, user_lookup)
+        
+        # Return with formatted items as "uploads" for consistency
+        return ServiceResult.success_result(
+            message=result.message,
+            data={
+                "uploads": formatted_items,  # Router expects "uploads"
+                "items": formatted_items,     # Also provide as "items" for compatibility
+                "pagination": {
+                    "page": result.data["page"],
+                    "page_size": result.data["page_size"],
+                    "total_count": result.data["total_count"],
+                    "total_pages": result.data["total_pages"],
+                    "has_next": result.data["has_next"],
+                    "has_prev": result.data["has_prev"]
+                },
+                "applied_filters": result.data["applied_filters"],
+                "metadata": result.data.get("metadata", {})
+            }
+        )
     
     @staticmethod
     def build_search_request_from_params(

@@ -144,6 +144,152 @@ class Envelope(BaseResponse, Generic[T]):
     data: Optional[T] = None
 
 
+# ---------- Enhanced Response Contracts ----------
+
+class EnhancedTimestampedResponse(BaseModel):
+    """
+    Base response model with enhanced timestamp formatting for UI.
+    
+    Provides both ISO timestamps and UI-friendly display formats
+    to eliminate frontend formatting logic.
+    """
+    # Basic timestamps (ISO format for API consistency)
+    created_at: datetime = Field(..., description="When the entity was created (ISO format)")
+    updated_at: Optional[datetime] = Field(None, description="When the entity was last updated (ISO format)")
+    
+    # Enhanced display formats (computed by backend)
+    created_at_display: str = Field(default="", description="Display format: Dec 1, 2024 at 10:30 AM")
+    created_at_relative: str = Field(default="", description="Relative time: 2 hours ago")
+    updated_at_display: str = Field(default="", description="Display format: Dec 1, 2024 at 10:30 AM")
+    updated_at_relative: str = Field(default="", description="Relative time: 2 hours ago")
+    
+    model_config = ConfigDict(
+        str_strip_whitespace=True,
+        use_enum_values=True,
+        extra="forbid",
+    )
+
+
+class AuditableResponse(EnhancedTimestampedResponse):
+    """
+    Response model for auditable entities with user tracking.
+    
+    Extends EnhancedTimestampedResponse with user information
+    and provides both IDs and display names.
+    """
+    # User IDs (for API relations)
+    created_by: Optional[str] = Field(None, description="User ID who created this record")
+    updated_by: Optional[str] = Field(None, description="User ID who last updated this record")
+    
+    # Enhanced user display (computed by backend)
+    created_by_name: str = Field(default="System", description="Display name of creator")
+    updated_by_name: str = Field(default="System", description="Display name of last updater")
+    
+
+class StatusResponse(BaseModel):
+    """
+    Base response model for entities with status information.
+    
+    Provides both raw status and semantic UI information.
+    """
+    # Raw status (for API logic)
+    status: str = Field(..., description="Entity status")
+    
+    # Enhanced status display (computed by backend)
+    status_semantic: str = Field(default="info", description="Semantic status (success, warning, error, info)")
+    status_label: str = Field(default="", description="User-friendly status label")
+
+
+class FileResponse(BaseModel):
+    """
+    Base response model for entities with file information.
+    
+    Provides file metadata with UI-friendly formatting.
+    """
+    # File metadata
+    filename: str = Field(..., description="Original filename")
+    file_size: int = Field(..., description="File size in bytes")
+    file_type: Optional[str] = Field(None, description="File MIME type or extension")
+    
+    # Enhanced file display (computed by backend)
+    file_size_display: str = Field(default="0 B", description="Human-readable file size (e.g., 2.5 MB)")
+
+
+class CurrencyResponse(BaseModel):
+    """
+    Base response model for entities with currency amounts.
+    
+    Provides currency formatting appropriate for the locale.
+    """
+    # Raw amounts (for calculations)
+    amount: Optional[float] = Field(None, description="Amount in base currency")
+    currency: str = Field(default="INR", description="Currency code")
+    
+    # Enhanced display formatting (computed by backend)
+    amount_display: str = Field(default="INR 0.00", description="Formatted currency display")
+
+
+class FiscalYearResponse(BaseModel):
+    """
+    Base response model for entities with fiscal year information.
+    
+    Provides fiscal year with appropriate display formatting.
+    """
+    # Raw fiscal year
+    fiscal_year: Optional[str] = Field(None, description="Fiscal year identifier")
+    
+    # Enhanced display
+    fiscal_year_display: str = Field(default="FY ----", description="Display format: FY 2024-25")
+
+
+class ProcessingResponse(BaseModel):
+    """
+    Base response model for entities that track processing metrics.
+    
+    Provides processing statistics with user-friendly display.
+    """
+    # Processing statistics
+    total_processed: int = Field(default=0, description="Total items processed")
+    total_successful: int = Field(default=0, description="Successfully processed items")
+    total_failed: int = Field(default=0, description="Failed processing items")
+    success_rate: float = Field(default=0.0, description="Success rate as percentage (0-100)")
+    processing_time: Optional[int] = Field(None, description="Processing time in milliseconds")
+    
+    # Enhanced display
+    processing_time_display: str = Field(default="0ms", description="Human-readable processing time")
+    success_rate_display: str = Field(default="0%", description="Formatted success rate")
+
+
+class ComprehensiveEntityResponse(
+    AuditableResponse, 
+    StatusResponse, 
+    FileResponse, 
+    CurrencyResponse, 
+    FiscalYearResponse, 
+    ProcessingResponse
+):
+    """
+    Comprehensive response model that combines all common UI patterns.
+    
+    Use this as a base for complex entities that need multiple display formats.
+    All fields are optional so entities can pick what they need.
+    
+    Example:
+        class AOPUploadHistoryResponse(ComprehensiveEntityResponse):
+            # Add entity-specific fields
+            project_count: int
+            upload_notes: Optional[str]
+    """
+    # Make inherited fields optional for flexibility
+    filename: Optional[str] = Field(None, description="Original filename")
+    file_size: Optional[int] = Field(None, description="File size in bytes")
+    amount: Optional[float] = Field(None, description="Amount in base currency")
+    
+    # Override defaults to be more generic
+    file_size_display: Optional[str] = Field(None, description="Human-readable file size")
+    amount_display: Optional[str] = Field(None, description="Formatted currency display")
+
+
 # ---------- User Context ----------
 
 class UserContext(BaseModel):
@@ -160,3 +306,27 @@ class UserContext(BaseModel):
         use_enum_values=True,
         extra="forbid",
     )
+
+
+# Export all available classes
+__all__ = [
+    # Base classes
+    "BaseRequest", 
+    "BaseResponse",
+    "ValidationErrorDetail",
+    "ErrorResponse",
+    "PaginatedResponse",
+    "TimestampedContract",
+    "Envelope",
+    "UserContext",
+    
+    # Enhanced response classes
+    "EnhancedTimestampedResponse",
+    "AuditableResponse", 
+    "StatusResponse",
+    "FileResponse",
+    "CurrencyResponse",
+    "FiscalYearResponse",
+    "ProcessingResponse",
+    "ComprehensiveEntityResponse",
+]

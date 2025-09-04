@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from api_gateway.contracts.v1.base import BaseRequest, BaseResponse, TimestampedContract
+from api_gateway.contracts.v1.base import BaseRequest, BaseResponse, TimestampedContract, ComprehensiveEntityResponse
 
 
 # ============================================================================
@@ -333,96 +333,80 @@ class AOPProjectYearResponse(BaseResponse):
         description = "Year allocation details"
 
 
-class AOPProjectResponse(TimestampedContract):
-    """Response contract for AOP project"""
+class AOPProjectResponse(BaseResponse):
+    """
+    📊 Streamlined response contract for AOP project.
+    
+    Focused on UI needs with proper display fields and no redundancy.
+    """
 
-    # Core fields
-    id: UUID
-    account_id: UUID
-    dept_id: UUID
-
-    # Project identification
-    project_no: str
-    name: str
-    description: Optional[str] = None
-    department_id: UUID
-    department_name: Optional[str] = Field(None, description="Department name for display")
-
+    # Core identification
+    id: str = Field(..., description="Project UUID")
+    project_no: str = Field(..., description="Project number/code")
+    
+    # Project information
+    name: str = Field(..., description="Project name")
+    description: Optional[str] = Field(None, description="Project description")
+    
+    # Department (name only, no IDs)
+    department_name: str = Field(..., description="Department name")
+    
     # Classification
-    type: str
-    nature: str
-    priority: str
-    category: Optional[str] = None
-
+    type: str = Field(..., description="Project type (GROWTH, MAINTENANCE, etc.)")
+    nature: str = Field(..., description="Project nature (INFRASTRUCTURE, SOFTWARE, etc.)")
+    priority: str = Field(..., description="Priority (p1, p2, p3, p4)")
+    category: Optional[str] = Field(None, description="Project category")
+    
+    # Fiscal Year
+    fiscal_year: Optional[int] = Field(None, description="Fiscal year for the project")
+    
+    # Status information with UI helpers
+    status: str = Field("draft", description="Project status")
+    status_semantic: str = Field("info", description="UI semantic (success/warning/error/info/processing)")
+    status_label: str = Field("Draft", description="Display-friendly status label")
+    
+    # Budget information (raw values for calculations)
+    total_budget: float = Field(0.0, description="Total budget amount")
+    total_planned: float = Field(0.0, description="Total planned amount")
+    total_approved: float = Field(0.0, description="Total approved amount")
+    total_actuals: float = Field(0.0, description="Total actual spent")
+    balance: float = Field(0.0, description="Remaining budget (planned - actuals)")
+    
+    # Display-formatted budget fields for UI
+    budget_display: str = Field("₹0", description="Formatted total budget")
+    planned_display: str = Field("₹0", description="Formatted planned amount")
+    approved_display: str = Field("₹0", description="Formatted approved amount")
+    actuals_display: str = Field("₹0", description="Formatted actuals")
+    balance_display: str = Field("₹0", description="Formatted balance")
+    
+    # Progress information
+    progress_percentage: float = Field(0.0, description="Progress percentage (0-100)")
+    utilization_percentage: float = Field(0.0, description="Budget utilization percentage")
+    
     # WBS Information
-    io_wbs_issued: bool = False
-    wbs_number: Optional[str] = None
-    covered_in_mytp: bool = False
-
-    # Status and versioning
-    status: str = "draft"
-
-    # Year allocations
-    years: List[AOPProjectYearResponse] = Field(
-        default_factory=list,
-        description="Year-wise allocations"
-    )
-
-    # Currency and unit information
-    currency: str = Field(
-        default="INR",
-        description="Currency code (INR, USD, EUR, etc.)"
-    )
+    io_wbs_issued: bool = Field(False, description="Whether IO/WBS has been issued")
+    wbs_number: Optional[str] = Field(None, description="WBS number if issued")
+    covered_in_mytp: bool = Field(False, description="Whether covered in MYTP")
     
-    amount_unit: str = Field(
-        default="actual",
-        description="Unit of amounts (actual, thousands, lacs, millions, crores)"
-    )
+    # Year allocations (simplified)
+    fiscal_years: List[str] = Field(default_factory=list, description="List of fiscal years with allocations")
+    current_year_budget: Optional[float] = Field(None, description="Current fiscal year budget")
+    current_year_display: Optional[str] = Field(None, description="Formatted current year budget")
     
-    # Computed totals - These are computed by the mapper/service
-    # NOT computed in the contract itself - contracts should be simple DTOs
-    total_budget: Optional[Decimal] = Field(
-        None,
-        description="Total budget (sum of all planned amounts) in specified unit"
-    )
+    # Timestamps (display only)
+    created_at_display: str = Field(..., description="Formatted creation date")
+    updated_at_display: str = Field(..., description="Formatted last update date")
+    created_at_relative: str = Field(..., description="Relative time since creation")
     
-    total_planned: Optional[Decimal] = Field(
+    # Optional detailed year allocations (only when needed)
+    years: Optional[List[AOPProjectYearResponse]] = Field(
         None,
-        description="Sum of all planned amounts in specified unit"
+        description="Detailed year-wise allocations (optional)"
     )
-
-    total_approved: Optional[Decimal] = Field(
-        None,
-        description="Sum of all approved amounts in specified unit"
-    )
-
-    total_actuals: Optional[Decimal] = Field(
-        None,
-        description="Sum of all actuals in specified unit"
-    )
-
-    balance: Optional[Decimal] = Field(
-        None,
-        description="Total planned minus actuals in specified unit"
-    )
-    
-    # Display helpers for UI
-    total_budget_display: Optional[str] = Field(
-        None,
-        description="Formatted total budget with currency and unit (e.g., 'INR 50.5 Lacs')"
-    )
-    
-    total_actuals_display: Optional[str] = Field(
-        None,
-        description="Formatted total actuals with currency and unit"
-    )
-
-    # Timestamps
-    deleted_at: Optional[datetime] = None
 
     class Config:
         title = "AOP Project Response"
-        description = "Complete AOP project with year allocations"
+        description = "Streamlined AOP project response with UI-focused fields"
 
 
 class AOPProjectListResponse(BaseResponse):
@@ -554,31 +538,65 @@ class AOPDashboardMetricsResponse(BaseResponse):
 
 
 class AOPUploadHistoryResponse(BaseResponse):
-    """Response contract for a single upload history record"""
+    """
+    📋 Response contract for AOP upload history - streamlined and focused.
     
+    Only includes essential fields for upload history display.
+    Avoids redundancy and provides clear, useful information.
+    """
+    
+    # Core identification
     id: str = Field(..., description="Upload history ID")
-    fileName: str = Field(..., description="Uploaded file name")
-    fiscalYear: str = Field(..., description="Fiscal year for the upload")
-    uploadDate: str = Field(..., description="Upload date in ISO format")
-    uploadedBy: str = Field(..., description="User ID who uploaded")
-    size: str = Field(..., description="File size in human-readable format")
-    status: str = Field(..., description="Upload status (active, processing, failed)")
-    version: int = Field(default=1, description="Version number")
-    versionNote: Optional[str] = Field(None, description="Version/processing notes")
-    projectCount: int = Field(..., description="Total projects processed")
-    projectsCreated: int = Field(..., description="Number of projects created")
-    projectsUpdated: int = Field(..., description="Number of projects updated")
-    projectsSkipped: int = Field(..., description="Number of projects skipped")
-    totalRows: int = Field(..., description="Total rows processed")
-    totalBudget: str = Field(default="0", description="Total budget amount")
-    departments: List[str] = Field(default_factory=list, description="List of departments")
-    errors: List[str] = Field(default_factory=list, description="Error messages if any")
-    processingTime: int = Field(default=0, description="Processing time in milliseconds")
-    uploadedAt: str = Field(..., description="Upload timestamp in ISO format")
+    
+    # File information
+    filename: str = Field(..., description="Original uploaded filename")
+    file_size: int = Field(0, description="File size in bytes")
+    file_size_display: str = Field("0 B", description="Human-readable file size")
+    
+    # Upload metadata
+    fiscal_year: str = Field(..., description="Fiscal year")
+    fiscal_year_display: str = Field(..., description="Formatted fiscal year (e.g., 'FY 2024-25')")
+    
+    # Processing statistics
+    projects_created: int = Field(0, description="Number of new projects created")
+    projects_updated: int = Field(0, description="Number of existing projects updated")
+    projects_skipped: int = Field(0, description="Number of projects skipped")
+    project_count: int = Field(0, description="Total projects in file")
+    
+    # Status information
+    status: str = Field(..., description="Upload status")
+    status_semantic: str = Field("info", description="Semantic UI status (success/warning/error/info)")
+    success_rate: float = Field(0.0, description="Success percentage (0-100)")
+    success_rate_display: str = Field("0%", description="Formatted success rate")
+    
+    
+    # Budget summary (optional - only if relevant)
+    total_budget: Optional[float] = Field(None, description="Total budget if calculated")
+    total_budget_display: Optional[str] = Field(None, description="Formatted total budget")
+    
+    # Error information
+    error_count: int = Field(0, description="Number of errors encountered")
+    error_details: List[str] = Field(default_factory=list, description="Detailed error messages")
+    
+    # Timing information
+    processing_time: int = Field(0, description="Processing time in milliseconds")
+    processing_time_display: str = Field("0ms", description="Human-readable processing time")
+    
+    # Timestamps
+    uploaded_at: datetime = Field(..., description="Upload timestamp")
+    uploaded_at_display: str = Field(..., description="Formatted upload date/time")
+    uploaded_at_relative: str = Field(..., description="Relative time (e.g., '2 hours ago')")
+    
+    # User information (names only, no IDs)
+    uploaded_by_name: str = Field("Unknown User", description="Name of user who uploaded")
+    
+    # Processing notes and summary
+    processing_notes: Optional[str] = Field(None, description="Technical processing notes")
+    summary: str = Field("Upload processed", description="User-friendly summary of results")
 
     class Config:
         title = "AOP Upload History"
-        description = "Upload history record for AOP data"
+        description = "Streamlined upload history record with essential fields only"
 
 
 class AOPProjectMetadataResponse(BaseResponse):

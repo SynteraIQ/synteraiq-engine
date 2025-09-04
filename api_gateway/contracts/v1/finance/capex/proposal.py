@@ -542,8 +542,117 @@ class AttachmentUploadRequest(BaseRequest):
 # Response Contracts
 # ============================================================================
 
+class ProposalDetailResponse(BaseResponse):
+    """Streamlined UI-focused detailed proposal response"""
+    
+    # ========== Core Fields ==========
+    id: str  # String for UI consistency
+    proposal_no: str
+    name: str
+    description: str
+    justification: str
+    payback_roi: Optional[str] = None
+    notes_for_approval: Optional[str] = None
+    
+    # ========== Status & Priority ==========
+    status: str
+    status_semantic: str
+    status_label: str
+    priority: str
+    priority_label: str
+    priority_semantic: str
+    
+    # ========== Category & Budget ==========
+    category_label: str
+    is_budgeted: bool
+    fiscal_year_display: str
+    
+    # ========== Organization ==========
+    department_name: str
+    workspace_name: str
+    aop_project_name: Optional[str] = None
+    
+    # ========== Financial Display ==========
+    amount_display: str
+    capex_display: str
+    opex_display: str
+    total_cost_display: str
+    
+    # Cost breakdown for UI charts
+    cost_breakdown_display: Optional[Dict[str, Any]] = Field(
+        None,
+        description="UI-formatted cost breakdown"
+    )
+    
+    # ========== People ==========
+    requester_name: str
+    requester_email: str
+    requester_avatar: Optional[str] = None
+    
+    submitter_name: Optional[str] = None
+    submitter_email: Optional[str] = None
+    
+    approver_name: Optional[str] = None
+    approver_email: Optional[str] = None
+    approval_notes: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    
+    # ========== Dates ==========
+    created_at_display: str
+    created_at_relative: str
+    updated_at_display: str
+    updated_at_relative: str
+    
+    submitted_at_display: Optional[str] = None
+    submitted_at_relative: Optional[str] = None
+    
+    approved_at_display: Optional[str] = None
+    approved_at_relative: Optional[str] = None
+    
+    expected_completion_display: Optional[str] = None
+    
+    # ========== Workflow ==========
+    workflow_progress: float
+    workflow_status: str
+    workflow_status_semantic: str
+    current_step_name: Optional[str] = None
+    next_step_name: Optional[str] = None
+    workflow_steps: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Workflow steps for UI display"
+    )
+    
+    # ========== Attachments ==========
+    has_attachments: bool
+    attachment_count: int
+    attachments: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="Attachment list for UI"
+    )
+    
+    # ========== Actions ==========
+    available_actions: List[str] = Field(
+        default_factory=list,
+        description="Actions available to current user"
+    )
+    is_editable: bool
+    is_deletable: bool
+    is_submittable: bool
+    is_approvable: bool
+    
+    # ========== Metrics ==========
+    tat_display: Optional[str] = None
+    submission_count: int = 0
+    revision_count: int = 0
+    
+    # ========== Vendor Information ==========
+    vendor_name: Optional[str] = None
+    vendor_contact: Optional[str] = None
+    has_vendor_details: bool = False
+
+
 class ProposalResponse(TimestampedContract):
-    """Contract for proposal response data"""
+    """Legacy proposal response - kept for backward compatibility"""
     
     # Core Fields
     id: UUID = Field(
@@ -826,190 +935,133 @@ class ProposalResponse(TimestampedContract):
 
 
 class ProposalListItemResponse(BaseResponse):
-    """Contract for proposal list item with complete entity fields"""
+    """Streamlined UI-focused proposal list item response"""
     
-    # ========== Core Identification ==========
-    id: UUID
+    # ========== Core Fields ==========
+    id: str  # String for UI consistency
     proposal_no: str
     name: str
-    description: Optional[str] = Field(
-        None,
-        description="Detailed description of the proposal"
-    )
+    description: Optional[str] = None
     
-    # ========== Business Fields ==========
-    justification: Optional[str] = Field(
-        None,
-        description="Business justification for the expenditure"
-    )
-    
-    payback_roi: Optional[str] = Field(
-        None,
-        description="Payback period and ROI details"
-    )
-    
-    notes_for_approval: Optional[str] = Field(
-        None,
-        description="Special notes or instructions for approvers"
-    )
-    
-    # ========== Category and Status ==========
-    category: str
+    # ========== Status & Priority ==========
     status: str
+    status_semantic: str = Field(
+        ...,
+        description="Semantic status for UI styling (success, warning, error, info)"
+    )
+    status_label: str = Field(
+        ...,
+        description="Human-readable status label"
+    )
     priority: str
-    fiscal_year: Optional[int] = Field(
-        None,
-        description="Fiscal year for this proposal"
+    priority_label: str = Field(
+        ...,
+        description="Human-readable priority label"
+    )
+    priority_semantic: str = Field(
+        ...,
+        description="Semantic priority for UI styling (critical, high, medium, low)"
+    )
+    
+    # ========== Category & Budget ==========
+    category_label: str = Field(
+        ...,
+        description="Human-readable category (Budgeted/Unbudgeted)"
+    )
+    is_budgeted: bool
+    fiscal_year_display: str = Field(
+        ...,
+        description="Fiscal year display (e.g., 'FY25')"
     )
     
     # ========== Organization ==========
-    workspace_id: Optional[UUID] = None
+    department_name: str
     workspace_name: Optional[str] = None
-    department_id: Optional[UUID] = None
-    department: Optional[str] = Field(
-        None,
-        description="Department name"
-    )
-    
-    # ========== AOP Linkage ==========
-    aop_project_id: Optional[UUID] = None
     aop_project_name: Optional[str] = None
-    is_budgeted: bool
     
-    # ========== Financial Information ==========
-    amount: Decimal = Field(
+    # ========== Financial Display ==========
+    amount_display: str = Field(
         ...,
-        description="Total amount requested"
+        description="Formatted amount with currency (e.g., '₹50 Lacs')"
     )
-    
-    budget_base: Decimal = Field(
+    capex_display: str = Field(
         ...,
-        description="Budget in BASE CURRENCY"
+        description="Formatted CapEx amount"
     )
-    
-    base_currency: str = Field(
+    opex_display: str = Field(
         ...,
-        description="Account's base currency"
+        description="Formatted OpEx amount"
     )
-    
-    original_currency: str = Field(
+    total_cost_display: str = Field(
         ...,
-        description="Original request currency"
+        description="Formatted total cost"
     )
     
-    total_cost: Decimal = Field(
+    # ========== People ==========
+    requester_name: str = Field(
         ...,
-        description="Total cost in BASE CURRENCY"
+        description="Name of proposal creator"
     )
-    
-    # Separate CapEx and OpEx amounts
-    capex: Decimal = Field(
-        ...,
-        description="Total CapEx amount in BASE CURRENCY"
-    )
-    
-    opex: Decimal = Field(
-        ...,
-        description="Total OpEx amount in BASE CURRENCY"
-    )
-    
-    cost_breakdown: Optional[Dict[str, Any]] = Field(
-        None,
-        description="Detailed cost breakdown by type and fiscal year"
-    )
-    
-    # ========== Submission Information ==========
-    submitted_by: Optional[UUID] = None
     submitter_name: Optional[str] = None
-    submitted_at: Optional[datetime] = None
+    approver_name: Optional[str] = None
+    
+    # ========== Dates ==========
+    created_at_display: str = Field(
+        ...,
+        description="Formatted creation date"
+    )
+    created_at_relative: str = Field(
+        ...,
+        description="Relative time (e.g., '2 days ago')"
+    )
+    submitted_at_display: Optional[str] = None
+    approved_at_display: Optional[str] = None
+    
+    # ========== Workflow Progress ==========
+    workflow_progress: float = Field(
+        0.0,
+        description="Workflow completion percentage (0-100)"
+    )
+    workflow_status: str = Field(
+        "not_started",
+        description="Current workflow status"
+    )
+    current_step_name: Optional[str] = Field(
+        None,
+        description="Name of current workflow step"
+    )
+    
+    # ========== Metrics ==========
+    tat_display: Optional[str] = Field(
+        None,
+        description="Turn around time display (e.g., '5 days')"
+    )
     submission_count: int = Field(
         0,
-        description="Number of times proposal has been submitted"
+        description="Number of submissions"
     )
     
-    # ========== Requester (Creator) Information ==========
-    created_by: Optional[UUID] = None
-    requester_name: Optional[str] = Field(
-        None,
-        description="Name of the person who created/requested the proposal"
-    )
-    
-    # ========== Approval Information ==========
-    approved_by: Optional[UUID] = None
-    approver_name: Optional[str] = None
-    approved_at: Optional[datetime] = None
-    approval_notes: Optional[str] = Field(
-        None,
-        description="Notes from approver"
-    )
-    
-    rejection_reason: Optional[str] = Field(
-        None,
-        description="Reason for rejection if rejected"
-    )
-    
-    # ========== Workflow Information ==========
-    workflow_definition_id: Optional[UUID] = None
-    workflow_run_id: Optional[UUID] = None
-    workflow_state: Optional[Dict[str, Any]] = Field(
-        None,
-        description="Current workflow state and metadata"
-    )
-    
-    # Workflow Progress
-    current_step: Optional[int] = Field(
-        None,
-        description="Current step number in the workflow"
-    )
-    
-    total_steps: Optional[int] = Field(
-        None,
-        description="Total number of steps in the workflow"
-    )
-    
-    # ========== Lock Information ==========
-    is_locked: bool = Field(
+    # ========== Flags ==========
+    has_attachments: bool = Field(
         False,
-        description="Whether entity is locked for editing"
+        description="Has attachments"
     )
-    
-    unlocked: bool = Field(
-        True,
-        description="Whether the proposal is unlocked for editing (opposite of is_locked)"
-    )
-    
-    locked_at: Optional[datetime] = None
-    locked_by: Optional[UUID] = None
-    lock_reason: Optional[str] = None
-    
-    # ========== Metrics and Flags ==========
-    
-    # TAT (Turn Around Time)
-    tat: Optional[int] = Field(
-        None,
-        description="Turn Around Time in days since submission"
-    )
-    
-    # Additional flags
-    has_estimate: bool = Field(
-        False,
-        description="Whether proposal has a cost estimate"
-    )
-    
     attachment_count: int = Field(
         0,
         description="Number of attachments"
     )
-    
-    has_sow: bool = Field(
-        False,
-        description="Whether proposal has a Statement of Work attachment"
+    is_editable: bool = Field(
+        True,
+        description="Can be edited by current user"
     )
-    
-    # ========== Audit Fields ==========
-    created_at: datetime
-    updated_at: datetime
-    updated_by: Optional[UUID] = None
+    is_urgent: bool = Field(
+        False,
+        description="Marked as urgent"
+    )
+    has_notes: bool = Field(
+        False,
+        description="Has approval notes"
+    )
     
     class Config:
         title = "Proposal List Item"

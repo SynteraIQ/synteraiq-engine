@@ -2,19 +2,21 @@
 AOP Entity to Response Mapper
 
 Handles conversion between SQLAlchemy entities and Pydantic response models.
+Now extends BaseDisplayMapper for consistent UI formatting across the application.
 """
 
 import logging
-from typing import List
+from typing import List, Dict, Optional, Any
 from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
 from core_platform.entities.finance import AOPProject, AOPProjectYear, AOPUploadHistory
 from api_gateway.contracts.v1.finance.capex.aop import AOPProjectResponse, AOPUploadHistoryResponse
+from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
 
-class AOPMapper:
+class AOPMapper(BaseDisplayMapper):
     """Mapper for AOP entities to response models."""
     
     @staticmethod
@@ -88,8 +90,28 @@ class AOPMapper:
             'updated_at': year.updated_at
         }
     
-    @staticmethod
-    def to_project_response(project: AOPProject) -> AOPProjectResponse:
+    @classmethod
+    def get_status_semantic_for_project(cls, status: str) -> tuple:
+        """Get semantic status and label for projects."""
+        status_lower = status.lower()
+        
+        if status_lower in ['draft']:
+            return 'info', 'Draft'
+        elif status_lower in ['pending', 'review']:
+            return 'warning', 'Pending Review'
+        elif status_lower in ['approved', 'active']:
+            return 'success', 'Approved'
+        elif status_lower in ['work_in_progress', 'in_progress']:
+            return 'processing', 'In Progress'
+        elif status_lower in ['completed']:
+            return 'success', 'Completed'
+        elif status_lower in ['rejected', 'cancelled']:
+            return 'error', 'Rejected'
+        else:
+            return 'info', status.title()
+    
+    @classmethod
+    def to_project_response(cls, project: AOPProject) -> AOPProjectResponse:
         """
         Convert AOPProject entity to AOPProjectResponse.
         
@@ -125,6 +147,7 @@ class AOPMapper:
             'wbs_number': project.wbs_number,
             'covered_in_mytp': project.covered_in_mytp or False,
             'status': project.status or 'draft',
+            'fiscal_year': project.fiscal_year,
             'created_at': project.created_at,
             'updated_at': project.updated_at,
             'deleted_at': project.deleted_at,
@@ -271,27 +294,146 @@ class AOPMapper:
         return [AOPMapper.to_project_response(project) for project in projects]
     
     @staticmethod
-    def to_upload_history_response(entity: AOPUploadHistory) -> AOPUploadHistoryResponse:
+    def format_file_size(size_bytes: int) -> str:
+        """Format file size in human-readable format."""
+        if size_bytes == 0:
+            return "0B"
+        
+        import math
+        size_names = ["B", "KB", "MB", "GB", "TB"]
+        i = int(math.floor(math.log(size_bytes, 1024)))
+        p = math.pow(1024, i)
+        s = round(size_bytes / p, 2)
+        
+        if s == int(s):
+            s = int(s)
+        
+        return f"{s}{size_names[i]}"
+    
+    @staticmethod
+    def format_relative_time(dt) -> str:
+        """Format datetime as relative time."""
+        from datetime import datetime, timezone
+        
+        now = datetime.now(timezone.utc)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        
+        diff = now - dt
+        total_seconds = diff.total_seconds()
+        
+        if total_seconds < 60:
+            return "Just now"
+        elif total_seconds < 3600:
+            minutes = int(total_seconds // 60)
+            return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
+        elif total_seconds < 86400:
+            hours = int(total_seconds // 3600)
+            return f"{hours} hour{'s' if hours != 1 else ''} ago"
+        elif total_seconds < 2592000:  # 30 days
+            days = int(total_seconds // 86400)
+            return f"{days} day{'s' if days != 1 else ''} ago"
+        else:
+            months = int(total_seconds // 2592000)
+            return f"{months} month{'s' if months != 1 else ''} ago"
+    
+    @staticmethod
+    def format_display_date(dt) -> str:
+        """Format datetime for display."""
+        from datetime import timezone
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        
+        return dt.strftime("%b %d, %Y at %I:%M %p")
+    
+    @staticmethod
+    def get_fiscal_year_display(fiscal_year: str) -> str:
+        """Convert fiscal year to display format."""
+        try:
+            year = int(fiscal_year)
+            return f"FY {year-1}-{str(year)[2:]}"
+        except (ValueError, TypeError):
+            return f"FY {fiscal_year}"
+    
+    @staticmethod
+    def format_currency(amount: float, currency: str = "INR") -> str:
+        """Format currency amount with appropriate Indian units."""
+        if amount == 0:
+            return "₹0" if currency == "INR" else f"{currency} 0"
+        
+        abs_amount = abs(amount)
+        sign = "-" if amount < 0 else ""
+        
+        if abs_amount >= 10000000:  # 1 Crore or more
+            formatted = f"{abs_amount / 10000000:.1f} Cr".rstrip('0').rstrip('.')
+        elif abs_amount >= 100000:  # 1 Lac or more
+            formatted = f"{abs_amount / 100000:.1f} L".rstrip('0').rstrip('.')
+        elif abs_amount >= 1000:  # 1 Thousand or more
+            formatted = f"{abs_amount / 1000:.1f}K".rstrip('0').rstrip('.')
+        else:
+            formatted = f"{abs_amount:,.0f}"
+        
+        currency_symbol = "₹" if currency == "INR" else f"{currency} "
+        return f"{sign}{currency_symbol}{formatted}"
+    
+    @staticmethod
+    def format_processing_time(milliseconds: int) -> str:
+        """Format processing time in human-readable format."""
+        if milliseconds < 1000:
+            return f"{milliseconds}ms"
+        
+        seconds = milliseconds / 1000.0
+        if seconds < 60:
+            return f"{seconds:.1f}s"
+        
+        minutes = int(seconds // 60)
+        remaining_seconds = seconds % 60
+        if remaining_seconds < 1:
+            return f"{minutes}m"
+        else:
+            return f"{minutes}m {remaining_seconds:.0f}s"
+    
+    @staticmethod
+    def get_aop_status_semantic(status: str, has_errors: bool, success_rate: float) -> tuple:
+        """Get semantic status information for UI styling."""
+        status_lower = status.lower()
+        
+        if status_lower in ['processing']:
+            return 'info', 'Processing'
+        elif status_lower in ['failed']:
+            return 'error', 'Failed'
+        elif status_lower in ['success', 'completed'] and not has_errors and success_rate >= 100:
+            return 'success', 'Success'
+        elif status_lower in ['partial', 'success'] and (has_errors or success_rate < 100):
+            return 'warning', 'Partial Success'
+        else:
+            return 'success', 'Complete'
+    
+    @classmethod
+    def to_upload_history_response(cls, entity: AOPUploadHistory, 
+                                  user_lookup: Optional[Dict[str, str]] = None) -> AOPUploadHistoryResponse:
         """
-        Convert AOPUploadHistory entity to response model.
+        📋 Convert AOPUploadHistory entity to streamlined response model.
+        
+        Only includes essential fields for a clean, focused response.
         
         Args:
             entity: AOPUploadHistory entity instance
+            user_lookup: Dict mapping user IDs to display names
             
         Returns:
-            AOPUploadHistoryResponse instance
+            AOPUploadHistoryResponse instance with only essential fields
         """
-        # Map status to frontend expected values
-        status_map = {
-            'SUCCESS': 'active',
-            'PROCESSING': 'processing',
-            'FAILED': 'failed'
-        }
-        
-        # Calculate total projects
+        # Calculate totals
         total_projects = entity.projects_created + entity.projects_updated + entity.projects_skipped
         
-        # Extract fiscal year from processing notes if available
+        # Calculate success rate
+        success_rate = 0.0
+        if total_projects > 0:
+            successful = entity.projects_created + entity.projects_updated
+            success_rate = (successful / total_projects) * 100
+        
+        # Extract fiscal year (default to current if not specified)
         fiscal_year = "2025"  # Default
         if entity.processing_notes and "FY:" in entity.processing_notes:
             try:
@@ -303,38 +445,80 @@ class AOPMapper:
             except:
                 pass
         
-        # Calculate processing time
-        processing_time_ms = 0
-        if entity.processed_at and entity.uploaded_at:
-            processing_time_ms = int((entity.processed_at - entity.uploaded_at).total_seconds() * 1000)
+        # Get status semantic
+        has_errors = getattr(entity, 'error_count', 0) > 0
+        status_semantic, _ = cls.get_aop_status_semantic(entity.status, has_errors, success_rate)
         
-        # Format file size
-        if entity.file_size:
-            if entity.file_size > 1024 * 1024:
-                size = f"{entity.file_size / (1024*1024):.2f} MB"
-            else:
-                size = f"{entity.file_size / 1024:.1f} KB"
+        # Generate appropriate summary
+        if entity.status.upper() == 'PROCESSING':
+            summary = f'Processing {total_projects} projects...'
+        elif entity.status.upper() == 'FAILED':
+            error_count = getattr(entity, 'error_count', 0)
+            summary = f'Upload failed with {error_count} errors'
         else:
-            size = "Unknown"
+            summary = f"{total_projects} projects processed"
+            if has_errors:
+                summary += f" with {getattr(entity, 'error_count', 0)} errors"
+            else:
+                summary += " successfully"
         
+        # Format timestamps
+        uploaded_at = getattr(entity, 'uploaded_at', entity.created_at)
+        
+        # Get user display name
+        uploaded_by_id = str(entity.uploaded_by) if hasattr(entity, 'uploaded_by') and entity.uploaded_by else str(entity.created_by)
+        uploaded_by_name = "Unknown User"
+        if user_lookup and uploaded_by_id in user_lookup:
+            uploaded_by_name = user_lookup[uploaded_by_id]
+        
+        # Create streamlined response
         return AOPUploadHistoryResponse(
+            # Core identification
             id=str(entity.id),
-            fileName=entity.filename,
-            fiscalYear=fiscal_year,
-            uploadDate=entity.uploaded_at.isoformat() if entity.uploaded_at else entity.created_at.isoformat(),
-            uploadedBy=str(entity.uploaded_by),
-            size=size,
-            status=status_map.get(entity.status, 'active'),
-            version=1,  # Version tracking will be added later
-            versionNote=entity.processing_notes[:100] if entity.processing_notes else None,
-            projectCount=total_projects,
-            projectsCreated=entity.projects_created,
-            projectsUpdated=entity.projects_updated,
-            projectsSkipped=entity.projects_skipped,
-            totalRows=total_projects,  # Using project count as total rows for now
-            totalBudget="0",  # Would need to calculate from projects
-            departments=[],  # Could extract from projects if needed
-            errors=entity.error_details[:5] if entity.error_details else [],
-            processingTime=processing_time_ms,
-            uploadedAt=entity.uploaded_at.isoformat() if entity.uploaded_at else entity.created_at.isoformat()
+            
+            # File information
+            filename=entity.filename,
+            file_size=entity.file_size,
+            file_size_display=cls.format_file_size(entity.file_size),
+            
+            # Upload metadata
+            fiscal_year=fiscal_year,
+            fiscal_year_display=cls.get_fiscal_year_display(fiscal_year),
+            
+            # Processing statistics
+            projects_created=entity.projects_created,
+            projects_updated=entity.projects_updated,
+            projects_skipped=entity.projects_skipped,
+            project_count=total_projects,
+            
+            # Status information
+            status=entity.status,
+            status_semantic=status_semantic,
+            success_rate=success_rate,
+            success_rate_display=f"{success_rate:.0f}%",
+            
+            
+            # Budget summary (optional)
+            total_budget=None,  # TODO: Calculate if needed
+            total_budget_display=None,
+            
+            # Error information
+            error_count=getattr(entity, 'error_count', 0),
+            error_details=entity.error_details[:5] if entity.error_details else [],
+            
+            # Timing information
+            processing_time=getattr(entity, 'processing_time', 0),
+            processing_time_display=cls.format_processing_time(getattr(entity, 'processing_time', 0)),
+            
+            # Timestamps
+            uploaded_at=uploaded_at,
+            uploaded_at_display=cls.format_display_date(uploaded_at),
+            uploaded_at_relative=cls.format_relative_time(uploaded_at),
+            
+            # User information
+            uploaded_by_name=uploaded_by_name,
+            
+            # Processing notes and summary
+            processing_notes=entity.processing_notes,
+            summary=summary
         )
