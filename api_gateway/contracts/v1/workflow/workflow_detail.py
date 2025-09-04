@@ -55,12 +55,23 @@ class WorkflowStepDetail(BaseModel):
     timeout_hours: Optional[int] = Field(None, description="Timeout in hours")
     days_pending: int = Field(0, description="Days since step started/assigned")
     
-    # Timestamps
+    # Timestamps - Raw values
     started_at: Optional[datetime] = Field(None, description="When step started")
     completed_at: Optional[datetime] = Field(None, description="When step completed")
     
+    # Timestamps - Formatted display values
+    started_at_display: Optional[str] = Field(None, description="Formatted start date")
+    started_at_relative: Optional[str] = Field(None, description="Relative start time")
+    completed_at_display: Optional[str] = Field(None, description="Formatted completion date")
+    completed_at_relative: Optional[str] = Field(None, description="Relative completion time")
+    assigned_on_display: Optional[str] = Field(None, description="Formatted assignment date")
+    assigned_on_relative: Optional[str] = Field(None, description="Relative assignment time")
+    due_date_display: Optional[str] = Field(None, description="Formatted due date")
+    due_date_relative: Optional[str] = Field(None, description="Relative due time")
+    
     # Business context
     amount_threshold: Optional[float] = Field(None, description="Amount threshold for this step")
+    amount_threshold_display: Optional[str] = Field(None, description="Formatted amount threshold")
     
     # User permissions
     can_approve: bool = Field(False, description="Can current user approve")
@@ -132,10 +143,21 @@ class WorkflowDetailResponse(BaseModel):
     completed_steps: int = Field(..., description="Number of completed steps")
     progress_percentage: float = Field(..., description="Progress percentage (0-100)")
     
-    # Timestamps
+    # Timestamps - Raw values
     started_at: datetime = Field(..., description="When workflow started")
     completed_at: Optional[datetime] = Field(None, description="When workflow completed")
     updated_at: datetime = Field(..., description="Last update time")
+    
+    # Timestamps - Formatted display values
+    started_at_display: str = Field(..., description="Formatted start date (DD/MM/YYYY)")
+    started_at_relative: str = Field(..., description="Relative start time (e.g., '2 hours ago')")
+    completed_at_display: Optional[str] = Field(None, description="Formatted completion date")
+    completed_at_relative: Optional[str] = Field(None, description="Relative completion time")
+    updated_at_display: str = Field(..., description="Formatted last update date")
+    updated_at_relative: str = Field(..., description="Relative last update time")
+    
+    # Progress display
+    progress_display: str = Field(..., description="Formatted progress (e.g., '2 of 4 steps')")
     
     # Steps Array - Simplified Structure
     steps: List[WorkflowStepDetail] = Field(..., description="List of workflow steps")

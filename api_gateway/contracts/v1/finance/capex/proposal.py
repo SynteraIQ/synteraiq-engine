@@ -1015,10 +1015,29 @@ class ProposalListItemResponse(BaseResponse):
     workspace_name: Optional[str] = None
     aop_project_name: Optional[str] = None
     
-    # ========== Financial Display ==========
+    # ========== Financial Data ==========
+    # Raw values for calculations/sorting
+    amount: float = Field(
+        ...,
+        description="Raw amount value"
+    )
+    total_capex: float = Field(
+        ...,
+        description="Raw CapEx value"
+    )
+    total_opex: float = Field(
+        ...,
+        description="Raw OpEx value"  
+    )
+    
+    # Formatted display values
     amount_display: str = Field(
         ...,
-        description="Formatted amount with currency (e.g., '₹50 Lacs')"
+        description="Formatted amount with currency (e.g., '₹30.0 L')"
+    )
+    amount_display_full: str = Field(
+        ...,
+        description="Full formatted amount (e.g., '₹30,00,000')"
     )
     capex_display: str = Field(
         ...,
@@ -1042,20 +1061,53 @@ class ProposalListItemResponse(BaseResponse):
     approver_name: Optional[str] = None
     
     # ========== Dates ==========
+    # Raw timestamps (ISO format)
+    created_at: datetime = Field(
+        ...,
+        description="Creation timestamp (ISO format)"
+    )
+    updated_at: datetime = Field(
+        ...,
+        description="Last update timestamp (ISO format)"
+    )
+    submitted_at: Optional[datetime] = Field(
+        None,
+        description="Submission timestamp (ISO format)"
+    )
+    approved_at: Optional[datetime] = Field(
+        None,
+        description="Approval timestamp (ISO format)"
+    )
+    
+    # Formatted display values
     created_at_display: str = Field(
         ...,
-        description="Formatted creation date"
+        description="Formatted creation date (DD/MM/YYYY)"
     )
     created_at_relative: str = Field(
         ...,
         description="Relative time (e.g., '2 days ago')"
     )
+    updated_at_display: str = Field(
+        ...,
+        description="Formatted update date (DD/MM/YYYY)"
+    )
+    updated_at_relative: str = Field(
+        ...,
+        description="Relative time since update"
+    )
     submitted_at_display: Optional[str] = None
+    submitted_at_relative: Optional[str] = None
     approved_at_display: Optional[str] = None
+    approved_at_relative: Optional[str] = None
     
     # ========== Workflow Progress ==========
     workflow_progress: float = Field(
         0.0,
+        description="Raw progress value (0-100)"
+    )
+    workflow_progress_display: str = Field(
+        "0%",
         description="Workflow completion percentage (0-100)"
     )
     workflow_status: str = Field(

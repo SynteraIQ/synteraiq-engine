@@ -2,18 +2,19 @@
 CapEx Proposal Entity to Response Mapper
 
 Handles conversion between CapExProposal entity and response models.
-Ensures ALL computed properties are included.
+Ensures ALL computed properties are included with dual value pattern.
 """
 
 from typing import List, Optional, Dict, Any
 from decimal import Decimal
+from datetime import datetime
 
 from core_platform.entities.finance.capex import CapExProposal
 from api_gateway.contracts.v1.finance.capex.proposal import ProposalResponse, ProposalListItemResponse
-from api_gateway.mappers.base import BaseMapper
+from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
 
-class CapExProposalMapper(BaseMapper):
+class CapExProposalMapper(BaseDisplayMapper):
     """
     Mapper for CapExProposal entities to response models.
     
@@ -149,97 +150,101 @@ class CapExProposalMapper(BaseMapper):
     @staticmethod
     def to_list_item_response(enriched_data: Dict[str, Any]) -> ProposalListItemResponse:
         """
-        Convert enriched proposal data to ProposalListItemResponse with ALL entity fields.
+        Convert enriched proposal data to ProposalListItemResponse with dual value pattern.
+        Includes both raw values and formatted display values.
         
         Args:
-            enriched_data: Dict[str, Any]ionary with enriched proposal data from service
+            enriched_data: Dictionary with enriched proposal data from service
             
         Returns:
-            ProposalListItemResponse instance with complete entity data
+            ProposalListItemResponse instance with raw and display values
         """
         proposal = enriched_data['proposal']
         workflow_progress = enriched_data.get('workflow_progress') or {}
         
+        # Extract amounts for formatting
+        amount = float(proposal.amount) if proposal.amount else 0.0
+        capex_amount = float(enriched_data.get('capex_amount', amount))
+        opex_amount = float(enriched_data.get('opex_amount', 0))
+        
+        # Get workflow progress percentage
+        workflow_percentage = workflow_progress.get('progress_percentage', 0) if workflow_progress else 0
+        
+        # Determine status semantics
+        status_semantic = CapExProposalMapper.get_status_semantic(proposal.status)
+        priority_semantic = 'high' if proposal.priority == 'high' else 'medium' if proposal.priority == 'medium' else 'low'
+        
         return ProposalListItemResponse(
             # Core Identification
-            id=proposal.id,
+            id=str(proposal.id),
             proposal_no=proposal.proposal_no,
             name=proposal.name,
             description=proposal.description if hasattr(proposal, 'description') else None,
             
-            # Business Fields
-            justification=proposal.justification if hasattr(proposal, 'justification') else None,
-            payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
-            notes_for_approval=proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') else None,
-            
-            # Category and Status
-            category=proposal.category,
+            # Status & Priority with semantics
             status=proposal.status,
+            status_semantic=status_semantic,
+            status_label=CapExProposalMapper.get_status_label(proposal.status),
             priority=proposal.priority,
-            fiscal_year=proposal.fiscal_year if hasattr(proposal, 'fiscal_year') else None,
+            priority_label=CapExProposalMapper.get_status_label(proposal.priority),
+            priority_semantic=priority_semantic,
+            
+            # Category & Budget
+            category_label='Budgeted' if proposal.category == 'budgeted' else 'Unbudgeted',
+            is_budgeted=proposal.category == 'budgeted',
+            fiscal_year_display=CapExProposalMapper.get_fiscal_year_display(proposal.fiscal_year),
             
             # Organization
-            workspace_id=proposal.workspace_id if hasattr(proposal, 'workspace_id') else None,
+            department_name=enriched_data.get('department_name', ''),
             workspace_name=enriched_data.get('workspace_name'),
-            department_id=proposal.department_id if hasattr(proposal, 'department_id') else None,
-            department=enriched_data.get('department_name'),
-            
-            # AOP Linkage
-            aop_project_id=proposal.aop_project_id,
             aop_project_name=enriched_data.get('aop_project_name'),
-            is_budgeted=proposal.category == 'budgeted',
             
-            # Financial Information
-            amount=proposal.amount,
-            budget_base=proposal.amount,
-            base_currency='INR',  # TODO: Get from account config
-            original_currency='INR',  # Single currency for MVP
-            total_cost=proposal.amount,
-            capex=Decimal(str(enriched_data.get('capex_amount', proposal.amount))),
-            opex=Decimal(str(enriched_data.get('opex_amount', 0))),
-            cost_breakdown=CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown) if hasattr(proposal, 'cost_breakdown') else None,
+            # Financial Data - Raw values for calculations
+            amount=amount,
+            total_capex=capex_amount,
+            total_opex=opex_amount,
             
-            # Submission Information
-            submitted_by=proposal.submitted_by if hasattr(proposal, 'submitted_by') else None,
+            # Financial Display - Formatted values
+            amount_display=CapExProposalMapper.format_currency(amount),
+            amount_display_full=CapExProposalMapper.format_currency_full(amount),
+            capex_display=CapExProposalMapper.format_currency(capex_amount),
+            opex_display=CapExProposalMapper.format_currency(opex_amount),
+            total_cost_display=CapExProposalMapper.format_currency(amount),  # Total cost same as amount for now
+            
+            # Workflow Progress
+            workflow_progress=workflow_percentage,
+            workflow_progress_display=CapExProposalMapper.format_percentage(workflow_percentage),
+            workflow_status=workflow_progress.get('status', 'not_started') if workflow_progress else 'not_started',
+            current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
+            
+            # People
             submitter_name=enriched_data.get('submitter_name'),
-            submitted_at=proposal.submitted_at if hasattr(proposal, 'submitted_at') else None,
-            submission_count=proposal.submission_count if hasattr(proposal, 'submission_count') else 0,
-            
-            # Requester Information
-            created_by=proposal.created_by if hasattr(proposal, 'created_by') else None,
-            requester_name=enriched_data.get('requester_name'),
-            
-            # Approval Information
-            approved_by=proposal.approved_by if hasattr(proposal, 'approved_by') else None,
             approver_name=enriched_data.get('approver_name'),
-            approved_at=proposal.approved_at if hasattr(proposal, 'approved_at') else None,
-            approval_notes=proposal.approval_notes if hasattr(proposal, 'approval_notes') else None,
-            rejection_reason=proposal.rejection_reason if hasattr(proposal, 'rejection_reason') else None,
+            requester_name=enriched_data.get('submitter_name'),  # Requester is the submitter
             
-            # Workflow Information
-            workflow_definition_id=proposal.workflow_definition_id if hasattr(proposal, 'workflow_definition_id') else None,
-            workflow_run_id=proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else None,
-            workflow_state=proposal.workflow_state if hasattr(proposal, 'workflow_state') else None,
-            current_step=workflow_progress.get('completed_steps') + 1 if workflow_progress and workflow_progress.get('completed_steps') is not None else None,
-            total_steps=workflow_progress.get('total_steps') if workflow_progress else None,
-            
-            # Lock Information
-            is_locked=proposal.is_locked if hasattr(proposal, 'is_locked') else False,
-            unlocked=not proposal.is_locked if hasattr(proposal, 'is_locked') else True,
-            locked_at=proposal.locked_at if hasattr(proposal, 'locked_at') else None,
-            locked_by=proposal.locked_by if hasattr(proposal, 'locked_by') else None,
-            lock_reason=proposal.lock_reason if hasattr(proposal, 'lock_reason') else None,
-            
-            # Metrics and Flags
-            tat=enriched_data.get('tat_days'),
-            has_estimate=proposal.amount > 0,
-            attachment_count=enriched_data.get('attachment_count', 0),
-            has_sow=enriched_data.get('has_sow', False),
-            
-            # Audit Fields
+            # Dates - Raw timestamps (ISO format)
             created_at=proposal.created_at,
             updated_at=proposal.updated_at,
-            updated_by=proposal.updated_by if hasattr(proposal, 'updated_by') else None
+            submitted_at=proposal.submitted_at if hasattr(proposal, 'submitted_at') else None,
+            approved_at=proposal.approved_at if hasattr(proposal, 'approved_at') else None,
+            
+            # Dates - Formatted display values  
+            created_at_display=CapExProposalMapper.format_date_only(proposal.created_at),
+            created_at_relative=CapExProposalMapper.format_relative_time(proposal.created_at),
+            updated_at_display=CapExProposalMapper.format_date_only(proposal.updated_at),
+            updated_at_relative=CapExProposalMapper.format_relative_time(proposal.updated_at),
+            submitted_at_display=CapExProposalMapper.format_date_only(proposal.submitted_at) if proposal.submitted_at else None,
+            submitted_at_relative=CapExProposalMapper.format_relative_time(proposal.submitted_at) if proposal.submitted_at else None,
+            approved_at_display=CapExProposalMapper.format_date_only(proposal.approved_at) if proposal.approved_at else None,
+            approved_at_relative=CapExProposalMapper.format_relative_time(proposal.approved_at) if proposal.approved_at else None,
+            
+            # Additional flags
+            has_attachments=enriched_data.get('attachment_count', 0) > 0,
+            has_workflow=bool(proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else False),
+            is_urgent=proposal.priority == 'high',
+            can_edit=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
+            can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
+            can_approve=False  # Will be determined by user permissions
         )
     
     @staticmethod

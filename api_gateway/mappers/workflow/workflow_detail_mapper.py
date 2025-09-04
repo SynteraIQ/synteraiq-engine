@@ -86,7 +86,7 @@ class WorkflowDetailMapper(BaseDisplayMapper):
         
         # Extract and format amount
         amount = float(context.get('amount', 0))
-        amount_display = WorkflowDetailMapper._format_amount(amount)
+        amount_display = WorkflowDetailMapper.format_currency(amount)  # Use base mapper method
         
         # Extract priority and category
         priority = context.get('priority', 'medium')
@@ -177,10 +177,21 @@ class WorkflowDetailMapper(BaseDisplayMapper):
             completed_steps=completed_count,
             progress_percentage=progress_percentage,
             
-            # Timestamps
+            # Timestamps - Raw values
             started_at=workflow_run.get('started_at', datetime.utcnow()),
             completed_at=workflow_run.get('completed_at'),
             updated_at=workflow_run.get('updated_at', datetime.utcnow()),
+            
+            # Timestamps - Formatted display values
+            started_at_display=WorkflowDetailMapper.format_date_only(workflow_run.get('started_at')),
+            started_at_relative=WorkflowDetailMapper.format_relative_time(workflow_run.get('started_at')),
+            completed_at_display=WorkflowDetailMapper.format_date_only(workflow_run.get('completed_at')) if workflow_run.get('completed_at') else None,
+            completed_at_relative=WorkflowDetailMapper.format_relative_time(workflow_run.get('completed_at')) if workflow_run.get('completed_at') else None,
+            updated_at_display=WorkflowDetailMapper.format_date_only(workflow_run.get('updated_at')),
+            updated_at_relative=WorkflowDetailMapper.format_relative_time(workflow_run.get('updated_at')),
+            
+            # Progress display
+            progress_display=f"{completed_count} of {total_steps} steps",
             
             # Steps Array
             steps=processed_steps
@@ -284,12 +295,23 @@ class WorkflowDetailMapper(BaseDisplayMapper):
             timeout_hours=step_config.get('timeout_hours'),
             days_pending=days_pending,
             
-            # Timestamps
+            # Timestamps - Raw values
             started_at=WorkflowDetailMapper._parse_datetime(step.get('started_at')),
             completed_at=WorkflowDetailMapper._parse_datetime(step.get('completed_at')),
             
+            # Timestamps - Formatted display values
+            started_at_display=WorkflowDetailMapper.format_date_only(step.get('started_at')) if step.get('started_at') else None,
+            started_at_relative=WorkflowDetailMapper.format_relative_time(step.get('started_at')) if step.get('started_at') else None,
+            completed_at_display=WorkflowDetailMapper.format_date_only(step.get('completed_at')) if step.get('completed_at') else None,
+            completed_at_relative=WorkflowDetailMapper.format_relative_time(step.get('completed_at')) if step.get('completed_at') else None,
+            assigned_on_display=WorkflowDetailMapper.format_date_only(WorkflowDetailMapper._parse_datetime(step_context.get('assigned_on'))) if step_context.get('assigned_on') else None,
+            assigned_on_relative=WorkflowDetailMapper.format_relative_time(WorkflowDetailMapper._parse_datetime(step_context.get('assigned_on'))) if step_context.get('assigned_on') else None,
+            due_date_display=WorkflowDetailMapper.format_date_only(step_context.get('due_date')) if step_context.get('due_date') else None,
+            due_date_relative=WorkflowDetailMapper.format_relative_time(step_context.get('due_date')) if step_context.get('due_date') else None,
+            
             # Business context
             amount_threshold=float(step_context.get('amount', 0)) if step_context.get('amount') else None,
+            amount_threshold_display=WorkflowDetailMapper.format_currency(float(step_context.get('amount', 0))) if step_context.get('amount') else None,
             
             # Permissions
             can_approve=can_approve,
@@ -301,16 +323,6 @@ class WorkflowDetailMapper(BaseDisplayMapper):
             error_message=step.get('error_message'),
             retry_count=step.get('retry_count', 0)
         )
-    
-    @staticmethod
-    def _format_amount(amount: float) -> str:
-        """Format amount in Indian currency notation."""
-        if amount >= 10000000:  # Crores
-            return f"₹{amount/10000000:.1f} Cr"
-        elif amount >= 100000:  # Lacs
-            return f"₹{amount/100000:.1f} L"
-        else:
-            return f"₹{amount:,.0f}"
     
     @staticmethod
     def _parse_datetime(dt_value: Any) -> Optional[datetime]:
