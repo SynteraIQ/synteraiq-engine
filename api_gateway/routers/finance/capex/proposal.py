@@ -264,7 +264,7 @@ async def search_proposals_get(
             "pagination": {
                 "page": service_result.data.get("page", 1),
                 "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total", 0),
+                "total": service_result.data.get("total_count", 0),
                 "total_pages": service_result.data.get("total_pages", 1)
             },
             "search": {
@@ -333,7 +333,7 @@ async def search_proposals(
             "pagination": {
                 "page": service_result.data.get("page", 1),
                 "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total", 0),
+                "total": service_result.data.get("total_count", 0),
                 "total_pages": service_result.data.get("total_pages", 1)
             },
             "search": {
