@@ -53,11 +53,21 @@ def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
     
     # Check if it's already enriched data (dict with 'proposal' key) or raw entity
     if isinstance(entity, dict) and 'proposal' in entity:
-        # Already enriched from service
+        # Already enriched from service - use directly
         response = CapExProposalMapper.to_list_item_response(entity)
     else:
-        # Raw entity - use to_response for consistent transformation
-        response = CapExProposalMapper.to_response(entity)
+        # Raw entity - need to create enriched data structure for dual value pattern
+        # Create minimal enriched data structure that to_list_item_response expects
+        enriched_data = {
+            'proposal': entity,
+            'department_name': getattr(entity, 'department_entity', {}).get('name', '') if hasattr(entity, 'department_entity') and entity.department_entity else '',
+            'workspace_name': getattr(entity, 'workspace_name', None),  # Try to get from entity
+            'aop_project_name': None,  # Search service should provide this
+            'workflow_progress': None,  # Search service should provide this
+            'submitter_name': '',  # Default empty string for requester_name
+            'approver_name': None   # Default for approver_name
+        }
+        response = CapExProposalMapper.to_list_item_response(enriched_data)
     
     # Convert to dict if it's a Pydantic model
     if hasattr(response, 'model_dump'):
@@ -253,25 +263,37 @@ async def search_proposals_get(
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
     
-    # Transform results using common helper
+    # Transform results using common helper for consistency
     items = transform_proposal_entities_to_response(service_result.data.get("items", []))
     
-    # Build response with metadata
+    # Use standardized PaginationMeta like list endpoint
+    total = service_result.data.get("total_count", 0)
+    pagination_meta = PaginationMeta.from_request(
+        page=service_result.data.get("page", 1),
+        page_size=service_result.data.get("page_size", 20),
+        total=total
+    )
+    
+    # Build filters applied dict for transparency
+    filters_applied = {}
+    if search:
+        filters_applied["search"] = search
+    # Add all non-empty filters from search_req
+    for key, value in search_req.filters.items():
+        if value is not None and value != {}:
+            filters_applied[key] = value
+    
+    # Include filters in meta if any were applied
+    meta_dict = {
+        "pagination": pagination_meta.model_dump()
+    }
+    if filters_applied:
+        meta_dict["filters_applied"] = filters_applied
+    
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} proposals matching search criteria",
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total_count", 0),
-                "total_pages": service_result.data.get("total_pages", 1)
-            },
-            "search": {
-                "term": search,
-                "filters": search_req.filters
-            }
-        }
+        meta=meta_dict
     )
 
 
@@ -322,25 +344,39 @@ async def search_proposals(
             code=service_result.errors[0] if service_result.errors else "SEARCH_ERROR"
         )
     
-    # Transform results using common helper
+    # Transform results using common helper for consistency
     items = transform_proposal_entities_to_response(service_result.data.get("items", []))
     
-    # Build response with metadata
+    # Use standardized PaginationMeta like list endpoint
+    total = service_result.data.get("total_count", 0)
+    pagination_meta = PaginationMeta.from_request(
+        page=service_result.data.get("page", 1),
+        page_size=service_result.data.get("page_size", 20),
+        total=total
+    )
+    
+    # Build filters applied dict for transparency
+    filters_applied = {}
+    search_term = search_request.get("search_term")
+    if search_term:
+        filters_applied["search"] = search_term
+    # Add all non-empty filters from search_request
+    search_filters = search_request.get("filters", {})
+    for key, value in search_filters.items():
+        if value is not None and value != {}:
+            filters_applied[key] = value
+    
+    # Include filters in meta if any were applied
+    meta_dict = {
+        "pagination": pagination_meta.model_dump()
+    }
+    if filters_applied:
+        meta_dict["filters_applied"] = filters_applied
+    
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} proposals matching search criteria",
-        meta={
-            "pagination": {
-                "page": service_result.data.get("page", 1),
-                "page_size": service_result.data.get("page_size", 20),
-                "total": service_result.data.get("total_count", 0),
-                "total_pages": service_result.data.get("total_pages", 1)
-            },
-            "search": {
-                "term": search_request.get("search_term"),
-                "filters": search_request.get("filters", {})
-            }
-        }
+        meta=meta_dict
     )
 
 
