@@ -1503,4 +1503,253 @@ class WorkflowExecutionService:
             include_steps=include_steps
         )
     
+    async def get_workflow_detail(
+        self,
+        run_id: UUID,
+        account_id: UUID,
+        current_user_id: Optional[UUID] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get workflow run detail with flattened, UI-friendly data.
+        
+        Args:
+            run_id: The workflow run ID
+            account_id: Account ID for tenant isolation
+            current_user_id: Current user ID for permissions
+            
+        Returns:
+            ServiceResult containing flattened workflow detail
+        """
+        try:
+            from sqlalchemy import select
+            from core_platform.entities.core.user import User
+            from core_platform.entities.core.workspace import Workspace
+            from core_platform.entities.core.department import Department
+            from api_gateway.mappers.workflow.workflow_detail_mapper import WorkflowDetailMapper
+            
+            # Get the workflow run with steps
+            workflow_run = await self.get_workflow_run_by_id(run_id)
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=[f"No workflow run with ID {run_id}"],
+                    metadata={"run_id": str(run_id)}
+                )
+            
+            # Tenant isolation check
+            if workflow_run.account_id != account_id:
+                return ServiceResult.error_result(
+                    message="Workflow run not found",
+                    errors=["ACCESS_DENIED"],
+                    metadata={"run_id": str(run_id)}
+                )
+            
+            # Get all steps for the workflow
+            steps = await self.get_steps_for_run(run_id)
+            
+            # Collect all user IDs we need to resolve
+            user_ids = set()
+            
+            # Add started_by user
+            if workflow_run.started_by:
+                user_ids.add(workflow_run.started_by)
+            
+            # Add submitter from context
+            if workflow_run.context and workflow_run.context.get('submitter_id'):
+                submitter_id = workflow_run.context.get('submitter_id')
+                if isinstance(submitter_id, str):
+                    try:
+                        user_ids.add(UUID(submitter_id))
+                    except:
+                        pass
+                elif isinstance(submitter_id, UUID):
+                    user_ids.add(submitter_id)
+            
+            # Add users from steps
+            for step in steps:
+                # StepRun uses actor_id for the user who performed the action
+                if hasattr(step, 'actor_id') and step.actor_id:
+                    user_ids.add(step.actor_id)
+                
+                # Check context for assigned users
+                if hasattr(step, 'context') and step.context:
+                    assigned_to_list = step.context.get('assigned_to', [])
+                    if isinstance(assigned_to_list, list):
+                        for user_id in assigned_to_list:
+                            if isinstance(user_id, str):
+                                try:
+                                    user_ids.add(UUID(user_id))
+                                except:
+                                    pass
+                            elif isinstance(user_id, UUID):
+                                user_ids.add(user_id)
+                    
+                    # Also check for completed_by in context
+                    if step.context.get('completed_by'):
+                        completed_by = step.context.get('completed_by')
+                        if isinstance(completed_by, str):
+                            try:
+                                user_ids.add(UUID(completed_by))
+                            except:
+                                pass
+                        elif isinstance(completed_by, UUID):
+                            user_ids.add(completed_by)
+            
+            # Batch fetch all users
+            users_map = {}
+            if user_ids:
+                stmt = select(User).where(User.id.in_(list(user_ids)))
+                result = await self.session.execute(stmt)
+                users = result.scalars().all()
+                
+                for user in users:
+                    users_map[str(user.id)] = {
+                        'name': f"{user.first_name or ''} {user.last_name or ''}".strip() or "Unknown",
+                        'email': user.email
+                    }
+            
+            # Get workspace and department info
+            workspace_info = {}
+            if workflow_run.workspace_id:
+                stmt = select(Workspace).where(Workspace.id == workflow_run.workspace_id)
+                result = await self.session.execute(stmt)
+                workspace = result.scalar_one_or_none()
+                
+                if workspace:
+                    workspace_info['workspace_name'] = workspace.name
+            
+            # Get departments for the user who started the workflow
+            department_ids = []
+            department_names = []
+            if workflow_run.started_by:
+                # Try to get user's departments from UserDepartment relationship
+                try:
+                    from core_platform.entities.core.user_department import UserDepartment
+                    stmt = select(UserDepartment, Department).join(
+                        Department, UserDepartment.department_id == Department.id
+                    ).where(
+                        UserDepartment.user_id == workflow_run.started_by,
+                        UserDepartment.is_active == True
+                    )
+                    result = await self.session.execute(stmt)
+                    user_departments = result.all()
+                    
+                    for user_dept, dept in user_departments:
+                        department_ids.append(str(dept.id))
+                        department_names.append(dept.name)
+                except:
+                    # If UserDepartment doesn't exist, try to get from context
+                    if workflow_run.context and workflow_run.context.get('department_id'):
+                        dept_id = workflow_run.context.get('department_id')
+                        if isinstance(dept_id, str):
+                            try:
+                                dept_uuid = UUID(dept_id)
+                                stmt = select(Department).where(Department.id == dept_uuid)
+                                result = await self.session.execute(stmt)
+                                department = result.scalar_one_or_none()
+                                if department:
+                                    department_ids.append(str(department.id))
+                                    department_names.append(department.name)
+                            except:
+                                pass
+            
+            workspace_info['department_ids'] = department_ids
+            workspace_info['department_names'] = department_names
+            
+            # Get workflow definition name from context or relationship
+            workflow_name = 'Workflow'
+            if workflow_run.context and isinstance(workflow_run.context, dict):
+                # Try to get from context
+                workflow_name = workflow_run.context.get('workflow_name', 'Workflow')
+                if not workflow_name or workflow_name == 'Workflow':
+                    # Try from definition snapshot in context
+                    if workflow_run.context.get('definition'):
+                        workflow_name = workflow_run.context['definition'].get('name', 'Workflow')
+            
+            # Convert workflow run to dictionary for mapper
+            workflow_run_dict = {
+                'id': str(workflow_run.id),
+                'run_number': workflow_run.run_number if hasattr(workflow_run, 'run_number') else f"WF-{str(workflow_run.id)[:8]}",
+                'workflow_definition_id': str(workflow_run.workflow_definition_id) if workflow_run.workflow_definition_id else None,
+                'workflow_definition_name': workflow_name,
+                'status': workflow_run.status,
+                'entity_type': workflow_run.entity_type,
+                'entity_id': str(workflow_run.entity_id) if workflow_run.entity_id else None,
+                'started_by': str(workflow_run.started_by) if workflow_run.started_by else None,
+                'workspace_id': str(workflow_run.workspace_id) if workflow_run.workspace_id else None,
+                'account_id': str(workflow_run.account_id),
+                'started_at': workflow_run.started_at,
+                'completed_at': workflow_run.completed_at,
+                'updated_at': workflow_run.updated_at if hasattr(workflow_run, 'updated_at') else workflow_run.started_at,
+                'context': workflow_run.context or {},
+                'steps': []
+            }
+            
+            # Convert steps to dictionaries
+            for step in steps:
+                # Get assigned user from context or actor_id
+                assigned_to = None
+                if hasattr(step, 'context') and step.context:
+                    assigned_to_list = step.context.get('assigned_to', [])
+                    if assigned_to_list and isinstance(assigned_to_list, list):
+                        assigned_to = str(assigned_to_list[0])
+                
+                # Get completed_by from context or use actor_id if step is completed
+                completed_by = None
+                if step.status == 'completed' and hasattr(step, 'actor_id') and step.actor_id:
+                    completed_by = str(step.actor_id)
+                elif hasattr(step, 'context') and step.context and step.context.get('completed_by'):
+                    completed_by = str(step.context.get('completed_by'))
+                
+                step_dict = {
+                    'id': str(step.id),
+                    'step_id': step.step_id,
+                    'step_name': step.step_name,
+                    'step_type': step.step_type,
+                    'status': step.status,
+                    'assigned_to': assigned_to,
+                    'completed_by': completed_by,
+                    'started_at': step.started_at,
+                    'completed_at': step.completed_at,
+                    'error_message': step.error_message if hasattr(step, 'error_message') else None,
+                    'retry_count': 0,  # StepRun doesn't have retry_count
+                    'context': step.context if hasattr(step, 'context') and step.context else {}
+                }
+                workflow_run_dict['steps'].append(step_dict)
+            
+            # Use mapper to transform to flattened response
+            workflow_detail = WorkflowDetailMapper.to_workflow_detail(
+                workflow_run=workflow_run_dict,
+                users_map=users_map,
+                workspace_info=workspace_info,
+                current_user_id=str(current_user_id) if current_user_id else None
+            )
+            
+            # Convert Pydantic model to dict for response
+            detail_dict = workflow_detail.model_dump()
+            
+            return ServiceResult.success_result(
+                message="Workflow detail retrieved successfully",
+                data=detail_dict,
+                metadata={
+                    "run_id": str(run_id),
+                    "status": workflow_run.status,
+                    "steps_count": len(steps)
+                }
+            )
+            
+        except Exception as e:
+            self.logger.error(
+                f"Failed to get workflow detail: {e}",
+                exc_info=True,
+                extra={
+                    'run_id': str(run_id),
+                    'error_type': type(e).__name__
+                }
+            )
+            return ServiceResult.error_result(
+                message="Failed to get workflow detail",
+                errors=[f"System error: {str(e)}"],
+                metadata={"run_id": str(run_id), "error_type": type(e).__name__}
+            )
     

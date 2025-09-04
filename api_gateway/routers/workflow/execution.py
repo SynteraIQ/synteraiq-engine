@@ -436,15 +436,19 @@ async def get_workflow_run(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
-    Get workflow run details.
+    Get workflow run details with complete UI formatting.
     
-    - Returns full run details with context
-    - Optionally includes all step runs
-    - Verifies user has access to the workspace
+    Returns comprehensive workflow information including:
+    - Progress tracking and percentages
+    - SLA status and monitoring
+    - Formatted dates and amounts
+    - User names and department info
+    - Visual indicators for UI
     """
     
     handler = ServiceHandler(session, current_user)
     
+    # Get the base workflow data with steps
     service_result = await handler.execute_service(
         service_class=WorkflowExecutionService,
         method_name="get_workflow_run_with_steps",
@@ -466,12 +470,66 @@ async def get_workflow_run(
                 code=service_result.errors[0] if service_result.errors else "GET_ERROR"
             )
     
-    # Transform to response format
+    # Use existing mapper to convert to dict format (includes steps properly)
     result = WorkflowMapper.to_run_detail_dict(service_result.data)
     
     return handler.success_response(
         data=result,
         message="Workflow run retrieved"
+    )
+
+
+# ============================================================================
+# Get Workflow Run Detail (Flattened for UI)
+# ============================================================================
+@router.get("/{run_id}/detail")
+async def get_workflow_detail(
+    run_id: UUID,
+    _: bool = Depends(PermissionChecker("workflow.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get workflow run detail with flattened, UI-friendly data.
+    
+    Returns a fully flattened structure optimized for direct UI consumption:
+    - No nested objects - all data is flattened
+    - All IDs have corresponding display names (user names, workspace names, etc.)
+    - Semantic status fields for UI styling (success, error, warning, processing)
+    - Calculated fields (progress percentage, days pending, SLA status)
+    - User permissions for current user (can_approve, can_reject, can_delegate)
+    - Formatted display values (₹30.0 L for amount, relative times, formatted dates)
+    
+    This endpoint eliminates the need for frontend transformation logic.
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get the workflow detail with flattened structure
+    service_result = await handler.execute_service(
+        service_class=WorkflowExecutionService,
+        method_name="get_workflow_detail",
+        run_id=run_id,
+        account_id=current_user.account_id,
+        current_user_id=current_user.id
+    )
+    
+    if not service_result.success:
+        if "not found" in service_result.message.lower():
+            handler.error_response(
+                message=f"Workflow run {run_id} not found",
+                code="NOT_FOUND",
+                status_code=404
+            )
+        else:
+            handler.error_response(
+                message=service_result.message,
+                code=service_result.errors[0] if service_result.errors else "GET_ERROR"
+            )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message="Workflow detail retrieved"
     )
 
 
