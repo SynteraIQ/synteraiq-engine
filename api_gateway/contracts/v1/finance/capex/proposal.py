@@ -751,7 +751,7 @@ class ProposalResponse(TimestampedContract):
     )
     
     is_budgeted: bool = Field(
-        ...,
+        False,
         description="Whether proposal is linked to AOP"
     )
     
@@ -761,45 +761,16 @@ class ProposalResponse(TimestampedContract):
         description="Original request currency"
     )
     
-    budget_requested: Decimal = Field(
-        ...,
-        description="Amount in original currency"
-    )
-    
-    exchange_rate: Decimal = Field(
-        ...,
-        description="Exchange rate to base currency"
-    )
-    
-    budget_base: Decimal = Field(
-        ...,
-        description="Amount in BASE CURRENCY"
-    )
-    
-    base_currency: str = Field(
-        ...,
-        description="Account's base currency"
+    # Financial amount
+    amount: Optional[Decimal] = Field(
+        None,
+        description="Proposal amount"
     )
     
     # Cost Breakdown (in base currency)
     cost_breakdown: Optional[Dict[str, Dict[str, float]]] = Field(
         None,  # Make optional for MVP
         description="Cost breakdown in BASE CURRENCY"
-    )
-    
-    total_capex: Decimal = Field(
-        ...,
-        description="Total CapEx in BASE CURRENCY"
-    )
-    
-    total_opex: Decimal = Field(
-        ...,
-        description="Total OpEx in BASE CURRENCY"
-    )
-    
-    total_cost: Decimal = Field(
-        ...,
-        description="Total cost in BASE CURRENCY"
     )
     
     # Submission and Approval
@@ -893,12 +864,12 @@ class ProposalResponse(TimestampedContract):
     
     # Computed Flags
     is_approved: bool = Field(
-        ...,
+        False,
         description="Whether proposal is approved"
     )
     
     is_editable: bool = Field(
-        ...,
+        True,
         description="Whether proposal can be edited"
     )
     
@@ -941,32 +912,31 @@ class ProposalResponse(TimestampedContract):
         
         return cls(
             id=entity.id,
+            account_id=entity.account_id,
             proposal_no=entity.proposal_no or f"CPX-{entity.id.hex[:8].upper()}",
             name=entity.name,  # Entity field is 'name' not 'title'
             description=entity.description,
             justification=entity.justification,
             payback_roi=entity.payback_roi,
-            instructions=entity.notes_for_approval,
+            instructions=entity.notes_for_approval if hasattr(entity, 'notes_for_approval') else None,
+            notes_for_approval=entity.notes_for_approval if hasattr(entity, 'notes_for_approval') else None,
             category=entity.category,
             status=entity.status,
             priority=entity.priority,
             workspace_id=entity.workspace_id,
             workspace_name=None,  # TODO: Load from relationship
+            department_id=entity.department_id if hasattr(entity, 'department_id') else None,
+            fiscal_year=entity.fiscal_year if hasattr(entity, 'fiscal_year') else None,
             aop_project_id=entity.aop_project_id,
             aop_project_name=None,  # TODO: Load from relationship
             is_budgeted=entity.category == 'budgeted',
-            currency='INR',  # MVP: Single currency
-            budget_requested=entity.amount,  # Entity field is 'amount'
-            exchange_rate=Decimal('1.0'),
-            budget_base=entity.amount,
-            base_currency='INR',
+            currency=entity.currency or 'INR',
+            amount=entity.amount,
             cost_breakdown=entity.cost_breakdown if hasattr(entity, 'cost_breakdown') else None,
-            total_capex=entity.amount,  # Simplified for MVP
-            total_opex=Decimal('0'),
-            total_cost=entity.amount,
             submitted_by=entity.submitted_by if hasattr(entity, 'submitted_by') else None,
             submitter_name=None,  # TODO: Load from relationship
             submitted_at=entity.submitted_at if hasattr(entity, 'submitted_at') else None,
+            submission_count=entity.submission_count if hasattr(entity, 'submission_count') else 0,
             approved_by=entity.approved_by if hasattr(entity, 'approved_by') else None,
             approver_name=None,  # TODO: Load from relationship
             approved_at=entity.approved_at if hasattr(entity, 'approved_at') else None,
@@ -982,6 +952,15 @@ class ProposalResponse(TimestampedContract):
             workflow_state=entity.workflow_state if hasattr(entity, 'workflow_state') and entity.workflow_state else {},
             is_approved=entity.status == 'approved',
             is_editable=entity.status in ['draft', 'pending'],
+            # Version fields
+            version=entity.version if hasattr(entity, 'version') else None,
+            version_number=entity.version_number if hasattr(entity, 'version_number') else None,
+            version_tag=entity.version_tag if hasattr(entity, 'version_tag') else None,
+            version_type=entity.version_type if hasattr(entity, 'version_type') else None,
+            parent_version_id=entity.parent_version_id if hasattr(entity, 'parent_version_id') else None,
+            # Soft delete
+            deleted_at=entity.deleted_at if hasattr(entity, 'deleted_at') else None,
+            # Timestamps
             created_at=entity.created_at,
             updated_at=entity.updated_at
         )
