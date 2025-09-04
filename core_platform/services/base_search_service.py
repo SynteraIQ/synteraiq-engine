@@ -10,6 +10,7 @@ from uuid import UUID
 from datetime import datetime
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import inspect
 
 from sqlalchemy import select, func, Column
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -232,7 +233,11 @@ class BaseSearchService(BaseService, Generic[T], ABC):
             # Transform results
             transformed_items = []
             for item in items:
-                transformed = self.transform_result(item)
+                # Check if transform_result is async
+                if inspect.iscoroutinefunction(self.transform_result):
+                    transformed = await self.transform_result(item)
+                else:
+                    transformed = self.transform_result(item)
                 transformed_items.append(transformed)
             
             # Enrich results if needed
