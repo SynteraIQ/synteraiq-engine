@@ -212,11 +212,11 @@ async def search_aop_projects_get(
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
-                "pageSize": service_result.data.get("page_size", 20),
-                "totalCount": service_result.data.get("total_count", 0),
-                "totalPages": service_result.data.get("total_pages", 1),
-                "hasNext": service_result.data.get("has_next", False),
-                "hasPrev": service_result.data.get("has_prev", False)
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
             },
             "applied_filters": service_result.data.get("applied_filters", {}),
             "search_metadata": service_result.data.get("metadata", {})
@@ -292,11 +292,11 @@ async def search_aop_projects(
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
-                "pageSize": service_result.data.get("page_size", 20),
-                "totalCount": service_result.data.get("total_count", 0),
-                "totalPages": service_result.data.get("total_pages", 1),
-                "hasNext": service_result.data.get("has_next", False),
-                "hasPrev": service_result.data.get("has_prev", False)
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
             },
             "applied_filters": service_result.data.get("applied_filters", {}),
             "search_metadata": service_result.data.get("metadata", {})
@@ -864,11 +864,11 @@ async def search_upload_history_get(
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
-                "pageSize": service_result.data.get("page_size", 20),
-                "totalCount": service_result.data.get("total_count", 0),
-                "totalPages": service_result.data.get("total_pages", 1),
-                "hasNext": service_result.data.get("has_next", False),
-                "hasPrev": service_result.data.get("has_prev", False)
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
             },
             "appliedFilters": service_result.data.get("applied_filters", {}),
             "searchMetadata": service_result.data.get("metadata", {})
@@ -936,11 +936,11 @@ async def search_upload_history(
         meta={
             "pagination": {
                 "page": service_result.data.get("page", 1),
-                "pageSize": service_result.data.get("page_size", 20),
-                "totalCount": service_result.data.get("total_count", 0),
-                "totalPages": service_result.data.get("total_pages", 1),
-                "hasNext": service_result.data.get("has_next", False),
-                "hasPrev": service_result.data.get("has_prev", False)
+                "page_size": service_result.data.get("page_size", 20),
+                "total": service_result.data.get("total_count", 0),
+                "total_pages": service_result.data.get("total_pages", 1),
+                "has_next": service_result.data.get("has_next", False),
+                "has_prev": service_result.data.get("has_prev", False)
             },
             "appliedFilters": service_result.data.get("applied_filters", {}),
             "searchMetadata": service_result.data.get("metadata", {})
