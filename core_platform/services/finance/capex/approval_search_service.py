@@ -47,8 +47,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         query = select(WorkflowRun).where(
             and_(
                 WorkflowRun.account_id == account_id,
-                WorkflowRun.entity_type == "capex_proposal",  # Filter for CapEx proposal workflows
-                WorkflowRun.deleted_at.is_(None)
+                WorkflowRun.entity_type == "capex_proposal"  # Filter for CapEx proposal workflows
             )
         )
 
