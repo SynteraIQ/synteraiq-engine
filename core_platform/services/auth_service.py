@@ -34,6 +34,7 @@ from core_platform.exceptions.business import (
 )
 
 from core_platform.services.token_service import create_access_token
+from core_platform.auth.core.token_helpers import create_refresh_token, verify_refresh_token
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
@@ -122,45 +123,36 @@ class AuthService(BaseService):
                     "message": "Invalid email or password"
                 }
             
-            # Check if user is active
-            if user.status != "active":
-                logger.warning(f"Authentication failed - inactive user: {email}")
+            # Get user's authentication context (validates status, account, workspace)
+            auth_context = await self._get_user_auth_context(user, account_slug)
+            if not auth_context:
+                logger.warning(f"Authentication failed - invalid context for: {email}")
                 return {
                     "success": False,
-                    "message": "Account is not active"
-                }
-            
-            # Get user's account memberships
-            account_membership = await self._get_user_account_membership(user.id, account_slug)
-            if not account_membership:
-                logger.warning(f"Authentication failed - no active account for: {email}")
-                return {
-                    "success": False,
-                    "message": "No active account memberships"
-                }
-            
-            account = account_membership.account
-            
-            # Get workspace for the account
-            workspace = await self._get_account_workspace(account.id)
-            if not workspace:
-                logger.error(f"No workspace for account: {account.slug}")
-                return {
-                    "success": False,
-                    "message": "Account has no workspace configured"
+                    "message": "Account is not active or no valid account membership"
                 }
             
             # Create access token with complete user context
             token_data = {
-                "sub": str(user.id),
-                "email": user.email,
-                "account_id": str(account.id),
-                "account_slug": account.slug,
-                "workspace_id": str(workspace.id),
-                "workspace_slug": workspace.slug
+                "sub": str(auth_context["user"]["id"]),
+                "email": auth_context["user"]["email"],
+                "first_name": auth_context["user"]["first_name"],
+                "last_name": auth_context["user"]["last_name"],
+                "account_id": str(auth_context["account"]["id"]),
+                "account_slug": auth_context["account"]["slug"],
+                "workspace_id": str(auth_context["workspace"]["id"]),
+                "workspace_slug": auth_context["workspace"]["slug"]
             }
             
             access_token = create_access_token(token_data)
+            
+            # Create refresh token with longer expiration (7 days)
+            refresh_token = create_refresh_token(
+                user_id=str(auth_context["user"]["id"]),
+                email=auth_context["user"]["email"],
+                username=auth_context["user"]["email"],  # Using email as username
+                roles=[]  # Can be populated with actual roles if needed
+            )
             
             # Update last login
             user.last_login_at = _utcnow()
@@ -171,22 +163,8 @@ class AuthService(BaseService):
             return {
                 "success": True,
                 "access_token": access_token,
-                "user": {
-                    "id": user.id,
-                    "email": user.email,
-                    "first_name": user.first_name,
-                    "last_name": user.last_name
-                },
-                "account": {
-                    "id": account.id,
-                    "slug": account.slug,
-                    "name": account.name
-                },
-                "workspace": {
-                    "id": workspace.id,
-                    "slug": workspace.slug,
-                    "name": workspace.name
-                }
+                "refresh_token": refresh_token,
+                **auth_context  # Include user, account, workspace dicts
             }
             
         except Exception as e:
@@ -247,6 +225,8 @@ class AuthService(BaseService):
             token_data = {
                 "sub": str(user.id),
                 "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
                 "account_id": str(account.id),
                 "account_slug": account.slug,
                 "workspace_id": str(workspace.id),
@@ -263,6 +243,99 @@ class AuthService(BaseService):
             
         except Exception as e:
             logger.error(f"Error refreshing token for user {user_id}: {str(e)}")
+            return {
+                "success": False,
+                "message": "Failed to refresh token"
+            }
+    
+    async def refresh_token_with_validation(self, refresh_token: str) -> Dict[str, Any]:
+        """
+        Refresh access token using refresh token validation.
+        
+        This method validates the refresh token and extracts user info from it,
+        then generates a new access token.
+        
+        Args:
+            refresh_token: JWT refresh token to validate
+            
+        Returns:
+            Dictionary with success status and new access token
+        """
+        logger.info("Validating refresh token")
+        
+        try:
+            # Verify and decode the refresh token
+            payload = verify_refresh_token(refresh_token)
+            if not payload:
+                logger.warning("Invalid or expired refresh token")
+                return {
+                    "success": False,
+                    "message": "Invalid or expired refresh token"
+                }
+            
+            # Extract user_id from the refresh token
+            user_id_str = payload.get("sub")
+            if not user_id_str:
+                logger.error("Refresh token missing user_id")
+                return {
+                    "success": False,
+                    "message": "Invalid refresh token format"
+                }
+            
+            try:
+                user_id = UUID(user_id_str)
+            except (ValueError, TypeError):
+                logger.error(f"Invalid user_id in refresh token: {user_id_str}")
+                return {
+                    "success": False,
+                    "message": "Invalid refresh token format"
+                }
+            
+            # Get user from database
+            stmt = select(User).where(User.id == user_id)
+            result = await self.session.execute(stmt)
+            user = result.scalar_one_or_none()
+            
+            if not user:
+                logger.warning(f"User not found for refresh token: {user_id}")
+                return {
+                    "success": False,
+                    "message": "User not found"
+                }
+            
+            # Get user's authentication context (validates status, account, workspace)
+            auth_context = await self._get_user_auth_context(user)
+            if not auth_context:
+                logger.warning(f"Invalid auth context for refresh: {user.email}")
+                return {
+                    "success": False,
+                    "message": "User account is not active or no valid account membership"
+                }
+            
+            # Create new access token with user context
+            token_data = {
+                "sub": str(auth_context["user"]["id"]),
+                "email": auth_context["user"]["email"],
+                "first_name": auth_context["user"]["first_name"],
+                "last_name": auth_context["user"]["last_name"],
+                "account_id": str(auth_context["account"]["id"]),
+                "account_slug": auth_context["account"]["slug"],
+                "workspace_id": str(auth_context["workspace"]["id"]),
+                "workspace_slug": auth_context["workspace"]["slug"]
+            }
+            
+            access_token = create_access_token(token_data)
+            
+            logger.info(f"Token refreshed successfully for user: {user.email}")
+            
+            return {
+                "success": True,
+                "access_token": access_token,
+                "expires_in": 3600  # 1 hour default
+            }
+            
+        except Exception as e:
+            logger.error(f"Error validating refresh token: {str(e)}", exc_info=True)
             return {
                 "success": False,
                 "message": "Failed to refresh token"
@@ -332,6 +405,59 @@ class AuthService(BaseService):
         }
 
     # Private helper methods
+    
+    async def _get_user_auth_context(
+        self, 
+        user: User,
+        account_slug: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get complete authentication context for a user including account and workspace.
+        
+        Args:
+            user: User entity
+            account_slug: Optional account slug to filter by
+            
+        Returns:
+            Dictionary with user, account, and workspace data or None if invalid
+        """
+        # Check if user is active
+        if user.status != "active":
+            logger.warning(f"Inactive user: {user.email}")
+            return None
+            
+        # Get user's account membership
+        account_membership = await self._get_user_account_membership(user.id, account_slug)
+        if not account_membership:
+            logger.warning(f"No active account membership for user: {user.email}")
+            return None
+        
+        account = account_membership.account
+        
+        # Get workspace for the account
+        workspace = await self._get_account_workspace(account.id)
+        if not workspace:
+            logger.error(f"No workspace for account: {account.slug}")
+            return None
+        
+        return {
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "first_name": user.first_name,
+                "last_name": user.last_name
+            },
+            "account": {
+                "id": account.id,
+                "slug": account.slug,
+                "name": account.name
+            },
+            "workspace": {
+                "id": workspace.id,
+                "slug": workspace.slug,
+                "name": workspace.name
+            }
+        }
     
     async def _get_user_account_membership(
         self,
