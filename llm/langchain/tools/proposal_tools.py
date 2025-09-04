@@ -464,15 +464,15 @@ class ListApprovalsTool(BaseTool):
                 if not approvals_result.success:
                     return f"Error fetching approvals: {approvals_result.message}"
                 
-                approvals = approvals_result.data.get('items', []) if approvals_result.data else []
+                approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
                 
                 # Filter by priority if specified
                 if priority and approvals:
                     filtered_approvals = []
                     for a in approvals:
-                        proposal_obj = a.get('proposal', {})
-                        proposal_priority = proposal_obj.get('priority', '').lower() if proposal_obj else ''
-                        if priority.lower() in proposal_priority:
+                        # Priority is at the top level in approval data, not nested in 'proposal'
+                        approval_priority = a.get('priority', '').lower() if a.get('priority') else ''
+                        if priority.lower() in approval_priority:
                             filtered_approvals.append(a)
                     approvals = filtered_approvals
                 
@@ -506,12 +506,12 @@ class ListApprovalsTool(BaseTool):
                                     created_date = formatter.format_date(dt)
                                 except:
                                     pass
-                            proposal_title = a.get('proposal', {}).get('title', 'Unknown Proposal') if a.get('proposal') else 'Unknown Proposal'
+                            proposal_name = a.get('proposal_name', 'Unknown Proposal')
                             
                             approval_list.append(
-                                f"  • {proposal_title} (Approval ID: {a.get('id', 'Unknown')})"
-                                f"\n    Requested: {created_date} | Approver: {a.get('approver', {}).get('name', 'Unknown') if a.get('approver') else 'Unknown'}"
-                                f"\n    Amount: {formatter.format_amount(a.get('proposal', {}).get('total_amount', 0) or 0)}"
+                                f"  • {proposal_name} (Approval ID: {a.get('id', 'Unknown')})"
+                                f"\n    Requested: {created_date} | Requester: {a.get('requester_name', 'Unknown')}"
+                                f"\n    Amount: {a.get('amount_display', '₹0.0L')} | Priority: {a.get('priority_display', 'Unknown')}"
                             )
                     
                     approval_summary = "\n".join(approval_list)
@@ -778,7 +778,7 @@ class GetProposalContextTool(BaseTool):
                     )
                     
                     if approvals_result.success:
-                        approvals = approvals_result.data.get('items', []) if approvals_result.data else []
+                        approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
                         total_approvals = len(approvals)
                         pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
                         
@@ -961,7 +961,7 @@ class GetProposalDetailsTool(BaseTool):
                             )
                             
                             if approvals_result.success:
-                                approvals = approvals_result.data.get('items', []) if approvals_result.data else []
+                                approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
                                 # Find approvals for this specific proposal
                                 proposal_approvals = [a for a in approvals if a.get('proposal', {}).get('id') == proposal_id]
                                 
@@ -1090,7 +1090,7 @@ Please try searching with a different proposal name or check the list above."""
                 self.logger.error(error_msg)
             return error_msg
     
-    def _format_business_case(self, title: str, description: str, category: str, priority: str, amount: float, currency: str) -> str:
+    def _format_business_case(self, title: str, description: str, category: str, priority: str, amount, currency: str) -> str:
         """Format business case focused response"""
         formatted_amount = format_currency_amount(amount, currency)
         return f"""💼 BUSINESS USE CASE: {title}
@@ -1112,7 +1112,7 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 This proposal's business case focuses on strategic value and operational improvements."""
 
-    def _format_key_features(self, title: str, description: str, amount: float, currency: str) -> str:
+    def _format_key_features(self, title: str, description: str, amount, currency: str) -> str:
         """Format key features focused response"""
         formatted_amount = format_currency_amount(amount, currency)
         return f"""🔧 KEY FEATURES: {title}
@@ -1131,7 +1131,7 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 These are the core features and capabilities this proposal will deliver."""
 
-    def _format_budget_analysis(self, title: str, proposal_data: dict, amount: float, currency: str) -> str:
+    def _format_budget_analysis(self, title: str, proposal_data: dict, amount, currency: str) -> str:
         """Format budget analysis focused response"""
         aop_project_name = proposal_data.get('aop_project_name', 'Not assigned')
         department_name = proposal_data.get('department_name', 'Unknown')
@@ -1156,7 +1156,7 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 This analysis shows the financial requirements and budget alignment."""
 
-    def _format_timeline(self, title: str, proposal_data: dict, created_date: str, updated_date: str, formatter) -> str:
+    def _format_timeline(self, title: str, proposal_data: dict, created_date: str, updated_date: str) -> str:
         """Format timeline focused response"""
         status = proposal_data.get('proposal', {}).get('status', 'Unknown')
         
@@ -1252,7 +1252,7 @@ Please try searching with a different proposal name or check the list above."""
         
         return '\n'.join(deliverable_parts) if deliverable_parts else "• Deliverables to be specified in proposal"
 
-    def _analyze_budget_breakdown(self, amount: float, currency: str) -> str:
+    def _analyze_budget_breakdown(self, amount, currency: str) -> str:
         """Analyze budget breakdown"""
         # Simple breakdown estimation
         categories = {
@@ -1262,9 +1262,15 @@ Please try searching with a different proposal name or check the list above."""
             'Contingency': 0.1
         }
         
+        # Ensure amount is float for calculations
+        try:
+            amount_float = float(amount) if amount else 0.0
+        except (ValueError, TypeError):
+            amount_float = 0.0
+        
         breakdown = []
         for category, percentage in categories.items():
-            allocation = amount * percentage
+            allocation = amount_float * percentage
             formatted_allocation = format_currency_amount(allocation, currency)
             breakdown.append(f"• {category}: {formatted_allocation} ({percentage:.0%})")
         

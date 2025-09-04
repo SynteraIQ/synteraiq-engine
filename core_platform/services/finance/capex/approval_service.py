@@ -670,8 +670,8 @@ class ApprovalService:
                 logger.info(f"User {user_id} has admin role, can see proposal {proposal.id}")
                 return True
             
-            # If user has capex approval permissions, they can see all
-            if "capex.approve" in user_permissions:
+            # If user has approval permissions, they can see all
+            if "approval.approve" in user_permissions or "capex.approve" in user_permissions or "proposal.approve" in user_permissions:
                 logger.info(f"User {user_id} has capex.approve permission, can see proposal {proposal.id}")
                 return True
             
