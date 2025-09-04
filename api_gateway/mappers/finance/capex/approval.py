@@ -14,10 +14,11 @@ from decimal import Decimal
 from uuid import UUID
 
 from api_gateway.mappers.finance.capex.proposal import CapExProposalMapper
+from api_gateway.mappers.base_display_mapper import BaseDisplayMapper
 
 
-class ApprovalMapper:
-    """Maps approval entities to response dictionaries"""
+class ApprovalMapper(BaseDisplayMapper):
+    """Maps approval entities to response dictionaries with dual value pattern"""
     
     @staticmethod
     def to_approval_rule_dict(rule: Any) -> Dict[str, Any]:
@@ -268,6 +269,107 @@ class ApprovalMapper:
             "decision": request_data.get("decision"),
             "comments": request_data.get("comments"),
             "metadata": request_data.get("metadata", {})
+        }
+    
+    @staticmethod
+    def to_list_item_response(enriched_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform enriched approval data to list item response with dual value pattern.
+        Similar to proposal list item response - includes both raw and display values.
+        
+        Args:
+            enriched_data: Dictionary with enriched approval data from service
+            
+        Returns:
+            Dictionary formatted for approval list with raw and display values
+        """
+        workflow_run = enriched_data.get('workflow_run')
+        proposal = enriched_data.get('proposal')
+        
+        # Extract base values with safe defaults
+        workflow_id = str(workflow_run.id) if workflow_run else None
+        proposal_id = str(proposal.id) if proposal else None
+        amount = enriched_data.get('amount', 0.0)
+        
+        # Build response with dual value pattern
+        return {
+            # Core identification
+            "id": workflow_id,
+            "workflow_run_id": workflow_id,
+            "proposal_id": proposal_id,
+            
+            # Proposal information
+            "proposal_name": enriched_data.get('proposal_name', 'Untitled Proposal'),
+            "proposal_no": proposal.proposal_no if proposal else None,
+            "description": proposal.description if proposal else None,
+            
+            # Financial - Raw values
+            "amount": amount,
+            
+            # Financial - Display values
+            "amount_display": ApprovalMapper.format_currency(amount),
+            "amount_display_full": ApprovalMapper.format_currency_full(amount),
+            
+            # Status & Priority
+            "status": workflow_run.status if workflow_run else None,
+            "status_display": ApprovalMapper.get_status_label(workflow_run.status) if workflow_run else None,
+            "priority": proposal.priority if proposal else None,
+            "priority_display": ApprovalMapper.get_status_label(proposal.priority) if proposal else None,
+            
+            # Department & Requester
+            "department": enriched_data.get('department_name'),
+            "department_id": str(proposal.department_id) if proposal and proposal.department_id else None,
+            "requester_name": enriched_data.get('requester_name'),
+            "requester_email": None,  # TODO: Load from user service
+            "requester_id": str(proposal.submitted_by) if proposal and proposal.submitted_by else None,
+            
+            # Workflow progress
+            "current_step": 1,  # TODO: Calculate from workflow data
+            "total_steps": 1,  # TODO: Get from workflow definition
+            "current_step_name": enriched_data.get('current_step_name', 'Pending Approval'),
+            "step_run_id": None,  # TODO: Get current step run
+            "next_approver": None,  # TODO: Get from workflow
+            
+            # Dates - Raw (ISO format)
+            "created_at": workflow_run.started_at if workflow_run else None,
+            "submitted_at": proposal.submitted_at if proposal else None,
+            "requested_at": workflow_run.started_at if workflow_run else None,
+            "decided_at": workflow_run.completed_at if workflow_run else None,
+            "due_by": None,  # TODO: Calculate from SLA
+            
+            # Dates - Display values
+            "created_at_display": ApprovalMapper.format_date_only(workflow_run.started_at) if workflow_run and workflow_run.started_at else None,
+            "created_at_relative": ApprovalMapper.format_relative_time(workflow_run.started_at) if workflow_run and workflow_run.started_at else None,
+            "submitted_at_display": ApprovalMapper.format_date_only(proposal.submitted_at) if proposal and proposal.submitted_at else None,
+            "submitted_at_relative": ApprovalMapper.format_relative_time(proposal.submitted_at) if proposal and proposal.submitted_at else None,
+            
+            # Proposal details (nested)
+            "proposal_details": {
+                "proposal_id": proposal_id,
+                "proposal_no": proposal.proposal_no if proposal else None,
+                "category": proposal.category if proposal else "unbudgeted",
+                "category_display": (proposal.category if proposal else "unbudgeted").title(),
+                "budget_available": 0.0,  # TODO: Calculate from AOP
+                "budget_available_display": ApprovalMapper.format_currency(0.0),
+                "budget_requested": amount,
+                "budget_requested_display": ApprovalMapper.format_currency(amount),
+                "fiscal_year": proposal.fiscal_year if proposal else None,
+                "justification": proposal.justification if proposal else None,
+                "payback_roi": proposal.payback_roi if proposal else None,
+                "notes_for_approval": proposal.notes_for_approval if proposal else None
+            } if proposal else None,
+            
+            # TAT metrics
+            "tat_metrics": None,  # TODO: Calculate TAT
+            
+            # Approval specific fields
+            "step_id": None,
+            "approver_id": None,
+            "approver_name": None,
+            "approver_role": None,
+            "decision": None,
+            "comments": None,
+            "metadata": {}
         }
     
     @staticmethod

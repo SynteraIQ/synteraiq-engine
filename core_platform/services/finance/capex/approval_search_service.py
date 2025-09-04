@@ -36,11 +36,29 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         """Get entity name for field mappings"""
         return "WorkflowRun"
 
-    def transform_result(self, entity: WorkflowRun) -> Any:
-        """Return entity as-is - router will handle transformation using ApprovalMapper"""
-        # Just return the entity - the router will handle transformation
-        # using ApprovalMapper for consistency
-        return entity
+    async def transform_result(self, entity: WorkflowRun) -> Any:
+        """Transform WorkflowRun to enriched approval data with proposal details"""
+        from core_platform.entities.finance import CapExProposal
+        
+        # Fetch the related proposal
+        proposal = None
+        if entity.entity_type == "capex_proposal" and entity.entity_id:
+            stmt = select(CapExProposal).where(CapExProposal.id == entity.entity_id)
+            result = await self.session.execute(stmt)
+            proposal = result.scalar_one_or_none()
+        
+        # Build enriched data structure similar to proposal pattern
+        enriched_data = {
+            'workflow_run': entity,
+            'proposal': proposal,
+            'proposal_name': proposal.name if proposal else "Untitled Proposal",
+            'amount': float(proposal.amount) if proposal and proposal.amount else 0.0,
+            'department_name': None,  # TODO: Load from proposal.department relationship
+            'requester_name': None,  # TODO: Load from user service
+            'current_step_name': entity.current_step or "Pending Approval"
+        }
+        
+        return enriched_data
 
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with eager loading for approval workflow runs"""

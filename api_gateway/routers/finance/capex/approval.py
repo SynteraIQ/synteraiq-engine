@@ -41,18 +41,25 @@ def transform_approval_entity_to_response(entity: Any) -> Dict[str, Any]:
     if entity is None:
         return None
     
-    # Use the appropriate mapper method based on the type of data
-    if isinstance(entity, dict):
-        # Already a dict from service - use to_approval_request_dict
+    # Check if it's already enriched data (dict with 'workflow_run' key) or raw entity
+    if isinstance(entity, dict) and 'workflow_run' in entity:
+        # Already enriched from service - use to_list_item_response
+        return ApprovalMapper.to_list_item_response(entity)
+    elif isinstance(entity, dict):
+        # Legacy dict format - use to_approval_request_dict
         return ApprovalMapper.to_approval_request_dict(entity)
     else:
-        # Raw entity - convert to dict first then transform
-        entity_dict = {
-            "approval": entity,
-            "proposal": getattr(entity, 'proposal', None),
-            "workflow": getattr(entity, 'workflow', None)
+        # Raw WorkflowRun entity - create minimal enriched data
+        enriched_data = {
+            'workflow_run': entity,
+            'proposal': None,
+            'proposal_name': "Untitled Proposal",
+            'amount': 0.0,
+            'department_name': None,
+            'requester_name': None,
+            'current_step_name': entity.current_step if hasattr(entity, 'current_step') else "Pending Approval"
         }
-        return ApprovalMapper.to_approval_request_dict(entity_dict)
+        return ApprovalMapper.to_list_item_response(enriched_data)
 
 
 def transform_approval_entities_to_response(entities: List[Any]) -> List[Dict[str, Any]]:
