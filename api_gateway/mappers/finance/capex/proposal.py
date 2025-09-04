@@ -106,56 +106,30 @@ class CapExProposalMapper(BaseMapper):
             # Timestamps
             'created_at': proposal.created_at,
             'updated_at': proposal.updated_at,
-            'deleted_at': proposal.deleted_at
+            'deleted_at': proposal.deleted_at,
+            
+            # Additional fields expected by ProposalResponse
+            'workspace_name': None,  # TODO: Load from relationship
+            'aop_project_name': None,  # TODO: Load from relationship
+            'is_budgeted': proposal.category == 'budgeted' if hasattr(proposal, 'category') else False,
+            'submitter_name': None,  # TODO: Load from relationship
+            'approver_name': None,  # TODO: Load from relationship
+            'expected_completion_date': None,
+            'vendor_details': {},
+            'attachment_count': 0,
+            'has_attachments': False,
+            'attachments': [],
+            
+            # Computed flags
+            'is_approved': proposal.status == 'approved' if hasattr(proposal, 'status') else False,
+            'is_editable': proposal.status in ['draft', 'pending'] if hasattr(proposal, 'status') else True
         }
         
-        # CRITICAL: Add ALL computed properties from the entity
-        # These are @property methods that calculate values dynamically
+        # Note: Computed financial properties removed as they're not in the ProposalResponse contract
+        # If these fields are needed, they should be added to the contract first
         
-        # Version-related computed properties
-        if hasattr(proposal, 'is_current'):
-            proposal_dict['is_current'] = proposal.is_current
-            
-        if hasattr(proposal, 'is_draft'):
-            proposal_dict['is_draft'] = proposal.is_draft
-            
-        if hasattr(proposal, 'can_edit'):
-            proposal_dict['can_edit'] = proposal.can_edit
-        
-        # Financial computed properties
-        if hasattr(proposal, 'total_approved_amount'):
-            proposal_dict['total_approved_amount'] = float(proposal.total_approved_amount)
-            
-        if hasattr(proposal, 'pending_approval_amount'):
-            proposal_dict['pending_approval_amount'] = float(proposal.pending_approval_amount)
-        
-        # Budget totals (if relationship with approvals is loaded)
-        if hasattr(proposal, 'total_budget_requested'):
-            proposal_dict['total_budget_requested'] = float(proposal.total_budget_requested)
-            
-        if hasattr(proposal, 'total_budget_approved'):
-            proposal_dict['total_budget_approved'] = float(proposal.total_budget_approved)
-            
-        if hasattr(proposal, 'total_budget_pending'):
-            proposal_dict['total_budget_pending'] = float(proposal.total_budget_pending)
-        
-        # Add approval history if loaded
-        if hasattr(proposal, 'approvals') and proposal.approvals:
-            proposal_dict['approvals'] = [
-                {
-                    'id': approval.id,
-                    'level': approval.level,
-                    'approver_id': approval.approver_id,
-                    'approver_name': approval.approver_name,
-                    'status': approval.status,
-                    'comments': approval.comments,
-                    'approved_amount': float(approval.approved_amount) if approval.approved_amount else None,
-                    'approved_at': approval.approved_at.isoformat() if approval.approved_at else None
-                }
-                for approval in proposal.approvals
-            ]
-        else:
-            proposal_dict['approvals'] = []
+        # Note: Approval history removed as it's not in the ProposalResponse contract
+        # If approvals are needed, they should be added to the contract first
         
         return ProposalResponse.model_validate(proposal_dict)
     
