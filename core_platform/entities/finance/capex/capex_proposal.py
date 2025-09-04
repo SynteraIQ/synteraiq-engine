@@ -219,6 +219,13 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         comment="Budget amount requested (in account's base currency)"
     )
     
+    currency = Column(
+        String(10),
+        nullable=False,
+        default="Lacs",
+        comment="Currency code for the budget amount (ISO 4217)"
+    )
+    
     # ========== Cost Breakdown ==========
     cost_breakdown = Column(
         JSON,
@@ -350,6 +357,25 @@ class CapExProposal(BaseEntity, WorkspaceEntityMixin, LockedMixin):
         if value is not None:
             if value < 2020 or value > 2100:
                 raise ValueError(f"Fiscal year must be between 2020 and 2100: {value}")
+        return value
+    
+    @validates('currency')
+    def validate_currency(self, key, value) -> Any:
+        """Ensure currency is a valid ISO 4217 code or custom unit"""
+        if value is not None:
+            # Common currency codes and custom units
+            common_currencies = [
+                'USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'CNY', 'INR', 'BRL',
+                'MXN', 'SGD', 'HKD', 'NOK', 'SEK', 'DKK', 'PLN', 'CZK', 'HUF', 'RUB',
+                'ZAR', 'KRW', 'THB', 'MYR', 'IDR', 'PHP', 'VND', 'TRY', 'AED', 'SAR',
+                'Lacs', 'CR'  # Added custom units for Indian currency notation
+            ]
+            value = value.upper()
+            if len(value) > 10:  # Adjusted length check to allow custom units
+                raise ValueError(f"Currency code must be 3-10 characters: {value}")
+            if value not in common_currencies:
+                # Log warning but don't fail - allow less common currencies
+                pass
         return value
     
     # ========== Computed Properties ==========

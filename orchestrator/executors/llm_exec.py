@@ -120,8 +120,24 @@ class LLMExecutor(BaseExecutor):
         except Exception:
             req_kwargs["output_format"] = None  # client will treat as text
 
-        # Execute (router + fallbacks happen inside the client)
-        result = await client.execute(type("LLMExecutorRequest", (), req_kwargs)())
+        # Execute with context awareness if ContextAwareLLMClient is available
+        if hasattr(client, 'execute_with_context'):
+            # Use context-aware execution
+            conversation_id = req_kwargs.get("conversation_id")
+            logger.info(f"🤖 LLMExecutor: Using context-aware execution")
+            logger.info(f"   💬 Conversation ID: {conversation_id}")
+            logger.info(f"   🔄 Include context: {bool(conversation_id)}")
+            logger.info(f"   📝 Prompt: {(req_kwargs.get('prompt', ''))[:100]}{'...' if len(req_kwargs.get('prompt', '')) > 100 else ''}")
+            
+            result = await client.execute_with_context(
+                request=type("LLMExecutorRequest", (), req_kwargs)(),
+                conversation_id=conversation_id,
+                system_prompt=p.get("system"),
+                include_context=bool(conversation_id)  # Enable context if conversation_id is provided
+            )
+        else:
+            # Fallback to regular execution
+            result = await client.execute(type("LLMExecutorRequest", (), req_kwargs)())
 
         if not result.get("success"):
             raise RuntimeError(result.get("error") or "LLM call failed")
@@ -146,24 +162,31 @@ class LLMExecutor(BaseExecutor):
 
     async def _get_client(self, context: Dict[str, Any]):
         """
-        Prefer a shared EnhancedLLMClient from context['deps']['llm'] or ['llm_client'].
+        Prefer a shared ContextAwareLLMClient from context['deps']['llm'] or ['llm_client'].
         Fall back to a local instance (created once).
         """
         # Dependency injection path
         deps = context.get("deps") if isinstance(context, dict) else None
         if isinstance(deps, dict):
-            for key in ("llm", "llm_client"):
+            for key in ("llm", "llm_client", "context_aware_llm"):
                 cand = deps.get(key)
                 if cand is not None:
                     return cand
 
-        # Lazy local
+        # Lazy local - use ContextAwareLLMClient for better performance and context awareness
         if self._client is None:
             try:
-                from llm.client import EnhancedLLMClient  # type: ignore
-                self._client = EnhancedLLMClient({})
+                from llm.enhanced_client import create_context_aware_client  # type: ignore
+                self._client = await create_context_aware_client()
+                logger.info("LLMExecutor: Using ContextAwareLLMClient with Redis caching")
             except Exception as e:
-                raise RuntimeError(f"llm.client.EnhancedLLMClient not available: {e}")
+                # Fallback to original client if Redis not available
+                logger.warning(f"ContextAwareLLMClient not available ({e}), falling back to EnhancedLLMClient")
+                try:
+                    from llm.client import EnhancedLLMClient  # type: ignore
+                    self._client = EnhancedLLMClient({})
+                except Exception as e2:
+                    raise RuntimeError(f"No LLM client available: {e2}")
         return self._client
 
 

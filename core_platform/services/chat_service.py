@@ -269,13 +269,32 @@ class ChatService(BaseService):
         )
         
         try:
-            # Use LangChain agent
-            result = await self.langchain_agent.process_message(message, context)
+            # Build conversation context for memory
+            conversation_id = f"chat_{context.get('user_id')}_{context.get('workspace_id')}"
+            
+            # Get chat history for conversation continuity
+            chat_history = await self._get_chat_history(conversation_id)
+            
+            # Add chat history to context
+            enhanced_context = {
+                **context,
+                "chat_history": chat_history,
+                "conversation_id": conversation_id
+            }
+            
+            self.logger.info(f"💬 CHAT: Using conversation_id: {conversation_id}")
+            self.logger.info(f"📋 CHAT: Chat history has {len(chat_history)} messages")
+            
+            # Use LangChain agent with enhanced context
+            result = await self.langchain_agent.process_message(message, enhanced_context)
         
             if result.get("fallback", False):
                 # Fall back to rule -based if agent fails
                 self.logger.info("LangChain agent failed, falling back to rule-based")
                 return await self._process_rule_based(message, context)
+            
+            # Save the interaction to maintain conversation history
+            await self._save_chat_interaction(conversation_id, message, result["output"])
             
             # Generate suggestions
             suggestions = await self._generate_llm_suggestions(message, context)
@@ -288,7 +307,8 @@ class ChatService(BaseService):
                     "llm_used": True,
                     "model": "langchain_agent",
                     "tools_used": result.get("tools_used", []),
-                    "response_type": "langchain_agent"
+                    "response_type": "langchain_agent",
+                    "conversation_id": conversation_id
                 }
             )
                 
@@ -720,3 +740,60 @@ class ChatService(BaseService):
                 message="Failed to clear chat history",
                 errors=["Internal server error"]
             )
+    
+    async def _get_chat_history(self, conversation_id: str) -> List[Dict[str, str]]:
+        """Get chat history for a conversation using Redis context service"""
+        try:
+            from core_platform.services.redis import LLMContextService
+            
+            context_service = LLMContextService()
+            await context_service.initialize()
+            
+            # Get conversation context
+            context = await context_service.get_conversation_context(conversation_id)
+            
+            if not context:
+                await context_service.close()
+                return []
+            
+            # Convert context messages to LangChain format
+            chat_history = []
+            for msg in context.messages:
+                if msg.role == "user":
+                    chat_history.append({"role": "human", "content": msg.content})
+                elif msg.role == "assistant":
+                    chat_history.append({"role": "ai", "content": msg.content})
+            
+            await context_service.close()
+            self.logger.info(f"💾 CHAT: Retrieved {len(chat_history)} messages from Redis for {conversation_id}")
+            return chat_history
+            
+        except Exception as e:
+            self.logger.error(f"Error getting chat history for {conversation_id}: {e}")
+            return []
+    
+    async def _save_chat_interaction(self, conversation_id: str, user_message: str, assistant_response: str):
+        """Save chat interaction to Redis for conversation continuity"""
+        try:
+            from core_platform.services.redis import LLMContextService
+            
+            context_service = LLMContextService()
+            await context_service.initialize()
+            
+            # Save the interaction
+            success = await context_service.update_conversation_context(
+                conversation_id=conversation_id,
+                user_message=user_message,
+                assistant_response=assistant_response,
+                system_prompt="You are a helpful business assistant for SynteraIQ."
+            )
+            
+            await context_service.close()
+            
+            if success:
+                self.logger.info(f"💾 CHAT: Saved interaction to Redis for {conversation_id}")
+            else:
+                self.logger.error(f"❌ CHAT: Failed to save interaction to Redis for {conversation_id}")
+                
+        except Exception as e:
+            self.logger.error(f"Error saving chat interaction for {conversation_id}: {e}")

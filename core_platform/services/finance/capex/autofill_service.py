@@ -6,13 +6,15 @@ the reliability of autofilled data.
 """
 
 import logging
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple, Union
 from datetime import datetime
 from dataclasses import dataclass
 from enum import Enum
 
 from llm import (
     EnhancedLLMClient,
+    ContextAwareLLMClient,
+    create_context_aware_llm_client,
     OutputParser,
 )
 from llm.prompts.finops.capex_prompts import CapExExtractor
@@ -239,23 +241,34 @@ class FieldConfidenceCalculator:
 class CapExAutofillService:
     """Autofill service with field-level confidence scores"""
 
-    def __init__(self, llm_client: Optional[EnhancedLLMClient] = None):
-        """Initialize with LLM client"""
+    def __init__(self, llm_client: Optional[Union[EnhancedLLMClient, ContextAwareLLMClient]] = None):
+        """Initialize with LLM client (preferably context-aware for better performance)"""
         if llm_client is None:
             try:
-                from llm import create_llm_client
-                self.llm_client = create_llm_client(
-                    enable_routing=True,
-                    enable_cache=True,
-                    preset="production"
-                )
-                logger.info("✅ LLM client initialized successfully")
+                # Try to use context-aware client for better performance
+                try:
+                    # Use lazy initialization for context-aware client to avoid async issues
+                    from llm import create_llm_client
+                    self.llm_client = create_llm_client(
+                        enable_routing=True,
+                        enable_cache=True,
+                        preset="production"
+                    )
+                    
+                    # Mark that we should upgrade to context-aware later
+                    self._should_use_context_aware = True
+                    logger.info("✅ LLM client initialized (will upgrade to context-aware on first use)")
+                except Exception as e:
+                    logger.warning(f"Failed to initialize any LLM client: {e}")
+                    self.llm_client = None
+                    self._should_use_context_aware = False
             except Exception as e:
                 logger.warning(f"⚠️ Could not initialize LLM client: {e}")
                 logger.warning("⚠️ Using mock extraction for testing")
                 self.llm_client = None
         else:
             self.llm_client = llm_client
+            self._should_use_context_aware = False  # Already provided
 
         self.parser = OutputParser()
         self.capex_extractor = CapExExtractor()
