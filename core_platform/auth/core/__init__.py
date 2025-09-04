@@ -6,13 +6,8 @@ Auth Engine Core - Core authentication and authorization components
 # from ...services.auth_service import AuthService
 # from ...services.token_service import TokenService
 from typing import Optional
-from core_platform.exceptions import (
-    AuthEngineError,
-    AuthenticationError,
-    AuthorizationError,
-    TokenError,
-    PermissionError
-)
+# Commented out imports to avoid circular dependencies
+# These exceptions should be imported where needed
 
 # Create singleton instances - commented out to avoid circular imports
 # _auth_service = AuthService()
@@ -48,11 +43,6 @@ from core_platform.exceptions import (
 __all__ = [
     # "AuthService",
     # "TokenService",
-    "AuthEngineError",
-    "AuthenticationError", 
-    "AuthorizationError",
-    "TokenError",
-    "PermissionError",
     # "authenticate",
     # "authorize",
     # "create_token",

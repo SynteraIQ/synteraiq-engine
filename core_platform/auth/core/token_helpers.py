@@ -42,7 +42,7 @@ def create_refresh_token(
     return jwt.encode(
         payload,
         settings.SECRET_KEY,
-        algorithm=settings.ALGORITHM
+        algorithm=settings.JWT_ALGORITHM
     )
 
 
@@ -60,7 +60,7 @@ def verify_refresh_token(token: str) -> Optional[Dict[str, Any]]:
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
-            algorithms=[settings.ALGORITHM]
+            algorithms=[settings.JWT_ALGORITHM]
         )
         
         # Check if it's a refresh token
@@ -100,7 +100,7 @@ def create_password_reset_token(user_id: str, email: str) -> str:
     return jwt.encode(
         payload,
         settings.SECRET_KEY,
-        algorithm=settings.ALGORITHM
+        algorithm=settings.JWT_ALGORITHM
     )
 
 
@@ -118,7 +118,7 @@ def verify_password_reset_token(token: str) -> Optional[Dict[str, Any]]:
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
-            algorithms=[settings.ALGORITHM]
+            algorithms=[settings.JWT_ALGORITHM]
         )
         
         # Check if it's a password reset token
@@ -158,7 +158,7 @@ def create_email_verification_token(user_id: str, email: str) -> str:
     return jwt.encode(
         payload,
         settings.SECRET_KEY,
-        algorithm=settings.ALGORITHM
+        algorithm=settings.JWT_ALGORITHM
     )
 
 
@@ -176,7 +176,7 @@ def verify_email_verification_token(token: str) -> Optional[Dict[str, Any]]:
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
-            algorithms=[settings.ALGORITHM]
+            algorithms=[settings.JWT_ALGORITHM]
         )
         
         # Check if it's an email verification token
