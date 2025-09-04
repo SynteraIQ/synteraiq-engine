@@ -51,9 +51,14 @@ def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
     if entity is None:
         return None
     
-    # Check if it's already enriched data (dict with 'proposal' key) or raw entity
-    if isinstance(entity, dict) and 'proposal' in entity:
-        # Already enriched from service
+    # Check if it's already a complete response dict (e.g., from create endpoint)
+    if isinstance(entity, dict) and 'proposal' in entity and isinstance(entity['proposal'], dict):
+        # Already formatted response from service (like create_proposal_data)
+        return entity
+    
+    # Check if it's enriched data (dict with 'proposal' key containing entity)
+    elif isinstance(entity, dict) and 'proposal' in entity:
+        # Already enriched from service (like list_proposals)
         response = CapExProposalMapper.to_list_item_response(entity)
     else:
         # Raw entity - use to_response for consistent transformation
@@ -557,9 +562,12 @@ async def create_proposal(
     # Transform using consistent mapper
     if service_result.success:
         # Use the common transformation helper for consistency
-        response_data = {
-            "proposal": transform_proposal_entity_to_response(service_result.data)
-        }
+        transformed = transform_proposal_entity_to_response(service_result.data)
+        # Check if transform returned the data as-is (already in correct format)
+        if isinstance(transformed, dict) and 'proposal' in transformed:
+            response_data = transformed
+        else:
+            response_data = {"proposal": transformed}
     else:
         # If service failed, create minimal response
         response_data = {"proposal": {}}

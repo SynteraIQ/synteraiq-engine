@@ -86,6 +86,54 @@ class CapExProposalMapper(BaseMapper):
         return None
     
     @staticmethod
+    def _extract_current_step_number(current_step) -> Optional[int]:
+        """Safely extract current step number."""
+        if current_step is None:
+            return None
+        
+        if isinstance(current_step, dict):
+            # Try common keys for step number
+            for key in ['step_number', 'number', 'step', 'index']:
+                if key in current_step:
+                    try:
+                        return int(current_step[key])
+                    except (ValueError, TypeError):
+                        continue
+            return None
+            
+        if isinstance(current_step, (int, str)):
+            try:
+                return int(current_step)
+            except (ValueError, TypeError):
+                return None
+                
+        return None
+    
+    @staticmethod
+    def _extract_total_steps(workflow_progress) -> Optional[int]:
+        """Safely extract total steps from workflow progress."""
+        if workflow_progress is None:
+            return None
+            
+        if isinstance(workflow_progress, dict):
+            # Try common keys for total steps
+            for key in ['total_steps', 'total', 'steps_count', 'step_count']:
+                if key in workflow_progress:
+                    try:
+                        return int(workflow_progress[key])
+                    except (ValueError, TypeError):
+                        continue
+            return None
+            
+        if isinstance(workflow_progress, (int, str)):
+            try:
+                return int(workflow_progress)
+            except (ValueError, TypeError):
+                return None
+                
+        return None
+    
+    @staticmethod
     def to_response(proposal: CapExProposal) -> ProposalResponse:
         """
         Convert CapExProposal entity to ProposalResponse.
@@ -366,62 +414,85 @@ class CapExProposalMapper(BaseMapper):
         amount = proposal.amount if hasattr(proposal, 'amount') else 0
         
         return ProposalListItemResponse(
-            # Core Identification
-            id=str(proposal.id),  # Convert UUID to string
+            # Core Identification (required)
+            id=proposal.id,  # Keep as UUID for the contract
             proposal_no=proposal.proposal_no,
             name=proposal.name,
             description=proposal.description if hasattr(proposal, 'description') else None,
             
-            # Status & Priority with display fields
+            # Business Fields (optional)
+            justification=getattr(proposal, 'justification', None),
+            payback_roi=getattr(proposal, 'payback_roi', None),
+            notes_for_approval=getattr(proposal, 'notes_for_approval', None),
+            
+            # Category and Status (required)
+            category=proposal.category,  # Required field
             status=proposal.status,
-            status_semantic=get_status_semantic(proposal.status),
-            status_label=get_status_label(proposal.status),
             priority=proposal.priority,
-            priority_label=get_priority_label(proposal.priority),
-            priority_semantic=get_priority_semantic(proposal.priority),
+            fiscal_year=getattr(proposal, 'fiscal_year', None),
             
-            # Category & Budget with display fields
-            category_label=get_category_label(proposal.category),
-            is_budgeted=proposal.category == 'budgeted',
-            fiscal_year_display=get_fiscal_year_display(getattr(proposal, 'fiscal_year', None)),
-            
-            # Organization
-            department_name=enriched_data.get('department_name') or 'Unknown Department',
+            # Organization (optional but include IDs)
+            workspace_id=getattr(proposal, 'workspace_id', None),
             workspace_name=enriched_data.get('workspace_name'),
+            department_id=getattr(proposal, 'department_id', None),
+            department=enriched_data.get('department_name'),
+            
+            # AOP Linkage (optional but include IDs)
+            aop_project_id=getattr(proposal, 'aop_project_id', None),
             aop_project_name=enriched_data.get('aop_project_name'),
+            is_budgeted=proposal.category == 'budgeted',
             
-            # Financial Display fields
-            amount_display=format_amount_display(amount, currency),
-            capex_display=format_amount_display(enriched_data.get('capex_amount', amount), currency),
-            opex_display=format_amount_display(enriched_data.get('opex_amount', 0), currency),
-            total_cost_display=format_amount_display(amount, currency),  # Total cost same as amount for MVP
+            # Financial Information (required fields)
+            amount=proposal.amount,  # Required Decimal field
+            budget_base=proposal.amount,  # Use same amount for MVP
+            base_currency=currency or 'INR',  # Required string field
+            original_currency=currency or 'INR',  # Required string field  
+            total_cost=proposal.amount,  # Required Decimal field
+            capex=Decimal(str(enriched_data.get('capex_amount', proposal.amount))),  # Required Decimal field
+            opex=Decimal(str(enriched_data.get('opex_amount', 0))),  # Required Decimal field
+            cost_breakdown=CapExProposalMapper._safe_cost_breakdown(getattr(proposal, 'cost_breakdown', None)),
             
-            # People
-            requester_name=enriched_data.get('requester_name') or 'Unknown User',
+            # Submission Information (optional)
+            submitted_by=getattr(proposal, 'submitted_by', None),
             submitter_name=enriched_data.get('submitter_name'),
-            approver_name=enriched_data.get('approver_name'),
-            
-            # Dates with display formatting
-            created_at_display=format_date_display(proposal.created_at),
-            created_at_relative=format_date_relative(proposal.created_at),
-            submitted_at_display=format_date_display(getattr(proposal, 'submitted_at', None)),
-            approved_at_display=format_date_display(getattr(proposal, 'approved_at', None)),
-            
-            # Workflow Progress
-            workflow_progress=CapExProposalMapper._extract_workflow_progress(enriched_data.get('workflow_progress')),
-            workflow_status=enriched_data.get('workflow_status', 'not_started') or 'not_started',
-            current_step_name=CapExProposalMapper._extract_current_step_name(enriched_data.get('current_step')),
-            
-            # Metrics
-            tat_display=f"{enriched_data.get('tat_days')} days" if enriched_data.get('tat_days') else None,
+            submitted_at=getattr(proposal, 'submitted_at', None),
             submission_count=getattr(proposal, 'submission_count', 0),
             
-            # Flags
-            has_attachments=enriched_data.get('attachment_count', 0) > 0,
+            # Requester Information (optional)
+            created_by=getattr(proposal, 'created_by', None),
+            requester_name=enriched_data.get('requester_name'),
+            
+            # Approval Information (optional)
+            approved_by=getattr(proposal, 'approved_by', None),
+            approver_name=enriched_data.get('approver_name'),
+            approved_at=getattr(proposal, 'approved_at', None),
+            approval_notes=getattr(proposal, 'approval_notes', None),
+            rejection_reason=getattr(proposal, 'rejection_reason', None),
+            
+            # Workflow Information (optional)
+            workflow_definition_id=getattr(proposal, 'workflow_definition_id', None),
+            workflow_run_id=getattr(proposal, 'workflow_run_id', None),
+            workflow_state=getattr(proposal, 'workflow_state', None),
+            current_step=CapExProposalMapper._extract_current_step_number(enriched_data.get('current_step')),
+            total_steps=CapExProposalMapper._extract_total_steps(enriched_data.get('workflow_progress')),
+            
+            # Lock Information (with defaults)
+            is_locked=getattr(proposal, 'is_locked', False),
+            unlocked=not getattr(proposal, 'is_locked', False),
+            locked_at=getattr(proposal, 'locked_at', None),
+            locked_by=getattr(proposal, 'locked_by', None),
+            lock_reason=getattr(proposal, 'lock_reason', None),
+            
+            # Metrics and Flags (with defaults)
+            tat=enriched_data.get('tat_days'),
+            has_estimate=bool(proposal.amount and proposal.amount > 0),
             attachment_count=enriched_data.get('attachment_count', 0),
-            is_editable=proposal.status in ['draft', 'pending'],
-            is_urgent=proposal.priority == 'critical',
-            has_notes=bool(getattr(proposal, 'approval_notes', None))
+            has_sow=enriched_data.get('has_sow', False),
+            
+            # Audit Fields (required)
+            created_at=proposal.created_at,  # Required datetime field
+            updated_at=proposal.updated_at,  # Required datetime field
+            updated_by=getattr(proposal, 'updated_by', None)
         )
     
     @staticmethod
