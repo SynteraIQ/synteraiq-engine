@@ -660,6 +660,11 @@ class ProposalResponse(TimestampedContract):
         description="Unique proposal identifier"
     )
     
+    account_id: UUID = Field(
+        ...,
+        description="Account ID for multi-tenancy"
+    )
+    
     proposal_no: str = Field(
         ...,
         description="Human-readable proposal number",
@@ -692,6 +697,11 @@ class ProposalResponse(TimestampedContract):
         description="Implementation instructions and notes"
     )
     
+    notes_for_approval: Optional[str] = Field(
+        None,
+        description="Special notes for approvers"
+    )
+    
     # Category and Status
     category: str = Field(
         ...,
@@ -717,6 +727,16 @@ class ProposalResponse(TimestampedContract):
     workspace_name: Optional[str] = Field(
         None,
         description="Workspace/Department name"
+    )
+    
+    department_id: Optional[UUID] = Field(
+        None,
+        description="Department ID"
+    )
+    
+    fiscal_year: Optional[int] = Field(
+        None,
+        description="Fiscal year for the proposal"
     )
     
     # AOP Linking
@@ -798,6 +818,11 @@ class ProposalResponse(TimestampedContract):
         description="Submission timestamp"
     )
     
+    submission_count: int = Field(
+        0,
+        description="Number of times proposal has been submitted"
+    )
+    
     approved_by: Optional[UUID] = Field(
         None,
         description="Approver user ID"
@@ -875,6 +900,38 @@ class ProposalResponse(TimestampedContract):
     is_editable: bool = Field(
         ...,
         description="Whether proposal can be edited"
+    )
+    
+    # Version Information (for versioned entities)
+    version: Optional[int] = Field(
+        None,
+        description="Version number for tracking changes"
+    )
+    
+    version_number: Optional[int] = Field(
+        None,
+        description="Sequential version number"
+    )
+    
+    version_tag: Optional[str] = Field(
+        None,
+        description="Version tag or label"
+    )
+    
+    version_type: Optional[str] = Field(
+        None,
+        description="Type of version (major, minor, patch)"
+    )
+    
+    parent_version_id: Optional[UUID] = Field(
+        None,
+        description="Parent version ID for tracking history"
+    )
+    
+    # Soft Delete
+    deleted_at: Optional[datetime] = Field(
+        None,
+        description="Soft delete timestamp"
     )
     
     @classmethod
