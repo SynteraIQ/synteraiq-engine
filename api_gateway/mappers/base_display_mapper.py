@@ -94,24 +94,57 @@ class BaseDisplayMapper:
             return dt.strftime("%b %d, %Y")
     
     @staticmethod
-    def format_display_date(dt: Optional[datetime]) -> str:
+    def format_display_date(dt: Optional[datetime], format_style: str = "indian") -> str:
         """
-        Format datetime for display.
+        Format datetime for display based on locale preference.
         
         Args:
             dt: Datetime to format
+            format_style: "indian" (DD/MM/YYYY) or "us" (MM/DD/YYYY)
             
         Returns:
-            Formatted string like "Dec 1, 2024 at 10:30 AM"
+            Formatted date string
         """
         if not dt:
             return ""
             
         if not isinstance(dt, datetime):
             return str(dt)
+        
+        if format_style == "indian":
+            # Indian format: DD/MM/YYYY at HH:MM
+            return dt.strftime("%d/%m/%Y at %H:%M")
+        elif format_style == "us":
+            # US format: Dec 1, 2024 at 10:30 AM
+            return dt.strftime("%b %d, %Y at %I:%M %p")
+        else:
+            # ISO format as fallback
+            return dt.isoformat()
+    
+    @staticmethod
+    def format_date_only(dt: Optional[datetime], format_style: str = "indian") -> str:
+        """
+        Format date without time.
+        
+        Args:
+            dt: Datetime to format
+            format_style: "indian" (DD/MM/YYYY) or "us" (MM/DD/YYYY)
             
-        # Format as "Dec 1, 2024 at 10:30 AM"
-        return dt.strftime("%b %d, %Y at %I:%M %p")
+        Returns:
+            Formatted date string
+        """
+        if not dt:
+            return ""
+            
+        if not isinstance(dt, datetime):
+            return str(dt)
+        
+        if format_style == "indian":
+            return dt.strftime("%d/%m/%Y")
+        elif format_style == "us":
+            return dt.strftime("%m/%d/%Y")
+        else:
+            return dt.strftime("%Y-%m-%d")
     
     @staticmethod
     def get_fiscal_year_display(fiscal_year: Optional[str]) -> str:
@@ -145,34 +178,80 @@ class BaseDisplayMapper:
     @staticmethod
     def format_currency(amount: Optional[float], currency: str = "INR") -> str:
         """
-        Format currency for display.
+        Format currency for display with proper notation.
         
         Args:
             amount: Amount to format
             currency: Currency code (default: INR)
             
         Returns:
-            Formatted currency like "INR 1,50,000" or "USD 1,500.00"
+            Formatted currency string
         """
         if amount is None:
-            return f"{currency} 0.00"
+            return f"{'₹' if currency == 'INR' else currency} 0"
             
         # Convert to float if it's a Decimal
         if isinstance(amount, Decimal):
             amount = float(amount)
         elif not isinstance(amount, (int, float)):
-            return f"{currency} 0.00"
+            return f"{'₹' if currency == 'INR' else currency} 0"
         
         if currency == "INR":
             # Indian number format with lacs/crores
-            if amount >= 10000000:  # 1 crore
-                return f"INR {amount/10000000:.2f} Cr"
-            elif amount >= 100000:  # 1 lac
-                return f"INR {amount/100000:.2f} L"
+            if amount >= 10000000:  # 1 crore or more
+                return f"₹{amount/10000000:.1f} Cr"
+            elif amount >= 100000:  # 1 lac or more
+                return f"₹{amount/100000:.1f} L"
+            elif amount >= 1000:  # Thousands
+                return f"₹{amount/1000:.1f}K"
             else:
-                return f"INR {amount:,.2f}"
+                # Format with commas (will enhance for Indian notation later)
+                return f"₹{amount:,.0f}"
+        elif currency == "USD":
+            if amount >= 1000000:
+                return f"${amount/1000000:.1f}M"
+            elif amount >= 1000:
+                return f"${amount/1000:.1f}K"
+            else:
+                return f"${amount:,.2f}"
+        elif currency == "EUR":
+            return f"€{amount:,.2f}"
+        elif currency == "GBP":
+            return f"£{amount:,.2f}"
         else:
-            # Standard international format
+            return f"{currency} {amount:,.2f}"
+    
+    @staticmethod
+    def format_currency_full(amount: Optional[float], currency: str = "INR") -> str:
+        """
+        Format currency in full notation without abbreviations.
+        
+        Args:
+            amount: Amount to format
+            currency: Currency code (default: INR)
+            
+        Returns:
+            Full formatted currency string
+        """
+        if amount is None:
+            return f"{'₹' if currency == 'INR' else currency} 0"
+            
+        # Convert to float if it's a Decimal
+        if isinstance(amount, Decimal):
+            amount = float(amount)
+        elif not isinstance(amount, (int, float)):
+            return f"{'₹' if currency == 'INR' else currency} 0"
+        
+        # TODO: Implement proper Indian comma notation (##,##,###)
+        if currency == "INR":
+            return f"₹{amount:,.0f}"
+        elif currency == "USD":
+            return f"${amount:,.2f}"
+        elif currency == "EUR":
+            return f"€{amount:,.2f}"
+        elif currency == "GBP":
+            return f"£{amount:,.2f}"
+        else:
             return f"{currency} {amount:,.2f}"
     
     @staticmethod
@@ -268,6 +347,30 @@ class BaseDisplayMapper:
         return status.capitalize()
     
     @staticmethod
+    def format_percentage(value: Optional[float], decimal_places: int = 1) -> str:
+        """
+        Format percentage for display.
+        
+        Args:
+            value: Percentage value (0-100)
+            decimal_places: Number of decimal places
+            
+        Returns:
+            Formatted percentage like "85.5%"
+        """
+        if value is None:
+            return "0%"
+            
+        try:
+            val = float(value)
+            if decimal_places == 0 or val == int(val):
+                return f"{int(val)}%"
+            else:
+                return f"{val:.{decimal_places}f}%"
+        except (ValueError, TypeError):
+            return "0%"
+    
+    @staticmethod
     def format_success_rate(success_rate: Optional[float]) -> str:
         """
         Format success rate for display.
@@ -278,17 +381,41 @@ class BaseDisplayMapper:
         Returns:
             Formatted percentage like "85.5%"
         """
-        if success_rate is None:
-            return "0%"
+        return BaseDisplayMapper.format_percentage(success_rate, 1)
+    
+    @staticmethod
+    def format_number(value: Optional[float], notation: str = "indian") -> str:
+        """
+        Format number with proper comma notation.
+        
+        Args:
+            value: Number to format
+            notation: "indian" or "western"
+            
+        Returns:
+            Formatted number with commas
+        """
+        if value is None:
+            return "0"
             
         try:
-            rate = float(success_rate)
-            if rate == int(rate):
-                return f"{int(rate)}%"
+            num = float(value)
+            
+            if notation == "indian":
+                # TODO: Implement proper Indian comma notation (##,##,###)
+                # For now using standard formatting
+                if num >= 10000000:  # Crores
+                    return f"{num/10000000:.1f} Cr"
+                elif num >= 100000:  # Lacs
+                    return f"{num/100000:.1f} L"
+                else:
+                    return f"{int(num):,}"
             else:
-                return f"{rate:.1f}%"
+                # Western notation
+                return f"{int(num):,}"
+                
         except (ValueError, TypeError):
-            return "0%"
+            return str(value)
     
     @classmethod
     def get_user_display_name(cls, user_id: Optional[str], 
