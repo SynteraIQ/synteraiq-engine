@@ -13,30 +13,30 @@ from ..utils import LocaleAwareFormatter
 def format_currency_amount(amount: float, currency: str = None) -> str:
     """
     Format amount with proper currency conversion and display.
-    
+
     Business Rule: 100 Lacs = 1 CR
     - Amounts in Lacs: Display as is
-    - Amounts in CR: Display as is  
+    - Amounts in CR: Display as is
     - Auto-convert for better readability when appropriate
-    
+
     Args:
         amount: The amount to format
         currency: The currency ('Lacs', 'CR', 'USD', etc.)
-        
+
     Returns:
         Formatted string with amount and currency
     """
     if not amount and amount != 0:
         return "₹0.00"
-    
+
     amount = float(amount)
-    
+
     # Default to Lacs if no currency specified
     if not currency:
         currency = 'Lacs'
-    
+
     currency = currency.upper()
-    
+
     # If amount is in Lacs and >= 100, also show CR equivalent
     if currency == 'LACS' and amount >= 100:
         cr_amount = amount / 100
@@ -55,30 +55,30 @@ def format_currency_amount(amount: float, currency: str = None) -> str:
 def get_currency_context(proposals: list) -> dict:
     """
     Get currency context from a list of proposals to understand the mix of currencies.
-    
+
     Args:
         proposals: List of proposal data
-        
+
     Returns:
         Dictionary with currency statistics and context
     """
     currency_counts = {}
     total_by_currency = {}
-    
+
     for p in proposals:
         # Extract currency from proposal entity
         proposal_entity = p.get('proposal')
         currency = 'Lacs'  # Default
         amount = 0
-        
+
         if proposal_entity:
             currency = getattr(proposal_entity, 'currency', 'Lacs').upper()
             amount = float(getattr(proposal_entity, 'amount', 0) or 0)
-        
+
         # Count currencies
         currency_counts[currency] = currency_counts.get(currency, 0) + 1
         total_by_currency[currency] = total_by_currency.get(currency, 0) + amount
-    
+
     return {
         'currency_counts': currency_counts,
         'total_by_currency': total_by_currency,
@@ -93,36 +93,36 @@ class ListAOPProjectsTool(BaseTool):
     name: str = "list_aop_projects"
     description: str = "List all AOP projects in a workspace for proposal context and project selection"
     args_schema: Type[BaseModel] = ListAOPProjectsInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     aop_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, aop_service=None, **kwargs):
         super().__init__(**kwargs)
         self.aop_service = aop_service
         self.logger = get_logger(__name__)
-    
+
     def _run(self, workspace_id: str, account_id: str) -> str:
         """List AOP projects synchronously"""
         return "Use async version for actual data"
-    
+
     async def _arun(self, workspace_id: str, account_id: str) -> str:
         """List all AOP projects in a workspace for proposal context"""
         try:
             if self.logger:
                 self.logger.info(f"Listing AOP projects for workspace: {workspace_id}")
-            
+
             if self.aop_service:
                 projects_result = await self.aop_service.list_projects(
                     account_id=account_id,
                     workspace_id=workspace_id,
                     limit=100
                 )
-                
+
                 # Check if the result is successful and extract data
                 if not projects_result.success:
                     return f"Error fetching AOP projects: {projects_result.message}"
-                
+
                 projects = projects_result.data.get('items', []) if projects_result.data else []
                 if projects:
                     # Group projects by department
@@ -132,7 +132,7 @@ class ListAOPProjectsTool(BaseTool):
                         if dept_name not in dept_projects:
                             dept_projects[dept_name] = []
                         dept_projects[dept_name].append(p)
-                    
+
                     # Get currency from first available project (project currency takes priority)
                     project_currency = None
                     for dept_proj_list in dept_projects.values():
@@ -150,42 +150,42 @@ class ListAOPProjectsTool(BaseTool):
                                 continue
                         if project_currency:
                             break
-                    
+
                     formatter = LocaleAwareFormatter(
                         department_data={'currency': project_currency} if project_currency else None
                     )
-                    
+
                     # Calculate total budget across all projects
                     total_budget = 0
                     for proj in projects:
                         total_budget += float(proj.get('total_budget', 0) or 0)
-                    
+
                     # Create project list for proposal context
                     project_sections = []
                     for dept_name, dept_proj_list in sorted(dept_projects.items()):
                         project_sections.append(f"\n### 🏢 {dept_name}")
                         project_sections.append("\n| Project | Budget | Spent | Remaining | Status |")
                         project_sections.append("|---------|--------|-------|-----------|--------|")
-                        
+
                         for p in sorted(dept_proj_list, key=lambda x: x.get('name', '')):
                             budget = p.get('total_budget', 0) or 0
                             spent = p.get('spent_budget', 0) or 0
                             remaining = budget - spent
                             project_name = p.get('name', 'Unknown')
                             project_status = p.get('status', 'Unknown')
-                            
+
                             # Status emoji
                             status_emoji = {
-                                "active": "🟢", "completed": "✅", "on_hold": "⏸️", 
+                                "active": "🟢", "completed": "✅", "on_hold": "⏸️",
                                 "cancelled": "❌", "planning": "📋"
                             }.get(project_status.lower(), "⚪")
-                            
+
                             project_sections.append(
                                 f"| **{project_name}** | {formatter.format_amount(budget)} | {formatter.format_amount(spent)} | {formatter.format_amount(remaining)} | {status_emoji} {project_status} |"
                             )
-                    
+
                     project_summary = "\n".join(project_sections)
-                    
+
                     return f"""## 📊 AOP Projects Available for Proposals
 
 **Summary:**
@@ -199,9 +199,9 @@ class ListAOPProjectsTool(BaseTool):
 *These projects can be referenced when creating or discussing CapEx proposals.*"""
                 else:
                     return f"No AOP projects found in workspace {workspace_id}"
-            
+
             return "Mock: 5 AOP projects available for proposals"
-            
+
         except Exception as e:
             error_msg = f"Error listing AOP projects: {str(e)}"
             if self.logger:
@@ -219,19 +219,19 @@ class ListProposalsTool(BaseTool):
     name: str = "list_proposals"
     description: str = "List all CapEx proposals in a workspace with their status, amounts, and workflow information"
     args_schema: Type[BaseModel] = ListProposalsInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     proposal_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, proposal_service=None, **kwargs):
         super().__init__(**kwargs)
         self.proposal_service = proposal_service
         self.logger = get_logger(__name__)
-    
+
     def _run(self, workspace_id: str, account_id: str, status: Optional[str] = None, priority: Optional[str] = None, include_unbudgeted_only: Optional[bool] = False) -> str:
         """List proposals synchronously"""
         return "Use async version for actual data"
-    
+
     async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, priority: Optional[str] = None, include_unbudgeted_only: Optional[bool] = False) -> str:
         """List all CapEx proposals in a workspace"""
         try:
@@ -240,10 +240,10 @@ class ListProposalsTool(BaseTool):
                 status = "pending_approval"
                 if self.logger:
                     self.logger.warning("Status 'pending' automatically corrected to 'pending_approval'")
-            
+
             if self.logger:
                 self.logger.info(f"Listing proposals for workspace: {workspace_id}, status: {status}")
-            
+
             if self.proposal_service:
                 proposals_result = await self.proposal_service.list_proposals(
                     account_id=account_id,
@@ -251,13 +251,13 @@ class ListProposalsTool(BaseTool):
                     status=status,
                     limit=50
                 )
-                
+
                 # Check if the result is successful and extract data
                 if not proposals_result.success:
                     return f"Error fetching proposals: {proposals_result.message}"
-                
+
                 proposals = proposals_result.data.get('items', []) if proposals_result.data else []
-                
+
                 # Filter for unbudgeted proposals if requested
                 if include_unbudgeted_only and proposals:
                     unbudgeted_proposals = []
@@ -267,7 +267,7 @@ class ListProposalsTool(BaseTool):
                         if not aop_project_name or aop_project_name in ['', 'Not assigned', 'Unknown', None]:
                             unbudgeted_proposals.append(p)
                     proposals = unbudgeted_proposals
-                
+
                 # Filter by priority if requested
                 if priority and proposals:
                     priority_proposals = []
@@ -278,7 +278,7 @@ class ListProposalsTool(BaseTool):
                             if priority.lower() in proposal_priority or proposal_priority == priority.lower():
                                 priority_proposals.append(p)
                     proposals = priority_proposals
-                
+
                 if proposals:
                     # Group proposals by status - extract from nested proposal entity
                     status_proposals = {}
@@ -289,45 +289,45 @@ class ListProposalsTool(BaseTool):
                             status = getattr(proposal_entity, 'status', 'unknown')
                         else:
                             status = 'unknown'
-                        
+
                         if status not in status_proposals:
                             status_proposals[status] = []
                         status_proposals[status].append(p)
-                    
+
                     # Get currency context and calculate totals by currency
                     currency_context = get_currency_context(proposals)
                     total_proposals = len(proposals)
-                    
+
                     # Create markdown formatted proposal list
                     proposal_sections = []
-                    
+
                     for status, status_prop_list in sorted(status_proposals.items()):
                         status_display = status.replace('_', ' ').title()
                         proposal_sections.append(f"\n### 📋 {status_display} ({len(status_prop_list)} proposals)")
-                        
+
                         if len(status_prop_list) > 0:
                             # Create a table for better structure
                             proposal_sections.append("\n| Proposal | Amount | Priority | Department | Created |")
                             proposal_sections.append("|----------|--------|----------|------------|---------|")
-                            
+
                             for p in sorted(status_prop_list, key=lambda x: getattr(x.get('proposal'), 'created_at', None) or '', reverse=True):
                                 # Extract proposal entity and enriched data
                                 proposal_entity = p.get('proposal')
                                 if not proposal_entity:
                                     continue
-                                    
+
                                 amount = getattr(proposal_entity, 'amount', 0) or 0
                                 currency = getattr(proposal_entity, 'currency', 'Lacs')
                                 title = getattr(proposal_entity, 'name', 'Unknown')
                                 category = getattr(proposal_entity, 'category', 'Unknown')
                                 priority = getattr(proposal_entity, 'priority', 'Medium')
                                 created_date = getattr(proposal_entity, 'created_at', 'Unknown')
-                                
+
                                 # Use enriched data for additional context
                                 department_name = p.get('department_name', 'Unknown')
                                 aop_project_name = p.get('aop_project_name', 'Not assigned')
                                 creator_name = p.get('creator_name', 'Unknown')
-                                
+
                                 # Format date
                                 if created_date and created_date != 'Unknown':
                                     try:
@@ -339,19 +339,19 @@ class ListProposalsTool(BaseTool):
                                             created_date = dt.strftime('%d/%m/%Y')
                                     except:
                                         created_date = str(created_date)
-                                
+
                                 # Priority emoji
                                 priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
-                                
+
                                 # Format amount with currency awareness
                                 formatted_amount = format_currency_amount(amount, currency)
-                                
+
                                 proposal_sections.append(
                                     f"| **{title}** | {formatted_amount} | {priority_emoji} {priority} | {department_name} | {created_date} |"
                                 )
-                
+
                     proposal_summary = "\n".join(proposal_sections)
-                    
+
                     # Build dynamic header based on filters
                     filters = []
                     if status:
@@ -360,21 +360,21 @@ class ListProposalsTool(BaseTool):
                         filters.append(f"{priority.title()} Priority")
                     if include_unbudgeted_only:
                         filters.append("Unbudgeted")
-                    
+
                     header_title = f"{' '.join(filters)} CapEx Proposals" if filters else "CapEx Proposals"
-                    
+
                     # Build currency breakdown for summary
                     currency_breakdown = []
                     for currency, total in currency_context['total_by_currency'].items():
                         count = currency_context['currency_counts'][currency]
                         formatted_total = format_currency_amount(total, currency)
                         currency_breakdown.append(f"  - {formatted_total} ({count} proposals)")
-                    
+
                     currency_summary = "\n".join(currency_breakdown) if currency_breakdown else "  - No amounts found"
-                    
+
                     # Summary statistics with currency breakdown
                     mixed_currency_note = "\n- 🌍 **Mixed Currencies:** Yes" if currency_context['mixed_currencies'] else ""
-                    
+
                     summary_stats = f"""
 ## 📊 {header_title}
 
@@ -384,7 +384,7 @@ class ListProposalsTool(BaseTool):
 - 💰 **Amounts by Currency:**
 {currency_summary}{mixed_currency_note}
 """
-                    
+
                     # Add contextual insights
                     insights = ""
                     if include_unbudgeted_only:
@@ -403,16 +403,16 @@ class ListProposalsTool(BaseTool):
                         insights = f"""
 > **🎯 Priority Focus:** {total_proposals} {priority.lower()} priority proposals require attention.
 """
-                    
+
                     return f"""{summary_stats}{insights}{proposal_summary}
 
 ---
 *Use proposal names to get detailed information about specific proposals.*"""
                 else:
                     return f"No proposals found in workspace {workspace_id}"
-            
+
             return "Mock: 3 proposals found (2 draft, 1 pending_approval)"
-            
+
         except Exception as e:
             error_msg = f"Error listing proposals: {str(e)}"
             if self.logger:
@@ -430,52 +430,52 @@ class ListApprovalsTool(BaseTool):
     name: str = "list_approvals"
     description: str = "List approval requests for proposals in a workspace. Can filter by status, specific user, and priority"
     args_schema: Type[BaseModel] = ListApprovalsInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     approval_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, approval_service=None, **kwargs):
         super().__init__(**kwargs)
         self.approval_service = approval_service
         self.logger = get_logger(__name__)
-    
+
     def _run(self, workspace_id: str, account_id: str, status: Optional[str] = None, user_id: Optional[str] = None, priority: Optional[str] = None) -> str:
         """List approvals synchronously"""
         return "Use async version for actual data"
-    
+
     async def _arun(self, workspace_id: str, account_id: str, status: Optional[str] = None, user_id: Optional[str] = None, priority: Optional[str] = None) -> str:
         """List all approval requests in a workspace"""
         try:
             if self.logger:
                 self.logger.info(f"Listing approvals for workspace: {workspace_id}, status: {status}, user_id: {user_id}, priority: {priority}")
-            
+
             if self.approval_service:
                 # Use provided user_id or fallback to account_id
                 effective_user_id = user_id or account_id
-                
+
                 approvals_result = await self.approval_service.list_user_approvals(
                     user_id=effective_user_id,
                     workspace_id=workspace_id,
                     status=status,
                     limit=50
                 )
-                
+
                 # Check if the result is successful and extract data
                 if not approvals_result.success:
                     return f"Error fetching approvals: {approvals_result.message}"
-                
-                approvals = approvals_result.data.get('items', []) if approvals_result.data else []
-                
+
+                approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
+
                 # Filter by priority if specified
                 if priority and approvals:
                     filtered_approvals = []
                     for a in approvals:
-                        proposal_obj = a.get('proposal', {})
-                        proposal_priority = proposal_obj.get('priority', '').lower() if proposal_obj else ''
-                        if priority.lower() in proposal_priority:
+                        # Priority is at the top level in approval data, not nested in 'proposal'
+                        approval_priority = a.get('priority', '').lower() if a.get('priority') else ''
+                        if priority.lower() in approval_priority:
                             filtered_approvals.append(a)
                     approvals = filtered_approvals
-                
+
                 if approvals:
                     # Group approvals by status
                     status_approvals = {}
@@ -484,20 +484,20 @@ class ListApprovalsTool(BaseTool):
                         if status not in status_approvals:
                             status_approvals[status] = []
                         status_approvals[status].append(a)
-                    
+
                     # Calculate totals
                     total_approvals = len(approvals)
                     pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
-                    
+
                     # Create approval list
                     approval_list = []
                     for status, status_app_list in sorted(status_approvals.items()):
                         approval_list.append(f"\n🔍 {status.upper()} Approvals ({len(status_app_list)}):")
-                        
+
                         for a in sorted(status_app_list, key=lambda x: x.get('created_at', ''), reverse=True):
                             created_date = a.get('created_at', 'Unknown')
                             formatter = LocaleAwareFormatter()
-                            
+
                             if isinstance(created_date, str) and created_date != 'Unknown':
                                 # Try to format the date if it's a string
                                 try:
@@ -506,16 +506,16 @@ class ListApprovalsTool(BaseTool):
                                     created_date = formatter.format_date(dt)
                                 except:
                                     pass
-                            proposal_title = a.get('proposal', {}).get('title', 'Unknown Proposal') if a.get('proposal') else 'Unknown Proposal'
-                            
+                            proposal_name = a.get('proposal_name', 'Unknown Proposal')
+
                             approval_list.append(
-                                f"  • {proposal_title} (Approval ID: {a.get('id', 'Unknown')})"
-                                f"\n    Requested: {created_date} | Approver: {a.get('approver', {}).get('name', 'Unknown') if a.get('approver') else 'Unknown'}"
-                                f"\n    Amount: {formatter.format_amount(a.get('proposal', {}).get('total_amount', 0) or 0)}"
+                                f"  • {proposal_name} (Approval ID: {a.get('id', 'Unknown')})"
+                                f"\n    Requested: {created_date} | Requester: {a.get('requester_name', 'Unknown')}"
+                                f"\n    Amount: {a.get('amount_display', '₹0.0L')} | Priority: {a.get('priority_display', 'Unknown')}"
                             )
-                    
+
                     approval_summary = "\n".join(approval_list)
-                    
+
                     return f"""🔍 Approval Requests - Workspace {workspace_id}
 
 📋 Total Approvals: {total_approvals}
@@ -528,9 +528,9 @@ class ListApprovalsTool(BaseTool):
 💡 Use this information to track approval progress and understand workflow bottlenecks."""
                 else:
                     return f"No approval requests found in workspace {workspace_id}"
-            
+
             return "Mock: 2 approval requests found (1 pending, 1 approved)"
-            
+
         except Exception as e:
             error_msg = f"Error listing approvals: {str(e)}"
             if self.logger:
@@ -547,19 +547,19 @@ class ListProposalsByProjectTool(BaseTool):
     name: str = "list_proposals_by_project"
     description: str = "List all proposals associated with a specific AOP project"
     args_schema: Type[BaseModel] = ListProposalsByProjectInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     proposal_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, proposal_service=None, **kwargs):
         super().__init__(**kwargs)
         self.proposal_service = proposal_service
         self.logger = get_logger(__name__)
-    
+
     def _run(self, project_name: str, workspace_id: str, account_id: str, status: Optional[str] = None) -> str:
         """List proposals by project synchronously"""
         return "Use async version for actual data"
-    
+
     async def _arun(self, project_name: str, workspace_id: str, account_id: str, status: Optional[str] = None) -> str:
         """List all proposals associated with a specific project"""
         try:
@@ -568,10 +568,10 @@ class ListProposalsByProjectTool(BaseTool):
                 status = "pending_approval"
                 if self.logger:
                     self.logger.warning("Status 'pending' automatically corrected to 'pending_approval'")
-            
+
             if self.logger:
                 self.logger.info(f"Listing proposals for project: {project_name} in workspace: {workspace_id}")
-            
+
             if self.proposal_service:
                 proposals_result = await self.proposal_service.list_proposals(
                     account_id=account_id,
@@ -579,45 +579,45 @@ class ListProposalsByProjectTool(BaseTool):
                     status=status,
                     limit=100
                 )
-                
+
                 if not proposals_result.success:
                     return f"Error fetching proposals: {proposals_result.message}"
-                
+
                 proposals = proposals_result.data.get('items', []) if proposals_result.data else []
-                
+
                 # Filter proposals by project
                 project_proposals = []
                 for p in proposals:
                     aop_project_name = p.get('aop_project_name', '').lower()
-                    
+
                     # Check if project name matches
-                    if (project_name.lower() in aop_project_name or 
+                    if (project_name.lower() in aop_project_name or
                         aop_project_name in project_name.lower()):
                         project_proposals.append(p)
-                
+
                 if project_proposals:
                     # Get currency context for the project proposals
                     currency_context = get_currency_context(project_proposals)
-                    
+
                     # Create markdown formatted proposal table
                     if len(project_proposals) > 0:
                         proposal_table = [
                             "\n| Proposal | Amount | Status | Priority | Created |",
                             "|----------|--------|--------|----------|---------|"
                         ]
-                        
+
                         for p in sorted(project_proposals, key=lambda x: getattr(x.get('proposal'), 'created_at', None) or '', reverse=True):
                             proposal_entity = p.get('proposal')
                             if not proposal_entity:
                                 continue
-                                
+
                             amount = getattr(proposal_entity, 'amount', 0) or 0
                             currency = getattr(proposal_entity, 'currency', 'Lacs')
                             title = getattr(proposal_entity, 'name', 'Unknown')
                             proposal_status = getattr(proposal_entity, 'status', 'Unknown').replace('_', ' ').title()
                             priority = getattr(proposal_entity, 'priority', 'Medium')
                             created_date = getattr(proposal_entity, 'created_at', 'Unknown')
-                            
+
                             # Format date
                             if isinstance(created_date, str) and created_date != 'Unknown':
                                 try:
@@ -626,36 +626,36 @@ class ListProposalsByProjectTool(BaseTool):
                                     created_date = dt.strftime('%d/%m/%Y')
                                 except:
                                     pass
-                            
+
                             # Status and priority emojis
                             status_emoji = {
-                                "draft": "📝", "pending approval": "⏳", "approved": "✅", 
+                                "draft": "📝", "pending approval": "⏳", "approved": "✅",
                                 "rejected": "❌", "on hold": "⏸️", "cancelled": "🚫"
                             }.get(proposal_status.lower(), "📋")
-                            
+
                             priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
-                            
+
                             # Format amount with currency awareness
                             formatted_amount = format_currency_amount(amount, currency)
-                            
+
                             proposal_table.append(
                                 f"| **{title}** | {formatted_amount} | {status_emoji} {proposal_status} | {priority_emoji} {priority} | {created_date} |"
                             )
-                        
+
                         proposal_summary = "\n".join(proposal_table)
                     else:
                         proposal_summary = "\n*No proposals found for this project.*"
-                    
+
                     # Build currency breakdown for the project
                     currency_breakdown = []
                     for currency, total in currency_context['total_by_currency'].items():
                         count = currency_context['currency_counts'][currency]
                         formatted_total = format_currency_amount(total, currency)
                         currency_breakdown.append(f"  - {formatted_total} ({count} proposals)")
-                    
+
                     currency_summary = "\n".join(currency_breakdown) if currency_breakdown else "  - No amounts found"
                     mixed_currency_note = "\n- 🌍 **Mixed Currencies:** Yes" if currency_context['mixed_currencies'] else ""
-                    
+
                     return f"""## 📊 Proposals for Project: {project_name}
 
 **Summary:**
@@ -670,9 +670,9 @@ class ListProposalsByProjectTool(BaseTool):
 *These proposals are associated with the specified AOP project.*"""
                 else:
                     return f"No proposals found for project '{project_name}' in workspace {workspace_id}"
-            
+
             return f"Mock: 2 proposals found for project '{project_name}'"
-            
+
         except Exception as e:
             error_msg = f"Error listing proposals for project '{project_name}': {str(e)}"
             if self.logger:
@@ -687,31 +687,31 @@ class GetProposalContextTool(BaseTool):
     name: str = "get_proposal_context"
     description: str = "Get comprehensive context for proposal-related questions including projects, proposals, and approvals"
     args_schema: Type[BaseModel] = GetProposalContextInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     aop_service: Any = Field(default=None, exclude=True)
     proposal_service: Any = Field(default=None, exclude=True)
     approval_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, aop_service=None, proposal_service=None, approval_service=None, **kwargs):
         super().__init__(**kwargs)
         self.aop_service = aop_service
         self.proposal_service = proposal_service
         self.approval_service = approval_service
         self.logger = get_logger(__name__)
-    
+
     def _run(self, workspace_id: str, account_id: str) -> str:
         """Get proposal context synchronously"""
         return "Use async version for actual data"
-    
+
     async def _arun(self, workspace_id: str, account_id: str) -> str:
         """Get comprehensive proposal context from all services"""
         try:
             if self.logger:
                 self.logger.info(f"Getting comprehensive proposal context for workspace: {workspace_id}")
-            
+
             context_parts = []
-            
+
             # Get AOP Projects
             if self.aop_service:
                 try:
@@ -720,12 +720,12 @@ class GetProposalContextTool(BaseTool):
                         workspace_id=workspace_id,
                         limit=50
                     )
-                    
+
                     if projects_result.success:
                         projects = projects_result.data.get('items', []) if projects_result.data else []
                         total_projects = len(projects)
                         total_budget = sum(p.get('total_budget', 0) or 0 for p in projects)
-                        
+
                         formatter = LocaleAwareFormatter()
                         context_parts.append(f"""📊 AOP PROJECTS OVERVIEW:
 - Total Projects: {total_projects}
@@ -735,7 +735,7 @@ class GetProposalContextTool(BaseTool):
                         context_parts.append("📊 AOP PROJECTS: Error fetching data")
                 except Exception as e:
                     context_parts.append(f"📊 AOP PROJECTS: Error - {str(e)}")
-            
+
             # Get Proposals
             if self.proposal_service:
                 try:
@@ -744,20 +744,20 @@ class GetProposalContextTool(BaseTool):
                         workspace_id=workspace_id,
                         limit=50
                     )
-                    
+
                     if proposals_result.success:
                         proposals = proposals_result.data.get('items', []) if proposals_result.data else []
                         total_proposals = len(proposals)
                         total_amount = sum(p.get('total_amount', 0) or 0 for p in proposals)
-                        
+
                         # Count by status
                         status_counts = {}
                         for p in proposals:
                             status = p.get('status') or 'unknown'
                             status_counts[status] = status_counts.get(status, 0) + 1
-                        
+
                         status_summary = ", ".join([f"{status}: {count}" for status, count in status_counts.items()])
-                        
+
                         formatter = LocaleAwareFormatter()
                         context_parts.append(f"""📋 PROPOSALS OVERVIEW:
 - Total Proposals: {total_proposals}
@@ -767,7 +767,7 @@ class GetProposalContextTool(BaseTool):
                         context_parts.append("📋 PROPOSALS: Error fetching data")
                 except Exception as e:
                     context_parts.append(f"📋 PROPOSALS: Error - {str(e)}")
-            
+
             # Get Approvals
             if self.approval_service:
                 try:
@@ -776,12 +776,12 @@ class GetProposalContextTool(BaseTool):
                         workspace_id=workspace_id,
                         limit=50
                     )
-                    
+
                     if approvals_result.success:
-                        approvals = approvals_result.data.get('items', []) if approvals_result.data else []
+                        approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
                         total_approvals = len(approvals)
                         pending_approvals = len([a for a in approvals if a.get('status') == 'pending'])
-                        
+
                         context_parts.append(f"""🔍 APPROVALS OVERVIEW:
 - Total Approvals: {total_approvals}
 - Pending Approvals: {pending_approvals}
@@ -790,7 +790,7 @@ class GetProposalContextTool(BaseTool):
                         context_parts.append("🔍 APPROVALS: Error fetching data")
                 except Exception as e:
                     context_parts.append(f"🔍 APPROVALS: Error - {str(e)}")
-            
+
             if context_parts:
                 context_summary = "\n\n".join(context_parts)
                 return f"""🎯 COMPREHENSIVE PROPOSAL CONTEXT - Workspace {workspace_id}
@@ -801,7 +801,7 @@ class GetProposalContextTool(BaseTool):
 💡 This context provides a complete overview for proposal-related questions and decision making."""
             else:
                 return f"No services available to fetch proposal context for workspace {workspace_id}"
-            
+
         except Exception as e:
             error_msg = f"Error getting proposal context: {str(e)}"
             if self.logger:
@@ -818,27 +818,27 @@ class GetProposalDetailsTool(BaseTool):
     name: str = "get_proposal_details"
     description: str = "Get detailed information about a specific proposal. Can focus on business case, key features, budget analysis, timeline, or comprehensive details"
     args_schema: Type[BaseModel] = GetProposalDetailsInput
-    
+
     logger: Any = Field(default=None, exclude=True)
     proposal_service: Any = Field(default=None, exclude=True)
     approval_service: Any = Field(default=None, exclude=True)
-    
+
     def __init__(self, proposal_service=None, approval_service=None, **kwargs):
         super().__init__(**kwargs)
         self.proposal_service = proposal_service
         self.approval_service = approval_service
         self.logger = get_logger(__name__)
-    
+
     def _run(self, proposal_name: str, workspace_id: str, account_id: str, focus: Optional[str] = None) -> str:
         """Get proposal details synchronously"""
         return "Use async version for actual data"
-    
+
     async def _arun(self, proposal_name: str, workspace_id: str, account_id: str, focus: Optional[str] = None) -> str:
         """Get detailed information about a specific proposal"""
         try:
             if self.logger:
                 self.logger.info(f"Getting details for proposal: {proposal_name} in workspace: {workspace_id}")
-            
+
             if self.proposal_service:
                 # First, get all proposals to find the matching one
                 proposals_result = await self.proposal_service.list_proposals(
@@ -846,12 +846,12 @@ class GetProposalDetailsTool(BaseTool):
                     workspace_id=workspace_id,
                     limit=100
                 )
-                
+
                 if not proposals_result.success:
                     return f"Error fetching proposals: {proposals_result.message}"
-                
+
                 proposals = proposals_result.data.get('items', []) if proposals_result.data else []
-                
+
                                 # Find proposal by name (case-insensitive search)
                 matching_proposals = []
                 for p in proposals:
@@ -861,16 +861,16 @@ class GetProposalDetailsTool(BaseTool):
                         title = getattr(proposal_entity, 'name', '').lower()
                         if proposal_name.lower() in title or title in proposal_name.lower():
                             matching_proposals.append(p)
-                
+
                 if matching_proposals:
                     # Take the first match (most relevant)
                     proposal_data = matching_proposals[0]
-                    
+
                     self.logger.info(f"proposal: {proposal_data}")
-                    
+
                     # Extract proposal entity from enriched data
                     proposal_entity = proposal_data.get('proposal')
-                    
+
                     # Get detailed proposal information from entity
                     if proposal_entity:
                         proposal_id = getattr(proposal_entity, 'id', 'Unknown')
@@ -895,7 +895,7 @@ class GetProposalDetailsTool(BaseTool):
                         description = 'No description available'
                         created_date = 'Unknown'
                         updated_date = 'Unknown'
-                    
+
                     # Get metadata from the wrapper
                     workspace_name = proposal_data.get('workspace_name', 'Unknown')
                     department_name = proposal_data.get('department_name', 'Unknown')
@@ -909,7 +909,7 @@ class GetProposalDetailsTool(BaseTool):
                     current_step = proposal_data.get('current_step', 'Unknown')
                     workflow_status = proposal_data.get('workflow_status', 'Unknown')
                     attachment_count = proposal_data.get('attachment_count', 0)
-                    
+
                     # Detect currency from proposal entity directly
                     detected_currency = None
                     # Check proposal entity currency (primary source)
@@ -918,11 +918,11 @@ class GetProposalDetailsTool(BaseTool):
                     # Fallback to enriched data
                     elif 'currency' in proposal_data:
                         detected_currency = proposal_data.get('currency')
-                    
+
                     formatter = LocaleAwareFormatter(
                         department_data={'currency': detected_currency} if detected_currency else None
                     )
-                    
+
                     if isinstance(created_date, str) and created_date != 'Unknown':
                         try:
                             from datetime import datetime
@@ -930,7 +930,7 @@ class GetProposalDetailsTool(BaseTool):
                             created_date = formatter.format_date(dt)
                         except:
                             pass
-                    
+
                     if isinstance(updated_date, str) and updated_date != 'Unknown':
                         try:
                             from datetime import datetime
@@ -938,7 +938,7 @@ class GetProposalDetailsTool(BaseTool):
                             updated_date = formatter.format_date(dt)
                         except:
                             pass
-                    
+
                     if isinstance(updated_date, str) and updated_date != 'Unknown':
                         try:
                             from datetime import datetime
@@ -946,10 +946,10 @@ class GetProposalDetailsTool(BaseTool):
                             updated_date = dt.strftime('%Y-%m-%d %H:%M')
                         except:
                             pass
-                    
+
                     # Get creator information from enriched data (no need to extract from entity)
                     creator_name = proposal_data.get('creator_name', 'Unknown')
-                    
+
                     # Get approval information if available
                     approval_info = ""
                     if self.approval_service and proposal_id:
@@ -959,19 +959,19 @@ class GetProposalDetailsTool(BaseTool):
                                 workspace_id=workspace_id,
                                 limit=50
                             )
-                            
+
                             if approvals_result.success:
-                                approvals = approvals_result.data.get('items', []) if approvals_result.data else []
+                                approvals = approvals_result.data.get('approvals', []) if approvals_result.data else []
                                 # Find approvals for this specific proposal
                                 proposal_approvals = [a for a in approvals if a.get('proposal', {}).get('id') == proposal_id]
-                                
+
                                 if proposal_approvals:
                                     approval_info = "\n\n🔍 APPROVAL STATUS:"
                                     for approval in proposal_approvals:
                                         approval_status = approval.get('status', 'Unknown')
                                         approver_name = approval.get('approver', {}).get('name', 'Unknown') if approval.get('approver') else 'Unknown'
                                         approval_date = approval.get('created_at', 'Unknown')
-                                        
+
                                         if isinstance(approval_date, str) and approval_date != 'Unknown':
                                             try:
                                                 from datetime import datetime
@@ -979,7 +979,7 @@ class GetProposalDetailsTool(BaseTool):
                                                 approval_date = dt.strftime('%Y-%m-%d')
                                             except:
                                                 pass
-                                        
+
                                         approval_info += f"\n  • Status: {approval_status.upper()}"
                                         approval_info += f"\n  • Approver: {approver_name}"
                                         approval_info += f"\n  • Date: {approval_date}"
@@ -987,7 +987,7 @@ class GetProposalDetailsTool(BaseTool):
                                     approval_info = "\n\n🔍 APPROVAL STATUS: No approval requests found for this proposal"
                         except Exception as e:
                             approval_info = f"\n\n🔍 APPROVAL STATUS: Error fetching approval data - {str(e)}"
-                    
+
                     # Build focused response based on focus parameter
                     if focus == 'business_case':
                         return self._format_business_case(title, description, category, priority, total_amount, currency)
@@ -1001,15 +1001,15 @@ class GetProposalDetailsTool(BaseTool):
                         # Build comprehensive detailed response - formatter already created above
                         # Status and priority emojis
                         status_emoji = {
-                            "draft": "📝", "pending_approval": "⏳", "approved": "✅", 
+                            "draft": "📝", "pending_approval": "⏳", "approved": "✅",
                             "rejected": "❌", "on_hold": "⏸️", "cancelled": "🚫"
                         }.get(status.lower(), "📋")
-                        
+
                         priority_emoji = {"high": "🔴", "medium": "🟡", "low": "🟢"}.get(priority.lower(), "⚪")
-                        
+
                         # Format amount with currency awareness
                         formatted_amount = format_currency_amount(total_amount, currency)
-                        
+
                         details = f"""# 📋 {title}
 
 ## Overview
@@ -1049,7 +1049,7 @@ class GetProposalDetailsTool(BaseTool):
 
 ---
 *Use this information to make informed decisions about the proposal.*"""
-                    
+
                     # If there are multiple matches, mention them
                     if len(matching_proposals) > 1:
                         other_matches = []
@@ -1059,9 +1059,9 @@ class GetProposalDetailsTool(BaseTool):
                                 title = getattr(proposal_entity, 'name', 'Unknown')
                                 other_matches.append(title)
                         details += f"\n\n💡 Note: Found {len(matching_proposals)} proposals with similar names. Other matches: {', '.join(other_matches)}"
-                    
+
                     return details
-                    
+
                 else:
                     # Return available proposals so user can see what's available
                     available_proposals = []
@@ -1070,9 +1070,9 @@ class GetProposalDetailsTool(BaseTool):
                         if proposal_entity:
                             title = getattr(proposal_entity, 'name', 'Unknown')
                             available_proposals.append(title)
-                    
+
                     proposal_list = "\n".join([f"  • {title}" for title in available_proposals])
-                    
+
                     return f"""❌ Proposal "{proposal_name}" not found in workspace {workspace_id}.
 
 Available proposals in this workspace:
@@ -1081,16 +1081,16 @@ Available proposals in this workspace:
 Total proposals in workspace: {len(proposals)}
 
 Please try searching with a different proposal name or check the list above."""
-            
+
             return f"Mock: Detailed information for proposal '{proposal_name}'"
-            
+
         except Exception as e:
             error_msg = f"Error getting proposal details for '{proposal_name}': {str(e)}"
             if self.logger:
                 self.logger.error(error_msg)
             return error_msg
-    
-    def _format_business_case(self, title: str, description: str, category: str, priority: str, amount: float, currency: str) -> str:
+
+    def _format_business_case(self, title: str, description: str, category: str, priority: str, amount, currency: str) -> str:
         """Format business case focused response"""
         formatted_amount = format_currency_amount(amount, currency)
         return f"""💼 BUSINESS USE CASE: {title}
@@ -1112,7 +1112,7 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 This proposal's business case focuses on strategic value and operational improvements."""
 
-    def _format_key_features(self, title: str, description: str, amount: float, currency: str) -> str:
+    def _format_key_features(self, title: str, description: str, amount, currency: str) -> str:
         """Format key features focused response"""
         formatted_amount = format_currency_amount(amount, currency)
         return f"""🔧 KEY FEATURES: {title}
@@ -1131,12 +1131,12 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 These are the core features and capabilities this proposal will deliver."""
 
-    def _format_budget_analysis(self, title: str, proposal_data: dict, amount: float, currency: str) -> str:
+    def _format_budget_analysis(self, title: str, proposal_data: dict, amount, currency: str) -> str:
         """Format budget analysis focused response"""
         aop_project_name = proposal_data.get('aop_project_name', 'Not assigned')
         department_name = proposal_data.get('department_name', 'Unknown')
         formatted_amount = format_currency_amount(amount, currency)
-        
+
         return f"""💰 BUDGET ANALYSIS: {title}
 
 🏦 FINANCIAL OVERVIEW:
@@ -1156,10 +1156,10 @@ Please try searching with a different proposal name or check the list above."""
 ---
 💡 This analysis shows the financial requirements and budget alignment."""
 
-    def _format_timeline(self, title: str, proposal_data: dict, created_date: str, updated_date: str, formatter) -> str:
+    def _format_timeline(self, title: str, proposal_data: dict, created_date: str, updated_date: str) -> str:
         """Format timeline focused response"""
         status = proposal_data.get('proposal', {}).get('status', 'Unknown')
-        
+
         return f"""📅 PROJECT TIMELINE: {title}
 
 ⏰ PROPOSAL TIMELINE:
@@ -1184,75 +1184,75 @@ Please try searching with a different proposal name or check the list above."""
         """Extract business value from description"""
         if not description or description == 'No description available':
             return "• Business value to be defined in proposal details"
-        
+
         # Simple keyword-based extraction
         value_indicators = ['benefit', 'value', 'roi', 'return', 'efficiency', 'cost saving', 'revenue']
         value_parts = []
-        
+
         sentences = description.split('.')
         for sentence in sentences:
             if any(indicator in sentence.lower() for indicator in value_indicators):
                 value_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(value_parts) if value_parts else "• Business value details to be extracted from proposal"
 
     def _extract_expected_outcomes(self, description: str) -> str:
         """Extract expected outcomes from description"""
         if not description or description == 'No description available':
             return "• Expected outcomes to be defined"
-        
+
         outcome_indicators = ['outcome', 'result', 'achieve', 'deliver', 'improve', 'increase', 'reduce']
         outcome_parts = []
-        
+
         sentences = description.split('.')
         for sentence in sentences:
             if any(indicator in sentence.lower() for indicator in outcome_indicators):
                 outcome_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(outcome_parts) if outcome_parts else "• Expected outcomes to be detailed in proposal"
 
     def _extract_key_features(self, description: str) -> str:
         """Extract key features from description"""
         if not description or description == 'No description available':
             return "• Key features to be detailed in proposal"
-        
+
         feature_indicators = ['feature', 'capability', 'function', 'include', 'provide', 'enable']
         feature_parts = []
-        
+
         sentences = description.split('.')
         for sentence in sentences:
             if any(indicator in sentence.lower() for indicator in feature_indicators):
                 feature_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(feature_parts) if feature_parts else "• Features to be extracted from detailed proposal"
 
     def _extract_technical_features(self, description: str) -> str:
         """Extract technical features from description"""
         tech_indicators = ['system', 'technology', 'software', 'hardware', 'platform', 'integration']
         tech_parts = []
-        
+
         if description and description != 'No description available':
             sentences = description.split('.')
             for sentence in sentences:
                 if any(indicator in sentence.lower() for indicator in tech_indicators):
                     tech_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(tech_parts) if tech_parts else "• Technical capabilities to be defined"
 
     def _extract_deliverables(self, description: str) -> str:
         """Extract deliverables from description"""
         deliverable_indicators = ['deliver', 'deliverable', 'output', 'produce', 'create', 'build']
         deliverable_parts = []
-        
+
         if description and description != 'No description available':
             sentences = description.split('.')
             for sentence in sentences:
                 if any(indicator in sentence.lower() for indicator in deliverable_indicators):
                     deliverable_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(deliverable_parts) if deliverable_parts else "• Deliverables to be specified in proposal"
 
-    def _analyze_budget_breakdown(self, amount: float, currency: str) -> str:
+    def _analyze_budget_breakdown(self, amount, currency: str) -> str:
         """Analyze budget breakdown"""
         # Simple breakdown estimation
         categories = {
@@ -1261,39 +1261,45 @@ Please try searching with a different proposal name or check the list above."""
             'Operations': 0.2,
             'Contingency': 0.1
         }
-        
+
+        # Ensure amount is float for calculations
+        try:
+            amount_float = float(amount) if amount else 0.0
+        except (ValueError, TypeError):
+            amount_float = 0.0
+
         breakdown = []
         for category, percentage in categories.items():
-            allocation = amount * percentage
+            allocation = amount_float * percentage
             formatted_allocation = format_currency_amount(allocation, currency)
             breakdown.append(f"• {category}: {formatted_allocation} ({percentage:.0%})")
-        
+
         return '\n'.join(breakdown)
 
     def _extract_project_timeline(self, description: str) -> str:
         """Extract project timeline from description"""
         timeline_indicators = ['phase', 'stage', 'week', 'month', 'quarter', 'timeline', 'schedule']
         timeline_parts = []
-        
+
         if description and description != 'No description available':
             sentences = description.split('.')
             for sentence in sentences:
                 if any(indicator in sentence.lower() for indicator in timeline_indicators):
                     timeline_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(timeline_parts) if timeline_parts else "• Project phases to be defined in detailed planning"
 
     def _extract_milestones(self, description: str) -> str:
         """Extract milestones from description"""
         milestone_indicators = ['milestone', 'deadline', 'completion', 'delivery', 'launch', 'go-live']
         milestone_parts = []
-        
+
         if description and description != 'No description available':
             sentences = description.split('.')
             for sentence in sentences:
                 if any(indicator in sentence.lower() for indicator in milestone_indicators):
                     milestone_parts.append(f"• {sentence.strip()}")
-        
+
         return '\n'.join(milestone_parts) if milestone_parts else "• Key milestones to be established"
 
     def _get_next_steps(self, status: str) -> str:
@@ -1308,29 +1314,29 @@ Please try searching with a different proposal name or check the list above."""
             'on_hold': 'Await resolution of blocking issues',
             'cancelled': 'Project has been cancelled'
         }
-        
+
         return status_map.get(status.lower(), 'Status-specific next steps to be determined')
 
 class ProposalTools:
     """Collection of proposal-related tools"""
-    
+
     def __init__(self, aop_service=None, proposal_service=None, approval_service=None):
         self.aop_service = aop_service
         self.proposal_service = proposal_service
         self.approval_service = approval_service
-    
+
     def get_list_aop_projects_tool(self) -> ListAOPProjectsTool:
         """Get the list AOP projects tool instance"""
         return ListAOPProjectsTool(aop_service=self.aop_service)
-    
+
     def get_list_proposals_tool(self) -> ListProposalsTool:
         """Get the list proposals tool instance"""
         return ListProposalsTool(proposal_service=self.proposal_service)
-    
+
     def get_list_approvals_tool(self) -> ListApprovalsTool:
         """Get the list approvals tool instance"""
         return ListApprovalsTool(approval_service=self.approval_service)
-    
+
     def get_proposal_context_tool(self) -> GetProposalContextTool:
         """Get the proposal context tool instance"""
         return GetProposalContextTool(
@@ -1338,18 +1344,18 @@ class ProposalTools:
             proposal_service=self.proposal_service,
             approval_service=self.approval_service
         )
-    
+
     def get_proposal_details_tool(self) -> GetProposalDetailsTool:
         """Get the proposal details tool instance"""
         return GetProposalDetailsTool(
             proposal_service=self.proposal_service,
             approval_service=self.approval_service
         )
-    
+
     def get_list_proposals_by_project_tool(self) -> ListProposalsByProjectTool:
         """Get the list proposals by project tool instance"""
         return ListProposalsByProjectTool(proposal_service=self.proposal_service)
-    
+
     def get_all_tools(self) -> list:
         """Get all proposal tools"""
         return [
