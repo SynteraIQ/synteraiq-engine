@@ -23,8 +23,6 @@ from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.auth_service import AuthService
 from core_platform.exceptions.business import (
-    ResourceNotFoundException,
-    ValidationException,
     AuthenticationException
 )
 
@@ -129,6 +127,7 @@ async def login(
         # Transform to response using mapper
         return AuthMapper.to_login_response(
             access_token=auth_result["access_token"],
+            refresh_token=auth_result.get("refresh_token", ""),
             user_data=auth_result["user"],
             account_data=auth_result["account"],
             workspace_data=auth_result["workspace"]
@@ -159,17 +158,14 @@ async def login(
 @router.post("/refresh")
 async def refresh_token(
     request_body: Dict[str, Any] = Body(...),
-    current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Refresh access token.
+    Refresh access token using a refresh token.
     
-    Returns a new JWT token using the current user context.
+    Does not require authentication - only a valid refresh token.
     """
     try:
-        logger.info(f"Token refresh for user: {current_user.email}")
-        
         # Validate request
         is_valid, validated_data, error_msg = AuthValidator.validate_refresh_token(request_body)
         if not is_valid:
@@ -181,13 +177,24 @@ async def refresh_token(
                 }
             )
         
+        refresh_token_value = validated_data.get("refresh_token")
+        if not refresh_token_value:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": "Refresh token is required",
+                    "code": "MISSING_REFRESH_TOKEN"
+                }
+            )
+        
+        logger.info("Processing refresh token request")
+        
         # Create service with session
         auth_service = AuthService(session)
         
-        # Refresh token through service
-        refresh_result = await auth_service.refresh_token(
-            user_id=current_user.id,
-            refresh_token=validated_data.get("refresh_token")
+        # Refresh token through service - let service validate and extract user info
+        refresh_result = await auth_service.refresh_token_with_validation(
+            refresh_token=refresh_token_value
         )
         
         if not refresh_result["success"]:
@@ -294,96 +301,3 @@ async def logout(
         return AuthMapper.to_logout_response(logged_out=True)
 
 
-# ============================================================================
-# Test/Development Endpoints
-# ============================================================================
-
-@router.get("/test-token")
-async def get_test_token(
-    session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
-    """
-    🚀 Quick test token for development (GET method for easy browser access).
-    
-    Returns a valid JWT token for test@example.com / Test@123.
-    Useful for quick testing in Postman, curl, or browser.
-    
-    **Note:** This endpoint should be disabled in production.
-    """
-    logger.info("🔑 Quick test token endpoint called")
-    
-    try:
-        # Use the test account credentials
-        test_email = "test@example.com"
-        test_password = "Test@123"
-        
-        # Create service with session
-        auth_service = AuthService(session)
-        
-        # Authenticate through service
-        auth_result = await auth_service.authenticate(
-            session=session,
-            email=test_email,
-            password=test_password,
-            account_slug="example-corp"
-        )
-        
-        if not auth_result["success"]:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={
-                    "message": "Test account not properly configured",
-                    "code": "TEST_ACCOUNT_ERROR"
-                }
-            )
-        
-        # Return full login response for testing
-        return AuthMapper.to_login_response(
-            access_token=auth_result["access_token"],
-            user_data=auth_result["user"],
-            account_data=auth_result["account"],
-            workspace_data=auth_result["workspace"]
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error generating test token: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": "Failed to generate test token",
-                "code": "TEST_TOKEN_ERROR"
-            }
-        )
-
-
-@router.post("/test-token")
-async def create_test_token(
-    session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
-    """
-    🚀 Quick test token for development (POST method for consistency).
-    
-    Returns a valid JWT token for test@example.com / Test@123.
-    Useful for quick testing in Postman or curl.
-    
-    **Note:** This endpoint should be disabled in production.
-    """
-    return await get_test_token(session)
-
-
-@router.post("/quick-login")
-async def quick_login(
-    body: Optional[Dict[str, Any]] = None,
-    session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
-    """
-    🚀 Quick login alias for development convenience.
-    
-    Alias for test-token endpoint. Returns a valid JWT token for test@example.com / Test@123.
-    Useful for frontend development when you need quick authentication.
-    
-    **Note:** This endpoint should be disabled in production.
-    """
-    return await get_test_token(session)

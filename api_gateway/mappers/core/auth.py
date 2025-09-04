@@ -18,6 +18,7 @@ class AuthMapper:
     @staticmethod
     def to_login_response(
         access_token: str,
+        refresh_token: str,
         user_data: Dict[str, Any],
         account_data: Dict[str, Any],
         workspace_data: Dict[str, Any]
@@ -27,6 +28,7 @@ class AuthMapper:
         
         Args:
             access_token: JWT access token
+            refresh_token: JWT refresh token
             user_data: User information
             account_data: Account information
             workspace_data: Workspace information
@@ -36,6 +38,7 @@ class AuthMapper:
         """
         return {
             "access_token": access_token,
+            "refresh_token": refresh_token,
             "token_type": "bearer",
             "user_id": str(user_data.get("id", "")),
             "email": user_data.get("email", ""),
