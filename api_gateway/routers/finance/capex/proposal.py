@@ -556,9 +556,11 @@ async def create_proposal(
     
     # Transform using consistent mapper
     if service_result.success:
-        # Use the common transformation helper for consistency
+        # Service returns a dict with 'proposal' key containing the proposal data
+        proposal_data = service_result.data.get("proposal", {})
+        # The proposal data is already a dict, no need to transform from entity
         response_data = {
-            "proposal": transform_proposal_entity_to_response(service_result.data)
+            "proposal": proposal_data
         }
     else:
         # If service failed, create minimal response
