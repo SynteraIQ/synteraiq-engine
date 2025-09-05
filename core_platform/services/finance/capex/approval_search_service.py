@@ -71,17 +71,16 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         requester_email = None
         if proposal and proposal.submitted_by:
             user_service = UserService(self.session)
-            user_result = await user_service.get_user(proposal.submitted_by)
+            user_result = await user_service.get_users_batch([proposal.submitted_by])
             if user_result.success and user_result.data:
-                user = user_result.data
-                # Get display name (full name or email)
-                if hasattr(user, 'first_name') and hasattr(user, 'last_name'):
-                    if user.first_name or user.last_name:
-                        requester_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
-                if not requester_name and hasattr(user, 'email'):
-                    requester_name = user.email
-                if hasattr(user, 'email'):
-                    requester_email = user.email
+                user = user_result.data.get(proposal.submitted_by)
+                if user:
+                    # Get display name (full name or email)
+                    if user.get('first_name') or user.get('last_name'):
+                        requester_name = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip()
+                    if not requester_name:
+                        requester_name = user.get('email')
+                    requester_email = user.get('email')
         
         # Build enriched data structure similar to proposal pattern
         enriched_data = {
