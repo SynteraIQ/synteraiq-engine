@@ -195,8 +195,8 @@ class CapExProposalMapper(BaseDisplayMapper):
             fiscal_year_display=CapExProposalMapper.get_fiscal_year_display(proposal.fiscal_year),
             
             # Organization
-            department_name=enriched_data.get('department_name', ''),
-            workspace_name=enriched_data.get('workspace_name'),
+            department_name=enriched_data.get('department_name') or 'Not Assigned',
+            workspace_name=enriched_data.get('workspace_name') or 'Default Workspace',
             aop_project_name=enriched_data.get('aop_project_name'),
             
             # Financial Data - Raw values for calculations
@@ -218,9 +218,9 @@ class CapExProposalMapper(BaseDisplayMapper):
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
             
             # People
-            submitter_name=enriched_data.get('submitter_name'),
+            submitter_name=enriched_data.get('submitter_name') or 'System',
             approver_name=enriched_data.get('approver_name'),
-            requester_name=enriched_data.get('submitter_name'),  # Requester is the submitter
+            requester_name=enriched_data.get('submitter_name') or 'System',  # Requester is the submitter
             
             # Dates - Raw timestamps (ISO format)
             created_at=proposal.created_at,
@@ -240,8 +240,13 @@ class CapExProposalMapper(BaseDisplayMapper):
             
             # Additional flags
             has_attachments=enriched_data.get('attachment_count', 0) > 0,
+            attachment_count=enriched_data.get('attachment_count', 0),
             has_workflow=bool(proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else False),
             is_urgent=proposal.priority == 'high',
+            is_editable=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
+            has_notes=enriched_data.get('has_notes', False),
+            submission_count=getattr(proposal, 'submission_count', 0),
+            tat_display=enriched_data.get('tat_display'),
             can_edit=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
             can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
             can_approve=False  # Will be determined by user permissions
