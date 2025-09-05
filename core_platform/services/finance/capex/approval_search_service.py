@@ -39,7 +39,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
     async def transform_result(self, entity: WorkflowRun) -> Any:
         """Transform WorkflowRun to enriched approval data with proposal details"""
         from core_platform.entities.finance import CapExProposal
-        from core_platform.entities.master import Department
+        from core_platform.entities.core.department import Department
         from core_platform.services.user_service import UserService
         
         # Fetch the related proposal with department relationship
