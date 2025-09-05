@@ -94,7 +94,7 @@ jobs:
       - name: Log in to DigitalOcean Container Registry (DOCR)
         uses: digitalocean/action-doctl@v2
         with:
-          access_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       # Step 8: Push Docker image to DigitalOcean Container Registry (DOCR)
       - name: Push Docker image to DigitalOcean Container Registry
