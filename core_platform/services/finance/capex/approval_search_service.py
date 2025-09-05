@@ -47,12 +47,20 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             result = await self.session.execute(stmt)
             proposal = result.scalar_one_or_none()
         
+        # Get amount and convert if stored in Lakhs
+        amount = float(proposal.amount) if proposal and proposal.amount else 0.0
+        # If amount seems to be in Lakhs (very small value), convert to actual amount
+        # This handles legacy data where amounts were stored as Lakh units
+        if amount > 0 and amount < 1000:
+            # Likely stored as Lakhs, convert to actual amount
+            amount = amount * 100000
+        
         # Build enriched data structure similar to proposal pattern
         enriched_data = {
             'workflow_run': entity,
             'proposal': proposal,
             'proposal_name': proposal.name if proposal else "Untitled Proposal",
-            'amount': float(proposal.amount) if proposal and proposal.amount else 0.0,
+            'amount': amount,
             'department_name': None,  # TODO: Load from proposal.department relationship
             'requester_name': None,  # TODO: Load from user service
             'current_step_name': entity.current_step or "Pending Approval"
