@@ -208,7 +208,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             total_capex=capex_amount,
             total_opex=opex_amount,
             currency=proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs',
-            cost_breakdown=proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None,
+            cost_breakdown=CapExProposalMapper._safe_cost_breakdown(proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None),
             
             # Financial Display - Formatted values
             amount_display=CapExProposalMapper.format_currency(amount),
