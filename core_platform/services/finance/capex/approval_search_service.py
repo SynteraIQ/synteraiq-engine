@@ -40,7 +40,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         """Transform WorkflowRun to enriched approval data with proposal details"""
         from core_platform.entities.finance import CapExProposal
         from core_platform.entities.core.department import Department
-        from core_platform.services.user_service import UserService
+        from core_platform.services.core.user_service import UserService
         
         # Fetch the related proposal with department relationship
         proposal = None
