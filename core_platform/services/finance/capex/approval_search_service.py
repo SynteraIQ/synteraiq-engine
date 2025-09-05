@@ -39,6 +39,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
     async def transform_result(self, entity: WorkflowRun) -> Any:
         """Transform WorkflowRun to enriched approval data with proposal details"""
         from core_platform.entities.finance import CapExProposal
+        from core_platform.services.user_service import UserService
         
         # Fetch the related proposal
         proposal = None
@@ -55,6 +56,23 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             # Likely stored as Lakhs, convert to actual amount
             amount = amount * 100000
         
+        # Fetch requester (submitter) information
+        requester_name = None
+        requester_email = None
+        if proposal and proposal.submitted_by:
+            user_service = UserService(self.session)
+            user_result = await user_service.get_user(proposal.submitted_by)
+            if user_result.success and user_result.data:
+                user = user_result.data
+                # Get display name (full name or email)
+                if hasattr(user, 'first_name') and hasattr(user, 'last_name'):
+                    if user.first_name or user.last_name:
+                        requester_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+                if not requester_name and hasattr(user, 'email'):
+                    requester_name = user.email
+                if hasattr(user, 'email'):
+                    requester_email = user.email
+        
         # Build enriched data structure similar to proposal pattern
         enriched_data = {
             'workflow_run': entity,
@@ -62,7 +80,8 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             'proposal_name': proposal.name if proposal else "Untitled Proposal",
             'amount': amount,
             'department_name': None,  # TODO: Load from proposal.department relationship
-            'requester_name': None,  # TODO: Load from user service
+            'requester_name': requester_name,
+            'requester_email': requester_email,
             'current_step_name': entity.current_step or "Pending Approval"
         }
         

@@ -320,7 +320,7 @@ class ApprovalMapper(BaseDisplayMapper):
             "department": enriched_data.get('department_name'),
             "department_id": str(proposal.department_id) if proposal and proposal.department_id else None,
             "requester_name": enriched_data.get('requester_name'),
-            "requester_email": None,  # TODO: Load from user service
+            "requester_email": enriched_data.get('requester_email'),
             "requester_id": str(proposal.submitted_by) if proposal and proposal.submitted_by else None,
             
             # Workflow progress
