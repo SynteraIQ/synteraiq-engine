@@ -1817,6 +1817,17 @@ class CapExProposalService(BaseService):
         # Batch fetch all required data in parallel
         # ========================================
         
+        # Fetch departments in batch
+        departments_map = {}
+        if department_ids:
+            from core_platform.entities.core.department import Department
+            from sqlalchemy import select
+            
+            dept_stmt = select(Department).where(Department.id.in_(list(department_ids)))
+            dept_result = await self.session.execute(dept_stmt)
+            departments = dept_result.scalars().all()
+            departments_map = {d.id: d for d in departments}
+        
         # Always try to fetch workflow runs for proposals
         workflow_runs_map = {}
         workflow_data_map = {}
@@ -1839,10 +1850,23 @@ class CapExProposalService(BaseService):
         # Fetch users using UserService batch method
         users_map = {}
         if user_ids:
-            user_service = UserService(self.session)
-            user_result = await user_service.get_users_batch(list(user_ids))
-            if user_result.success:
-                users_map = user_result.data
+            from core_platform.entities.core.user import User
+            from sqlalchemy import select
+            
+            # Direct fetch users to avoid service filtering issues
+            user_stmt = select(User).where(User.id.in_(list(user_ids)))
+            user_result = await self.session.execute(user_stmt)
+            users = user_result.scalars().all()
+            
+            for user in users:
+                users_map[user.id] = {
+                    'id': user.id,
+                    'email': user.email,
+                    'first_name': user.first_name,
+                    'last_name': user.last_name,
+                    'display_name': f"{user.first_name} {user.last_name}".strip() if user.first_name or user.last_name else user.email,
+                    'full_name': f"{user.first_name} {user.last_name}".strip() if user.first_name and user.last_name else None
+                }
         
         # Extract workflow metrics from processed data
         workflow_progress_map = {}
@@ -1863,9 +1887,11 @@ class CapExProposalService(BaseService):
             submitter = users_map.get(proposal.submitted_by) if proposal.submitted_by else None
             approver = users_map.get(proposal.approved_by) if proposal.approved_by else None
             
-            # Get department name
+            # Get department name from batch-fetched departments
             department_name = None
-            if proposal.department:
+            if proposal.department_id and proposal.department_id in departments_map:
+                department_name = departments_map[proposal.department_id].name
+            elif proposal.department:
                 department_name = proposal.department.name
             elif proposal.aop_project and hasattr(proposal.aop_project, 'department_entity'):
                 department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None

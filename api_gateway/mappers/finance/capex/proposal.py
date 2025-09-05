@@ -177,6 +177,9 @@ class CapExProposalMapper(BaseDisplayMapper):
             proposal_no=proposal.proposal_no,
             name=proposal.name,
             description=proposal.description if hasattr(proposal, 'description') else None,
+            justification=proposal.justification if hasattr(proposal, 'justification') else None,
+            payback_roi=proposal.payback_roi if hasattr(proposal, 'payback_roi') else None,
+            notes_for_approval=proposal.notes_for_approval if hasattr(proposal, 'notes_for_approval') else None,
             
             # Status & Priority with semantics
             status=proposal.status,
@@ -185,6 +188,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             priority=proposal.priority,
             priority_label=CapExProposalMapper.get_status_label(proposal.priority),
             priority_semantic=priority_semantic,
+            category=proposal.category if hasattr(proposal, 'category') else 'budgeted',
             
             # Category & Budget
             category_label='Budgeted' if proposal.category == 'budgeted' else 'Unbudgeted',
@@ -192,7 +196,10 @@ class CapExProposalMapper(BaseDisplayMapper):
             fiscal_year_display=CapExProposalMapper.get_fiscal_year_display(proposal.fiscal_year),
             
             # Organization
-            department_name=enriched_data.get('department_name') or 'Not Assigned',
+            department_id=str(proposal.department_id) if hasattr(proposal, 'department_id') and proposal.department_id else None,
+            department_name=enriched_data.get('department_name'),
+            department_ids=[str(proposal.department_id)] if hasattr(proposal, 'department_id') and proposal.department_id else [],
+            department_names=[enriched_data.get('department_name')] if enriched_data.get('department_name') else [],
             workspace_name=enriched_data.get('workspace_name') or 'Default Workspace',
             aop_project_name=enriched_data.get('aop_project_name'),
             
@@ -200,6 +207,8 @@ class CapExProposalMapper(BaseDisplayMapper):
             amount=amount,
             total_capex=capex_amount,
             total_opex=opex_amount,
+            currency=proposal.currency if hasattr(proposal, 'currency') and proposal.currency else 'Lacs',
+            cost_breakdown=proposal.cost_breakdown if hasattr(proposal, 'cost_breakdown') else None,
             
             # Financial Display - Formatted values
             amount_display=CapExProposalMapper.format_currency(amount),
@@ -213,9 +222,10 @@ class CapExProposalMapper(BaseDisplayMapper):
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
             
             # People
-            submitter_name=enriched_data.get('submitter_name') or 'System',
+            submitted_by=str(proposal.submitted_by) if hasattr(proposal, 'submitted_by') and proposal.submitted_by else None,
+            submitted_by_name=enriched_data.get('submitter_name'),
             approver_name=enriched_data.get('approver_name'),
-            requester_name=enriched_data.get('submitter_name') or 'System',  # Requester is the submitter
+            requester_name=enriched_data.get('requester_name') or 'System',  # Requester is the submitter/creator
             
             # Dates - Raw timestamps (ISO format)
             created_at=proposal.created_at,
@@ -239,6 +249,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             has_workflow=bool(proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else False),
             is_urgent=proposal.priority == 'high',
             is_editable=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
+            is_locked=proposal.is_locked if hasattr(proposal, 'is_locked') else False,
             has_notes=enriched_data.get('has_notes', False),
             submission_count=getattr(proposal, 'submission_count', 0),
             tat_display=enriched_data.get('tat_display'),

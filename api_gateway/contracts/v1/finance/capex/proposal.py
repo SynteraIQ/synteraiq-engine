@@ -977,6 +977,18 @@ class ProposalListItemResponse(BaseResponse):
     proposal_no: str
     name: str
     description: Optional[str] = None
+    justification: Optional[str] = Field(
+        None,
+        description="Business justification for the expenditure"
+    )
+    payback_roi: Optional[str] = Field(
+        None,
+        description="Payback period and ROI details"
+    )
+    notes_for_approval: Optional[str] = Field(
+        None,
+        description="Special notes or instructions for approvers"
+    )
     
     # ========== Status & Priority ==========
     status: str
@@ -997,6 +1009,10 @@ class ProposalListItemResponse(BaseResponse):
         ...,
         description="Semantic priority for UI styling (critical, high, medium, low)"
     )
+    category: str = Field(
+        "budgeted",
+        description="Category of proposal (budgeted or unbudgeted)"
+    )
     
     # ========== Category & Budget ==========
     category_label: str = Field(
@@ -1010,7 +1026,19 @@ class ProposalListItemResponse(BaseResponse):
     )
     
     # ========== Organization ==========
-    department_name: str
+    department_id: Optional[str] = Field(
+        None,
+        description="Primary department ID"
+    )
+    department_name: Optional[str] = None
+    department_ids: List[str] = Field(
+        default_factory=list,
+        description="List of department IDs for multi-department support"
+    )
+    department_names: List[str] = Field(
+        default_factory=list,
+        description="List of department names for multi-department support"
+    )
     workspace_name: Optional[str] = None
     aop_project_name: Optional[str] = None
     
@@ -1027,6 +1055,14 @@ class ProposalListItemResponse(BaseResponse):
     total_opex: float = Field(
         ...,
         description="Raw OpEx value"  
+    )
+    currency: str = Field(
+        "Lacs",
+        description="Currency code for the budget amount"
+    )
+    cost_breakdown: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Cost breakdown by type and fiscal year"
     )
     
     # Formatted display values
@@ -1052,11 +1088,18 @@ class ProposalListItemResponse(BaseResponse):
     )
     
     # ========== People ==========
+    submitted_by: Optional[str] = Field(
+        None,
+        description="UUID of the user who submitted the proposal"
+    )
+    submitted_by_name: Optional[str] = Field(
+        None,
+        description="Name of the user who submitted the proposal"
+    )
     requester_name: str = Field(
         ...,
         description="Name of proposal creator"
     )
-    submitter_name: Optional[str] = None
     approver_name: Optional[str] = None
     
     # ========== Dates ==========
@@ -1132,6 +1175,10 @@ class ProposalListItemResponse(BaseResponse):
     is_editable: bool = Field(
         True,
         description="Can be edited by current user"
+    )
+    is_locked: bool = Field(
+        False,
+        description="Whether the proposal is locked (from LockedMixin)"
     )
     is_urgent: bool = Field(
         False,
