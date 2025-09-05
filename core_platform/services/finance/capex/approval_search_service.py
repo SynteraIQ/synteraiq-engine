@@ -39,9 +39,10 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
     async def transform_result(self, entity: WorkflowRun) -> Any:
         """Transform WorkflowRun to enriched approval data with proposal details"""
         from core_platform.entities.finance import CapExProposal
+        from core_platform.entities.master import Department
         from core_platform.services.user_service import UserService
         
-        # Fetch the related proposal
+        # Fetch the related proposal with department relationship
         proposal = None
         if entity.entity_type == "capex_proposal" and entity.entity_id:
             stmt = select(CapExProposal).where(CapExProposal.id == entity.entity_id)
@@ -55,6 +56,15 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         if amount > 0 and amount < 1000:
             # Likely stored as Lakhs, convert to actual amount
             amount = amount * 100000
+        
+        # Fetch department information
+        department_name = None
+        if proposal and proposal.department_id:
+            dept_stmt = select(Department).where(Department.id == proposal.department_id)
+            dept_result = await self.session.execute(dept_stmt)
+            department = dept_result.scalar_one_or_none()
+            if department:
+                department_name = department.name
         
         # Fetch requester (submitter) information
         requester_name = None
@@ -79,7 +89,7 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             'proposal': proposal,
             'proposal_name': proposal.name if proposal else "Untitled Proposal",
             'amount': amount,
-            'department_name': None,  # TODO: Load from proposal.department relationship
+            'department_name': department_name,
             'requester_name': requester_name,
             'requester_email': requester_email,
             'current_step_name': entity.current_step or "Pending Approval"
