@@ -506,11 +506,153 @@ class GetWorkspaceBudgetSummaryTool(BaseTool):
                 self.logger.error(error_msg)
             return error_msg
 
+class GetAOPUploadHistoryInput(BaseModel):
+    workspace_id: str = Field(description="Workspace ID to get upload history for")
+    account_id: str = Field(description="Account ID for multi-tenant isolation")
+    limit: Optional[int] = Field(default=10, description="Maximum number of upload records to return")
+
+class GetAOPUploadHistoryTool(BaseTool):
+    name: str = "get_aop_upload_history"
+    description: str = "Get history of AOP (Annual Operating Plan) budget file uploads for a workspace, showing when files were uploaded and by whom"
+    args_schema: Type[BaseModel] = GetAOPUploadHistoryInput
+    
+    logger: Any = Field(default=None, exclude=True)
+    aop_service: Any = Field(default=None, exclude=True)
+    
+    def __init__(self, aop_service=None, **kwargs):
+        super().__init__(**kwargs)
+        self.aop_service = aop_service
+        self.logger = get_logger(__name__)
+    
+    def _run(self, workspace_id: str, account_id: str, limit: int = 10) -> str:
+        """Get AOP upload history synchronously"""
+        return "Use async version for actual data"
+    
+    async def _arun(self, workspace_id: str, account_id: str, limit: int = 10) -> str:
+        """Get AOP upload history asynchronously"""
+        try:
+            if self.logger:
+                self.logger.info(f"Getting AOP upload history for workspace: {workspace_id}, account: {account_id}, limit: {limit}")
+            
+            if self.aop_service:
+                self.logger.info(f"Using AOP upload service: {self.aop_service.__class__.__name__}")
+                
+                # Get upload history from the service
+                history_result = await self.aop_service.get_upload_history(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    limit=limit
+                )
+                
+                # Check if the result is successful and extract data
+                if not history_result.success:
+                    self.logger.error(f"Upload history failed: {history_result.message}")
+                    return f"Error fetching upload history: {history_result.message}"
+                
+                # The service returns 'history' not 'items'
+                uploads = history_result.data.get('history', []) if history_result.data else []
+                
+                self.logger.info(f"Retrieved {len(uploads)} upload records from service")
+                
+                if uploads:
+                    # Format upload history
+                    upload_list = []
+                    self.logger.info(f"Processing {len(uploads)} upload records for display")
+                    
+                    for idx, upload in enumerate(uploads):
+                        # Access entity attributes based on AOPUploadHistory entity
+                        upload_date = upload.created_at if hasattr(upload, 'created_at') else upload.get('created_at', 'Unknown')
+                        uploaded_by = upload.uploader_name if hasattr(upload, 'uploader_name') else upload.get('uploader_name', 'Unknown')
+                        file_name = upload.original_filename if hasattr(upload, 'original_filename') else upload.get('original_filename', 'Unknown')
+                        status = upload.status if hasattr(upload, 'status') else upload.get('status', 'Unknown')
+                        
+                        # Calculate total records processed
+                        projects_created = upload.projects_created if hasattr(upload, 'projects_created') else upload.get('projects_created', 0)
+                        projects_updated = upload.projects_updated if hasattr(upload, 'projects_updated') else upload.get('projects_updated', 0)
+                        projects_skipped = upload.projects_skipped if hasattr(upload, 'projects_skipped') else upload.get('projects_skipped', 0)
+                        records_processed = projects_created + projects_updated + projects_skipped
+                        
+                        # Format the date if it's a datetime object
+                        if hasattr(upload_date, 'strftime'):
+                            upload_date = upload_date.strftime('%Y-%m-%d %H:%M:%S')
+                        
+                        # Build detailed upload info
+                        info_parts = [
+                            f"📁 File: {file_name}",
+                            f"   📅 Date: {upload_date}",
+                            f"   👤 Uploaded by: {uploaded_by}",
+                            f"   ✅ Status: {status}"
+                        ]
+                        
+                        # Add breakdown if there were records
+                        if records_processed > 0:
+                            info_parts.append(f"   📊 Projects Created: {projects_created}")
+                            info_parts.append(f"   📊 Projects Updated: {projects_updated}")
+                            if projects_skipped > 0:
+                                info_parts.append(f"   ⏭️ Projects Skipped: {projects_skipped}")
+                            info_parts.append(f"   📊 Total Processed: {records_processed}")
+                        else:
+                            info_parts.append(f"   📊 No records processed")
+                        
+                        # Log each record
+                        self.logger.debug(f"Upload #{idx+1}: File={file_name}, Date={upload_date}, Status={status}, Processed={records_processed}")
+                        
+                        upload_list.append("\n".join(info_parts))
+                    
+                    upload_summary = "\n\n".join(upload_list)
+                    
+                    # Return ALL records with explicit instruction not to summarize
+                    # Using a format that indicates this is raw data that must be shown completely
+                    result = f"""📋 **COMPLETE AOP Upload History** - All {len(uploads)} Records
+===============================================
+
+{upload_summary}
+
+===============================================
+**Total Records Retrieved: {len(uploads)}**
+**Display Mode: COMPLETE (not summarized)**
+
+This is the full upload history from the database. All {len(uploads)} records are shown above."""
+                    
+                    # Log the complete result being returned
+                    self.logger.info(f"Returning COMPLETE upload history with ALL {len(uploads)} records")
+                    self.logger.debug(f"Full upload history result:\n{result}")
+                    
+                    return result
+                else:
+                    return f"No AOP upload history found for workspace {workspace_id}. Budget files may not have been uploaded yet."
+            else:
+                # Service not available, log warning
+                if self.logger:
+                    self.logger.warning("AOP upload service not available, returning mock data")
+            
+            # Mock response if service not available
+            return """📋 AOP Upload History (Mock Data):
+
+📁 File: AOP_2024_Q1_Budget.xlsx
+   📅 Date: 2024-01-15 10:30:00
+   👤 Uploaded by: Admin User
+   ✅ Status: Completed
+   📊 Records Processed: 150
+
+📁 File: AOP_2024_Initial.xlsx
+   📅 Date: 2024-01-01 09:00:00
+   👤 Uploaded by: Finance Manager
+   ✅ Status: Completed
+   📊 Records Processed: 145"""
+            
+        except Exception as e:
+            error_msg = f"Error getting AOP upload history: {str(e)}"
+            if self.logger:
+                self.logger.error(error_msg)
+            return error_msg
+
 class BudgetTools:
     """Collection of budget-related tools"""
     
-    def __init__(self, aop_service=None):
+    def __init__(self, aop_service=None, aop_upload_service=None):
         self.aop_service = aop_service
+        self.aop_upload_service = aop_upload_service
     
     def get_project_budget_tool(self) -> GetProjectBudgetTool:
         """Get the project budget tool instance"""
@@ -528,11 +670,17 @@ class BudgetTools:
         """Get the workspace budget summary tool instance"""
         return GetWorkspaceBudgetSummaryTool(aop_service=self.aop_service)
     
+    def get_aop_upload_history_tool(self) -> GetAOPUploadHistoryTool:
+        """Get the AOP upload history tool instance"""
+        # Use aop_upload_service for upload history, not aop_service
+        return GetAOPUploadHistoryTool(aop_service=self.aop_upload_service)
+    
     def get_all_tools(self) -> list:
         """Get all budget tools"""
         return [
             self.get_project_budget_tool(),
             self.get_department_budget_tool(),
             self.get_list_workspace_projects_tool(),
-            self.get_workspace_budget_summary_tool()
+            self.get_workspace_budget_summary_tool(),
+            self.get_aop_upload_history_tool()
         ]

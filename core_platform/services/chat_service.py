@@ -299,8 +299,13 @@ class ChatService(BaseService):
             # Generate suggestions
             suggestions = await self._generate_llm_suggestions(message, context)
             
+            # Log the output being returned
+            output_message = result["output"]
+            self.logger.info(f"📤 CHAT: Returning LLM response, length: {len(output_message)}")
+            self.logger.debug(f"📤 CHAT: First 500 chars of response: {output_message[:500]}...")
+            
             return ChatResponse(
-                message=result["output"],
+                message=output_message,
                 suggestions=suggestions,
                 actions=[],
                 metadata={

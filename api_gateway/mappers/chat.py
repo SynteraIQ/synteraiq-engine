@@ -70,6 +70,12 @@ class ChatMapper:
                     "name": "AOP Assistant",
                     "description": "Annual operating plan assistant",
                     "capabilities": ["aop_upload", "aop_validation", "budget_analysis"]
+                },
+                {
+                    "id": "proposals",
+                    "name": "Proposals Assistant",
+                    "description": "CapEx proposal management specialist",
+                    "capabilities": ["proposal_list", "approval_tracking", "workflow_management"]
                 }
             ]
         }

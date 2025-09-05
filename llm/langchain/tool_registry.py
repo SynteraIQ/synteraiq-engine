@@ -8,6 +8,7 @@ from .tools import BudgetTools
 from .tools.proposal_tools import ProposalTools
 from core_platform.utils.logging import get_logger
 from core_platform.services.finance.capex.aop_project_service import AOPProjectService
+from core_platform.services.finance.capex.aop_upload_service import AOPUploadService
 from core_platform.services.finance.capex.proposal_service import CapExProposalService
 from core_platform.services.finance.capex.approval_service import ApprovalService
 
@@ -23,11 +24,15 @@ class ToolRegistry:
         """Initialize all tool collections with actual services"""
         # Create actual services
         self.aop_service = AOPProjectService(self.session)
+        self.aop_upload_service = AOPUploadService(self.session)
         self.proposal_service = CapExProposalService(self.session)
         self.approval_service = ApprovalService(self.session)
         
         # Pass the services to tools
-        self.budget_tools = BudgetTools(aop_service=self.aop_service)
+        self.budget_tools = BudgetTools(
+            aop_service=self.aop_service,
+            aop_upload_service=self.aop_upload_service
+        )
         self.proposal_tools = ProposalTools(
             aop_service=self.aop_service,
             proposal_service=self.proposal_service,
@@ -57,6 +62,15 @@ class ToolRegistry:
             if 'capex_proposals' in user_capabilities:
                 available_tools.extend(self.proposal_tools.get_all_tools())
             self.logger.info(f"Proposals agent initialized with {len(available_tools)} proposal tools")
+        
+        elif agent_type == "aop":
+            # For AOP agent, use budget/AOP tools with focus on project management
+            if 'capex_proposals' in user_capabilities or 'aop_projects' in user_capabilities:
+                available_tools.extend(self.budget_tools.get_all_tools())
+                # Also include the AOP projects list from proposal tools
+                available_tools.append(self.proposal_tools.get_list_aop_projects_tool())
+            self.logger.info(f"AOP agent initialized with {len(available_tools)} AOP/budget tools")
+        
         else:
             # For general agent, use budget tools
             if 'capex_proposals' in user_capabilities:

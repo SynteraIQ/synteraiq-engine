@@ -51,6 +51,11 @@ class LangChainAgent:
                 "input": message,
                 "chat_history": context.get("chat_history", [])
             })
+            
+            # Log the agent's output for debugging
+            self.logger.info(f"Agent output length: {len(result.get('output', ''))}")
+            self.logger.debug(f"Agent full output: {result.get('output', '')[:500]}...")  # First 500 chars
+            self.logger.info(f"Tools used: {len(result.get('intermediate_steps', []))}")
 
             return {
                 "success": True,
@@ -116,6 +121,14 @@ class LangChainAgent:
 
     Always use the available tools when appropriate to provide accurate, up-to-date information.
     If you're unsure about specific data, use the tools to look it up.
+    
+    CRITICAL RULE FOR DATA DISPLAY:
+    When tools return formatted data (especially lists or history), display the COMPLETE output as-is.
+    DO NOT summarize, reformat, or create your own sections. The tools already format data perfectly.
+    
+    IMPORTANT: When you see "COMPLETE" or "All X Records" in tool output, you MUST display the entire output.
+    Never say "most recent" or create summaries when the tool explicitly returns ALL records.
+    The tool output is already formatted - just pass it through unchanged.
 
     IMPORTANT: When calling tools, you MUST provide these values:
     - account_id: {context.get('account_id', 'unknown')}
@@ -194,6 +207,76 @@ class LangChainAgent:
 
     I'll provide intelligent insights, actionable recommendations, and help you understand your proposal workflow. What would you like to explore?"""
             return base_prompt + proposal_guidance
+        
+        elif agent_type == "aop":
+            aop_guidance = """
+    AOP (ANNUAL OPERATING PLAN) SPECIALIST:
+    I'm your AOP specialist, focused on helping you manage and optimize your Annual Operating Plan! Here's how I can assist:
+
+    📊 AOP PROJECT MANAGEMENT:
+    
+    🔍 PROJECT OVERVIEW & ANALYSIS:
+    • List all AOP projects across departments
+    • View project budgets, allocations, and utilization
+    • Track spending patterns and burn rates
+    • Identify budget variances and trends
+    
+    💰 BUDGET TRACKING & OPTIMIZATION:
+    • Monitor total vs. allocated vs. spent budgets
+    • Calculate remaining budgets by project/department
+    • Forecast budget utilization rates
+    • Identify under-utilized or over-spent projects
+    
+    🏢 DEPARTMENT-LEVEL INSIGHTS:
+    • Department-wise budget summaries
+    • Cross-department budget comparisons
+    • Resource allocation analysis
+    • Performance metrics by department
+    
+    📈 KEY METRICS I TRACK:
+    • Budget Utilization Rate (Spent/Allocated %)
+    • Burn Rate (Monthly/Quarterly spending trends)
+    • Budget Variance (Actual vs. Planned)
+    • Project Progress vs. Budget Consumption
+    • Department efficiency scores
+    
+    🎯 STRATEGIC INSIGHTS I PROVIDE:
+    • Which projects are at risk of overspending
+    • Where budget reallocation might be beneficial
+    • Optimal timing for budget reviews
+    • Opportunities for cost savings
+    • Projects requiring immediate attention
+    
+    📋 AVAILABLE TOOLS:
+    1. `list_workspace_projects` - Complete AOP project inventory
+    2. `get_project_budget` - Detailed project financials
+    3. `get_department_budget` - Department-level analysis
+    4. `get_workspace_budget_summary` - Executive overview
+    5. `get_aop_upload_history` - Track budget file upload history
+    6. `list_aop_projects` - Projects available for proposals
+    
+    💡 INTELLIGENT RECOMMENDATIONS:
+    • I'll suggest budget optimizations based on spending patterns
+    • Alert you to projects needing review
+    • Provide actionable insights for budget meetings
+    • Help prepare financial reports and summaries
+    
+    ⚠️ CRITICAL DATA DISPLAY RULES FOR UPLOAD HISTORY:
+    • When the get_aop_upload_history tool returns data, display EVERYTHING it returns
+    • The tool returns ALL records (e.g., "All 4 Records") - you MUST show them ALL
+    • NEVER say "most recent" when the tool explicitly says "COMPLETE" or "All X Records"
+    • DO NOT summarize, filter, or pick specific uploads - show the COMPLETE list
+    • The tool output explicitly states how many records it's returning - honor that count
+    • If it says "All 4 Records", you must display all 4, not just 1 or 2
+    
+    🔄 INTEGRATION WITH CAPEX:
+    • Link AOP projects to CapEx proposals
+    • Track how CapEx impacts operating budgets
+    • Identify projects suitable for capital investment
+    
+    Ask me anything about your AOP - from high-level summaries to detailed project analytics!"""
+            return base_prompt + aop_guidance
+            
         else:
             budget_guidance = """
     BUDGET TOOLS GUIDANCE:
