@@ -260,6 +260,7 @@ class ApprovalMapper(BaseDisplayMapper):
             # Nested proposal details
             "proposal_details": proposal_details,
             "tat_metrics": request_data.get("tat_metrics"),
+            "tat_display": ApprovalMapper._calculate_tat_display(proposal_entity) if proposal_entity else request_data.get("tat_display"),
             
             # Legacy fields for backward compatibility
             "step_id": str(request_data.get("step_id")) if request_data.get("step_id") else None,
@@ -359,8 +360,9 @@ class ApprovalMapper(BaseDisplayMapper):
                 "notes_for_approval": proposal.notes_for_approval if proposal else None
             } if proposal else None,
             
-            # TAT metrics
-            "tat_metrics": None,  # TODO: Calculate TAT
+            # TAT metrics and display
+            "tat_metrics": None,  # Legacy field
+            "tat_display": ApprovalMapper._calculate_tat_display(proposal),
             
             # Approval specific fields
             "step_id": None,
@@ -371,6 +373,59 @@ class ApprovalMapper(BaseDisplayMapper):
             "comments": None,
             "metadata": {}
         }
+    
+    @staticmethod
+    def _calculate_tat_display(proposal) -> Optional[str]:
+        """
+        Calculate TAT (Turn Around Time) display for a proposal.
+        
+        Args:
+            proposal: The proposal entity
+            
+        Returns:
+            TAT display string like "2d 3h" or "5h" or "30m"
+        """
+        if not proposal or not hasattr(proposal, 'submitted_at') or not proposal.submitted_at:
+            return None
+            
+        from datetime import datetime, timezone
+        
+        # Make sure we have timezone-aware datetime for now
+        now = datetime.now(timezone.utc)
+        
+        # Ensure submitted_at is timezone-aware
+        submitted_at = proposal.submitted_at
+        if submitted_at.tzinfo is None:
+            # If naive, assume UTC
+            submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+        
+        if hasattr(proposal, 'approved_at') and proposal.approved_at:
+            # Calculate from submission to approval
+            approved_at = proposal.approved_at
+            if approved_at.tzinfo is None:
+                approved_at = approved_at.replace(tzinfo=timezone.utc)
+            time_diff = approved_at - submitted_at
+        elif proposal.status == 'rejected' and hasattr(proposal, 'updated_at') and proposal.updated_at:
+            # Calculate from submission to rejection
+            updated_at = proposal.updated_at
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+            time_diff = updated_at - submitted_at
+        else:
+            # Calculate from submission to now (for pending proposals)
+            time_diff = now - submitted_at
+        
+        # Format TAT display
+        days = time_diff.days
+        hours = time_diff.seconds // 3600
+        
+        if days > 0:
+            return f"{days}d {hours}h"
+        elif hours > 0:
+            return f"{hours}h"
+        else:
+            minutes = time_diff.seconds // 60
+            return f"{minutes}m"
     
     @staticmethod
     def to_approval_history_dict(history: List[Dict[str, Any]]) -> Dict[str, Any]:
