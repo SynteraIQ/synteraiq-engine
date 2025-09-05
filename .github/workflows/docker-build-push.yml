@@ -120,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           SRC="ghcr.io/${OWNER}/engine:latest"
-          DST="registry.digitalocean.com/${DOCR}/engine:latest"
+          DST="registry.digitalocean.com/synteraiq/engine:latest"
           docker pull "$SRC"
           docker tag "$SRC" "$DST"
           docker push "$DST"
