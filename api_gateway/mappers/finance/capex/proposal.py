@@ -218,12 +218,13 @@ class CapExProposalMapper(BaseDisplayMapper):
             total_cost_display=CapExProposalMapper.format_currency(amount),  # Total cost same as amount for now
             
             # Workflow Progress
-            workflow_run_id=str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None,
+            workflow_run_id=enriched_data.get('workflow_run_id') or (str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None),
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
+            tat_display=enriched_data.get('tat_display'),
             
             # People
             submitted_by=str(proposal.submitted_by) if hasattr(proposal, 'submitted_by') and proposal.submitted_by else None,
-            submitted_by_name=enriched_data.get('submitter_name'),
+            submitted_by_name=enriched_data.get('submitted_by_name') or enriched_data.get('submitter_name'),
             approver_name=enriched_data.get('approver_name'),
             requester_name=enriched_data.get('requester_name') or 'System',  # Requester is the submitter/creator
             
@@ -252,7 +253,6 @@ class CapExProposalMapper(BaseDisplayMapper):
             is_locked=proposal.is_locked if hasattr(proposal, 'is_locked') else False,
             has_notes=enriched_data.get('has_notes', False),
             submission_count=getattr(proposal, 'submission_count', 0),
-            tat_display=enriched_data.get('tat_display'),
             can_edit=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
             can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
             can_approve=False  # Will be determined by user permissions

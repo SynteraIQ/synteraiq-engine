@@ -35,11 +35,81 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
         """Get entity name for field mappings"""
         return "CapExProposal"
 
-    def transform_result(self, entity: CapExProposal) -> Any:
-        """Return entity as-is - router will handle transformation using CapExProposalMapper"""
-        # Just return the entity - the router will handle transformation
-        # using CapExProposalMapper.to_list_item_response for consistency
-        return entity
+    async def transform_result(self, entity: CapExProposal) -> Any:
+        """Transform CapExProposal to enriched data with department and user details"""
+        from sqlalchemy import and_
+        from core_platform.entities.core.department import Department
+        from core_platform.entities.core.user import User
+        from core_platform.entities.workflow import WorkflowRun
+        from datetime import datetime, timezone
+        
+        # Fetch department information
+        department_name = None
+        if entity.department_id:
+            dept_stmt = select(Department).where(Department.id == entity.department_id)
+            dept_result = await self.session.execute(dept_stmt)
+            department = dept_result.scalar_one_or_none()
+            if department:
+                department_name = department.name
+        
+        # Fetch submitter (user) information
+        submitted_by_name = None
+        if entity.submitted_by:
+            user_stmt = select(User).where(User.id == entity.submitted_by)
+            user_result = await self.session.execute(user_stmt)
+            user = user_result.scalar_one_or_none()
+            if user:
+                # Get display name (full name or email)
+                if user.first_name or user.last_name:
+                    submitted_by_name = f"{user.first_name or ''} {user.last_name or ''}".strip()
+                if not submitted_by_name:
+                    submitted_by_name = user.email
+            else:
+                logger.warning(f"User not found for submitted_by ID: {entity.submitted_by}")
+        
+        # Fetch workflow run information if exists
+        workflow_run = None
+        if entity.id:
+            workflow_stmt = select(WorkflowRun).where(
+                and_(
+                    WorkflowRun.entity_type == "capex_proposal",
+                    WorkflowRun.entity_id == entity.id
+                )
+            ).order_by(WorkflowRun.created_at.desc()).limit(1)
+            workflow_result = await self.session.execute(workflow_stmt)
+            workflow_run = workflow_result.scalar_one_or_none()
+        
+        # Calculate TAT (Turn Around Time)
+        tat_display = None
+        if entity.submitted_at:
+            now = datetime.now(timezone.utc)
+            submitted_at = entity.submitted_at
+            if submitted_at.tzinfo is None:
+                submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+            time_diff = now - submitted_at
+            days = time_diff.days
+            hours = time_diff.seconds // 3600
+            if days > 0:
+                tat_display = f"{days}d {hours}h"
+            else:
+                minutes = (time_diff.seconds % 3600) // 60
+                if hours > 0:
+                    tat_display = f"{hours}h {minutes}m"
+                else:
+                    tat_display = f"{minutes}m"
+        
+        # Build enriched data structure
+        enriched_data = {
+            'proposal': entity,
+            'department_id': str(entity.department_id) if entity.department_id else None,
+            'department_name': department_name,
+            'submitted_by_name': submitted_by_name,
+            'workflow_run_id': str(workflow_run.id) if workflow_run else None,
+            'workflow_run': workflow_run,
+            'tat_display': tat_display
+        }
+        
+        return enriched_data
 
     def get_base_query(self, account_id: UUID, workspace_id: Optional[UUID] = None):
         """Get base query with eager loading"""

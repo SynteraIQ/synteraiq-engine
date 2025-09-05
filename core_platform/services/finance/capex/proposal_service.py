@@ -1897,6 +1897,48 @@ class CapExProposalService(BaseService):
                 department_name = proposal.aop_project.department_entity.name if proposal.aop_project.department_entity else None
             
             
+            # Calculate TAT (Turn Around Time)
+            tat_display = None
+            if proposal.submitted_at:
+                from datetime import datetime, timezone
+                
+                # Make sure we have timezone-aware datetime for now
+                now = datetime.now(timezone.utc)
+                
+                # Ensure submitted_at is timezone-aware
+                submitted_at = proposal.submitted_at
+                if submitted_at.tzinfo is None:
+                    # If naive, assume UTC
+                    submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+                
+                if proposal.approved_at:
+                    # Calculate from submission to approval
+                    approved_at = proposal.approved_at
+                    if approved_at.tzinfo is None:
+                        approved_at = approved_at.replace(tzinfo=timezone.utc)
+                    time_diff = approved_at - submitted_at
+                elif proposal.status == 'rejected' and proposal.updated_at:
+                    # Calculate from submission to rejection
+                    updated_at = proposal.updated_at
+                    if updated_at.tzinfo is None:
+                        updated_at = updated_at.replace(tzinfo=timezone.utc)
+                    time_diff = updated_at - submitted_at
+                else:
+                    # Calculate from submission to now (for pending proposals)
+                    time_diff = now - submitted_at
+                
+                # Format TAT display
+                days = time_diff.days
+                hours = time_diff.seconds // 3600
+                
+                if days > 0:
+                    tat_display = f"{days}d {hours}h"
+                elif hours > 0:
+                    tat_display = f"{hours}h"
+                else:
+                    minutes = time_diff.seconds // 60
+                    tat_display = f"{minutes}m"
+            
             # Build enriched data using pre-calculated values
             enriched = {
                 # Core entity
@@ -1923,6 +1965,9 @@ class CapExProposalService(BaseService):
                 
                 # Attachment data
                 'attachment_count': attachment_counts[proposal.id],
+                
+                # TAT display
+                'tat_display': tat_display,
             }
             
             enriched_proposals.append(enriched)
