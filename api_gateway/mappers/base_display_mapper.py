@@ -197,16 +197,14 @@ class BaseDisplayMapper:
             return f"{'₹' if currency == 'INR' else currency} 0"
         
         if currency == "INR":
-            # Indian number format with lacs/crores
-            if amount >= 10000000:  # 1 crore or more
-                return f"₹{amount/10000000:.1f}Cr"
-            elif amount >= 100000:  # 1 lac or more
-                return f"₹{amount/100000:.1f}L"
-            elif amount >= 1000:  # Thousands
-                return f"₹{amount/1000:.1f}K"
+            # Amount is already stored in Lakhs, just add the suffix
+            if amount >= 100:  # 100 Lakhs = 1 Crore
+                return f"₹{amount/100:.1f}Cr"
+            elif amount > 0:
+                # For any positive amount, show as Lakhs
+                return f"₹{amount:.1f}L"
             else:
-                # Format with commas (will enhance for Indian notation later)
-                return f"₹{amount:,.0f}"
+                return f"₹0"
         elif currency == "USD":
             if amount >= 1000000:
                 return f"${amount/1000000:.1f}M"
