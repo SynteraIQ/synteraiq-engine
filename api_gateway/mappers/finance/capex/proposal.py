@@ -214,7 +214,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             # Workflow Progress
             workflow_progress=workflow_percentage,
             workflow_progress_display=CapExProposalMapper.format_percentage(workflow_percentage),
-            workflow_status=workflow_progress.get('status', 'not_started') if workflow_progress else 'not_started',
+            workflow_run_id=str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None,
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
             
             # People
