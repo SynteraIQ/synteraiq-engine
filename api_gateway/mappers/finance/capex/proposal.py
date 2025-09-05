@@ -164,6 +164,11 @@ class CapExProposalMapper(BaseDisplayMapper):
         
         # Extract amounts for formatting
         amount = float(proposal.amount) if proposal.amount else 0.0
+        # If amount seems to be in Lakhs (very small value), convert to actual amount
+        # This handles legacy data where amounts were stored as Lakh units
+        if amount > 0 and amount < 1000:
+            # Likely stored as Lakhs, convert to actual amount
+            amount = amount * 100000
         capex_amount = float(enriched_data.get('capex_amount', amount))
         opex_amount = float(enriched_data.get('opex_amount', 0))
         
