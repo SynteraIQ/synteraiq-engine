@@ -115,6 +115,7 @@ jobs:
           username: ${{ env.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.SSH_PASSPHRASE }}
+          port: 22
           script: |
             set -euo pipefail
 
