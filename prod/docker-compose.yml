@@ -100,7 +100,8 @@ services:
     command: redis-server --appendonly yes --maxmemory 1gb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-redis123}
 
   engineapi:
-    image: ghcr.io/synteraiq/web:1.15.0
+    # image: ghcr.io/synteraiq/web:1.15.0
+    image: ghcr.io/synteraiq/engine:main-3ece868
     container_name: synteraiq_engine
     ports:
       - "5001:5001"
@@ -123,10 +124,10 @@ services:
       REDIS_PORT: 25061
       REDIS_PASSWORD: AVNS_F3hgW8nfH6AINOe0SxJ
       # Application Configuration
-      RUN_MIGRATIONS: true
-      INIT_TEST_DATA: true
+      #RUN_MIGRATIONS: true
+      #INIT_TEST_DATA: true
       TEMPORAL_HOST: temporal:7233
-      CACHE_ENABLED: true
+      #CACHE_ENABLED: true
     networks:
       - synteraiq
 
