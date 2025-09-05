@@ -167,9 +167,6 @@ class CapExProposalMapper(BaseDisplayMapper):
         capex_amount = float(enriched_data.get('capex_amount', amount))
         opex_amount = float(enriched_data.get('opex_amount', 0))
         
-        # Get workflow progress percentage
-        workflow_percentage = workflow_progress.get('progress_percentage', 0) if workflow_progress else 0
-        
         # Determine status semantics
         status_semantic = CapExProposalMapper.get_status_semantic(proposal.status)
         priority_semantic = 'high' if proposal.priority == 'high' else 'medium' if proposal.priority == 'medium' else 'low'
@@ -212,8 +209,6 @@ class CapExProposalMapper(BaseDisplayMapper):
             total_cost_display=CapExProposalMapper.format_currency(amount),  # Total cost same as amount for now
             
             # Workflow Progress
-            workflow_progress=workflow_percentage,
-            workflow_progress_display=CapExProposalMapper.format_percentage(workflow_percentage),
             workflow_run_id=str(proposal.workflow_run_id) if hasattr(proposal, 'workflow_run_id') and proposal.workflow_run_id else None,
             current_step_name=workflow_progress.get('current_step') if workflow_progress else None,
             

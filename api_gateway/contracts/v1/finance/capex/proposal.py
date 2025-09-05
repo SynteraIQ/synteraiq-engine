@@ -612,7 +612,6 @@ class ProposalDetailResponse(BaseResponse):
     expected_completion_display: Optional[str] = None
     
     # ========== Workflow ==========
-    workflow_progress: float
     workflow_run_id: Optional[str] = None
     workflow_status_semantic: str
     current_step_name: Optional[str] = None
@@ -1102,14 +1101,6 @@ class ProposalListItemResponse(BaseResponse):
     approved_at_relative: Optional[str] = None
     
     # ========== Workflow Progress ==========
-    workflow_progress: float = Field(
-        0.0,
-        description="Raw progress value (0-100)"
-    )
-    workflow_progress_display: str = Field(
-        "0%",
-        description="Workflow completion percentage (0-100)"
-    )
     workflow_run_id: Optional[str] = Field(
         None,
         description="Workflow run ID if workflow exists"
