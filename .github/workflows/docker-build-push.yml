@@ -2,15 +2,10 @@ name: Build, Push Docker Image, and Deploy to DigitalOcean
 
 on:
   push:
-    branches:
-      - main
-      - develop
-    tags:
-      - 'v*'
-      - '*.*.*'
+    branches: [ main, develop ]
+    tags: [ 'v*', '*.*.*' ]
   pull_request:
-    branches:
-      - main
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       tag:
@@ -21,10 +16,11 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  DOCKER_SSH_HOST: ${{ secrets.SSH_HOST }}  # DigitalOcean droplet IP address
-  DOCKER_SSH_USER: ${{ secrets.SSH_USERNAME }}  # SSH user (root or any other user)
-  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}  # Private key stored in GitHub secrets
-  DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}  # DO API Token
+  # secrets must be added in repo settings → Secrets and variables → Actions
+  DOCKER_SSH_HOST: ${{ secrets.SSH_HOST }}
+  DOCKER_SSH_USER: ${{ secrets.SSH_USERNAME }}
+  DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+  DOCR_NAME: ${{ secrets.DIGITALOCEAN_REGISTRY_NAME }}
 
 jobs:
   build-and-deploy:
@@ -35,37 +31,31 @@ jobs:
       id-token: write
 
     steps:
-      # Step 1: Checkout the repository
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      # Step 2: Set up Docker Buildx
-      - name: Set up Docker Buildx
+      - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
-      # Step 3: Convert repository owner to lowercase for consistency
-      - name: Convert repository owner to lowercase
-        id: lowercase
+      # ✅ Always use lowercase owner in all image refs
+      - name: Lowercase owner/repo
+        id: lc
         run: |
-          echo "owner=$(echo ${{ github.repository_owner }} | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
-          echo "repo=$(echo ${{ github.repository }} | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
-          echo "Registry: ghcr.io"
-          echo "Package: ghcr.io/${{ github.repository_owner }}/engine"
+          echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+          echo "repo=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
 
-      # Step 4: Log in to GitHub Container Registry (if using GHCR for storage)
-      - name: Log in to GitHub Container Registry
+      - name: Login to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Step 5: Extract metadata for tagging images
-      - name: Extract metadata
+      - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ steps.lowercase.outputs.owner }}/engine
+          images: ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/engine
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -76,8 +66,7 @@ jobs:
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
             type=sha,prefix={{branch}}-
 
-      # Step 6: Build and push Docker image to GitHub Container Registry
-      - name: Build and push Docker image
+      - name: Build & push to GHCR
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -90,45 +79,110 @@ jobs:
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
-      # Step 7: Log in to DigitalOcean Container Registry (DOCR)
-      - name: Log in to DigitalOcean Container Registry (DOCR)
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "## Docker Image Published 🐳" >> $GITHUB_STEP_SUMMARY
+          echo "**Registry:** ${{ env.REGISTRY }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Image:** ${{ env.REGISTRY }}/${{ steps.lc.outputs.owner }}/engine" >> $GITHUB_STEP_SUMMARY
+          echo "### Tags:" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      # —— DOCR ——
+
+      - name: Install & auth doctl
         uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
-      # Step 8: Push Docker image to DigitalOcean Container Registry (DOCR)
-      - name: Push Docker image to DigitalOcean Container Registry
+      # Optional but nice: create the registry if it doesn't exist
+      - name: Ensure DOCR exists
+        shell: bash
         run: |
-          doctl registry login
-          docker tag ghcr.io/${{ steps.lowercase.outputs.owner }}/engine:latest registry.digitalocean.com/${{ secrets.DIGITALOCEAN_REGISTRY_NAME }}/engine:latest
-          docker push registry.digitalocean.com/${{ secrets.DIGITALOCEAN_REGISTRY_NAME }}/engine:latest
+          set -euo pipefail
+          if ! doctl registry get "${{ env.DOCR_NAME }}" >/dev/null 2>&1; then
+            echo "Creating DOCR '${{ env.DOCR_NAME }}'…"
+            doctl registry create "${{ env.DOCR_NAME }}" --subscription-tier basic
+          else
+            echo "DOCR '${{ env.DOCR_NAME }}' exists."
+          fi
 
-      # Step 9: SSH into DigitalOcean Droplet to deploy the new Docker image
-      - name: SSH into DigitalOcean Droplet and deploy
+      - name: Login Docker to DOCR
+        run: doctl registry login
+
+      # ✅ Mirror a chosen tag (here: latest) from GHCR → DOCR, using LOWERCASE owner
+      - name: Mirror image to DOCR
+        env:
+          OWNER: ${{ steps.lc.outputs.owner }}
+          DOCR: ${{ env.DOCR_NAME }}
+        run: |
+          set -euo pipefail
+          SRC="ghcr.io/${OWNER}/engine:latest"
+          DST="registry.digitalocean.com/${DOCR}/engine:latest"
+          docker pull "$SRC"
+          docker tag "$SRC" "$DST"
+          docker push "$DST"
+
+      # —— Deploy on droplet ——
+
+      - name: Deploy on droplet
         uses: appleboy/ssh-action@v0.1.5
         with:
           host: ${{ env.DOCKER_SSH_HOST }}
           username: ${{ env.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: DOCR_NAME
           script: |
-            # Create a backup folder with current date
-            BACKUP_DIR="/backups/$(date +'%Y-%m-%d_%H-%M-%S')"
-            mkdir -p $BACKUP_DIR
+            set -euo pipefail
 
-            # Copy the current docker-compose.yml into backup folder
-            cp ./docker-compose.yml $BACKUP_DIR/docker-compose.yml.bak
+            COMPOSE_FILE="./docker-compose.yml"
+            TIMESTAMP="$(date +'%Y-%m-%d_%H-%M-%S')"
+            BACKUP_DIR="/backups/${TIMESTAMP}"
+            mkdir -p "$BACKUP_DIR"
 
-            # Update docker-compose.yml to use the new image version
-            sed -i 's|registry.digitalocean.com/${{ secrets.DIGITALOCEAN_REGISTRY_NAME }}/engine:.*|registry.digitalocean.com/${{ secrets.DIGITALOCEAN_REGISTRY_NAME }}/engine:${{ steps.meta.outputs.tags }}|g' /path/to/docker-compose.yml
-            
-            # Bring down containers
-            docker-compose down --remove-orphans
+            # ✅ Back up compose first
+            if [ -f "$COMPOSE_FILE" ]; then
+              cp "$COMPOSE_FILE" "$BACKUP_DIR/docker-compose.yml.bak"
+              echo "Backed up docker-compose.yml to $BACKUP_DIR"
+            else
+              echo "ERROR: compose file not found at $COMPOSE_FILE"
+              exit 1
+            fi
 
-            # Bring up the containers in detached mode
-            docker-compose up -d
+            # ✅ Update engine image line to DOCR latest (robust replace)
+            # - works whether the line already points to GHCR or DOCR
+            # - keeps everything else in the file intact
+            TMP_FILE="$(mktemp)"
+            awk -v reg="${DOCR_NAME}" '
+              BEGIN{updated=0}
+              {
+                if ($0 ~ /^[[:space:]]*image:[[:space:]]*(ghcr\.io|registry\.digitalocean\.com)\/[^/]+\/engine:.*/) {
+                  gsub(/^[[:space:]]*image:.*/, "    image: registry.digitalocean.com/" reg "/engine:latest")
+                  updated=1
+                }
+                print
+              }
+              END{ if(updated==0) { 
+                  # Fallback: if no image line found under engine service, just print a hint
+                  # (you can force insert if you prefer)
+                }
+              }
+            ' "$COMPOSE_FILE" > "$TMP_FILE"
+            mv "$TMP_FILE" "$COMPOSE_FILE"
 
-            # Clean up old images (optional)
-            docker image prune -f
+            # ✅ Pull latest before restart to avoid stale cache
+            docker pull "registry.digitalocean.com/${DOCR_NAME}/engine:latest" || true
 
-            # Check running containers
+            # Prefer docker compose v2; fallback to docker-compose if needed
+            if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
+              docker compose -f "$COMPOSE_FILE" down --remove-orphans
+              docker compose -f "$COMPOSE_FILE" up -d
+            else
+              docker-compose -f "$COMPOSE_FILE" down --remove-orphans
+              docker-compose -f "$COMPOSE_FILE" up -d
+            fi
+
+            docker image prune -f || true
             docker ps -a
