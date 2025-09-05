@@ -111,12 +111,12 @@ services:
       - redis
     environment:
       # Match .env.example database environment variables
-      DATABASE_URL: "postgresql://doadmin:AVNS_7Y6tPnUdEVVOt2UFSFx@private-db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com:25060/defaultdb?sslmode=require"
-      DB_HOST: private-db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com
+      DATABASE_URL: "ppostgresql://doadmin:AVNS_RJRjCH417ECStWM32Fq@db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com:25060/defaultdb?sslmode=require"
+      DB_HOST: db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com
       DB_PORT: 25060
       DB_USER: doadmin
       OPENAI_API_KEY: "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"
-      DB_PASSWORD: AVNS_7Y6tPnUdEVVOt2UFSFx
+      DB_PASSWORD: AVNS_RJRjCH417ECStWM32Fq
       DB_NAME: defaultdb
       # Redis Configuration
       REDIS_URL: "rediss://default:AVNS_F3hgW8nfH6AINOe0SxJ@db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com:25061"
