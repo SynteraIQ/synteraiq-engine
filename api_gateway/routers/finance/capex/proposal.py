@@ -53,11 +53,20 @@ def transform_proposal_entity_to_response(entity: Any) -> Dict[str, Any]:
     
     # Check if it's already enriched data (dict with 'proposal' key) or raw entity
     if isinstance(entity, dict) and 'proposal' in entity:
-        # Already enriched from service
+        # Already enriched from service - use directly
         response = CapExProposalMapper.to_list_item_response(entity)
     else:
-        # Raw entity - use to_response for consistent transformation
-        response = CapExProposalMapper.to_response(entity)
+        # Raw entity - need to create enriched data structure for dual value pattern
+        enriched_data = {
+            'proposal': entity,
+            'department_name': getattr(entity, 'department_entity', {}).get('name', '') if hasattr(entity, 'department_entity') else '',
+            'workspace_name': getattr(entity, 'workspace_name', None),
+            'aop_project_name': None,
+            'workflow_progress': None,
+            'submitter_name': '',
+            'approver_name': None
+        }
+        response = CapExProposalMapper.to_list_item_response(enriched_data)
     
     # Convert to dict if it's a Pydantic model
     if hasattr(response, 'model_dump'):
