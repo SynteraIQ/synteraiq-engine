@@ -221,8 +221,6 @@ class CapExProposalMapper(BaseDisplayMapper):
             submitter_name=enriched_data.get('submitter_name'),
             approver_name=enriched_data.get('approver_name'),
             requester_name=enriched_data.get('submitter_name'),  # Requester is the submitter
-            submitted_by=str(proposal.submitted_by) if proposal.submitted_by else None,
-            submitted_by_name=enriched_data.get('submitter_name'),  # Same as submitter_name
             
             # Dates - Raw timestamps (ISO format)
             created_at=proposal.created_at,
@@ -240,19 +238,10 @@ class CapExProposalMapper(BaseDisplayMapper):
             approved_at_display=CapExProposalMapper.format_date_only(proposal.approved_at) if proposal.approved_at else None,
             approved_at_relative=CapExProposalMapper.format_relative_time(proposal.approved_at) if proposal.approved_at else None,
             
-            # Additional metadata
-            workflow_run_id=str(proposal.workflow_run_id) if proposal.workflow_run_id else None,
-            workflow_definition_id=str(proposal.workflow_definition_id) if proposal.workflow_definition_id else None,
-            submission_count=proposal.submission_count if hasattr(proposal, 'submission_count') else 0,
-            attachment_count=enriched_data.get('attachment_count', 0),
-            tat_display=None,  # TODO: Calculate Turn Around Time
-            
             # Additional flags
             has_attachments=enriched_data.get('attachment_count', 0) > 0,
             has_workflow=bool(proposal.workflow_run_id if hasattr(proposal, 'workflow_run_id') else False),
             is_urgent=proposal.priority == 'high',
-            is_editable=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
-            has_notes=bool(proposal.notes_for_approval) if hasattr(proposal, 'notes_for_approval') and proposal.notes_for_approval else False,
             can_edit=proposal.status in ['draft', 'rejected'] if hasattr(proposal, 'status') else False,
             can_submit=proposal.status == 'draft' if hasattr(proposal, 'status') else False,
             can_approve=False  # Will be determined by user permissions
