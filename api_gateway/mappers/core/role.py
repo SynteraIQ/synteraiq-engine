@@ -27,16 +27,21 @@ class RoleMapper:
     @staticmethod
     def to_response_dict(role: Role) -> Dict[str, Any]:
         """Transform a Role entity to dictionary (no Pydantic)"""
+        # Extract permission keys from role_permissions relationship
+        permission_keys = []
+        if hasattr(role, 'role_permissions') and role.role_permissions:
+            permission_keys = [rp.permission.key for rp in role.role_permissions if rp.permission]
+        
         return {
             "id": str(role.id),
             "name": role.name,
             "description": role.description,
-            "permissions": role.permissions or [],
+            "permissions": permission_keys,
             "is_system_role": role.is_system,
-            "is_active": role.is_active,
+            "is_active": getattr(role, 'is_active', True),  # Default to True if not present
             "account_id": str(role.account_id) if role.account_id else None,
-            "created_at": role.created_at.isoformat(),
-            "updated_at": role.updated_at.isoformat(),
+            "created_at": role.created_at.isoformat() if role.created_at else None,
+            "updated_at": role.updated_at.isoformat() if role.updated_at else None,
             "created_by": str(role.created_by) if role.created_by else None,
             "updated_by": str(role.updated_by) if role.updated_by else None
         }
@@ -49,13 +54,18 @@ class RoleMapper:
     @staticmethod
     def to_response(role: Role) -> RoleResponse:
         """Transform a Role entity to RoleResponse (legacy - uses Pydantic)"""
+        # Extract permission keys from role_permissions relationship
+        permission_keys = []
+        if hasattr(role, 'role_permissions') and role.role_permissions:
+            permission_keys = [rp.permission.key for rp in role.role_permissions if rp.permission]
+        
         return RoleResponse(
             id=role.id,
             name=role.name,
             description=role.description,
-            permissions=role.permissions or [],
+            permissions=permission_keys,
             is_system_role=role.is_system,
-            is_active=role.is_active,
+            is_active=getattr(role, 'is_active', True),
             account_id=role.account_id,
             created_at=role.created_at,
             updated_at=role.updated_at,
