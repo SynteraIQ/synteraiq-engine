@@ -20,7 +20,14 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # Add is_system column to roles if not exists
-    op.add_column('roles', sa.Column('is_system', sa.Boolean(), nullable=False, server_default=sa.false()))
+    # Check if column exists first
+    conn = op.get_bind()
+    result = conn.execute(sa.text(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = 'roles' AND column_name = 'is_system'"
+    ))
+    if not result.fetchone():
+        op.add_column('roles', sa.Column('is_system', sa.Boolean(), nullable=False, server_default=sa.false()))
 
     # Backfill protected slugs as system roles
     protected_slugs = (
@@ -36,4 +43,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Safe to drop column (will remove the marker)
-    op.drop_column('roles', 'is_system')
+    # Check if column exists first
+    conn = op.get_bind()
+    result = conn.execute(sa.text(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = 'roles' AND column_name = 'is_system'"
+    ))
+    if result.fetchone():
+        op.drop_column('roles', 'is_system')
