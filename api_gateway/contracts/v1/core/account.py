@@ -261,9 +261,9 @@ class AccountSignupResponse(BaseModel):
     )
 
 
-# ==================== Minimal Signup Contracts ====================
+# ==================== Signup Contracts ====================
 
-class SignupMinRequest(BaseRequest):
+class SignupRequest(BaseRequest):
     email: str = Field(..., description="Admin email")
     password: str = Field(..., min_length=8)
     first_name: Optional[str] = None
@@ -288,7 +288,7 @@ class TokenResponse(BaseModel):
     """Token info in responses."""
     access: str
 
-class SignupMinResponse(BaseResponse):
+class SignupResponse(BaseResponse):
     account: AccountResponse
     user: UserResponse
     tokens: TokenResponse

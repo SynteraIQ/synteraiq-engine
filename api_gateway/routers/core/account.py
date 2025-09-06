@@ -18,10 +18,10 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.contracts.v1.core.account import (
-    SignupMinRequest,
+    SignupRequest,
     SetupRequest, SetupResponse,
     DomainEnableRequest, DomainEnableResponse,
-    AccountSignupRequest, UpdateAccountRequest
+    UpdateAccountRequest
 )
 from api_gateway.middleware.authorization import PermissionChecker
 
@@ -31,82 +31,15 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 
 # ============================================================================
-# PUBLIC SIGNUP ENDPOINT (No Authentication Required)
+# PUBLIC SIGNUP (email + password, no workspace)
 # ============================================================================
 @router.post(
     "/public/signup",
-    summary="Public signup for on-premise",
-    description="Create account with admin user - no authentication required"
-)
-async def public_signup(
-    request_data: AccountSignupRequest,
-    session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
-    """Create account with admin user - no authentication required."""
-
-    # Pydantic handles validation automatically
-
-    try:
-        service = AccountService(session)
-
-        # Test the actual account creation method call
-        account_data = {
-            "name": request_data.company_name,
-            "display_name": request_data.company_name,  # Use company_name as display_name
-            "description": None,  # Not in AccountSignupRequest
-            "type": "business",  # Default type
-            "subscription_tier": request_data.subscription_tier,
-            "slug": request_data.company_slug,
-            "country": request_data.country,
-            "currency": request_data.currency,
-            "timezone": request_data.timezone,
-            "language": request_data.language,
-        }
-
-        # Call the actual service method
-        account, workspace_id, user_id, temp_password = await service.create_account_with_admin(
-            account_data=account_data,
-            admin_email=request_data.admin_email,
-            admin_first_name=request_data.admin_first_name,
-            admin_last_name=request_data.admin_last_name,
-            admin_password=request_data.admin_password,
-            default_workspace_name=request_data.workspace_name
-        )
-
-        # Success response
-        return {
-            "success": True,
-            "message": "Account created successfully!",
-            "data": {
-                "account": {
-                    "id": str(account.id),
-                    "name": account.name,
-                    "slug": account.slug,
-                    "status": account.status
-                },
-                "workspace_id": str(workspace_id),
-                "admin_user_id": str(user_id),
-                "temp_password": temp_password if temp_password else None
-            }
-        }
-
-    except Exception as e:
-        return {
-            "success": False,
-            "error": f"Account creation failed: {str(e)}"
-        }
-
-
-# ============================================================================
-# PUBLIC MINIMAL SIGNUP (email + password, no workspace)
-# ============================================================================
-@router.post(
-    "/public/signup-min",
-    summary="Minimal signup (email + password)",
+    summary="Signup (email + password)",
     description="Create account (SETUP_REQUIRED) and admin user. No workspace yet. Returns access token."
 )
-async def public_signup_min(
-    payload: SignupMinRequest = Body(...),
+async def public_signup(
+    payload: SignupRequest = Body(...),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     # For public endpoints, we don't use ServiceHandler since it requires a CurrentUser
@@ -124,7 +57,7 @@ async def public_signup_min(
             timezone=payload.timezone,
             language=payload.language,
         )
-        data = AccountMapper.to_signup_min_response(result)
+        data = AccountMapper.to_signup_response(result)
         
         # Return success response directly
         return {

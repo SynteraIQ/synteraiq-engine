@@ -61,7 +61,7 @@ async def authenticated_client(async_client: httpx.AsyncClient, unique_email: st
     }
     
     response = await async_client.post(
-        f"{API_PREFIX}/core/accounts/public/signup-min",
+        f"{API_PREFIX}/core/accounts/public/signup",
         json=signup_data
     )
     
@@ -90,7 +90,7 @@ async def setup_account(async_client: httpx.AsyncClient, unique_email: str, test
     }
     
     signup_response = await async_client.post(
-        f"{API_PREFIX}/core/accounts/public/signup-min",
+        f"{API_PREFIX}/core/accounts/public/signup",
         json=signup_data
     )
     
@@ -135,7 +135,6 @@ def api_endpoints():
     return {
         # Account endpoints
         "signup": f"{API_PREFIX}/core/accounts/public/signup",
-        "signup_min": f"{API_PREFIX}/core/accounts/public/signup-min",
         "setup": f"{API_PREFIX}/core/accounts/setup",
         "current_account": f"{API_PREFIX}/core/accounts/current",
         "update_account": f"{API_PREFIX}/core/accounts/current",

@@ -269,9 +269,9 @@ class AccountMapper:
             "Configure approval workflows"
         ]
 
-    # ==================== Minimal Signup / Setup Mappers ====================
+    # ==================== Signup / Setup Mappers ====================
     @staticmethod
-    def to_signup_min_response(result: Dict[str, Any]) -> Dict[str, Any]:
+    def to_signup_response(result: Dict[str, Any]) -> Dict[str, Any]:
         from api_gateway.contracts.v1.core.account import AccountResponse, UserResponse, TokenResponse
         
         account = result.get("account")

@@ -59,7 +59,7 @@ class TestAccountSignupSetup:
         
         # Act
         response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         
@@ -104,7 +104,7 @@ class TestAccountSignupSetup:
         
         # Act
         response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         
@@ -132,7 +132,7 @@ class TestAccountSignupSetup:
         
         # Act
         response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         
@@ -161,13 +161,13 @@ class TestAccountSignupSetup:
         
         # Act - First signup
         response1 = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         
         # Act - Second signup with same email
         response2 = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         
@@ -192,7 +192,7 @@ class TestAccountSignupSetup:
         }
         
         signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         assert signup_response.status_code == 200
@@ -242,7 +242,7 @@ class TestAccountSignupSetup:
         }
         
         signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         access_token = signup_response.json()["data"]["tokens"]["access"]
@@ -291,7 +291,7 @@ class TestAccountSignupSetup:
         }
         
         signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         access_token = signup_response.json()["data"]["tokens"]["access"]
@@ -331,7 +331,7 @@ class TestAccountSignupSetup:
         }
         
         signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         access_token = signup_response.json()["data"]["tokens"]["access"]
@@ -373,7 +373,7 @@ class TestAccountSignupSetup:
         }
         
         signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup-min",
+            f"{API_PREFIX}/accounts/public/signup",
             json=signup_data
         )
         

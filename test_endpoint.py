@@ -17,7 +17,7 @@ print("Testing endpoint with data:", test_data)
 
 # Make request
 response = requests.post(
-    "http://localhost:8000/api/v1/core/accounts/public/signup-min",
+    "http://localhost:8000/api/v1/core/accounts/public/signup",
     json=test_data,
     headers={"Content-Type": "application/json"}
 )
