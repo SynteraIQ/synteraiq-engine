@@ -34,18 +34,18 @@ DEFAULT_SLA_DAYS = 7
 class WorkflowSubmissionService(BaseService):
     """
     Service for handling workflow submission for proposals.
-    
+
     Extracted from proposal router to follow clean architecture.
     Manages the complex workflow submission process.
     """
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(session)
-    
+
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "WorkflowSubmissionService"
-    
+
     async def submit_proposal(
         self,
         proposal_id: UUID,
@@ -56,14 +56,14 @@ class WorkflowSubmissionService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Convenience method for router: Submit a proposal by ID to workflow.
-        
+
         Args:
             proposal_id: Proposal ID to submit
             account_id: Account ID
             workspace_id: Workspace ID
             submitted_by: User ID who is submitting
             notes: Optional submission notes
-            
+
         Returns:
             ServiceResult with workflow submission results
         """
@@ -71,14 +71,14 @@ class WorkflowSubmissionService(BaseService):
             # Get the proposal first
             from core_platform.services.finance.capex.proposal_service import CapExProposalService
             proposal_service = CapExProposalService(self.session)
-            
+
             proposal = await proposal_service.get_proposal(proposal_id, workspace_id)
             if not proposal:
                 return ServiceResult.error_result(
                     message=f"Proposal {proposal_id} not found",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
-            
+
             # Call the main submission method
             return await self.submit_proposal_to_workflow(
                 proposal=proposal,
@@ -87,14 +87,14 @@ class WorkflowSubmissionService(BaseService):
                 workspace_id=workspace_id,
                 notes=notes
             )
-            
+
         except Exception as e:
             logger.error(f"Error in submit_proposal: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to submit proposal to workflow",
                 errors=[str(e)]
             )
-    
+
     async def submit_proposal_to_workflow(
         self,
         proposal: CapExProposal,
@@ -105,14 +105,14 @@ class WorkflowSubmissionService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Submit a proposal to workflow for approval.
-        
+
         Args:
             proposal: The proposal entity to submit
             current_user_id: Current user's ID
             account_id: Account ID
             workspace_id: Workspace ID
             notes: Optional submission notes
-            
+
         Returns:
             Dictionary with workflow submission results
         """
@@ -124,7 +124,7 @@ class WorkflowSubmissionService(BaseService):
         logger.info(f"🏢 Workspace: {workspace_id}, Account: {account_id}")
         logger.info(f"📝 Notes: {notes or 'No notes provided'}")
         logger.info("="*80)
-        
+
         try:
             # 1. Get or create workflow definition
             logger.info(f"🔍 [STEP 1/4] Getting or creating workflow definition...")
@@ -132,31 +132,31 @@ class WorkflowSubmissionService(BaseService):
                 proposal, workspace_id, account_id, current_user_id
             )
             logger.info(f"✅ Workflow definition ready: {workflow_def.id} - {workflow_def.name}")
-            
+
             # 2. Create workflow run
             logger.info(f"🎯 [STEP 2/4] Creating workflow run record...")
             workflow_run = await self._create_workflow_run(
                 workflow_def, proposal, current_user_id, account_id, workspace_id, notes
             )
             logger.info(f"✅ Workflow run created: {workflow_run.id} (Run #{workflow_run.run_number})")
-            
+
             # 3. Create step runs
             logger.info(f"📋 [STEP 3/4] Creating workflow step runs...")
             step_count = await self._create_step_runs(
                 workflow_def, workflow_run, proposal, current_user_id, account_id, workspace_id
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
-            
+
             # 4. Update proposal with workflow information
             logger.info(f"🔄 [STEP 4/4] Updating proposal with workflow information...")
             await self._update_proposal_for_workflow(
                 proposal, workflow_def, workflow_run, current_user_id, notes
             )
             logger.info(f"✅ Proposal updated: status='{proposal.status}', locked={proposal.is_locked}")
-            
+
             # Commit all changes
             await self.session.flush()
-            
+
             logger.info("="*80)
             logger.info(f"🎆 WORKFLOW SUBMISSION COMPLETE")
             logger.info(f"🏭 Workflow Definition: {workflow_def.id} - {workflow_def.name}")
@@ -166,7 +166,7 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"🔒 Is Locked: {proposal.is_locked}")
             logger.info(f"⏱️ Next Step: Temporal workflow orchestration (if enabled)")
             logger.info("="*80)
-            
+
             result_data = {
                 "workflow_definition_id": workflow_def.id,
                 "workflow_run_id": workflow_run.id,
@@ -175,7 +175,7 @@ class WorkflowSubmissionService(BaseService):
                 "proposal_status": proposal.status,
                 "is_locked": proposal.is_locked
             }
-            
+
             return ServiceResult.success_result(
                 message=f"Proposal {proposal.proposal_no} submitted to workflow successfully",
                 data=result_data,
@@ -187,13 +187,13 @@ class WorkflowSubmissionService(BaseService):
                     "submission_time": datetime.now(timezone.utc).isoformat()
                 }
             )
-            
+
         except ValidationException as e:
             logger.error(f"Validation error submitting proposal to workflow: {e}")
-            
+
             # Try to unlock the proposal if submission failed
             await self._rollback_proposal_on_error(proposal)
-            
+
             return ServiceResult.error_result(
                 message=str(e),
                 errors=[f"Validation error: {str(e)}"],
@@ -202,13 +202,13 @@ class WorkflowSubmissionService(BaseService):
                     "validation_error": True
                 }
             )
-            
+
         except BusinessException as e:
             logger.error(f"Business error submitting proposal to workflow: {e}")
-            
+
             # Try to unlock the proposal if submission failed
             await self._rollback_proposal_on_error(proposal)
-            
+
             return ServiceResult.error_result(
                 message=str(e),
                 errors=[f"Business error: {str(e)}"],
@@ -217,13 +217,13 @@ class WorkflowSubmissionService(BaseService):
                     "business_error": True
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Failed to submit proposal to workflow: {e}", exc_info=True)
-            
+
             # Try to unlock the proposal if submission failed
             await self._rollback_proposal_on_error(proposal)
-            
+
             return ServiceResult.error_result(
                 message="Failed to submit proposal to workflow",
                 errors=[f"System error: {str(e)}"],
@@ -232,7 +232,7 @@ class WorkflowSubmissionService(BaseService):
                     "error_type": type(e).__name__
                 }
             )
-    
+
     async def _rollback_proposal_on_error(self, proposal: CapExProposal):
         """Helper method to rollback proposal state on error."""
         try:
@@ -243,7 +243,7 @@ class WorkflowSubmissionService(BaseService):
             await self.session.flush()
         except Exception as rollback_error:
             logger.error(f"Failed to rollback proposal state: {rollback_error}")
-    
+
     async def _get_or_create_workflow_definition(
         self,
         proposal: CapExProposal,
@@ -252,15 +252,15 @@ class WorkflowSubmissionService(BaseService):
         current_user_id: UUID
     ) -> WorkflowDefinition:
         """Get existing or create new workflow definition based on templates."""
-        
+
         logger.info(f"Checking for existing workflow definition...")
-        
+
         # Determine workflow type based on proposal
         is_budgeted = proposal.aop_project_id is not None
         workflow_name = "WF_CAPEX_BUDGETED" if is_budgeted else "WF_CAPEX_UNBUDGETED"
         logger.info(f"  Proposal type: {'Budgeted' if is_budgeted else 'Unbudgeted'}")
         logger.info(f"  Looking for workflow: {workflow_name}")
-        
+
         # First, check for existing workflow definition with matching name, account, and workspace
         stmt = select(WorkflowDefinition).where(
             WorkflowDefinition.account_id == account_id,
@@ -269,33 +269,33 @@ class WorkflowSubmissionService(BaseService):
             WorkflowDefinition.name == workflow_name,
             WorkflowDefinition.is_active == True
         )
-        
+
         result = await self.session.execute(stmt)
         workflow_def = result.scalar_one_or_none()
-        
+
         if workflow_def:
             logger.info(f"✓ Found existing workflow definition: {workflow_def.id} ({workflow_def.name})")
             return workflow_def
-        
+
         # If no definition exists, look for the template
         logger.info(f"  No existing definition found. Looking for template: {workflow_name}")
-        
+
         # Map workflow names to template slugs
         template_slug = "wf-capex-budgeted" if is_budgeted else "wf-capex-unbudgeted"
-        
+
         from core_platform.entities.workflow.workflow_template import WorkflowTemplate
         template_stmt = select(WorkflowTemplate).where(
             WorkflowTemplate.account_id == account_id,
             WorkflowTemplate.slug == template_slug,
             WorkflowTemplate.is_published == True
         ).order_by(WorkflowTemplate.created_at.desc())
-        
+
         template_result = await self.session.execute(template_stmt)
         template = template_result.scalar_one_or_none()
-        
+
         if template:
             logger.info(f"✓ Found template: {template.id} ({template.name})")
-            
+
             # Create workflow definition from template
             workflow_def = WorkflowDefinition(
                 id=uuid4(),
@@ -317,32 +317,32 @@ class WorkflowSubmissionService(BaseService):
             self.session.add(workflow_def)
             await self.session.flush()
             logger.info(f"✓ Created workflow definition from template: {workflow_def.id}")
-            
+
         else:
             # If no template exists either, create templates first
             logger.warning(f"  No template found. Creating core templates...")
-            
+
             from core_platform.services.workflow.management.template_service import WorkflowTemplateService
             template_service = WorkflowTemplateService(self.session)
-            
+
             # Create core templates - pass session parameter
             await template_service.create_core_templates(
-                account_id=account_id, 
+                account_id=account_id,
                 created_by=current_user_id,
                 session=self.session
             )
             await self.session.flush()
-            
+
             # Now retrieve the appropriate template
             template_stmt2 = select(WorkflowTemplate).where(
                 WorkflowTemplate.account_id == account_id,
                 WorkflowTemplate.slug == template_slug,
                 WorkflowTemplate.is_published == True
             ).order_by(WorkflowTemplate.created_at.desc())
-            
+
             template_result2 = await self.session.execute(template_stmt2)
             template = template_result2.scalar_one_or_none()
-            
+
             if template:
                 # Create definition from the newly created template
                 workflow_def = WorkflowDefinition(
@@ -367,9 +367,9 @@ class WorkflowSubmissionService(BaseService):
                 logger.info(f"✓ Created workflow definition from new template: {workflow_def.id}")
             else:
                 raise Exception(f"Failed to create or find template: {workflow_name}")
-        
+
         return workflow_def
-    
+
     async def _create_workflow_run(
         self,
         workflow_def: WorkflowDefinition,
@@ -380,12 +380,12 @@ class WorkflowSubmissionService(BaseService):
         notes: Optional[str]
     ) -> WorkflowRun:
         """Create workflow run for the proposal."""
-        
+
         logger.info(f"Creating WorkflowRun...")
-        
+
         workflow_run_id = uuid4()
         run_number = f"WF-{proposal.id.hex[:8]}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-        
+
         context_data = {
             "proposal_id": str(proposal.id),
             "proposal_no": proposal.proposal_no,
@@ -397,7 +397,7 @@ class WorkflowSubmissionService(BaseService):
             "submitter_id": str(current_user_id),
             "submission_notes": notes
         }
-        
+
         workflow_run = WorkflowRun(
             id=workflow_run_id,
             workflow_definition_id=workflow_def.id,
@@ -413,13 +413,13 @@ class WorkflowSubmissionService(BaseService):
             created_by=current_user_id,
             context=context_data
         )
-        
+
         self.session.add(workflow_run)
         await self.session.flush()
-        
+
         logger.info(f"✓ Created WorkflowRun: {workflow_run.id}")
         return workflow_run
-    
+
     async def _create_step_runs(
         self,
         workflow_def: WorkflowDefinition,
@@ -430,37 +430,37 @@ class WorkflowSubmissionService(BaseService):
         workspace_id: UUID
     ) -> int:
         """Create step runs based on workflow definition."""
-        
+
         logger.info(f"Processing workflow steps...")
-        
+
         # Get steps from workflow definition
         workflow_steps = workflow_def.definition.get('steps', []) if isinstance(workflow_def.definition, dict) else []
-        
+
         # If no pre-defined steps, check for approval_matrix in definition
         if not workflow_steps and isinstance(workflow_def.definition, dict):
             approval_matrix = workflow_def.definition.get('approval_matrix', [])
             if approval_matrix:
                 logger.info(f"  Generating steps from approval matrix...")
                 logger.info(f"  Amount: {proposal.amount} Lacs")
-                
+
                 # Find the matching range for the proposal amount
                 workflow_steps = []
                 proposal_amount = float(proposal.amount)
-                
+
                 for matrix_entry in approval_matrix:
                     min_amount = matrix_entry.get('min_amount', 0)
                     max_amount = matrix_entry.get('max_amount')
-                    
+
                     # Check if proposal amount falls in this range
                     if min_amount is not None and proposal_amount < min_amount:
                         continue
                     if max_amount is not None and proposal_amount >= max_amount:
                         continue
-                    
+
                     # This is the matching range - use its levels
                     levels = matrix_entry.get('levels', [])
                     logger.info(f"  Found matching range: {min_amount} - {max_amount} Lacs with {len(levels)} approval levels")
-                    
+
                     for level in levels:
                         step_id = f"approval_{level.get('role', 'unknown').lower()}_{level.get('level', 1)}"
                         workflow_steps.append({
@@ -473,21 +473,21 @@ class WorkflowSubmissionService(BaseService):
                             'required': True,
                             'sequence': level.get('level', 1)
                         })
-                    
+
                     # Found matching range, stop looking
                     break
-                
+
                 logger.info(f"  Generated {len(workflow_steps)} steps from approval matrix")
-        
+
         # If still no steps, try using the service to extract approval levels
         if not workflow_steps:
             logger.info(f"  Using service to extract approval levels...")
             from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
-            
+
             workflow_service = WorkflowDefinitionService(self.session)
             approval_levels = workflow_service.extract_approval_levels(workflow_def, proposal.amount)
             logger.info(f"  Amount: {proposal.amount} Lacs, found {len(approval_levels)} approval levels")
-            
+
             # Convert approval levels to step format
             workflow_steps = []
             for idx, level in enumerate(approval_levels):
@@ -501,27 +501,27 @@ class WorkflowSubmissionService(BaseService):
                     'sequence': idx + 1,
                     'threshold_amount': level.get('threshold_amount', 0)
                 })
-        
+
         logger.info(f"  Creating {len(workflow_steps)} StepRun entities...")
-        
+
         for idx, step in enumerate(workflow_steps):
             step_run_id = uuid4()
             step_id = step.get('id', f'step_{idx}')
             step_name = step.get('name', f'Step {idx+1}')
             original_type = step.get('type', 'approval')
-            
+
             # Map step types to valid database values
             step_type = original_type
             if step_type == 'validation':
                 step_type = 'action'
             elif step_type not in ['approval', 'notification', 'action', 'condition', 'parallel', 'sequential']:
                 step_type = 'action'
-            
+
             # Resolve assignees for this step
             assigned_to = await self._resolve_step_assignees(
                 step, account_id, workspace_id, proposal
             )
-            
+
             step_run = StepRun(
                 id=step_run_id,
                 workflow_run_id=workflow_run.id,
@@ -543,12 +543,12 @@ class WorkflowSubmissionService(BaseService):
                 created_by=current_user_id
             )
             self.session.add(step_run)
-        
+
         await self.session.flush()
         logger.info(f"✓ Created {len(workflow_steps)} StepRuns")
-        
+
         return len(workflow_steps)
-    
+
     async def _update_proposal_for_workflow(
         self,
         proposal: CapExProposal,
@@ -558,9 +558,9 @@ class WorkflowSubmissionService(BaseService):
         notes: Optional[str]
     ):
         """Update proposal with workflow information and lock it."""
-        
+
         logger.info(f"Updating proposal for workflow submission...")
-        
+
         # Update proposal fields
         proposal.status = 'pending_approval'
         proposal.is_locked = True
@@ -578,14 +578,14 @@ class WorkflowSubmissionService(BaseService):
         proposal.submitted_at = datetime.now(timezone.utc).replace(tzinfo=None)
         proposal.notes_for_approval = notes
         proposal.updated_by = current_user_id
-        
+
         await self.session.flush()
-        
+
         logger.info(f"✓ Proposal updated and locked")
         logger.info(f"  Status: {proposal.status}")
         logger.info(f"  Is Locked: {proposal.is_locked}")
         logger.info(f"  Workflow Run ID: {proposal.workflow_run_id}")
-    
+
     async def _resolve_step_assignees(
         self,
         step: Dict[str, Any],
@@ -595,56 +595,95 @@ class WorkflowSubmissionService(BaseService):
     ) -> List[str]:
         """
         Resolve which users should be assigned to a workflow step.
-        
+
         Args:
             step: Step configuration
             account_id: Account ID
             workspace_id: Workspace ID
             proposal: The proposal being processed
-            
+
         Returns:
             List of user IDs as strings
         """
         try:
             assigned_users = []
             role = step.get('role', 'unknown')
-            
+
             logger.info(f"Resolving assignees for step {step.get('name', 'Unknown')} with role: {role}")
-            
+
             # Import here to avoid circular imports
             from sqlalchemy import select
             from core_platform.entities.core.rbac import UserRole, Role
             from core_platform.entities.core.user import User
-            
-            if role and role != 'unknown':
-                # Find users with this role in the account/workspace
+
+            # Helper to query users by role slug with optional workspace scoping
+            async def _users_for_role_slug(role_slug: str) -> List[str]:
+                from sqlalchemy import select
+                from core_platform.entities.core.rbac import UserRole, Role
+                from core_platform.entities.core.user import User
                 stmt = select(User.id).join(UserRole, User.id == UserRole.user_id).join(
                     Role, UserRole.role_id == Role.id
                 ).where(
                     UserRole.account_id == account_id,
-                    Role.slug == role,
+                    Role.slug == role_slug,
                     UserRole.deleted_at.is_(None),
                     User.status == 'active'
                 )
-                
-                # Add workspace filter if needed
-                if role not in ['admin', 'account_admin']:  # Global roles don't need workspace filter
+                # For non-global roles, apply workspace filter
+                if role_slug not in ['admin', 'account_admin', 'account_owner']:
                     stmt = stmt.where(UserRole.workspace_id == workspace_id)
-                
-                result = await self.session.execute(stmt)
-                user_ids = result.scalars().all()
-                
-                assigned_users = [str(user_id) for user_id in user_ids]
+                result_local = await self.session.execute(stmt)
+                return [str(uid) for uid in result_local.scalars().all()]
+
+            # 1) If role provided on step, resolve normally
+            if role and role != 'unknown':
+                # Find users with this role in the account/workspace
+                assigned_users = await _users_for_role_slug(role)
                 logger.info(f"Found {len(assigned_users)} users with role {role}: {assigned_users}")
-            
+
+            # 2) If none found or role unknown, consult approval thresholds to derive role(s)
+            if not assigned_users:
+                try:
+                    from decimal import Decimal
+                    from core_platform.repositories.finance.approval_threshold_repository import ApprovalThresholdRepository
+                    # Derive candidate role slugs from thresholds for the proposal amount
+                    amount_dec = Decimal(str(proposal.amount))
+                    th_repo = ApprovalThresholdRepository(self.session)
+                    thresholds = await th_repo.get_thresholds_for_amount_range(workspace_id, amount_dec)
+
+                    def _slugify(title: str) -> str:
+                        import re
+                        return re.sub(r"[^a-z0-9_]+", "_", (title or "").strip().lower()).strip("_")
+
+                    candidate_slugs: List[str] = []
+                    for th in thresholds:
+                        th_role = getattr(th, 'approval_role', None)
+                        if th_role:
+                            candidate_slugs.append(_slugify(th_role))
+
+                    # Resolve users for each candidate slug until we get at least one
+                    resolved: List[str] = []
+                    seen = set()
+                    for slug in candidate_slugs:
+                        users = await _users_for_role_slug(slug)
+                        for uid in users:
+                            if uid not in seen:
+                                seen.add(uid)
+                                resolved.append(uid)
+                    if resolved:
+                        assigned_users = resolved
+                        logger.info(f"Resolved assignees from thresholds: {assigned_users}")
+                except Exception as ex:
+                    logger.warning(f"Threshold-based assignee resolution failed: {ex}")
+
             # Fallback: if no users found, assign to proposal creator or admin
             if not assigned_users:
                 logger.warning(f"No users found for role {role}, falling back to proposal creator")
                 if proposal.created_by:
                     assigned_users = [str(proposal.created_by)]
-                
+
             return assigned_users
-            
+
         except Exception as e:
             logger.error(f"Error resolving step assignees: {e}", exc_info=True)
             # Fallback to proposal creator

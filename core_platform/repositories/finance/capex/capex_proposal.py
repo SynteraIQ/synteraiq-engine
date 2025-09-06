@@ -88,6 +88,28 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         """
         return await super().soft_delete(proposal_id)
     
+    async def find_by_workflow_run_id(
+        self,
+        workflow_run_id: UUID
+    ) -> Optional[CapExProposal]:
+        """
+        Find proposal by workflow run ID.
+        
+        Args:
+            workflow_run_id: Workflow run UUID
+            
+        Returns:
+            CapExProposal if found, None otherwise
+        """
+        stmt = select(CapExProposal).where(
+            and_(
+                CapExProposal.workflow_run_id == workflow_run_id,
+                CapExProposal.deleted_at.is_(None)
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
     async def find_by_proposal_no(
         self,
         proposal_no: str,

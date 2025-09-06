@@ -631,7 +631,8 @@ class CapExProposalService(BaseService):
         self,
         proposal_id: UUID,
         workspace_id: Optional[UUID] = None,
-        session: Optional[AsyncSession] = None
+        session: Optional[AsyncSession] = None,
+        account_id: Optional[UUID] = None
     ) -> Optional[CapExProposal]:
         """
         Get a CapEx proposal by ID.
@@ -643,6 +644,7 @@ class CapExProposalService(BaseService):
             proposal_id: Proposal ID
             workspace_id: Optional workspace filter for security
             session: Optional session override
+            account_id: Optional account filter for security
             
         Returns:
             CapExProposal entity or None
@@ -652,7 +654,8 @@ class CapExProposalService(BaseService):
         
         # Use repository pattern when no custom session
         if not session:
-            proposal = await self._proposal_repo.get_by_id(proposal_id)
+            # Use find_by_id which supports account filtering
+            proposal = await self._proposal_repo.find_by_id(proposal_id, account_id)
             if proposal and workspace_id and proposal.workspace_id != workspace_id:
                 return None  # Security check
             return proposal
@@ -665,6 +668,9 @@ class CapExProposalService(BaseService):
         
         if workspace_id:
             stmt = stmt.where(CapExProposal.workspace_id == workspace_id)
+        
+        if account_id:
+            stmt = stmt.where(CapExProposal.account_id == account_id)
         
         result = await db_session.execute(stmt)
         return result.scalar_one_or_none()
@@ -1538,7 +1544,7 @@ class CapExProposalService(BaseService):
             )
         }
     
-    async def get_proposal_by_id(self, proposal_id: UUID) -> Optional[CapExProposal]:
+    async def get_proposal_by_id(self, proposal_id: UUID, account_id: Optional[UUID] = None) -> Optional[CapExProposal]:
         """
         Get a proposal by ID.
         
@@ -1547,11 +1553,25 @@ class CapExProposalService(BaseService):
         
         Args:
             proposal_id: Proposal ID
+            account_id: Optional account filter for security
             
         Returns:
             CapExProposal entity or None
         """
-        return await self.get_proposal(proposal_id)
+        return await self.get_proposal(proposal_id, account_id=account_id)
+    
+    async def get_proposal_by_workflow_run_id(self, workflow_run_id: UUID) -> Optional[CapExProposal]:
+        """
+        Get a proposal by its workflow run ID.
+        
+        Args:
+            workflow_run_id: Workflow run ID
+            
+        Returns:
+            CapExProposal entity or None
+        """
+        # Use repository method for data access
+        return await self._proposal_repo.find_by_workflow_run_id(workflow_run_id)
     
     @transactional()
     async def update_proposal_status(

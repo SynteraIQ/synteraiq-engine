@@ -15,6 +15,10 @@ from core_platform.repositories import AccountRepository
 from core_platform.repositories import UserRepository
 from core_platform.repositories import WorkspaceRepository
 from core_platform.repositories import BaseRepository
+from core_platform.repositories import RoleRepository, PermissionRepository, UserRoleRepository
+from core_platform.services.workflow.management.template_service import WorkflowTemplateService
+from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
+from core_platform.services.token_service import TokenService
 
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
@@ -42,7 +46,7 @@ class AccountService(BaseService):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-    
+
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "AccountService"
@@ -59,17 +63,17 @@ class AccountService(BaseService):
         request_id: Optional[str] = None,
     ) -> Tuple[Account, UUID, UUID, Optional[str]]:
         """Create account with admin user - clean implementation."""
-        
+
         logger.info(f"Creating account: {account_data.get('name')} with admin: {admin_email}")
-        
+
         # Validate inputs
         account_name = account_data.get("name")
         if not account_name:
             logger.warning("Account creation failed: missing account name")
             raise ValidationException("Account name is required")
-        
+
         display_name = account_data.get("display_name") or account_name
-        
+
         async with async_session() as session:
             # Initialize repositories
             account_repo = AccountRepository(session)
@@ -77,25 +81,25 @@ class AccountService(BaseService):
             workspace_repo = WorkspaceRepository(session)
             acct_membership_repo = BaseRepository(AccountMembership, session)
             ws_membership_repo = BaseRepository(WorkspaceMembership, session)
-            
+
             try:
                 # Generate unique slug
                 requested_slug = (account_data.get("slug") or account_name).strip()
                 final_slug = await account_repo.generate_unique_slug(requested_slug)
                 logger.info(f"Generated slug: {final_slug}")
-                
+
                 # Check for duplicate email
                 if await user_repo.exists_by_email(admin_email):
                     logger.warning(f"Duplicate email detected: {admin_email}")
                     raise DuplicateResourceException(f"User with email '{admin_email}' already exists")
-                
+
                 # Generate temporary password if needed
                 temp_password = None
                 if not admin_password:
                     temp_password = self._generate_temporary_password()
                     admin_password = temp_password
                     logger.info("Generated temporary password for admin user")
-                
+
                 # Create Account
                 logger.info(f"Creating account: {account_name}")
                 account = await account_repo.create(
@@ -119,12 +123,12 @@ class AccountService(BaseService):
                     config=account_data.get("metadata") or {},
                 )
                 logger.info(f"Account created: {account.id}")
-                
+
                 # Create Default Workspace
                 ws_name = default_workspace_name or "Default"
                 ws_slug = await self._unique_workspace_slug(workspace_repo, account.id, ws_name)
                 logger.info(f"Creating default workspace: {ws_name}")
-                
+
                 workspace = await workspace_repo.create(
                     account_id=account.id,
                     name=ws_name,
@@ -133,7 +137,7 @@ class AccountService(BaseService):
                     is_default=True,
                 )
                 logger.info(f"Workspace created: {workspace.id}")
-                
+
                 # Create Admin User
                 logger.info(f"Creating admin user: {admin_email}")
                 user = await user_repo.create_user(
@@ -144,13 +148,13 @@ class AccountService(BaseService):
                     status="active",
                     meta_data={"created_as": "account_admin", "account_id": str(account.id)},
                 )
-                
+
                 if admin_password:
                     user.set_password(admin_password)
                     await user_repo.flush()
-                
+
                 logger.info(f"Admin user created: {user.id}")
-                
+
                 # Create Account Membership
                 logger.info("Creating account membership")
                 await acct_membership_repo.create(
@@ -162,7 +166,7 @@ class AccountService(BaseService):
                         "created_during": "account_signup"
                     },
                 )
-                
+
                 # Create Workspace Membership
                 logger.info("Creating workspace membership")
                 await ws_membership_repo.create(
@@ -174,87 +178,513 @@ class AccountService(BaseService):
                         "created_during": "account_signup"
                     },
                 )
-                
+
                 # Commit all changes
                 await session.commit()
-                
+
                 logger.info(f"Account creation completed successfully: {account.name}")
                 return account, workspace.id, user.id, temp_password
-            
+
             except IntegrityError as e:
                 logger.error(f"Integrity error during account creation: {str(e)}")
                 await session.rollback()
-                
+
                 if "email" in str(e).lower():
                     raise DuplicateResourceException(f"Email '{admin_email}' is already registered")
                 elif "slug" in str(e).lower():
                     raise DuplicateResourceException(f"Account slug '{final_slug}' already exists")
                 else:
                     raise DatabaseException(f"Database constraint violation: {str(e.orig)}")
-            
+
             except Exception as e:
                 logger.error(f"Unexpected error during account creation: {str(e)}")
                 await session.rollback()
                 raise DatabaseException(f"Failed to create account: {str(e)}")
 
+    async def create_account_minimal(
+        self,
+        *,
+        email: str,
+        password: str,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Minimal signup: create account (status=SETUP_REQUIRED) and admin user. No workspace created.
+        Returns account, user and an access token with basic claims.
+        """
+        logger.info(f"Minimal signup for email: {email}")
+
+        domain = email.split("@")[-1].lower() if "@" in email else ""
+        generic_domains = {
+            "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com",
+            "proton.me", "protonmail.com", "aol.com", "gmx.com", "live.com"
+        }
+        is_corporate = domain and domain not in generic_domains
+
+        def _sanitize_slug(value: str) -> str:
+            import re
+            base = re.sub(r"[^a-z0-9-]", "-", value.lower()).strip("-")
+            return base or "account"
+
+        if is_corporate:
+            base_slug = _sanitize_slug(domain.split(".")[0])
+            account_type = "BUSINESS"
+            account_name = base_slug.capitalize()
+        else:
+            import secrets
+            base_slug = f"personal-{secrets.token_hex(3)}"
+            account_type = "INDIVIDUAL"
+            account_name = "Personal"
+
+        async with async_session() as session:
+            account_repo = AccountRepository(session)
+            user_repo = UserRepository(session)
+            acct_membership_repo = BaseRepository(AccountMembership, session)
+
+            try:
+                final_slug = await account_repo.generate_unique_slug(base_slug)
+
+                account = await account_repo.create(
+                    name=account_name,
+                    display_name=account_name,
+                    slug=final_slug,
+                    type=account_type,
+                    status="SETUP_REQUIRED",
+                    primary_email=email.lower(),
+                    country="IND",
+                    currency="INR",
+                    timezone="Asia/Kolkata",
+                    language="en-IN",
+                    subscription_tier="trial",
+                    max_workspaces=10,
+                    max_users=50,
+                    ui_labels={},
+                    settings={},
+                    config={}
+                )
+
+                fn = first_name or email.split("@")[0]
+                ln = last_name or ""
+                user = await user_repo.create_user(
+                    email=email.lower(),
+                    first_name=fn,
+                    last_name=ln,
+                    display_name=f"{fn} {ln}".strip(),
+                    status="active",
+                    meta_data={"created_as": "account_owner", "account_id": str(account.id)},
+                )
+                user.set_password(password)
+                await user_repo.flush()
+
+                await acct_membership_repo.create(
+                    account_id=account.id,
+                    user_id=user.id,
+                    status=MEMBERSHIP_STATUS_ACTIVE,
+                    attributes={"role": "owner", "created_during": "minimal_signup"},
+                )
+
+                await session.commit()
+
+                token_service = TokenService()
+                access_token = token_service.create_token(
+                    user_id=str(user.id),
+                    claims={
+                        "email": user.email,
+                        "account_id": str(account.id),
+                        "account_slug": account.slug,
+                        "account_status": account.status,
+                    },
+                )
+
+                return {
+                    "account": account,
+                    "user": user,
+                    "access_token": access_token,
+                }
+
+            except IntegrityError as e:
+                logger.error(f"Integrity error during minimal signup: {str(e)}")
+                await session.rollback()
+                if "email" in str(e).lower():
+                    raise DuplicateResourceException(f"Email '{email}' is already registered")
+                elif "slug" in str(e).lower():
+                    raise DuplicateResourceException(f"Account slug '{base_slug}' already exists")
+                else:
+                    raise DatabaseException(f"Database constraint violation: {str(e.orig)}")
+            except Exception as e:
+                logger.error(f"Unexpected error during minimal signup: {str(e)}")
+                await session.rollback()
+                raise DatabaseException(f"Failed to signup: {str(e)}")
+
+    async def complete_account_setup(
+        self,
+        *,
+        account_id: UUID,
+        user_id: UUID,
+        workspace_name: str,
+        company_name: Optional[str] = None,
+        company_slug: Optional[str] = None,
+        workspace_admin_emails: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Create first workspace, seed RBAC idempotently, activate account."""
+        async with async_session() as session:
+            account_repo = AccountRepository(session)
+            ws_repo = WorkspaceRepository(session)
+            role_repo = RoleRepository(session)
+            perm_repo = PermissionRepository(session)
+            user_repo = UserRepository(session)
+            user_role_repo = UserRoleRepository(session)
+
+            account = await account_repo.get_by_id(account_id)
+            if not account:
+                raise ResourceNotFoundException("Account not found")
+
+            progress: List[Dict[str, Any]] = []
+
+            # Update account name/slug if provided
+            update_fields: Dict[str, Any] = {}
+            if company_name:
+                update_fields["name"] = company_name
+                update_fields["display_name"] = company_name
+            if company_slug:
+                update_fields["slug"] = await account_repo.generate_unique_slug(company_slug)
+            if update_fields:
+                account = await account_repo.update(account_id, **update_fields)
+                progress.append({"step": "account_updated", "status": "done"})
+
+            # Create first workspace if none exists
+            ws_slug = await self._unique_workspace_slug(ws_repo, account_id, workspace_name)
+            workspace = await ws_repo.create(
+                account_id=account_id,
+                name=workspace_name,
+                slug=ws_slug,
+                description="Primary workspace",
+                is_default=True,
+            )
+            progress.append({"step": "workspace_created", "status": "done", "workspace_id": str(workspace.id)})
+
+            # Seed baseline permissions (idempotent)
+            perms = [
+                {"key": "account.admin", "description": "Account administration"},
+                {"key": "account.read"},
+                {"key": "account.update"},
+                {"key": "user.admin"},
+                {"key": "user.create"},
+                {"key": "user.read"},
+                {"key": "user.update"},
+                {"key": "workspace.admin"},
+                {"key": "workspace.create"},
+                {"key": "workspace.read"},
+                {"key": "workspace.update"},
+            ]
+            await perm_repo.bulk_create_permissions(perms)
+            progress.append({"step": "baseline_permissions_seeded", "status": "done", "count": len(perms)})
+
+            # Get permission ids
+            def _perm_id(key: str) -> UUID:
+                return session.execute  # placeholder type hint
+
+            # Create roles if missing
+            async def _ensure_role(name: str, slug: str, keys: List[str]) -> UUID:
+                existing = await role_repo.get_by_slug(slug, account_id)
+                if existing:
+                    role_id = existing.id
+                else:
+                    role = await role_repo.create(account_id=account_id, name=name, slug=slug, description=f"{name} role", is_system=True)
+                    role_id = role.id
+                # Attach permissions
+                # Fetch Permission entities by keys
+                perm_entities = []
+                res = await session.execute(
+                    sa.select(perm_repo.model).where(perm_repo.model.key.in_(keys))
+                )
+                perm_entities = list(res.scalars().all())
+                for p in perm_entities:
+                    await role_repo.add_permission(role_id, p.id)
+                return role_id
+
+            import sqlalchemy as sa
+            owner_perms = [
+                "account.admin", "account.read", "account.update",
+                "user.admin", "user.create", "user.read", "user.update",
+                "workspace.admin", "workspace.create", "workspace.read", "workspace.update",
+            ]
+            ws_admin_perms = [
+                "workspace.admin", "workspace.create", "workspace.read", "workspace.update", "user.read"
+            ]
+            member_perms = ["workspace.read"]
+
+            owner_role_id = await _ensure_role("Account Owner", "account_owner", owner_perms)
+            ws_admin_role_id = await _ensure_role("Workspace Admin", "workspace_admin", ws_admin_perms)
+            member_role_id = await _ensure_role("Member", "member", member_perms)
+            progress.append({"step": "baseline_roles_seeded", "status": "done", "roles": ["account_owner","workspace_admin","member"]})
+
+            # Assign current user as account owner
+            await user_role_repo.assign_role(user_id=user_id, role_id=owner_role_id, account_id=account_id)
+            progress.append({"step": "owner_assigned", "status": "done", "user_id": str(user_id)})
+
+            # Optional: assign workspace admins by email
+            if workspace_admin_emails:
+                for email in workspace_admin_emails:
+                    email_l = (email or "").strip().lower()
+                    if not email_l:
+                        continue
+                    existing = await user_repo.get_by_email(email_l)
+                    if not existing:
+                        # create minimal user with temp password
+                        temp_user = await user_repo.create_user(
+                            email=email_l,
+                            first_name=email_l.split("@")[0],
+                            last_name="",
+                            status="active",
+                            meta_data={"created_as": "workspace_admin", "account_id": str(account_id)},
+                        )
+                        existing = temp_user
+                    await user_role_repo.assign_role(user_id=existing.id, role_id=ws_admin_role_id, account_id=account_id, workspace_id=workspace.id)
+                progress.append({"step": "workspace_admins_assigned", "status": "done", "count": len(workspace_admin_emails)})
+
+            # Create core workflow templates once per account (idempotent)
+            try:
+                tmpl_service = WorkflowTemplateService(session)
+                await tmpl_service.create_core_templates(account_id=account_id, created_by=user_id)
+                progress.append({"step": "templates_seeded", "status": "done"})
+            except Exception as tmpl_ex:
+                logger.warning(f"Template seeding skipped/failed: {tmpl_ex}")
+                progress.append({"step": "templates_seeded", "status": "skipped", "error": str(tmpl_ex)})
+
+            # Create initial workflow definitions for this workspace from templates (best-effort)
+            try:
+                def_service = WorkflowDefinitionService(session)
+                # Fetch published templates
+                published = await tmpl_service.get_published_templates(account_id)
+                templates = published.data if getattr(published, 'success', True) else []
+                # Create definitions for CAPEX templates
+                for t in templates or []:
+                    try:
+                        t_domain = getattr(t, 'domain', 'finance')
+                        t_cat = getattr(t, 'category', '')
+                        t_name = getattr(t, 'name', '')
+                        # Derive definition name/slug
+                        def_name = f"{t_name} - {workspace.name}"
+                        import re
+                        base_slug = re.sub(r"[^a-z0-9-]", "-", t_name.lower())
+                        def_slug = f"{base_slug}-{workspace.slug}"
+                        schema_json = getattr(t, 'template_schema', {})
+                        await def_service.create_workflow(
+                            template_id=t.id,
+                            account_id=account_id,
+                            workspace_id=workspace.id,
+                            name=def_name,
+                            slug=def_slug,
+                            description=f"Auto-created from {t_name}",
+                            domain=t_domain,
+                            schema_json=schema_json,
+                            config={},
+                            created_by=user_id,
+                            version="1.0.0",
+                        )
+                    except Exception as def_ex:
+                        logger.warning(f"Definition create skipped for template {getattr(t,'name','')}: {def_ex}")
+                progress.append({"step": "definitions_seeded", "status": "done", "count": len(templates or [])})
+            except Exception as defs_ex:
+                logger.warning(f"Definition seeding container failed: {defs_ex}")
+                progress.append({"step": "definitions_seeded", "status": "skipped", "error": str(defs_ex)})
+
+            # Activate account
+            account = await account_repo.update(account_id, status=ACCOUNT_STATUS_ACTIVE)
+            await session.commit()
+
+            # Optionally create token with workspace claim
+            token_service = TokenService()
+            access_token = token_service.create_token(
+                user_id=str(user_id),
+                claims={
+                    "account_id": str(account_id),
+                    "account_slug": account.slug,
+                    "workspace_id": str(workspace.id),
+                    "workspace_slug": workspace.slug,
+                    "account_status": account.status,
+                },
+            )
+
+            progress.append({"step": "account_activated", "status": "done"})
+
+            return {"account": account, "workspace": workspace, "access_token": access_token, "progress": progress}
+
+    async def enable_finance_domain(
+        self,
+        *,
+        account_id: UUID,
+        capex_admin_emails: Optional[List[str]] = None,
+        proposal_initiator_emails: Optional[List[str]] = None,
+        approver_emails: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Enable finance domain: seed roles/permissions and assign users (idempotent)."""
+        async with async_session() as session:
+            account_repo = AccountRepository(session)
+            perm_repo = PermissionRepository(session)
+            role_repo = RoleRepository(session)
+            user_repo = UserRepository(session)
+            user_role_repo = UserRoleRepository(session)
+
+            account = await account_repo.get_by_id(account_id)
+            if not account:
+                raise ResourceNotFoundException("Account not found")
+
+            progress: List[Dict[str, Any]] = []
+
+            # Flip settings flag
+            settings = account.settings or {}
+            domains = settings.get("domains", {})
+            domains["finance"] = True
+            settings["domains"] = domains
+            await account_repo.update(account_id, settings=settings)
+            progress.append({"step": "domain_flag_set", "status": "done", "domain": "finance"})
+
+            # Seed finance permissions
+            finance_perms = [
+                {"key": "capex.admin"},
+                {"key": "capex.read"},
+                {"key": "capex.project.create"},
+                {"key": "capex.project.read"},
+                {"key": "capex.project.update"},
+                {"key": "proposal.create"},
+                {"key": "proposal.read"},
+                {"key": "proposal.update_own"},
+                {"key": "proposal.submit"},
+                {"key": "proposal.read_assigned"},
+                {"key": "proposal.approve"},
+                {"key": "proposal.reject"},
+            ]
+            await perm_repo.bulk_create_permissions(finance_perms)
+            progress.append({"step": "finance_permissions_seeded", "status": "done", "count": len(finance_perms)})
+
+            import sqlalchemy as sa
+            async def _ensure_role(slug: str, name: str, perm_keys: List[str]) -> UUID:
+                existing = await role_repo.get_by_slug(slug, account_id)
+                if existing:
+                    role_id = existing.id
+                else:
+                    role = await role_repo.create(account_id=account_id, name=name, slug=slug, description=f"{name} role")
+                    role_id = role.id
+                res = await session.execute(sa.select(perm_repo.model).where(perm_repo.model.key.in_(perm_keys)))
+                for p in res.scalars().all():
+                    await role_repo.add_permission(role_id, p.id)
+                return role_id
+
+            capex_admin_role = await _ensure_role(
+                "capex_admin", "Capex Admin",
+                [
+                    "capex.admin", "capex.read", "capex.project.create", "capex.project.read", "capex.project.update",
+                    "proposal.create", "proposal.read", "proposal.submit", "proposal.update_own",
+                ],
+            )
+            proposal_initiator_role = await _ensure_role(
+                "proposal_initiator", "Proposal Initiator",
+                ["proposal.create", "proposal.read", "proposal.update_own", "proposal.submit"],
+            )
+            approver_role = await _ensure_role(
+                "approver", "Approver",
+                ["proposal.read_assigned", "proposal.approve", "proposal.reject"],
+            )
+
+            roles_seeded = ["capex_admin", "proposal_initiator", "approver"]
+            progress.append({"step": "finance_roles_seeded", "status": "done", "roles": roles_seeded})
+
+            # Assign users by email if provided (account-scoped)
+            async def _assign_emails(emails: Optional[List[str]], role_id: UUID):
+                if not emails:
+                    return
+                for email in emails:
+                    e = (email or "").strip().lower()
+                    if not e:
+                        continue
+                    user = await user_repo.get_by_email(e)
+                    if not user:
+                        user = await user_repo.create_user(
+                            email=e,
+                            first_name=e.split("@")[0],
+                            last_name="",
+                            status="active",
+                            meta_data={"created_as": "domain_seed", "account_id": str(account_id)},
+                        )
+                    await user_role_repo.assign_role(user_id=user.id, role_id=role_id, account_id=account_id)
+
+            assigned_counts = {"capex_admin": 0, "proposal_initiator": 0, "approver": 0}
+            before = 0
+            if capex_admin_emails:
+                await _assign_emails(capex_admin_emails, capex_admin_role)
+                assigned_counts["capex_admin"] = len([e for e in (capex_admin_emails or []) if (e or "").strip()])
+            if proposal_initiator_emails:
+                await _assign_emails(proposal_initiator_emails, proposal_initiator_role)
+                assigned_counts["proposal_initiator"] = len([e for e in (proposal_initiator_emails or []) if (e or "").strip()])
+            if approver_emails:
+                await _assign_emails(approver_emails, approver_role)
+                assigned_counts["approver"] = len([e for e in (approver_emails or []) if (e or "").strip()])
+            progress.append({"step": "finance_assignments", "status": "done", "assigned": assigned_counts})
+
+            await session.commit()
+            return {"domain": "finance", "enabled": True, "roles_seeded": roles_seeded, "progress": progress}
+
     # ========================================================================
     # CRUD Operations
     # ========================================================================
-    
+
     async def get_account(self, account_id: UUID) -> Optional[Account]:
         """
         Get account by ID.
-        
+
         Args:
             account_id: Account UUID
-            
+
         Returns:
             Account or None if not found
         """
         logger.debug(f"Getting account: {account_id}")
-        
+
         try:
             account_repo = AccountRepository(self.session)
             account = await account_repo.get_by_id(account_id)
-            
+
             if account:
                 logger.debug(f"Account found: {account.name}")
             else:
                 logger.warning(f"Account not found: {account_id}")
-            
+
             return account
-            
+
         except Exception as e:
             logger.error(f"Error retrieving account {account_id}: {e}", exc_info=True)
             return None
-    
+
     async def get_account_by_slug(self, slug: str) -> Optional[Account]:
         """
         Get account by slug.
-        
+
         Args:
             slug: Account slug
-            
+
         Returns:
             Account or None if not found
         """
         logger.debug(f"Getting account by slug: {slug}")
-        
+
         try:
             account_repo = AccountRepository(self.session)
             account = await account_repo.get_by_slug(slug)
-            
+
             if account:
                 logger.debug(f"Account found: {account.name}")
             else:
                 logger.warning(f"Account not found with slug: {slug}")
-            
+
             return account
-            
+
         except Exception as e:
             logger.error(f"Error retrieving account by slug {slug}: {e}", exc_info=True)
             return None
-    
+
     async def list_accounts(
         self,
         *,
@@ -265,18 +695,18 @@ class AccountService(BaseService):
     ) -> List[Account]:
         """
         List accounts with pagination and filtering.
-        
+
         Args:
             limit: Maximum number of accounts to return
             offset: Number of accounts to skip
             search: Search term for name or slug
             status: Filter by account status
-            
+
         Returns:
             List of accounts
         """
         logger.debug(f"Listing accounts (limit={limit}, offset={offset})")
-        
+
         try:
             account_repo = AccountRepository(self.session)
             accounts = await account_repo.find_with_filters(
@@ -285,14 +715,14 @@ class AccountService(BaseService):
                 search=search,
                 status=status
             )
-            
+
             logger.debug(f"Found {len(accounts)} accounts")
             return accounts
-            
+
         except Exception as e:
             logger.error(f"Error listing accounts: {e}", exc_info=True)
             return []
-    
+
     async def update_account(
         self,
         account_id: UUID,
@@ -305,7 +735,7 @@ class AccountService(BaseService):
     ) -> Optional[Account]:
         """
         Update account details.
-        
+
         Args:
             account_id: Account to update
             name: New account name
@@ -313,20 +743,20 @@ class AccountService(BaseService):
             description: New description
             settings: Updated settings (merged with existing)
             ui_labels: Updated UI labels (merged with existing)
-            
+
         Returns:
             Updated account or None if not found
         """
         logger.info(f"Updating account: {account_id}")
-        
+
         try:
             account_repo = AccountRepository(self.session)
             account = await account_repo.get_by_id(account_id)
-            
+
             if not account:
                 logger.warning(f"Account not found for update: {account_id}")
                 return None
-            
+
             # Prepare update data
             update_data = {}
             if name is not None:
@@ -335,32 +765,32 @@ class AccountService(BaseService):
                 update_data["display_name"] = display_name
             if description is not None:
                 update_data["description"] = description
-            
+
             # Merge settings and ui_labels with existing
             if settings is not None:
                 current_settings = account.settings or {}
                 current_settings.update(settings)
                 update_data["settings"] = current_settings
-            
+
             if ui_labels is not None:
                 current_ui_labels = account.ui_labels or {}
                 current_ui_labels.update(ui_labels)
                 update_data["ui_labels"] = current_ui_labels
-            
+
             if update_data:
                 updated_account = await account_repo.update(account_id, **update_data)
                 await self.session.commit()
-                
+
                 logger.info(f"Account updated successfully: {account_id}")
                 return updated_account
-            
+
             return account
-            
+
         except Exception as e:
             logger.error(f"Error updating account {account_id}: {e}", exc_info=True)
             await self.session.rollback()
             return None
-    
+
     async def delete_account(
         self,
         account_id: UUID,
@@ -370,55 +800,55 @@ class AccountService(BaseService):
     ) -> bool:
         """
         Delete account (soft delete by default).
-        
+
         Args:
             account_id: Account to delete
             soft_delete: Whether to soft delete (default) or hard delete
             reason: Reason for deletion
-            
+
         Returns:
             True if deleted successfully
         """
         logger.info(f"Deleting account: {account_id} (soft_delete={soft_delete})")
-        
+
         try:
             account_repo = AccountRepository(self.session)
-            
+
             if soft_delete:
                 success = await account_repo.soft_delete(account_id, reason=reason)
             else:
                 success = await account_repo.hard_delete(account_id)
-            
+
             if success:
                 await self.session.commit()
                 logger.info(f"Account deleted successfully: {account_id}")
             else:
                 logger.warning(f"Account not found for deletion: {account_id}")
-            
+
             return success
-            
+
         except Exception as e:
             logger.error(f"Error deleting account {account_id}: {e}", exc_info=True)
             await self.session.rollback()
             return False
-    
+
     async def check_slug_availability(self, slug: str) -> Tuple[bool, List[str]]:
         """
         Check if a slug is available and provide suggestions if not.
-        
+
         Args:
             slug: The slug to check
-            
+
         Returns:
             Tuple of (is_available, suggestions)
         """
         logger.debug(f"Checking slug availability: {slug}")
-        
+
         try:
             account_repo = AccountRepository(self.session)
             existing = await account_repo.get_by_slug(slug)
             is_available = existing is None
-            
+
             suggestions = []
             if not is_available:
                 # Generate suggestions
@@ -431,7 +861,7 @@ class AccountService(BaseService):
                     f"{base_slug}-inc",
                     f"{base_slug}-llc"
                 ]
-                
+
                 # Check which suggestions are actually available
                 available_suggestions = []
                 for suggestion in suggestions:
@@ -440,18 +870,18 @@ class AccountService(BaseService):
                         if len(available_suggestions) >= 3:
                             break
                 suggestions = available_suggestions
-            
+
             logger.debug(f"Slug '{slug}' available: {is_available}, suggestions: {len(suggestions)}")
             return is_available, suggestions
-            
+
         except Exception as e:
             logger.error(f"Error checking slug availability: {e}", exc_info=True)
             return False, []
-    
+
     # ========================================================================
     # Helper Methods
     # ========================================================================
-    
+
     def _generate_temporary_password(self, length: int = 12) -> str:
         """Generate a secure temporary password."""
         import secrets
@@ -471,17 +901,17 @@ class AccountService(BaseService):
         import re
         base = re.sub(r"[^a-z0-9-]", "-", base_name.lower()).strip("-")
         candidate = base or "default"
-        
+
         if not await ws_repo.exists_by_slug(account_id, candidate):
             return candidate
-        
+
         # Try numeric suffixes
         for i in range(1, 11):
             cand = f"{candidate}-{i}"
             if not await ws_repo.exists_by_slug(account_id, cand):
                 logger.debug(f"Generated unique workspace slug: {cand}")
                 return cand
-        
+
         # Fallback to timestamp
         from datetime import datetime, timezone
         slug = f"{candidate}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"

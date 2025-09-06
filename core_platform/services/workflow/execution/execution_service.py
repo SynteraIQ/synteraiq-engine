@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 from uuid import UUID
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client as TemporalClient
 
@@ -1116,7 +1117,7 @@ class WorkflowExecutionService:
         for step in steps:
             # Calculate due date based on timeout
             due_date = None
-            if step.status in ['pending', 'in_progress'] and hasattr(step, 'context') and step.context:
+            if step.status in ['pending', 'running'] and hasattr(step, 'context') and step.context:
                 timeout_hours = step.context.get('step_config', {}).get('timeout_hours', DEFAULT_STEP_TIMEOUT_HOURS)
                 if step.created_at:
                     due_date = step.created_at + timedelta(hours=timeout_hours)
@@ -1234,6 +1235,238 @@ class WorkflowExecutionService:
             skip=skip,
             limit=limit
         )
+    
+    async def approve_workflow_step(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        comment: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Approve the current pending step in a workflow.
+        
+        This method:
+        1. Finds the current pending step
+        2. Marks it as approved
+        3. Triggers the next step (if any)
+        4. Updates proposal status when workflow completes
+        
+        Args:
+            workflow_run_id: The workflow run ID
+            user_id: User performing the approval
+            comment: Optional approval comment
+            
+        Returns:
+            ServiceResult with step approval details
+        """
+        try:
+            # Get the current pending step
+            from core_platform.entities.workflow import StepRun
+            stmt = select(StepRun).where(
+                StepRun.workflow_run_id == workflow_run_id,
+                StepRun.status.in_(["pending", "running"])
+            ).order_by(StepRun.created_at)
+            
+            result = await self.session.execute(stmt)
+            current_step = result.first()
+            
+            if not current_step:
+                return ServiceResult.error_result(
+                    message="No pending approval step found",
+                    errors=["NO_PENDING_STEP"]
+                )
+            
+            step_run = current_step[0]
+            self.logger.info(f"Found pending step: {step_run.id} - {step_run.step_name}")
+            
+            # Send approval signal to Temporal
+            signal_sent = await self.send_approval_decision(
+                workflow_run_id=workflow_run_id,
+                step_run_id=step_run.id,
+                user_id=user_id,
+                decision="approved",
+                comment=comment
+            )
+            
+            if not signal_sent:
+                self.logger.warning(f"Failed to send approval signal to Temporal for step {step_run.id}")
+            
+            # Update step status to completed
+            step_run.status = "completed"
+            step_run.completed_at = datetime.now()
+            step_run.actor_id = user_id
+            step_run.action = "approved"
+            step_run.result = {"comment": comment} if comment else {}
+            
+            await self.session.flush()
+            
+            # Check if there are more steps
+            stmt = select(StepRun).where(
+                StepRun.workflow_run_id == workflow_run_id,
+                StepRun.status == "pending"
+            ).order_by(StepRun.created_at)
+            
+            result = await self.session.execute(stmt)
+            next_steps = result.all()
+            
+            workflow_complete = len(next_steps) == 0
+            next_step_name = None
+            
+            if not workflow_complete and next_steps:
+                # Mark the next step as running (not in_progress - that's not a valid status)
+                next_step = next_steps[0][0]
+                next_step.status = "running"
+                next_step.started_at = datetime.now()
+                next_step_name = next_step.step_name
+                await self.session.flush()
+            
+            # Update workflow run status if complete
+            if workflow_complete:
+                workflow_run = await self._run_repo.get_run(workflow_run_id)
+                if workflow_run:
+                    workflow_run.status = "completed"
+                    workflow_run.completed_at = datetime.now()
+                    await self.session.flush()
+                
+                # Update proposal status to approved
+                from core_platform.entities.finance.capex import CapExProposal
+                stmt = select(CapExProposal).where(
+                    CapExProposal.workflow_run_id == workflow_run_id
+                )
+                prop_result = await self.session.execute(stmt)
+                proposal = prop_result.scalar_one_or_none()
+                if proposal:
+                    proposal.status = "approved"
+                    proposal.approved_by = user_id
+                    proposal.approved_at = datetime.now()
+                    await self.session.flush()
+            
+            return ServiceResult.success_result(
+                message=f"Step '{step_run.step_name}' approved successfully",
+                data={
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": str(step_run.id),
+                    "step_name": step_run.step_name,
+                    "approved_by": str(user_id),
+                    "approved_at": datetime.now().isoformat(),
+                    "workflow_status": "completed" if workflow_complete else "running",
+                    "next_step": next_step_name,
+                    "is_complete": workflow_complete
+                }
+            )
+            
+        except Exception as e:
+            self.logger.error(f"Error approving workflow step: {e}")
+            return ServiceResult.error_result(
+                message="Failed to approve workflow step",
+                errors=[str(e)]
+            )
+    
+    async def reject_workflow_step(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Reject the current pending step in a workflow.
+        
+        This method:
+        1. Finds the current pending step
+        2. Marks it as rejected
+        3. Stops the workflow
+        4. Updates proposal status to rejected
+        
+        Args:
+            workflow_run_id: The workflow run ID
+            user_id: User performing the rejection
+            reason: Rejection reason
+            
+        Returns:
+            ServiceResult with step rejection details
+        """
+        try:
+            # Get the current pending step
+            from core_platform.entities.workflow import StepRun
+            stmt = select(StepRun).where(
+                StepRun.workflow_run_id == workflow_run_id,
+                StepRun.status.in_(["pending", "running"])
+            ).order_by(StepRun.created_at)
+            
+            result = await self.session.execute(stmt)
+            current_step = result.first()
+            
+            if not current_step:
+                return ServiceResult.error_result(
+                    message="No pending approval step found",
+                    errors=["NO_PENDING_STEP"]
+                )
+            
+            step_run = current_step[0]
+            self.logger.info(f"Found pending step to reject: {step_run.id} - {step_run.step_name}")
+            
+            # Send rejection signal to Temporal
+            signal_sent = await self.send_approval_decision(
+                workflow_run_id=workflow_run_id,
+                step_run_id=step_run.id,
+                user_id=user_id,
+                decision="rejected",
+                comment=reason
+            )
+            
+            if not signal_sent:
+                self.logger.warning(f"Failed to send rejection signal to Temporal for step {step_run.id}")
+            
+            # Update step status to rejected
+            step_run.status = "rejected"
+            step_run.completed_at = datetime.now()
+            step_run.actor_id = user_id
+            step_run.action = "rejected"
+            step_run.result = {"reason": reason} if reason else {}
+            step_run.error_message = reason
+            
+            await self.session.flush()
+            
+            # Update workflow run status to failed
+            workflow_run = await self._run_repo.get_run(workflow_run_id)
+            if workflow_run:
+                workflow_run.status = "failed"
+                workflow_run.completed_at = datetime.now()
+                await self.session.flush()
+            
+            # Update proposal status to rejected
+            from core_platform.entities.finance.capex import CapExProposal
+            stmt = select(CapExProposal).where(
+                CapExProposal.workflow_run_id == workflow_run_id
+            )
+            prop_result = await self.session.execute(stmt)
+            proposal = prop_result.scalar_one_or_none()
+            if proposal:
+                proposal.status = "rejected"
+                proposal.rejection_reason = reason
+                proposal.updated_by = user_id
+                await self.session.flush()
+            
+            return ServiceResult.success_result(
+                message=f"Step '{step_run.step_name}' rejected",
+                data={
+                    "workflow_run_id": str(workflow_run_id),
+                    "step_id": str(step_run.id),
+                    "step_name": step_run.step_name,
+                    "rejected_by": str(user_id),
+                    "rejected_at": datetime.now().isoformat(),
+                    "rejection_reason": reason,
+                    "workflow_status": "failed",
+                    "proposal_status": "rejected"
+                }
+            )
+            
+        except Exception as e:
+            self.logger.error(f"Error rejecting workflow step: {e}")
+            return ServiceResult.error_result(
+                message="Failed to reject workflow step",
+                errors=[str(e)]
+            )
     
     async def list_all_runs(
         self,
@@ -1466,7 +1699,7 @@ class WorkflowExecutionService:
             for step in workflow_run.steps:
                 if step.status == 'completed':
                     completed_steps += 1
-                elif step.status in ['in_progress', 'pending'] and not current_step:
+                elif step.status in ['running', 'pending'] and not current_step:
                     # Found the current active step
                     current_step = step
             

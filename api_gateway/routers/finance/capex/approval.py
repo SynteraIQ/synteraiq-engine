@@ -358,15 +358,23 @@ async def search_approvals(
 # ============================================================================
 # Approve Proposal
 # ============================================================================
-@router.post("/{proposal_id}/approve")
-async def approve_proposal(
-    proposal_id: UUID,
+@router.post("/{workflow_run_id}/approve")
+async def approve_workflow_step(
+    workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
     _: bool = Depends(PermissionChecker("proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Approve a proposal with transaction safety."""
+    """
+    Approve the current pending step in a workflow.
+    
+    The workflow engine handles:
+    - Finding the current pending step
+    - Validating user permissions for that step
+    - Moving to the next step or completing the workflow
+    - Updating the proposal status accordingly
+    """
     
     handler = ServiceHandler(session, current_user)
     
@@ -380,13 +388,13 @@ async def approve_proposal(
             status_code=400
         )
     
-    # Execute approval (ServiceHandler manages transactions)
+    # Execute workflow step approval through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
-        method_name="approve_proposal",
-        proposal_id=proposal_id,
+        method_name="approve_workflow_step",
+        workflow_run_id=workflow_run_id,
         user_id=current_user.id,
-        reason=validated_data.get("reason", "Approved"),
+        comment=validated_data.get("reason", "Approved"),
         metadata=validated_data.get("metadata", {})
     )
     
@@ -403,7 +411,7 @@ async def approve_proposal(
         data=transformed_data,
         message="Proposal approved successfully",
         meta={
-            "proposal_id": str(proposal_id),
+            "workflow_run_id": str(workflow_run_id),
             "approved_at": datetime.now().isoformat()
         }
     )
@@ -412,15 +420,22 @@ async def approve_proposal(
 # ============================================================================
 # Reject Proposal
 # ============================================================================
-@router.post("/{proposal_id}/reject")
-async def reject_proposal(
-    proposal_id: UUID,
+@router.post("/{workflow_run_id}/reject")
+async def reject_workflow_step(
+    workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(...),
     _: bool = Depends(PermissionChecker("proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Reject a proposal."""
+    """
+    Reject the current pending step in a workflow.
+    
+    When a step is rejected, the workflow engine handles:
+    - Marking the step as rejected
+    - Stopping the workflow
+    - Updating the proposal status to 'rejected'
+    """
     
     handler = ServiceHandler(session, current_user)
     
@@ -437,11 +452,11 @@ async def reject_proposal(
     # Reason is optional but pass empty string if not provided
     rejection_reason = validated_data.get("reason", "")
     
-    # Execute rejection (ServiceHandler manages transactions)
+    # Execute workflow step rejection through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
-        method_name="reject_proposal",
-        proposal_id=proposal_id,
+        method_name="reject_workflow_step",
+        workflow_run_id=workflow_run_id,
         user_id=current_user.id,
         reason=rejection_reason,
         metadata=validated_data.get("metadata", {})
@@ -460,7 +475,7 @@ async def reject_proposal(
         data=transformed_data,
         message="Proposal rejected",
         meta={
-            "proposal_id": str(proposal_id),
+            "workflow_run_id": str(workflow_run_id),
             "rejected_at": datetime.now().isoformat()
         }
     )
@@ -517,15 +532,20 @@ async def bulk_approve_proposals(
 # ============================================================================
 # Hold Proposal
 # ============================================================================
-@router.post("/{proposal_id}/hold")
-async def hold_proposal(
-    proposal_id: UUID,
+@router.post("/{workflow_run_id}/hold")
+async def hold_workflow(
+    workflow_run_id: UUID,
     request: Optional[Dict[str, Any]] = Body(None),
     _: bool = Depends(PermissionChecker("proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Put a proposal on hold."""
+    """
+    Put a workflow on hold (pause it).
+    
+    This pauses the workflow execution and updates the proposal status to 'on_hold'.
+    The workflow can be resumed later with the release endpoint.
+    """
     
     handler = ServiceHandler(session, current_user)
     
@@ -534,12 +554,11 @@ async def hold_proposal(
     if request and isinstance(request, dict):
         reason = request.get("reason")
     
-    # Execute hold operation in transaction
-    # ServiceHandler manages transactions
+    # Execute workflow hold through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
-        method_name="hold_proposal",
-        proposal_id=proposal_id,
+        method_name="hold_workflow",
+        workflow_run_id=workflow_run_id,
         user_id=current_user.id,
         reason=reason
     )
@@ -555,9 +574,9 @@ async def hold_proposal(
     
     return handler.success_response(
         data=transformed_data,
-        message="Proposal put on hold",
+        message="Workflow put on hold",
         meta={
-            "proposal_id": str(proposal_id),
+            "workflow_run_id": str(workflow_run_id),
             "held_at": datetime.now().isoformat()
         }
     )
@@ -566,15 +585,19 @@ async def hold_proposal(
 # ============================================================================
 # Release Proposal
 # ============================================================================
-@router.post("/{proposal_id}/release")
-async def release_proposal(
-    proposal_id: UUID,
+@router.post("/{workflow_run_id}/release")
+async def release_workflow(
+    workflow_run_id: UUID,
     request: Optional[Dict[str, Any]] = Body(None),
     _: bool = Depends(PermissionChecker("proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Release a proposal from hold."""
+    """
+    Release a workflow from hold (resume it).
+    
+    This resumes the workflow execution and updates the proposal status back to 'pending_approval'.
+    """
     
     handler = ServiceHandler(session, current_user)
     
@@ -583,12 +606,11 @@ async def release_proposal(
     if request and isinstance(request, dict):
         reason = request.get("reason")
     
-    # Execute release operation in transaction
-    # ServiceHandler manages transactions
+    # Execute workflow release through ApprovalService
     service_result = await handler.execute_service(
         service_class=ApprovalService,
-        method_name="release_proposal",
-        proposal_id=proposal_id,
+        method_name="release_workflow",
+        workflow_run_id=workflow_run_id,
         user_id=current_user.id,
         reason=reason
     )
@@ -604,9 +626,9 @@ async def release_proposal(
     
     return handler.success_response(
         data=transformed_data,
-        message="Proposal released from hold",
+        message="Workflow released from hold",
         meta={
-            "proposal_id": str(proposal_id),
+            "workflow_run_id": str(workflow_run_id),
             "released_at": datetime.now().isoformat()
         }
     )

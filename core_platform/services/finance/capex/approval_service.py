@@ -22,6 +22,7 @@ from core_platform.services.core.user_service import UserService
 from core_platform.services.core.department_service import DepartmentService
 from core_platform.services.core.workspace_service import WorkspaceService
 from core_platform.services.core.permission_service import PermissionService
+from core_platform.services.core.user_role_service import UserRoleService
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class ApprovalService:
         self.department_service = DepartmentService(session)
         self.workspace_service = WorkspaceService(session)
         self.permission_service = PermissionService(session)
+        self.user_role_service = UserRoleService(session)
 
     # DEPRECATED: This method has been replaced by list_user_approvals
     # Kept only for backward compatibility
@@ -109,18 +111,20 @@ class ApprovalService:
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
             
-            # Get user roles and permissions for visibility checks
-            # Get user roles from the database
-            from sqlalchemy import select
-            from core_platform.entities.core.rbac import UserRole, Role
-            
-            stmt = select(Role.slug).join(UserRole, UserRole.role_id == Role.id).where(
-                UserRole.user_id == user_id,
-                UserRole.account_id == account_id,
-                UserRole.deleted_at.is_(None)
+            # Get user roles using service (maintains proper abstraction)
+            roles_result = await self.user_role_service.get_user_roles(
+                user_id=user_id,
+                account_id=account_id
             )
-            result = await self.session.execute(stmt)
-            user_roles = [row[0] for row in result.fetchall()]
+            
+            # Extract role slugs from the result
+            user_roles = []
+            if roles_result and hasattr(roles_result, 'data'):
+                roles_data = roles_result.data.get('roles', [])
+                user_roles = [role.get('slug') for role in roles_data if role.get('slug')]
+            elif isinstance(roles_result, list):
+                # If it returns a list of role objects directly
+                user_roles = [role.slug if hasattr(role, 'slug') else str(role) for role in roles_result]
             
             # Convert role slugs to simplified role names for approval logic
             simplified_roles = []
@@ -131,7 +135,6 @@ class ApprovalService:
                     simplified_roles.append('super-admin')
                 elif role_slug == 'account-admin':
                     simplified_roles.append('admin')
-                # Add more role mappings as needed
                 else:
                     simplified_roles.append(role_slug)
             
@@ -1112,6 +1115,150 @@ class ApprovalService:
                 errors=[str(e)]
             )
 
+    async def reject_workflow_step(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Reject the current pending step in a workflow.
+        
+        This method delegates to WorkflowExecutionService for the actual workflow operations.
+        ApprovalService handles business logic like permissions and proposal-specific concerns.
+        
+        Args:
+            workflow_run_id: The workflow run ID
+            user_id: User performing the rejection
+            reason: Rejection reason
+            metadata: Optional metadata
+            
+        Returns:
+            ServiceResult with step rejection details
+        """
+        try:
+            logger.info(f"ApprovalService: Processing workflow rejection for {workflow_run_id}")
+            
+            # Validate user has permission to reject
+            # Get the proposal using service (maintains proper abstraction)
+            proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
+            
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="No proposal found for this workflow",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Check user permissions (same as approve permission for now)
+            account_id = proposal.account_id
+            has_permission = await self.permission_service.check_permission(
+                user_id, "approval.approve", account_id
+            )
+            
+            if not has_permission:
+                logger.warning(f"User {user_id} lacks permission to reject")
+                return ServiceResult.error_result(
+                    message="User not authorized to reject",
+                    errors=["UNAUTHORIZED"]
+                )
+            
+            # Delegate to WorkflowExecutionService for the actual rejection
+            result = await self.workflow_execution.reject_workflow_step(
+                workflow_run_id=workflow_run_id,
+                user_id=user_id,
+                reason=reason or "Rejected"
+            )
+            
+            if not result.success:
+                return result
+            
+            # Enrich the response with proposal information
+            result.data["proposal_id"] = str(proposal.id)
+            result.data["proposal_no"] = proposal.proposal_no
+            result.data["proposal_name"] = proposal.name
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error in reject_workflow_step: {e}")
+            return ServiceResult.error_result(
+                message="Failed to reject workflow step",
+                errors=[str(e)]
+            )
+    
+    async def approve_workflow_step(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        comment: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Approve the current pending step in a workflow.
+        
+        This method delegates to WorkflowExecutionService for the actual workflow operations.
+        ApprovalService handles business logic like permissions and proposal-specific concerns.
+        
+        Args:
+            workflow_run_id: The workflow run ID
+            user_id: User performing the approval
+            comment: Optional approval comment
+            metadata: Optional metadata
+            
+        Returns:
+            ServiceResult with step approval details
+        """
+        try:
+            logger.info(f"ApprovalService: Processing workflow approval for {workflow_run_id}")
+            
+            # Validate user has permission to approve
+            # Get the proposal using service (maintains proper abstraction)
+            proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
+            
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="No proposal found for this workflow",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Check user permissions
+            account_id = proposal.account_id
+            has_permission = await self.permission_service.check_permission(
+                user_id, "approval.approve", account_id
+            )
+            
+            if not has_permission:
+                logger.warning(f"User {user_id} lacks permission to approve")
+                return ServiceResult.error_result(
+                    message="User not authorized to approve",
+                    errors=["UNAUTHORIZED"]
+                )
+            
+            # Delegate to WorkflowExecutionService for the actual approval
+            result = await self.workflow_execution.approve_workflow_step(
+                workflow_run_id=workflow_run_id,
+                user_id=user_id,
+                comment=comment
+            )
+            
+            if not result.success:
+                return result
+            
+            # Enrich the response with proposal information
+            result.data["proposal_id"] = str(proposal.id)
+            result.data["proposal_no"] = proposal.proposal_no
+            result.data["proposal_name"] = proposal.name
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error in approve_workflow_step: {e}")
+            return ServiceResult.error_result(
+                message="Failed to approve workflow step",
+                errors=[str(e)]
+            )
+    
     async def approve_proposal(
         self,
         proposal_id: UUID,
@@ -1317,6 +1464,79 @@ class ApprovalService:
             )
     
     @transactional()
+    async def hold_workflow(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Put a workflow on hold (pause it).
+        
+        This method delegates to WorkflowExecutionService to pause the workflow.
+        """
+        try:
+            logger.info(f"ApprovalService: Processing workflow hold for {workflow_run_id}")
+            
+            # Get the proposal using service (maintains proper abstraction)
+            proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
+            
+            if not proposal:
+                return ServiceResult.error_result(
+                    message="No proposal found for this workflow",
+                    errors=["PROPOSAL_NOT_FOUND"]
+                )
+            
+            # Check user permissions
+            account_id = proposal.account_id
+            has_permission = await self.permission_service.check_permission(
+                user_id, "approval.approve", account_id
+            )
+            
+            if not has_permission:
+                logger.warning(f"User {user_id} lacks permission to hold workflow")
+                return ServiceResult.error_result(
+                    message="User not authorized to hold workflow",
+                    errors=["UNAUTHORIZED"]
+                )
+            
+            # Delegate to WorkflowExecutionService (returns boolean)
+            success = await self.workflow_execution.pause_workflow(
+                workflow_run_id=workflow_run_id,
+                user_id=user_id,
+                reason=reason
+            )
+            
+            if not success:
+                return ServiceResult.error_result(
+                    message="Failed to pause workflow",
+                    errors=["PAUSE_FAILED"]
+                )
+            
+            # Update proposal status to on_hold
+            proposal.status = "on_hold"
+            await self.session.flush()
+            
+            return ServiceResult.success_result(
+                message="Workflow put on hold",
+                data={
+                    "workflow_run_id": str(workflow_run_id),
+                    "proposal_id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "proposal_name": proposal.name,
+                    "status": "on_hold",
+                    "held_by": str(user_id),
+                    "held_at": datetime.now().isoformat()
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error in hold_workflow: {e}")
+            return ServiceResult.error_result(
+                message="Failed to hold workflow",
+                errors=[str(e)]
+            )
+    
     async def hold_proposal(
         self,
         proposal_id: UUID,
@@ -1324,63 +1544,95 @@ class ApprovalService:
         reason: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> ServiceResult[Dict[str, Any]]:
-        """Put a proposal on hold."""
+        """DEPRECATED: Use hold_workflow instead."""
+        # Keep for backward compatibility
+        proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+        if not proposal or not proposal.workflow_run_id:
+            return ServiceResult.error_result(
+                message="Proposal not found or has no workflow",
+                errors=["PROPOSAL_NOT_FOUND"]
+            )
+        return await self.hold_workflow(proposal.workflow_run_id, user_id, reason)
+    
+    @transactional()
+    async def release_workflow(
+        self,
+        workflow_run_id: UUID,
+        user_id: UUID,
+        reason: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Release a workflow from hold (resume it).
+        
+        This method delegates to WorkflowExecutionService to resume the workflow.
+        """
         try:
-            # Update proposal status to on_hold
-            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+            logger.info(f"ApprovalService: Processing workflow release for {workflow_run_id}")
+            
+            # Get the proposal using service (maintains proper abstraction)
+            proposal = await self.proposal_service.get_proposal_by_workflow_run_id(workflow_run_id)
+            
             if not proposal:
                 return ServiceResult.error_result(
-                    message="Proposal not found",
+                    message="No proposal found for this workflow",
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
             
-            # Update status
-            await self.proposal_service.update_proposal_status(
-                proposal_id=proposal_id,
-                status="on_hold",
-                workflow_state={
-                    "held_by": str(user_id),
-                    "held_at": datetime.now().isoformat(),
-                    "hold_reason": reason
-                }
+            if proposal.status != "on_hold":
+                return ServiceResult.error_result(
+                    message="Workflow is not on hold",
+                    errors=["NOT_ON_HOLD"]
+                )
+            
+            # Check user permissions
+            account_id = proposal.account_id
+            has_permission = await self.permission_service.check_permission(
+                user_id, "approval.approve", account_id
             )
             
-            # Send pause signal to Temporal workflow if it exists
-            if proposal.workflow_run_id:
-                signal_sent = await self.workflow_execution.send_workflow_pause(
-                    workflow_run_id=proposal.workflow_run_id,
-                    user_id=user_id,
-                    reason=reason
+            if not has_permission:
+                logger.warning(f"User {user_id} lacks permission to release workflow")
+                return ServiceResult.error_result(
+                    message="User not authorized to release workflow",
+                    errors=["UNAUTHORIZED"]
                 )
-                
-                if not signal_sent:
-                    # Log but don't fail the hold operation
-                    logger.warning(
-                        "Failed to send pause signal to Temporal workflow",
-                        extra={
-                            'proposal_id': str(proposal_id),
-                            'workflow_run_id': str(proposal.workflow_run_id),
-                            'user_id': str(user_id)
-                        }
-                    )
+            
+            # Delegate to WorkflowExecutionService (returns boolean)
+            success = await self.workflow_execution.resume_workflow(
+                workflow_run_id=workflow_run_id,
+                user_id=user_id
+            )
+            
+            if not success:
+                return ServiceResult.error_result(
+                    message="Failed to resume workflow",
+                    errors=["RESUME_FAILED"]
+                )
+            
+            # Update proposal status back to pending_approval
+            proposal.status = "pending_approval"
+            await self.session.flush()
             
             return ServiceResult.success_result(
-                message="Proposal put on hold",
+                message="Workflow released from hold",
                 data={
-                    "proposal_id": str(proposal_id),
-                    "status": "on_hold",
-                    "held_by": str(user_id),
-                    "reason": reason
+                    "workflow_run_id": str(workflow_run_id),
+                    "proposal_id": str(proposal.id),
+                    "proposal_no": proposal.proposal_no,
+                    "proposal_name": proposal.name,
+                    "status": "pending_approval",
+                    "released_by": str(user_id),
+                    "released_at": datetime.now().isoformat()
                 }
             )
+            
         except Exception as e:
-            logger.error(f"Error putting proposal on hold: {e}", exc_info=True)
+            logger.error(f"Error in release_workflow: {e}")
             return ServiceResult.error_result(
-                message="Failed to put proposal on hold",
+                message="Failed to release workflow",
                 errors=[str(e)]
             )
     
-    @transactional()
     async def release_proposal(
         self,
         proposal_id: UUID,
@@ -1388,67 +1640,15 @@ class ApprovalService:
         reason: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> ServiceResult[Dict[str, Any]]:
-        """Release a proposal from hold."""
-        try:
-            # Update proposal status back to pending_approval
-            proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
-            if not proposal:
-                return ServiceResult.error_result(
-                    message="Proposal not found",
-                    errors=["PROPOSAL_NOT_FOUND"]
-                )
-            
-            if proposal.status != "on_hold":
-                return ServiceResult.error_result(
-                    message="Proposal is not on hold",
-                    errors=["NOT_ON_HOLD"]
-                )
-            
-            # Update status
-            await self.proposal_service.update_proposal_status(
-                proposal_id=proposal_id,
-                status="pending_approval",
-                workflow_state={
-                    "released_by": str(user_id),
-                    "released_at": datetime.now().isoformat(),
-                    "release_reason": reason
-                }
-            )
-            
-            # Send resume signal to Temporal workflow if it exists
-            if proposal.workflow_run_id:
-                signal_sent = await self.workflow_execution.send_workflow_resume(
-                    workflow_run_id=proposal.workflow_run_id,
-                    user_id=user_id,
-                    reason=reason
-                )
-                
-                if not signal_sent:
-                    # Log but don't fail the release operation
-                    logger.warning(
-                        "Failed to send resume signal to Temporal workflow",
-                        extra={
-                            'proposal_id': str(proposal_id),
-                            'workflow_run_id': str(proposal.workflow_run_id),
-                            'user_id': str(user_id)
-                        }
-                    )
-            
-            return ServiceResult.success_result(
-                message="Proposal released from hold",
-                data={
-                    "proposal_id": str(proposal_id),
-                    "status": "pending_approval",
-                    "released_by": str(user_id),
-                    "reason": reason
-                }
-            )
-        except Exception as e:
-            logger.error(f"Error releasing proposal: {e}", exc_info=True)
+        """DEPRECATED: Use release_workflow instead."""
+        # Keep for backward compatibility
+        proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+        if not proposal or not proposal.workflow_run_id:
             return ServiceResult.error_result(
-                message="Failed to release proposal",
-                errors=[str(e)]
+                message="Proposal not found or has no workflow",
+                errors=["PROPOSAL_NOT_FOUND"]
             )
+        return await self.release_workflow(proposal.workflow_run_id, user_id, reason)
     
     @transactional()
     async def escalate_approval(

@@ -76,6 +76,12 @@ class ChatMapper:
                     "name": "Proposals Assistant",
                     "description": "CapEx proposal management specialist",
                     "capabilities": ["proposal_list", "approval_tracking", "workflow_management"]
+                },
+                {
+                    "id": "approvals",
+                    "name": "Approvals Assistant",
+                    "description": "Approval workflow management specialist",
+                    "capabilities": ["approval_list", "approval_tracking", "workflow_management"]
                 }
             ]
         }

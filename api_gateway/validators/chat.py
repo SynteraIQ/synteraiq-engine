@@ -14,7 +14,7 @@ class ChatValidator:
     """Validates chat-related requests using contracts"""
     
     @staticmethod
-    def validate_chat_message(data: Dict[str, Any]) -> Tuple[ Dict[str, Any], str]:
+    def validate_chat_message(data: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], str]:
         """
         Validate chat message request
         
@@ -46,7 +46,7 @@ class ChatValidator:
             return False, {}, f"Validation error: {error_msg}"
     
     @staticmethod
-    def validate_agent_type(agent_type: str) -> Tuple[ str]:
+    def validate_agent_type(agent_type: str) -> Tuple[bool, str]:
         """
         Validate agent type
         
@@ -56,7 +56,7 @@ class ChatValidator:
         Returns:
             Tuple of (is_valid, error_message)
         """
-        valid_agents = ["general", "capex", "aop", "projects", "proposals"]
+        valid_agents = ["general", "capex", "aop", "projects", "proposals", "approvals"]
         
         if agent_type not in valid_agents:
             return False, f"Invalid agent type. Must be one of: {', '.join(valid_agents)}"

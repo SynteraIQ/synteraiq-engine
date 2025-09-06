@@ -63,6 +63,12 @@ class ToolRegistry:
                 available_tools.extend(self.proposal_tools.get_all_tools())
             self.logger.info(f"Proposals agent initialized with {len(available_tools)} proposal tools")
         
+        elif agent_type == "approvals":
+            # For approvals agent, use approval-specific tools (same as proposals but focused on approvals)
+            if 'capex_proposals' in user_capabilities:
+                available_tools.extend(self.proposal_tools.get_all_tools())
+            self.logger.info(f"Approvals agent initialized with {len(available_tools)} approval tools")
+        
         elif agent_type == "aop":
             # For AOP agent, use budget/AOP tools with focus on project management
             if 'capex_proposals' in user_capabilities or 'aop_projects' in user_capabilities:

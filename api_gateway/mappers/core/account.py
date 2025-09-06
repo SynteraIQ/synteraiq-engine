@@ -18,15 +18,15 @@ from core_platform.entities.core.workspace import Workspace
 
 class AccountMapper:
     """Mapper for transforming account entities to response dictionaries"""
-    
+
     @staticmethod
     def to_response_dict(account: Account) -> Dict[str, Any]:
         """
         Transform an Account entity to response dictionary
-        
+
         Args:
             account: Account entity
-            
+
         Returns:
             Dictionary with account data for API response
         """
@@ -42,15 +42,15 @@ class AccountMapper:
             "created_at": account.created_at.isoformat() if account.created_at else None,
             "updated_at": account.updated_at.isoformat() if account.updated_at else None
         }
-    
+
     @staticmethod
     def to_admin_response_dict(account: Account) -> Dict[str, Any]:
         """
         Transform an Account entity to admin response dictionary with additional details
-        
+
         Args:
             account: Account entity
-            
+
         Returns:
             Dictionary with detailed account data for admin API response
         """
@@ -72,7 +72,7 @@ class AccountMapper:
             "user_count": getattr(account, 'user_count', 0),
             "workspace_count": getattr(account, 'workspace_count', 0)
         }
-    
+
     @staticmethod
     def to_create_response(
         account: Account,
@@ -83,14 +83,14 @@ class AccountMapper:
     ) -> Dict[str, Any]:
         """
         Transform account creation result to response dictionary
-        
+
         Args:
             account: Created account entity
             admin_user_id: ID of the admin user
             workspace_id: ID of the default workspace
             access_token: JWT access token
             refresh_token: JWT refresh token
-            
+
         Returns:
             Dictionary with complete account creation response
         """
@@ -101,15 +101,15 @@ class AccountMapper:
             "access_token": access_token,
             "refresh_token": refresh_token
         }
-    
+
     @staticmethod
     def to_list_response(accounts: List[Account]) -> Dict[str, Any]:
         """
         Transform a list of Account entities to list response
-        
+
         Args:
             accounts: List of account entities
-            
+
         Returns:
             Dictionary with list of accounts
         """
@@ -117,35 +117,35 @@ class AccountMapper:
             "items": [AccountMapper.to_response_dict(account) for account in accounts],
             "total": len(accounts)
         }
-    
+
     @staticmethod
     def from_service_result(result: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform service layer result to response format
-        
+
         This is useful when the service returns a dictionary
         with additional computed fields.
-        
+
         Args:
             result: Dict[str, Any]ionary from service layer
-            
+
         Returns:
             Formatted response dictionary
         """
         # Handle different result structures
         if "account" in result and isinstance(result["account"], Account):
             result["account"] = AccountMapper.to_response_dict(result["account"])
-        
+
         if "accounts" in result:
             result["accounts"] = [
                 AccountMapper.to_response_dict(acc) if isinstance(acc, Account) else acc
                 for acc in result["accounts"]
             ]
-        
+
         return result
-    
+
     # ==================== Signup-specific Methods ====================
-    
+
     @staticmethod
     def to_signup_response(
         account: Any,
@@ -157,7 +157,7 @@ class AccountMapper:
     ) -> Dict[str, Any]:
         """
         Transform account signup result to response dictionary
-        
+
         Args:
             account: Account data (entity or dict)
             admin_user: Admin user data (entity or dict)
@@ -165,19 +165,19 @@ class AccountMapper:
             rbac_setup: RBAC setup summary
             access_token: Optional JWT access token
             refresh_token: Optional JWT refresh token
-            
+
         Returns:
             Dictionary with complete signup response
         """
         # Format account data
         account_data = AccountMapper._format_account_for_signup(account)
-        
+
         # Format admin user data
         admin_user_data = AccountMapper._format_user_for_signup(admin_user)
-        
+
         # Format workspace data
         workspace_data = AccountMapper._format_workspace_for_signup(workspace)
-        
+
         # Build response
         response = {
             "success": True,
@@ -188,15 +188,15 @@ class AccountMapper:
             "rbac_setup": rbac_setup,
             "next_steps": AccountMapper._get_signup_next_steps()
         }
-        
+
         # Add tokens if provided
         if access_token:
             response["access_token"] = access_token
         if refresh_token:
             response["refresh_token"] = refresh_token
-            
+
         return response
-    
+
     @staticmethod
     def _format_account_for_signup(account: Any) -> Dict[str, Any]:
         """Format account data for signup response"""
@@ -216,7 +216,7 @@ class AccountMapper:
                 "status": account.get('status', 'active'),
                 "subscription_tier": account.get('subscription_tier', 'trial')
             }
-    
+
     @staticmethod
     def _format_user_for_signup(user: Any) -> Dict[str, Any]:
         """Format user data for signup response"""
@@ -236,7 +236,7 @@ class AccountMapper:
                 "last_name": user.get('last_name', ''),
                 "status": user.get('status', 'active')
             }
-    
+
     @staticmethod
     def _format_workspace_for_signup(workspace: Any) -> Dict[str, Any]:
         """Format workspace data for signup response"""
@@ -252,7 +252,7 @@ class AccountMapper:
                 "name": workspace.get('name', ''),
                 "slug": workspace.get('slug', workspace.get('name', '').lower().replace(' ', '-'))
             }
-    
+
     @staticmethod
     def _get_signup_next_steps() -> List[str]:
         """Get recommended next steps after signup"""
@@ -263,3 +263,48 @@ class AccountMapper:
             "Invite team members",
             "Configure approval workflows"
         ]
+
+    # ==================== Minimal Signup / Setup Mappers ====================
+    @staticmethod
+    def to_signup_min_response(result: Dict[str, Any]) -> Dict[str, Any]:
+        account = result.get("account")
+        user = result.get("user")
+        token = result.get("access_token")
+
+        account_dict = AccountMapper.to_response_dict(account) if isinstance(account, Account) else account
+        user_dict = {
+            "id": str(user.id),
+            "email": user.email,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+        } if hasattr(user, 'id') else user
+
+        return {
+            "account": {k: account_dict[k] for k in ["id", "slug", "status", "type"] if k in account_dict},
+            "user": user_dict,
+            "tokens": {"access": token} if token else {}
+        }
+
+    @staticmethod
+    def to_setup_response(result: Dict[str, Any]) -> Dict[str, Any]:
+        account = result.get("account")
+        workspace = result.get("workspace")
+        token = result.get("access_token")
+
+        acc = AccountMapper.to_response_dict(account) if isinstance(account, Account) else account
+        ws = {
+            "id": str(workspace.id),
+            "name": workspace.name,
+            "slug": getattr(workspace, 'slug', workspace.name.lower().replace(' ', '-'))
+        } if hasattr(workspace, 'id') else workspace
+
+        out = {
+            "account": {k: acc[k] for k in ["id", "slug", "status", "type"] if k in acc},
+            "workspace": ws,
+            "seeded": True
+        }
+        if token:
+            out["tokens"] = {"access": token}
+        if "progress" in result:
+            out["progress"] = result["progress"]
+        return out
