@@ -759,9 +759,21 @@ class AttachmentService(BaseService):
     ) -> ServiceResult:
         """List all attachments for a proposal"""
         try:
+            logger.info(f"Listing attachments for proposal {proposal_id}")
+            logger.debug(f"Account: {account_id}, Workspace: {workspace_id}")
+            
             attachments = await self._attachment_repo.find_by_proposal(
                 proposal_id, account_id, workspace_id
             )
+            
+            logger.info(f"Found {len(attachments)} attachments for proposal {proposal_id}")
+            
+            # Log details of each attachment for debugging
+            for idx, att in enumerate(attachments):
+                if hasattr(att, 'id'):
+                    logger.debug(f"Attachment {idx+1}: id={att.id}, name={att.file_name}, path={att.file_path}")
+                else:
+                    logger.debug(f"Attachment {idx+1}: {att}")
             
             return ServiceResult.success_result(
                 message=f"Found {len(attachments)} attachments",
@@ -772,7 +784,7 @@ class AttachmentService(BaseService):
                 }
             )
         except Exception as e:
-            logger.error(f"Error listing attachments: {e}")
+            logger.error(f"Error listing attachments for proposal {proposal_id}: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to list attachments",
                 errors=[f"Database error: {str(e)}"]

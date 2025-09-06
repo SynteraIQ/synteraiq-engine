@@ -98,6 +98,9 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
                 else:
                     tat_display = f"{minutes}m"
         
+        # Count attachments
+        attachment_count = len(entity.attachments) if hasattr(entity, 'attachments') and entity.attachments else 0
+        
         # Build enriched data structure
         enriched_data = {
             'proposal': entity,
@@ -106,7 +109,8 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
             'submitted_by_name': submitted_by_name,
             'workflow_run_id': str(workflow_run.id) if workflow_run else None,
             'workflow_run': workflow_run,
-            'tat_display': tat_display
+            'tat_display': tat_display,
+            'attachment_count': attachment_count
         }
         
         return enriched_data
@@ -125,7 +129,8 @@ class ProposalSearchService(BaseSearchService[CapExProposal]):
 
         # Include related entities if they exist
         query = query.options(
-            selectinload(CapExProposal.department)
+            selectinload(CapExProposal.department),
+            selectinload(CapExProposal.attachments)
         )
 
         return query

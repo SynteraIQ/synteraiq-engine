@@ -182,7 +182,8 @@ class ApprovalMapper(BaseDisplayMapper):
                 "justification": proposal_dict.get("justification"),
                 "payback_roi": proposal_dict.get("payback_roi"),
                 "notes_for_approval": proposal_dict.get("notes_for_approval"),
-                "attachment_count": 0  # TODO: Get attachment count
+                "attachment_count": request_data.get("attachment_count", 0),
+                "has_attachments": request_data.get("attachment_count", 0) > 0
             }
         elif request_data.get("proposal_details"):
             # If proposal_details already provided (backward compatibility)
@@ -211,7 +212,8 @@ class ApprovalMapper(BaseDisplayMapper):
                     "justification": pd.get("justification"),
                     "payback_roi": pd.get("payback_roi"),
                     "notes_for_approval": pd.get("notes_for_approval"),
-                    "attachment_count": pd.get("attachment_count", 0)
+                    "attachment_count": pd.get("attachment_count", request_data.get("attachment_count", 0)),
+                    "has_attachments": pd.get("attachment_count", request_data.get("attachment_count", 0)) > 0
                 }
             else:
                 # Default empty proposal details when none provided
@@ -238,7 +240,8 @@ class ApprovalMapper(BaseDisplayMapper):
                     "justification": None,
                     "payback_roi": None,
                     "notes_for_approval": None,
-                    "attachment_count": 0
+                    "attachment_count": 0,
+                    "has_attachments": False
                 }
         
         return {
@@ -353,6 +356,10 @@ class ApprovalMapper(BaseDisplayMapper):
             "current_step_name": enriched_data.get('current_step_name', 'Pending Approval'),
             "step_run_id": None,  # TODO: Get current step run
             "next_approver": None,  # TODO: Get from workflow
+            
+            # Attachments
+            "attachment_count": enriched_data.get('attachment_count', 0),
+            "has_attachments": enriched_data.get('attachment_count', 0) > 0,
             
             # Dates - Raw (ISO format)
             "created_at": workflow_run.started_at if workflow_run else None,

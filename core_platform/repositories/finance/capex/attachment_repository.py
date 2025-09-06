@@ -79,6 +79,12 @@ class AttachmentRepository(BaseRepository[CapExAttachment]):
         Returns:
             List of attachments for the proposal
         """
+        from core_platform.utils.logging import get_logger
+        logger = get_logger(__name__)
+        
+        logger.debug(f"Repository: Finding attachments for proposal {proposal_id}")
+        logger.debug(f"Filters: account_id={account_id}, workspace_id={workspace_id}")
+        
         stmt = select(self.model).where(
             and_(
                 self.model.proposal_id == proposal_id,
@@ -89,7 +95,11 @@ class AttachmentRepository(BaseRepository[CapExAttachment]):
         ).order_by(self.model.uploaded_at.desc())
         
         result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+        attachments = list(result.scalars().all())
+        
+        logger.debug(f"Repository: Found {len(attachments)} attachments for proposal {proposal_id}")
+        
+        return attachments
     
     async def search_by_text(
         self,

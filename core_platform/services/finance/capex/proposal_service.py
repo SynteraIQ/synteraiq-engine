@@ -1831,7 +1831,15 @@ class CapExProposalService(BaseService):
         # Attachment counts (simple aggregation) - already loaded via eager loading
         attachment_counts = {}
         for p in proposals:
-            attachment_counts[p.id] = len(p.attachments) if p.attachments else 0
+            # Check if attachments are loaded
+            if hasattr(p, 'attachments'):
+                count = len(p.attachments) if p.attachments else 0
+                attachment_counts[p.id] = count
+                if count > 0:
+                    logger.debug(f"Proposal {p.id} has {count} attachments")
+            else:
+                attachment_counts[p.id] = 0
+                logger.warning(f"Proposal {p.id} has no attachments attribute")
         
         # ========================================
         # Batch fetch all required data in parallel

@@ -42,10 +42,14 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
         from core_platform.entities.core.department import Department
         from core_platform.services.core.user_service import UserService
         
-        # Fetch the related proposal with department relationship
+        # Fetch the related proposal with department relationship and attachments
         proposal = None
         if entity.entity_type == "capex_proposal" and entity.entity_id:
-            stmt = select(CapExProposal).where(CapExProposal.id == entity.entity_id)
+            stmt = select(CapExProposal).where(
+                CapExProposal.id == entity.entity_id
+            ).options(
+                selectinload(CapExProposal.attachments)
+            )
             result = await self.session.execute(stmt)
             proposal = result.scalar_one_or_none()
         
@@ -77,6 +81,11 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
                         requester_name = user.get('email')
                     requester_email = user.get('email')
         
+        # Count attachments
+        attachment_count = 0
+        if proposal and hasattr(proposal, 'attachments') and proposal.attachments:
+            attachment_count = len(proposal.attachments)
+        
         # Build enriched data structure similar to proposal pattern
         enriched_data = {
             'workflow_run': entity,
@@ -86,7 +95,8 @@ class ApprovalSearchService(BaseSearchService[WorkflowRun]):
             'department_name': department_name,
             'requester_name': requester_name,
             'requester_email': requester_email,
-            'current_step_name': entity.current_step or "Pending Approval"
+            'current_step_name': entity.current_step or "Pending Approval",
+            'attachment_count': attachment_count
         }
         
         return enriched_data

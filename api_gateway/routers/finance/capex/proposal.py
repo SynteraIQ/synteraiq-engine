@@ -820,6 +820,8 @@ async def download_proposal_attachments(
     
     handler = ServiceHandler(session, current_user)
     
+    logger.info(f"Download request for proposal {proposal_id} by user {current_user.email}")
+    
     # Get all attachments for the proposal
     service_result = await handler.execute_service(
         service_class=AttachmentService,
@@ -829,7 +831,10 @@ async def download_proposal_attachments(
         workspace_id=current_user.workspace_id
     )
     
+    logger.debug(f"Attachment service result: success={service_result.success}, data_type={type(service_result.data)}")
+    
     if not service_result.success:
+        logger.warning(f"Failed to get attachments for proposal {proposal_id}: {service_result.message}")
         return handler.error_response(
             message="Failed to get attachments",
             code="ATTACHMENT_ERROR"
@@ -837,8 +842,10 @@ async def download_proposal_attachments(
     
     # The service returns attachments directly in data, not nested
     attachments = service_result.data if service_result.data else []
+    logger.info(f"Found {len(attachments)} attachments for proposal {proposal_id}")
     
     if not attachments:
+        logger.info(f"No attachments found for proposal {proposal_id}")
         return handler.error_response(
             message="No attachments found for this proposal",
             code="NO_ATTACHMENTS"
@@ -848,22 +855,32 @@ async def download_proposal_attachments(
     zip_buffer = io.BytesIO()
     
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-        for attachment in attachments:
+        files_added = 0
+        for idx, attachment in enumerate(attachments):
             # Handle both entity objects and dictionaries
             if hasattr(attachment, 'file_path'):
                 # Entity object
                 file_path = attachment.file_path
                 file_name = attachment.file_name if attachment.file_name else "attachment"
+                attachment_id = attachment.id if hasattr(attachment, 'id') else 'unknown'
             else:
                 # Dictionary
                 file_path = attachment.get("file_path")
                 file_name = attachment.get("file_name", "attachment")
+                attachment_id = attachment.get('id', 'unknown')
+            
+            logger.debug(f"Processing attachment {idx+1}/{len(attachments)}: id={attachment_id}, name={file_name}, path={file_path}")
             
             if file_path and os.path.exists(file_path):
                 # Add file to ZIP with original filename
+                file_size = os.path.getsize(file_path)
+                logger.debug(f"Adding file to ZIP: {file_name} ({file_size} bytes)")
                 zip_file.write(file_path, arcname=file_name)
+                files_added += 1
             else:
-                logger.warning(f"Attachment file not found: {file_path}")
+                logger.warning(f"Attachment file not found on disk: {file_path}")
+        
+        logger.info(f"Created ZIP with {files_added}/{len(attachments)} files")
     
     # Reset buffer position
     zip_buffer.seek(0)
@@ -883,8 +900,18 @@ async def download_proposal_attachments(
         # Handle entity response
         if hasattr(proposal_result, 'proposal_no'):
             proposal_no = proposal_result.proposal_no or "proposal"
+            logger.debug(f"Using proposal number: {proposal_no}")
         else:
+            logger.debug("Proposal entity has no proposal_no attribute")
             proposal_no = "proposal"
+    else:
+        logger.warning(f"Could not fetch proposal details for {proposal_id}")
+    
+    # Calculate ZIP size
+    zip_size = zip_buffer.tell()
+    zip_buffer.seek(0)
+    
+    logger.info(f"Returning ZIP file: {proposal_no}_attachments.zip ({zip_size} bytes)")
     
     # Return ZIP file as streaming response
     return StreamingResponse(
