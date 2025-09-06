@@ -1417,8 +1417,8 @@ class WorkflowExecutionService:
             if not signal_sent:
                 self.logger.warning(f"Failed to send rejection signal to Temporal for step {step_run.id}")
             
-            # Update step status to rejected
-            step_run.status = "rejected"
+            # Update step status to completed with rejected action
+            step_run.status = "completed"  # Use completed status (rejected is stored in action field)
             step_run.completed_at = datetime.now()
             step_run.actor_id = user_id
             step_run.action = "rejected"
