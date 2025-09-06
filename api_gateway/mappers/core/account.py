@@ -40,7 +40,12 @@ class AccountMapper:
             "status": getattr(account, 'status', 'active'),
             "subscription_tier": getattr(account, 'subscription_tier', 'trial'),
             "created_at": account.created_at.isoformat() if account.created_at else None,
-            "updated_at": account.updated_at.isoformat() if account.updated_at else None
+            "updated_at": account.updated_at.isoformat() if account.updated_at else None,
+            # Regional settings
+            "country": getattr(account, 'country', 'IND'),
+            "currency": getattr(account, 'currency', 'INR'),
+            "timezone": getattr(account, 'timezone', 'Asia/Kolkata'),
+            "language": getattr(account, 'language', 'en-IN')
         }
 
     @staticmethod
@@ -267,22 +272,47 @@ class AccountMapper:
     # ==================== Minimal Signup / Setup Mappers ====================
     @staticmethod
     def to_signup_min_response(result: Dict[str, Any]) -> Dict[str, Any]:
+        from api_gateway.contracts.v1.core.account import AccountResponse, UserResponse, TokenResponse
+        
         account = result.get("account")
         user = result.get("user")
         token = result.get("access_token")
 
-        account_dict = AccountMapper.to_response_dict(account) if isinstance(account, Account) else account
-        user_dict = {
-            "id": str(user.id),
-            "email": user.email,
-            "first_name": user.first_name,
-            "last_name": user.last_name,
-        } if hasattr(user, 'id') else user
+        # Map account entity to AccountResponse
+        account_response = AccountResponse(
+            id=account.id,
+            name=account.name,
+            slug=account.slug,
+            display_name=getattr(account, 'display_name', account.name),
+            description=account.description,
+            type=getattr(account, 'type', 'business'),
+            status=getattr(account, 'status', 'trial'),
+            subscription_tier=getattr(account, 'subscription_tier', 'trial'),
+            created_at=account.created_at,
+            updated_at=account.updated_at,
+            country=getattr(account, 'country', 'IND'),
+            currency=getattr(account, 'currency', 'INR'),
+            timezone=getattr(account, 'timezone', 'Asia/Kolkata'),
+            language=getattr(account, 'language', 'en-IN'),
+            user_count=0,  # Will be calculated later if needed
+            workspace_count=0  # Will be calculated later if needed
+        )
 
+        # Map user entity to UserResponse
+        user_response = UserResponse(
+            id=user.id,
+            email=user.email,
+            first_name=user.first_name,
+            last_name=user.last_name
+        )
+
+        # Map token to TokenResponse
+        token_response = TokenResponse(access=token) if token else TokenResponse(access="")
+        
         return {
-            "account": {k: account_dict[k] for k in ["id", "slug", "status", "type"] if k in account_dict},
-            "user": user_dict,
-            "tokens": {"access": token} if token else {}
+            "account": account_response.model_dump(),
+            "user": user_response.model_dump(),
+            "tokens": token_response.model_dump()
         }
 
     @staticmethod

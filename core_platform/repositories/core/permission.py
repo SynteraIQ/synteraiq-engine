@@ -175,7 +175,8 @@ class PermissionRepository(BaseRepository[Permission]):
             
             permission = Permission(
                 key=key.lower(),
-                description=perm_data.get("description", f"Permission for {key}")
+                description=perm_data.get("description", f"Permission for {key}"),
+                account_id=perm_data.get("account_id")
             )
             self.session.add(permission)
             created.append(permission)

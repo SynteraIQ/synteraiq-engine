@@ -46,8 +46,8 @@ class ServiceHandler:
         # Context for logging
         self.context = {
             "request_id": self.request_id,
-            "user_id": str(current_user.id),
-            "account_id": str(current_user.account_id),
+            "user_id": str(current_user.id) if current_user.id else None,
+            "account_id": str(current_user.account_id) if current_user.account_id else None,
             "workspace_id": str(current_user.workspace_id) if current_user.workspace_id else None
         }
     

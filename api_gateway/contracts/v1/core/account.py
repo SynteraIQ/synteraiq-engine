@@ -18,14 +18,24 @@ from ..base import BaseRequest, BaseResponse
 
 
 class AccountResponse(BaseModel):
-    """Simple account info."""
+    """Complete account info with regional settings."""
     id: UUID
     name: str
     slug: str
+    display_name: Optional[str] = None
+    description: Optional[str] = None
+    type: str
+    status: str
+    subscription_tier: str
     created_at: datetime
     updated_at: datetime
-    is_active: bool = True
-
+    
+    # Regional settings
+    country: str
+    currency: str
+    timezone: str
+    language: str
+    
     # Basic stats
     user_count: int = 0
     workspace_count: int = 0
@@ -158,6 +168,13 @@ class AccountSignupRequest(BaseModel):
         description="Subscription tier: trial, professional, enterprise",
         example="enterprise"
     )
+    
+    # Regional settings (optional - auto-detected from email domain)
+    # .in domains -> India defaults, others -> USA defaults
+    country: Optional[str] = Field(None, description="Country code (ISO 3166-1 alpha-3). Auto-detected: .in->IND, others->USA", example="USA")
+    currency: Optional[str] = Field(None, description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD", example="USD") 
+    timezone: Optional[str] = Field(None, description="Timezone. Auto-detected: .in->Asia/Kolkata, others->America/New_York", example="America/New_York")
+    language: Optional[str] = Field(None, description="Language code. Auto-detected: .in->en-IN, others->en-US", example="en-US")
 
     @field_validator('company_slug')
     @classmethod
@@ -251,12 +268,30 @@ class SignupMinRequest(BaseRequest):
     password: str = Field(..., min_length=8)
     first_name: Optional[str] = None
     last_name: Optional[str] = None
+    
+    # Regional settings (optional - auto-detected from email domain)
+    # .in domains -> India defaults, others -> USA defaults
+    country: Optional[str] = Field(None, description="Country code (ISO 3166-1 alpha-3). Auto-detected: .in->IND, others->USA", example="USA")
+    currency: Optional[str] = Field(None, description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD", example="USD") 
+    timezone: Optional[str] = Field(None, description="Timezone. Auto-detected: .in->Asia/Kolkata, others->America/New_York", example="America/New_York")
+    language: Optional[str] = Field(None, description="Language code. Auto-detected: .in->en-IN, others->en-US", example="en-US")
 
+
+class UserResponse(BaseModel):
+    """User info in responses."""
+    id: UUID
+    email: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+
+class TokenResponse(BaseModel):
+    """Token info in responses."""
+    access: str
 
 class SignupMinResponse(BaseResponse):
-    account: Dict[str, Any]
-    user: Dict[str, Any]
-    tokens: Dict[str, str]
+    account: AccountResponse
+    user: UserResponse
+    tokens: TokenResponse
 
 
 # ==================== Setup Contracts ====================

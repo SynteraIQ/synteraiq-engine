@@ -15,6 +15,13 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.core.user import UserValidator
 from api_gateway.mappers.core.user import UserMapper
 from api_gateway.middleware.authorization import PermissionChecker
+from api_gateway.contracts.v1.core.user import (
+    UserCreateRequest,
+    UserUpdateRequest,
+    PasswordChangeRequest,
+    AdminPasswordResetRequest,
+    UserRoleUpdateRequest
+)
 
 from core_platform.services.core.user_service import UserService
 
@@ -89,7 +96,7 @@ async def get_current_user_profile(
 # ============================================================================
 @router.patch("/me")
 async def update_current_user_profile(
-    request_data: Dict[str, Any] = Body(...),
+    request_data: UserUpdateRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -97,8 +104,8 @@ async def update_current_user_profile(
     
     handler = ServiceHandler(session, current_user)
     
-    # For now, skip validation until we implement it in ServiceHandler
-    # TODO: Implement validation in ServiceHandler
+    # Convert Pydantic model to dict
+    update_data = request_data.model_dump(exclude_none=True)
     
     # Execute with transaction
     async with session.begin():
@@ -106,7 +113,7 @@ async def update_current_user_profile(
             service_class=UserService,
             method_name="update_user_profile",
             user_id=current_user.id,
-            **request_data
+            **update_data
         )
     
     return handler.success_response(
@@ -226,7 +233,7 @@ async def get_user(
 # ============================================================================
 @router.post("")
 async def create_user(
-    request_data: Dict[str, Any] = Body(...),
+    request_data: UserCreateRequest,
     _: bool = Depends(PermissionChecker("user.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -235,15 +242,16 @@ async def create_user(
     
     handler = ServiceHandler(session, current_user)
     
-    # Add account context
-    request_data["account_id"] = current_user.account_id
+    # Convert Pydantic model to dict and add account context
+    user_data = request_data.model_dump()
+    user_data["account_id"] = current_user.account_id
     
     # Execute with transaction
     async with session.begin():
         result = await handler.execute_service(
             service_class=UserService,
             method_name="create_user",
-            **request_data
+            **user_data
         )
     
     return handler.success_response(
@@ -258,7 +266,7 @@ async def create_user(
 @router.put("/{user_id}")
 async def update_user(
     user_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: UserUpdateRequest,
     _: bool = Depends(PermissionChecker("user.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -267,6 +275,9 @@ async def update_user(
     
     handler = ServiceHandler(session, current_user)
     
+    # Convert Pydantic model to dict
+    update_data = request_data.model_dump(exclude_none=True)
+    
     # Execute with transaction
     async with session.begin():
         result = await handler.execute_service(
@@ -274,7 +285,7 @@ async def update_user(
             method_name="update_user",
             user_id=user_id,
             account_id=current_user.account_id,
-            **request_data
+            **update_data
         )
     
     if not result:
@@ -323,7 +334,7 @@ async def delete_user(
 @router.post("/{user_id}/password")
 async def change_user_password(
     user_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: AdminPasswordResetRequest,
     _: bool = Depends(PermissionChecker("user.password")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -332,6 +343,9 @@ async def change_user_password(
     
     handler = ServiceHandler(session, current_user)
     
+    # Convert Pydantic model to dict
+    password_data = request_data.model_dump()
+    
     # Execute with transaction
     async with session.begin():
         result = await handler.execute_service(
@@ -339,7 +353,7 @@ async def change_user_password(
             method_name="change_user_password",
             user_id=user_id,
             account_id=current_user.account_id,
-            **request_data
+            **password_data
         )
     
     if not result:
@@ -355,7 +369,7 @@ async def change_user_password(
 # ============================================================================
 @router.post("/me/password")
 async def change_own_password(
-    request_data: Dict[str, Any] = Body(...),
+    request_data: PasswordChangeRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -363,13 +377,16 @@ async def change_own_password(
     
     handler = ServiceHandler(session, current_user)
     
+    # Convert Pydantic model to dict
+    password_data = request_data.model_dump()
+    
     # Execute with transaction
     async with session.begin():
         result = await handler.execute_service(
             service_class=UserService,
             method_name="change_own_password",
             user_id=current_user.id,
-            **request_data
+            **password_data
         )
     
     return handler.success_response(
@@ -417,7 +434,7 @@ async def get_user_roles(
 @router.post("/{user_id}/roles")
 async def assign_user_roles(
     user_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: UserRoleUpdateRequest,
     _: bool = Depends(PermissionChecker("user.roles.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -426,6 +443,9 @@ async def assign_user_roles(
     
     handler = ServiceHandler(session, current_user)
     
+    # Convert Pydantic model to dict
+    roles_data = request_data.model_dump()
+    
     # Execute with transaction
     async with session.begin():
         result = await handler.execute_service(
@@ -433,7 +453,7 @@ async def assign_user_roles(
             method_name="assign_user_roles",
             user_id=user_id,
             account_id=current_user.account_id,
-            **request_data
+            **roles_data
         )
     
     if not result:

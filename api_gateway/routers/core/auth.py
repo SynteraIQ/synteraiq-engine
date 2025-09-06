@@ -1,8 +1,7 @@
 """
 Auth Router - Clean Architecture
 
-No Pydantic models in router signatures.
-Uses plain dictionaries for request/response.
+Uses Pydantic models for request validation to generate proper Swagger documentation.
 All database operations through service layer.
 """
 
@@ -24,6 +23,10 @@ from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.auth_service import AuthService
 from core_platform.exceptions.business import (
     AuthenticationException
+)
+from api_gateway.contracts.v1.core.auth import (
+    LoginRequest,
+    RefreshTokenRequest
 )
 
 logger = logging.getLogger(__name__)
@@ -49,7 +52,7 @@ security = HTTPBearer()
 @limiter.limit("5 per minute")  # Strict rate limit for login
 async def login(
     request: Request,
-    request_body: Dict[str, Any] = Body(...),
+    request_body: LoginRequest,
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
@@ -61,8 +64,11 @@ async def login(
     Authenticates user and returns JWT token with account/workspace info.
     """
     try:
+        # Convert Pydantic model to dict for validator
+        request_dict = request_body.model_dump()
+        
         # Validate request
-        is_valid, validated_data, error_msg = AuthValidator.validate_login(request_body)
+        is_valid, validated_data, error_msg = AuthValidator.validate_login(request_dict)
         if not is_valid:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -157,7 +163,7 @@ async def login(
 
 @router.post("/refresh")
 async def refresh_token(
-    request_body: Dict[str, Any] = Body(...),
+    request_body: RefreshTokenRequest,
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -166,8 +172,11 @@ async def refresh_token(
     Does not require authentication - only a valid refresh token.
     """
     try:
+        # Convert Pydantic model to dict for validator
+        request_dict = request_body.model_dump()
+        
         # Validate request
-        is_valid, validated_data, error_msg = AuthValidator.validate_refresh_token(request_body)
+        is_valid, validated_data, error_msg = AuthValidator.validate_refresh_token(request_dict)
         if not is_valid:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

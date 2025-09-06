@@ -208,11 +208,31 @@ class AccountService(BaseService):
         password: str,
         first_name: Optional[str] = None,
         last_name: Optional[str] = None,
+        country: Optional[str] = None,
+        currency: Optional[str] = None,
+        timezone: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Minimal signup: create account (status=SETUP_REQUIRED) and admin user. No workspace created.
         Returns account, user and an access token with basic claims.
+        
+        Intelligent regional detection: 
+        - .in domains -> India (IND, INR, Asia/Kolkata, en-IN)
+        - Others -> USA (USA, USD, America/New_York, en-US)
         """
+        
+        # Intelligent regional setting detection based on email domain
+        is_indian_email = email.lower().endswith('.in')
+        
+        if not country:
+            country = "IND" if is_indian_email else "USA"
+        if not currency:
+            currency = "INR" if is_indian_email else "USD"
+        if not timezone:
+            timezone = "Asia/Kolkata" if is_indian_email else "America/New_York"
+        if not language:
+            language = "en-IN" if is_indian_email else "en-US"
         logger.info(f"Minimal signup for email: {email}")
 
         domain = email.split("@")[-1].lower() if "@" in email else ""
@@ -229,7 +249,7 @@ class AccountService(BaseService):
 
         if is_corporate:
             base_slug = _sanitize_slug(domain.split(".")[0])
-            account_type = "BUSINESS"
+            account_type = "business"
             account_name = base_slug.capitalize()
         else:
             import secrets
@@ -250,12 +270,12 @@ class AccountService(BaseService):
                     display_name=account_name,
                     slug=final_slug,
                     type=account_type,
-                    status="SETUP_REQUIRED",
+                    status="trial",  # Start with trial status, setup will be completed later
                     primary_email=email.lower(),
-                    country="IND",
-                    currency="INR",
-                    timezone="Asia/Kolkata",
-                    language="en-IN",
+                    country=country or "IND",
+                    currency=currency or "INR", 
+                    timezone=timezone or "Asia/Kolkata",
+                    language=language or "en-IN",
                     subscription_tier="trial",
                     max_workspaces=10,
                     max_users=50,
@@ -350,7 +370,7 @@ class AccountService(BaseService):
             if company_slug:
                 update_fields["slug"] = await account_repo.generate_unique_slug(company_slug)
             if update_fields:
-                account = await account_repo.update(account_id, **update_fields)
+                account = await account_repo.update_by_id(account_id, **update_fields)
                 progress.append({"step": "account_updated", "status": "done"})
 
             # Create first workspace if none exists
@@ -364,19 +384,19 @@ class AccountService(BaseService):
             )
             progress.append({"step": "workspace_created", "status": "done", "workspace_id": str(workspace.id)})
 
-            # Seed baseline permissions (idempotent)
+            # Seed baseline permissions (idempotent) - add account_id to each permission
             perms = [
-                {"key": "account.admin", "description": "Account administration"},
-                {"key": "account.read"},
-                {"key": "account.update"},
-                {"key": "user.admin"},
-                {"key": "user.create"},
-                {"key": "user.read"},
-                {"key": "user.update"},
-                {"key": "workspace.admin"},
-                {"key": "workspace.create"},
-                {"key": "workspace.read"},
-                {"key": "workspace.update"},
+                {"key": "account.admin", "description": "Account administration", "account_id": account_id},
+                {"key": "account.read", "account_id": account_id},
+                {"key": "account.update", "account_id": account_id},
+                {"key": "user.admin", "account_id": account_id},
+                {"key": "user.create", "account_id": account_id},
+                {"key": "user.read", "account_id": account_id},
+                {"key": "user.update", "account_id": account_id},
+                {"key": "workspace.admin", "account_id": account_id},
+                {"key": "workspace.create", "account_id": account_id},
+                {"key": "workspace.read", "account_id": account_id},
+                {"key": "workspace.update", "account_id": account_id},
             ]
             await perm_repo.bulk_create_permissions(perms)
             progress.append({"step": "baseline_permissions_seeded", "status": "done", "count": len(perms)})
@@ -492,7 +512,7 @@ class AccountService(BaseService):
                 progress.append({"step": "definitions_seeded", "status": "skipped", "error": str(defs_ex)})
 
             # Activate account
-            account = await account_repo.update(account_id, status=ACCOUNT_STATUS_ACTIVE)
+            account = await account_repo.update_by_id(account_id, status=ACCOUNT_STATUS_ACTIVE)
             await session.commit()
 
             # Optionally create token with workspace claim
@@ -539,7 +559,7 @@ class AccountService(BaseService):
             domains = settings.get("domains", {})
             domains["finance"] = True
             settings["domains"] = domains
-            await account_repo.update(account_id, settings=settings)
+            await account_repo.update_by_id(account_id, settings=settings)
             progress.append({"step": "domain_flag_set", "status": "done", "domain": "finance"})
 
             # Seed finance permissions
@@ -778,7 +798,7 @@ class AccountService(BaseService):
                 update_data["ui_labels"] = current_ui_labels
 
             if update_data:
-                updated_account = await account_repo.update(account_id, **update_data)
+                updated_account = await account_repo.update_by_id(account_id, **update_data)
                 await self.session.commit()
 
                 logger.info(f"Account updated successfully: {account_id}")

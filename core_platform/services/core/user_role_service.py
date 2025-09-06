@@ -355,7 +355,7 @@ class UserRoleService(BaseService):
                     "resource_id": str(user_role.resource_id) if user_role.resource_id else None,
                     "assigned_at": user_role.assigned_at.isoformat() if user_role.assigned_at else None,
                     "expires_at": user_role.expires_at.isoformat() if user_role.expires_at else None,
-                    "is_system_role": role.is_system_role
+                    "is_system_role": role.is_system
                 })
             
             return ServiceResult.success_result(

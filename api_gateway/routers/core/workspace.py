@@ -15,7 +15,12 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.validators.core.workspace import WorkspaceValidator
 from api_gateway.mappers.core.workspace import WorkspaceMapper
 from api_gateway.middleware.authorization import PermissionChecker
-
+from api_gateway.contracts.v1.core.workspace import (
+    WorkspaceCreateRequest,
+    WorkspaceUpdateRequest,
+    WorkspaceMemberAddRequest,
+    WorkspaceMemberUpdateRequest
+)
 from core_platform.services.core.workspace_service import WorkspaceService
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
@@ -226,7 +231,7 @@ async def get_workspace(
 # ============================================================================
 @router.post("")
 async def create_workspace(
-    request_data: Dict[str, Any] = Body(...),
+    request_data: WorkspaceCreateRequest,
     _: bool = Depends(PermissionChecker("workspace.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -235,19 +240,17 @@ async def create_workspace(
     
     handler = ServiceHandler(session, current_user)
     
-    # For now, skip validation until we implement it in ServiceHandler
-    # TODO: Implement validation in ServiceHandler
-    
-    # Add account context
-    request_data["account_id"] = current_user.account_id
-    request_data["created_by"] = current_user.id
+    # Convert Pydantic model to dict and add account context
+    workspace_data = request_data.model_dump()
+    workspace_data["account_id"] = current_user.account_id
+    workspace_data["created_by"] = current_user.id
     
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
             service_class=WorkspaceService,
             method_name="create_workspace",
-            **request_data
+            **workspace_data
         )
     
     # Handle ServiceResult - check if it was successful
@@ -270,7 +273,7 @@ async def create_workspace(
 @router.put("/{workspace_id}")
 async def update_workspace(
     workspace_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: WorkspaceUpdateRequest,
     _: bool = Depends(PermissionChecker("workspace.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -279,8 +282,8 @@ async def update_workspace(
     
     handler = ServiceHandler(session, current_user)
     
-    # For now, skip validation until we implement it in ServiceHandler
-    # TODO: Implement validation in ServiceHandler
+    # Convert Pydantic model to dict
+    update_data = request_data.model_dump(exclude_none=True)
     
     # Execute with transaction
     async with session.begin():
@@ -289,7 +292,7 @@ async def update_workspace(
             method_name="update_workspace",
             workspace_id=workspace_id,
             account_id=current_user.account_id,
-            **request_data
+            **update_data
         )
     
     # Handle ServiceResult - check if it was successful
@@ -426,7 +429,7 @@ async def get_workspace_members(
 @router.post("/{workspace_id}/members")
 async def add_workspace_member(
     workspace_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: WorkspaceMemberAddRequest,
     _: bool = Depends(PermissionChecker("workspace.members.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -435,8 +438,8 @@ async def add_workspace_member(
     
     handler = ServiceHandler(session, current_user)
     
-    # For now, skip validation until we implement it in ServiceHandler
-    # TODO: Implement validation in ServiceHandler
+    # Convert Pydantic model to dict
+    member_data = request_data.model_dump()
     
     # Execute with transaction
     async with session.begin():
@@ -445,7 +448,7 @@ async def add_workspace_member(
             method_name="add_workspace_member",
             workspace_id=workspace_id,
             account_id=current_user.account_id,
-            **request_data
+            **member_data
         )
     
     # Handle ServiceResult - check if it was successful
@@ -469,7 +472,7 @@ async def add_workspace_member(
 async def update_workspace_member(
     workspace_id: UUID,
     user_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: WorkspaceMemberUpdateRequest,
     _: bool = Depends(PermissionChecker("workspace.members.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -478,8 +481,8 @@ async def update_workspace_member(
     
     handler = ServiceHandler(session, current_user)
     
-    # For now, skip validation until we implement it in ServiceHandler
-    # TODO: Implement validation in ServiceHandler
+    # Convert Pydantic model to dict
+    update_data = request_data.model_dump(exclude_none=True)
     
     # Execute with transaction
     async with session.begin():
@@ -489,7 +492,7 @@ async def update_workspace_member(
             workspace_id=workspace_id,
             user_id=user_id,
             account_id=current_user.account_id,
-            **request_data
+            **update_data
         )
     
     # Handle ServiceResult - check if it was successful
@@ -594,7 +597,7 @@ async def get_workspace_settings(
 @router.patch("/{workspace_id}/settings")
 async def update_workspace_settings(
     workspace_id: UUID,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: WorkspaceUpdateRequest,
     _: bool = Depends(PermissionChecker("workspace.settings.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -603,8 +606,8 @@ async def update_workspace_settings(
     
     handler = ServiceHandler(session, current_user)
     
-    # For now, skip validation until we implement it in ServiceHandler
-    # TODO: Implement validation in ServiceHandler
+    # Convert Pydantic model to dict
+    settings_data = request_data.model_dump()
     
     # Execute with transaction
     async with session.begin():
@@ -613,7 +616,7 @@ async def update_workspace_settings(
             method_name="update_workspace_settings",
             workspace_id=workspace_id,
             account_id=current_user.account_id,
-            **request_data
+            **settings_data
         )
     
     # Handle ServiceResult - check if it was successful

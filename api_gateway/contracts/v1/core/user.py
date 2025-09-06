@@ -4,7 +4,7 @@ User Contracts - API request/response models
 Defines Pydantic models for user-related API operations.
 """
 
-from typing import Any, Optional
+from typing import Any, Optional, List
 from uuid import UUID
 import re
 from pydantic import BaseModel, Field, validator, field_validator
@@ -81,3 +81,26 @@ class PasswordChangeRequest(BaseModel):
         if not any(c.isdigit() for c in v):
             raise ValueError("Password must contain at least one digit")
         return v
+
+
+class AdminPasswordResetRequest(BaseModel):
+    """Request model for admin password reset."""
+    new_password: str = Field(..., min_length=8, max_length=128, description="New password for the user")
+    
+    @validator('new_password')
+    def validate_admin_password(cls, v) -> Any:
+        """Ensure new password meets requirements"""
+        if len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        if not any(c.isupper() for c in v):
+            raise ValueError("Password must contain at least one uppercase letter")
+        if not any(c.islower() for c in v):
+            raise ValueError("Password must contain at least one lowercase letter")
+        if not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one digit")
+        return v
+
+
+class UserRoleUpdateRequest(BaseModel):
+    """Request model for updating user roles."""
+    roles: List[str] = Field(..., min_items=1, description="List of role names to assign to the user")

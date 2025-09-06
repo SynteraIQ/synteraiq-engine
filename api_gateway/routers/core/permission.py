@@ -1,6 +1,7 @@
 """
 Permission Router - Clean Architecture
 
+Uses Pydantic models for request validation to generate proper Swagger documentation.
 Handles permission management endpoints.
 No business logic, delegates to PermissionService.
 """
@@ -19,6 +20,12 @@ from core_platform.services.core.permission_service import PermissionService
 from core_platform.services.core.permission_registry import registry, PermissionLevel
 from core_platform.utils.logging import get_logger
 from core_platform.utils.rbac_validation import RBACValidation, PermissionValidation
+from api_gateway.contracts.v1.core.permission import (
+    CreatePermissionRequest,
+    UpdatePermissionRequest,
+    CheckPermissionRequest,
+    CheckPermissionsBatchRequest
+)
 
 logger = get_logger(__name__)
 
@@ -228,7 +235,7 @@ async def get_permission(
 
 @router.post("/")
 async def create_permission(
-    request_body: Dict[str, Any] = Body(...),
+    request_body: CreatePermissionRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.admin"))
@@ -245,25 +252,15 @@ async def create_permission(
     - is_system: Whether this is a system permission (default: false)
     """
     try:
-        # Validate request
-        if not request_body.get("key"):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Permission key is required"
-            )
-        
-        if not request_body.get("description"):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Description is required"
-            )
+        # Convert Pydantic model to dict
+        request_data = request_body.model_dump()
         
         service = PermissionService(session)
         result = await service.create_permission(
-            key=request_body["key"],
-            description=request_body["description"],
-            category=request_body.get("category", "custom"),
-            is_system=request_body.get("is_system", False),
+            key=request_data["key"],
+            description=request_data.get("description"),
+            category=request_data.get("category", "custom"),
+            is_system=False,
             created_by=current_user.id
         )
         
@@ -302,7 +299,7 @@ async def create_permission(
 @router.put("/{permission_id}")
 async def update_permission(
     permission_id: UUID,
-    request_body: Dict[str, Any] = Body(...),
+    request_body: UpdatePermissionRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.admin"))
@@ -314,10 +311,13 @@ async def update_permission(
     Note: System permissions cannot be modified
     """
     try:
+        # Convert Pydantic model to dict
+        update_data = request_body.model_dump(exclude_none=True)
+        
         service = PermissionService(session)
         result = await service.update_permission(
             permission_id=permission_id,
-            data=request_body,
+            data=update_data,
             updated_by=current_user.id
         )
         
@@ -412,7 +412,7 @@ async def delete_permission(
 
 @router.post("/check")
 async def check_permission(
-    request_body: Dict[str, Any] = Body(...),
+    request_body: CheckPermissionRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -425,18 +425,16 @@ async def check_permission(
     - workspace_id: Workspace context (optional)
     """
     try:
-        permission_key = request_body.get("permission_key")
-        if not permission_key:
-            raise APIErrorResponse.validation_error(
-                message="Permission key is required",
-                field="permission_key"
-            )
+        # Convert Pydantic model to dict
+        request_data = request_body.model_dump()
+        
+        permission_key = request_data["permission_key"]
         
         # Validate permission key format
         RBACValidation.validate_permission_key_format(permission_key)
         
         # Default to current user if not specified
-        user_id = request_body.get("user_id")
+        user_id = request_data.get("user_id")
         if user_id:
             user_id = RBACValidation.validate_uuid_format(user_id, "user_id")
         else:
@@ -499,7 +497,7 @@ async def check_permission(
 
 @router.post("/check-batch")
 async def check_permissions_batch(
-    request_body: Dict[str, Any] = Body(...),
+    request_body: CheckPermissionsBatchRequest,
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -512,12 +510,15 @@ async def check_permissions_batch(
     - workspace_id: Workspace context (optional)
     """
     try:
-        permission_keys = request_body.get("permission_keys", [])
+        # Convert Pydantic model to dict
+        request_data = request_body.model_dump()
+        
+        permission_keys = request_data["permission_keys"]
         # Validate permission keys
         permission_keys = PermissionValidation.validate_permission_batch(permission_keys)
         
         # Default to current user if not specified
-        user_id = request_body.get("user_id")
+        user_id = request_data.get("user_id")
         if user_id:
             user_id = RBACValidation.validate_uuid_format(user_id, "user_id")
         else:

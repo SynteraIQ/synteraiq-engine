@@ -1,8 +1,7 @@
 """
 Role Router - Clean Architecture
 
-No Pydantic models in router signatures.
-Uses plain dictionaries for request/response.
+Uses Pydantic models for request validation to generate proper Swagger documentation.
 Validation through dedicated validator layer.
 """
 
@@ -11,6 +10,7 @@ from typing import List, Optional, Dict, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Response
+from pydantic import BaseModel, Field
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
@@ -20,6 +20,11 @@ from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.core.role_service import RoleService
 from api_gateway.mappers.core.role import RoleMapper
 from api_gateway.validators.core import RoleValidator
+from api_gateway.contracts.v1.core.role import (
+    CreateRoleRequest,
+    AssignRoleRequest,
+    PermissionCheckRequest
+)
 from core_platform.exceptions import (
     ResourceNotFoundException,
     DuplicateResourceException,
@@ -79,7 +84,7 @@ async def get_role(
             )
         
         # Check access - system roles are accessible to all, custom roles only to same account
-        if not role.is_system_role and role.account_id:
+        if not role.is_system and role.account_id:
             if role.account_id != current_user.account_id:
                 raise HTTPException(
                     status_code=403,
@@ -104,7 +109,7 @@ async def get_role(
 @limiter.limit("20 per minute")  # Role creation
 async def create_role(
     request: Request,
-    request_body: Dict[str, Any] = Body(...),
+    request_body: CreateRoleRequest,
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
@@ -118,8 +123,11 @@ async def create_role(
                 detail="Account ID is required to create roles"
             )
         
+        # Convert Pydantic model to dict for validator
+        request_dict = request_body.model_dump()
+        
         # Validate request using validator
-        is_valid, validated_data, error_msg = RoleValidator.validate_create(request_body)
+        is_valid, validated_data, error_msg = RoleValidator.validate_create(request_dict)
         if not is_valid:
             raise HTTPException(
                 status_code=422,
@@ -172,7 +180,7 @@ async def create_role(
 @limiter.limit("30 per minute")  # Role assignment operations
 async def assign_role_to_user(
     request: Request,
-    request_body: Dict[str, Any] = Body(...),
+    request_body: AssignRoleRequest,
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
@@ -180,8 +188,11 @@ async def assign_role_to_user(
 ) -> Dict[str, Any]:
     """Assign a role to a user."""
     try:
+        # Convert Pydantic model to dict for validator
+        request_dict = request_body.model_dump()
+        
         # Validate request
-        is_valid, validated_data, error_msg = RoleValidator.validate_assign(request_body)
+        is_valid, validated_data, error_msg = RoleValidator.validate_assign(request_dict)
         if not is_valid:
             raise HTTPException(
                 status_code=422,
@@ -327,7 +338,7 @@ async def get_user_roles(
 @limiter.limit("100 per minute")  # High frequency for UI permission checks
 async def check_permission(
     request: Request,
-    request_body: Dict[str, Any] = Body(...),
+    request_body: PermissionCheckRequest,
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
@@ -336,8 +347,11 @@ async def check_permission(
     This endpoint is used by the UI to check permissions dynamically.
     """
     try:
+        # Convert Pydantic model to dict for validator
+        request_dict = request_body.model_dump()
+        
         # Validate request
-        is_valid, validated_data, error_msg = RoleValidator.validate_permission_check(request_body)
+        is_valid, validated_data, error_msg = RoleValidator.validate_permission_check(request_dict)
         if not is_valid:
             raise HTTPException(
                 status_code=422,

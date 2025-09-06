@@ -89,7 +89,7 @@ class RoleService(BaseService):
                 "slug": role.slug,
                 "description": role.description,
                 "account_id": str(role.account_id),
-                "is_system_role": role.is_system_role,
+                "is_system_role": role.is_system,
                 "created_at": role.created_at.isoformat() if role.created_at else None
             }
 
@@ -157,7 +157,7 @@ class RoleService(BaseService):
                 "slug": role.slug,
                 "description": role.description,
                 "account_id": str(role.account_id) if role.account_id else None,
-                "is_system_role": role.is_system_role,
+                "is_system_role": role.is_system,
                 "permissions": [rp.permission.key for rp in (role.role_permissions or []) if rp.permission],
                 "created_at": role.created_at.isoformat() if role.created_at else None,
                 "updated_at": role.updated_at.isoformat() if role.updated_at else None
@@ -210,7 +210,7 @@ class RoleService(BaseService):
                     "slug": role.slug,
                     "description": role.description,
                     "account_id": str(role.account_id) if role.account_id else None,
-                    "is_system_role": role.is_system_role,
+                    "is_system_role": role.is_system,
                     "created_at": role.created_at.isoformat() if role.created_at else None
                 })
 
@@ -404,7 +404,7 @@ class RoleService(BaseService):
                     "name": role.name,
                     "slug": role.slug,
                     "description": role.description,
-                    "is_system_role": role.is_system_role,
+                    "is_system_role": role.is_system,
                     "permissions": [rp.permission.key for rp in (role.role_permissions or []) if rp.permission]
                 })
 
@@ -455,7 +455,7 @@ class RoleService(BaseService):
                     raise ResourceNotFoundException(f"Role {role_id} not found")
                 
                 # Don't allow updating system roles
-                if role.is_system_role:
+                if role.is_system:
                     return ServiceResult.error_result(
                         message="Cannot modify system roles",
                         errors=["ROLE_IMMUTABLE"],
@@ -492,7 +492,7 @@ class RoleService(BaseService):
                     "slug": role.slug,
                     "description": role.description,
                     "account_id": str(role.account_id) if role.account_id else None,
-                    "is_system_role": role.is_system_role,
+                    "is_system_role": role.is_system,
                     "permissions": [p.key for p in role.permissions],
                     "updated_at": role.updated_at.isoformat() if role.updated_at else None
                 }
@@ -544,7 +544,7 @@ class RoleService(BaseService):
                     raise ResourceNotFoundException(f"Role {role_id} not found")
                 
                 # Don't allow deleting system roles
-                if role.is_system_role:
+                if role.is_system:
                     return ServiceResult.error_result(
                         message="Cannot delete system roles",
                         errors=["ROLE_IMMUTABLE"],
@@ -643,7 +643,7 @@ class RoleService(BaseService):
                     "slug": new_role.slug,
                     "description": new_role.description,
                     "account_id": str(new_role.account_id),
-                    "is_system_role": new_role.is_system_role,
+                    "is_system_role": new_role.is_system,
                     "permissions": [p.key for p in new_role.permissions],
                     "created_at": new_role.created_at.isoformat() if new_role.created_at else None,
                     "cloned_from": {
@@ -695,7 +695,7 @@ class RoleService(BaseService):
                         query = query.where(
                             or_(
                                 Role.account_id == account_id,
-                                Role.is_system_role == True
+                                Role.is_system == True
                             )
                         )
                     else:
@@ -703,7 +703,7 @@ class RoleService(BaseService):
                         query = query.where(Role.account_id == account_id)
                 elif not include_system:
                     # Exclude system roles if not specified
-                    query = query.where(Role.is_system_role == False)
+                    query = query.where(Role.is_system == False)
 
                 query = query.where(Role.deleted_at.is_(None))
                 result = await ctx.session.execute(query)

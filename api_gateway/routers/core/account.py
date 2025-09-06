@@ -9,7 +9,7 @@ Simplified account management with essential operations:
 
 from typing import Dict, Any, Optional
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, Request, Depends
+from fastapi import APIRouter, Query, Body, Depends
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,9 +18,10 @@ from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.contracts.v1.core.account import (
-    SignupMinRequest, SignupMinResponse,
+    SignupMinRequest,
     SetupRequest, SetupResponse,
     DomainEnableRequest, DomainEnableResponse,
+    AccountSignupRequest, UpdateAccountRequest
 )
 from api_gateway.middleware.authorization import PermissionChecker
 
@@ -38,43 +39,38 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
     description="Create account with admin user - no authentication required"
 )
 async def public_signup(
-    request: Request,
-    request_data: Dict[str, Any] = Body(...),
+    request_data: AccountSignupRequest,
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """Create account with admin user - no authentication required."""
 
-    # Validate required fields first
-    if not request_data.get('company_name'):
-        return {"success": False, "error": "Company name is required"}
-    if not request_data.get('admin_email'):
-        return {"success": False, "error": "Admin email is required"}
-    if not request_data.get('admin_first_name'):
-        return {"success": False, "error": "Admin first name is required"}
-    if not request_data.get('admin_last_name'):
-        return {"success": False, "error": "Admin last name is required"}
+    # Pydantic handles validation automatically
 
     try:
         service = AccountService(session)
 
         # Test the actual account creation method call
         account_data = {
-            "name": request_data['company_name'],
-            "display_name": request_data.get('display_name', request_data['company_name']),
-            "description": request_data.get('description'),
-            "type": request_data.get('account_type', 'business'),
-            "subscription_tier": request_data.get('subscription_tier', 'trial'),
-            "slug": request_data.get('company_slug')
+            "name": request_data.company_name,
+            "display_name": request_data.company_name,  # Use company_name as display_name
+            "description": None,  # Not in AccountSignupRequest
+            "type": "business",  # Default type
+            "subscription_tier": request_data.subscription_tier,
+            "slug": request_data.company_slug,
+            "country": request_data.country,
+            "currency": request_data.currency,
+            "timezone": request_data.timezone,
+            "language": request_data.language,
         }
 
         # Call the actual service method
         account, workspace_id, user_id, temp_password = await service.create_account_with_admin(
             account_data=account_data,
-            admin_email=request_data['admin_email'],
-            admin_first_name=request_data['admin_first_name'],
-            admin_last_name=request_data['admin_last_name'],
-            admin_password=request_data.get('admin_password'),
-            default_workspace_name=request_data.get('workspace_name', 'Default')
+            admin_email=request_data.admin_email,
+            admin_first_name=request_data.admin_first_name,
+            admin_last_name=request_data.admin_last_name,
+            admin_password=request_data.admin_password,
+            default_workspace_name=request_data.workspace_name
         )
 
         # Success response
@@ -112,18 +108,34 @@ async def public_signup(
 async def public_signup_min(
     payload: SignupMinRequest = Body(...),
     session: AsyncSession = Depends(get_async_session)
-) -> SignupMinResponse:
-    handler = ServiceHandler(session, CurrentUser(id=None, account_id=None, workspace_id=None))
-    result = await handler.execute_service(
-        AccountService,
-        "create_account_minimal",
-        email=payload.email,
-        password=payload.password,
-        first_name=payload.first_name,
-        last_name=payload.last_name,
-    )
-    data = AccountMapper.to_signup_min_response(result)
-    return handler.success_response(data=data, message="Signup successful. Setup required.")
+) -> Dict[str, Any]:
+    # For public endpoints, we don't use ServiceHandler since it requires a CurrentUser
+    # Instead, call the service directly
+    service = AccountService(session)
+    
+    try:
+        result = await service.create_account_minimal(
+            email=payload.email,
+            password=payload.password,
+            first_name=payload.first_name,
+            last_name=payload.last_name,
+            country=payload.country,
+            currency=payload.currency,
+            timezone=payload.timezone,
+            language=payload.language,
+        )
+        data = AccountMapper.to_signup_min_response(result)
+        
+        # Return success response directly
+        return {
+            "success": True,
+            "data": data,
+            "message": "Signup successful. Setup required."
+        }
+    except Exception as e:
+        # Handle errors
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # ============================================================================
@@ -154,7 +166,16 @@ async def complete_setup(
     # Include top-level progress for convenience
     if "progress" in result:
         data["progress"] = result["progress"]
-    return handler.success_response(data=data, message="Account setup completed")
+    
+    # Return SetupResponse object directly
+    return SetupResponse(
+        success=True,
+        message="Account setup completed",
+        account=data.get("account", {}),
+        workspace=data.get("workspace", {}),
+        seeded=data.get("seeded", True),
+        tokens=data.get("tokens")
+    )
 
 
 # ============================================================================
@@ -217,7 +238,7 @@ async def get_current_account(
 # ============================================================================
 @router.patch("/current")
 async def update_current_account(
-    request_data: Dict[str, Any] = Body(...),
+    request_data: UpdateAccountRequest,
     _: bool = Depends(PermissionChecker("account.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
@@ -226,9 +247,8 @@ async def update_current_account(
 
     handler = ServiceHandler(session, current_user)
 
-    # Filter allowed update fields
-    allowed_fields = ['name', 'display_name', 'description', 'settings', 'ui_labels']
-    update_data = {k: v for k, v in request_data.items() if k in allowed_fields}
+    # Get update data from Pydantic model
+    update_data = request_data.model_dump(exclude_none=True)
 
     if not update_data:
         handler.validation_error("No valid fields to update", ["No updateable fields provided"])
@@ -321,7 +341,7 @@ async def get_account(
 # ============================================================================
 @router.post("/dev/reset")
 async def reset_system(
-    confirmation: Dict[str, Any] = Body(...),
+    confirm_reset: bool = Body(..., description="Confirmation flag - must be true", embed=True),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """Reset database to clean state - DEVELOPMENT ONLY."""
@@ -342,7 +362,7 @@ async def reset_system(
     service = AccountService(session)
 
     # Validate confirmation
-    if not confirmation.get('confirm_reset'):
+    if not confirm_reset:
         handler.validation_error("Reset confirmation required", ["confirm_reset: Must be true"])
 
     try:
