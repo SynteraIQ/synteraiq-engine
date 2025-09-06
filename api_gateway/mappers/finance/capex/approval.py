@@ -21,6 +21,28 @@ class ApprovalMapper(BaseDisplayMapper):
     """Maps approval entities to response dictionaries with dual value pattern"""
     
     @staticmethod
+    def _map_workflow_status_to_approval_status(workflow_status: Optional[str]) -> Optional[str]:
+        """
+        Map workflow run status to approval status.
+        
+        Workflow statuses: running, completed, failed, cancelled, paused
+        Approval statuses: pending_approval, approved, rejected, on_hold, cancelled
+        """
+        if not workflow_status:
+            return None
+            
+        status_mapping = {
+            "running": "pending_approval",  # Workflow is running = approval is pending
+            "pending": "pending_approval",   # Also handle pending status
+            "completed": "approved",         # Workflow completed = proposal approved
+            "failed": "rejected",            # Workflow failed = proposal rejected
+            "cancelled": "cancelled",        # Workflow cancelled = proposal cancelled
+            "paused": "on_hold"             # Workflow paused = proposal on hold
+        }
+        
+        return status_mapping.get(workflow_status, workflow_status)
+    
+    @staticmethod
     def to_approval_rule_dict(rule: Any) -> Dict[str, Any]:
         """
         Transform approval rule to response dictionary.
@@ -312,8 +334,9 @@ class ApprovalMapper(BaseDisplayMapper):
             "amount_display_full": ApprovalMapper.format_currency_full(amount),
             
             # Status & Priority
-            "status": workflow_run.status if workflow_run else None,
-            "status_display": ApprovalMapper.get_status_label(workflow_run.status) if workflow_run else None,
+            # Use proposal status directly - it's already the correct approval status
+            "status": proposal.status if proposal else None,
+            "status_display": ApprovalMapper.get_status_label(proposal.status if proposal else None),
             "priority": proposal.priority if proposal else None,
             "priority_display": ApprovalMapper.get_status_label(proposal.priority) if proposal else None,
             
