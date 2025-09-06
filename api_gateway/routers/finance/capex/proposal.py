@@ -799,6 +799,104 @@ async def upload_attachment(
 
 
 # ============================================================================
+# Download All Proposal Attachments
+# ============================================================================
+@router.get("/{proposal_id}/attachments/download")
+async def download_proposal_attachments(
+    proposal_id: UUID,
+    _: bool = Depends(PermissionChecker("proposal.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """
+    Download all attachments for a proposal as a ZIP file.
+    
+    Returns a ZIP file containing all attachments for the specified proposal.
+    """
+    from fastapi.responses import StreamingResponse
+    import zipfile
+    import io
+    import os
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get all attachments for the proposal
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="list_attachments",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+    
+    if not service_result.success:
+        return handler.error_response(
+            message="Failed to get attachments",
+            code="ATTACHMENT_ERROR"
+        )
+    
+    # The service returns attachments directly in data, not nested
+    attachments = service_result.data if service_result.data else []
+    
+    if not attachments:
+        return handler.error_response(
+            message="No attachments found for this proposal",
+            code="NO_ATTACHMENTS"
+        )
+    
+    # Create ZIP file in memory
+    zip_buffer = io.BytesIO()
+    
+    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+        for attachment in attachments:
+            # Handle both entity objects and dictionaries
+            if hasattr(attachment, 'file_path'):
+                # Entity object
+                file_path = attachment.file_path
+                file_name = attachment.file_name if attachment.file_name else "attachment"
+            else:
+                # Dictionary
+                file_path = attachment.get("file_path")
+                file_name = attachment.get("file_name", "attachment")
+            
+            if file_path and os.path.exists(file_path):
+                # Add file to ZIP with original filename
+                zip_file.write(file_path, arcname=file_name)
+            else:
+                logger.warning(f"Attachment file not found: {file_path}")
+    
+    # Reset buffer position
+    zip_buffer.seek(0)
+    
+    # Get proposal number for filename
+    proposal_no = "proposal"
+    proposal_result = await handler.execute_service(
+        service_class=CapExProposalService,
+        method_name="get_proposal",
+        proposal_id=proposal_id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id
+    )
+    
+    # The service returns the entity directly, not wrapped in ServiceResult
+    if proposal_result:
+        # Handle entity response
+        if hasattr(proposal_result, 'proposal_no'):
+            proposal_no = proposal_result.proposal_no or "proposal"
+        else:
+            proposal_no = "proposal"
+    
+    # Return ZIP file as streaming response
+    return StreamingResponse(
+        zip_buffer,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename={proposal_no}_attachments.zip"
+        }
+    )
+
+
+# ============================================================================
 # Get Proposal Attachments
 # ============================================================================
 @router.get("/{proposal_id}/attachments")
@@ -821,14 +919,17 @@ async def get_proposal_attachments(
     )
     
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
     
+    # Service returns attachments directly in data, not nested
+    attachments = service_result.data if service_result.data else []
+    
     return handler.success_response(
-        data=service_result.data.get("attachments", []),
-        message=f"Found {len(service_result.data.get('attachments', []))} attachments"
+        data=attachments,
+        message=f"Found {len(attachments)} attachments"
     )
 
 
