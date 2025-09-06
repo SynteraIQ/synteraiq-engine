@@ -31,8 +31,8 @@ def upgrade() -> None:
 
     # Backfill protected slugs as system roles
     protected_slugs = (
-        'account_owner', 'workspace_admin', 'member',
-        'capex_admin', 'proposal_initiator', 'approver'
+        'super-admin', 'account-admin', 'workspace-admin',
+        'finance-manager'
     )
     op.execute(
         sa.text(
