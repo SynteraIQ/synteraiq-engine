@@ -1322,7 +1322,7 @@ class WorkflowExecutionService:
             
             # Update workflow run status if complete
             if workflow_complete:
-                workflow_run = await self._run_repo.get_run(workflow_run_id)
+                workflow_run = await self._run_repo.get_by_id(workflow_run_id)
                 if workflow_run:
                     workflow_run.status = "completed"
                     workflow_run.completed_at = datetime.now()
@@ -1428,7 +1428,7 @@ class WorkflowExecutionService:
             await self.session.flush()
             
             # Update workflow run status to failed
-            workflow_run = await self._run_repo.get_run(workflow_run_id)
+            workflow_run = await self._run_repo.get_by_id(workflow_run_id)
             if workflow_run:
                 workflow_run.status = "failed"
                 workflow_run.completed_at = datetime.now()
