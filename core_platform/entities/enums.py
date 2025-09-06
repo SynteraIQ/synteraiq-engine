@@ -22,6 +22,7 @@ class AccountType(str, enum.Enum):
 
 class AccountStatus(str, enum.Enum):
     """Account lifecycle status"""
+    SETUP_REQUIRED = "SETUP_REQUIRED"  # Initial state after signup, needs setup
     TRIAL = "TRIAL"
     ACTIVE = "ACTIVE"
     SUSPENDED = "SUSPENDED"

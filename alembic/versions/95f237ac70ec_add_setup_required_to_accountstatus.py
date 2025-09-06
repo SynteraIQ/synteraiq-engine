@@ -19,25 +19,13 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Add SETUP_REQUIRED to accountstatus enum if not present
-    op.execute(
-        """
-        DO $$
-        BEGIN
-            IF NOT EXISTS (
-                SELECT 1
-                FROM pg_type t
-                JOIN pg_enum e ON t.oid = e.enumtypid
-                WHERE t.typname = 'accountstatus'
-                AND e.enumlabel = 'SETUP_REQUIRED'
-            ) THEN
-                ALTER TYPE accountstatus ADD VALUE 'SETUP_REQUIRED';
-            END IF;
-        END$$;
-        """
-    )
+    # No-op migration
+    # Note: Account status is stored as VARCHAR(50), not as an enum type.
+    # The AccountStatus enum in Python code provides application-level validation.
+    # Database accepts any string value, so no migration needed for new status values.
+    pass
 
 
 def downgrade() -> None:
-    # Cannot easily remove enum value in Postgres; noop downgrade
+    # No-op downgrade
     pass
