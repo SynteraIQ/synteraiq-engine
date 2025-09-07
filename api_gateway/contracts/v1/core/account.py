@@ -297,16 +297,14 @@ class SignupResponse(BaseResponse):
 # ==================== Setup Contracts ====================
 
 class SetupRequest(BaseRequest):
-    workspace_name: str = Field(..., min_length=2, max_length=100)
-    company_name: Optional[str] = Field(None, min_length=2, max_length=100)
-    company_slug: Optional[str] = Field(None, min_length=2, max_length=50, pattern="^[a-z0-9-]+$")
-    workspace_admin_emails: Optional[List[str]] = Field(default=None)
+    """Complete account setup - only account-specific information, no workspace creation"""
+    company_name: Optional[str] = Field(None, min_length=2, max_length=100, description="Company/account display name")
+    company_slug: Optional[str] = Field(None, min_length=2, max_length=50, pattern="^[a-z0-9-]+$", description="URL-friendly identifier")
 
 
 class SetupResponse(BaseResponse):
+    """Account setup completion response"""
     account: Dict[str, Any]
-    workspace: Dict[str, Any]
-    seeded: bool = True
     tokens: Optional[Dict[str, str]] = None
 
 

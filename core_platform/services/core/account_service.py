@@ -441,7 +441,76 @@ class AccountService(BaseService):
                 await session.rollback()
                 raise
 
-    # DEPRECATED: Use setup_account_with_workspace instead
+    async def complete_account_setup(
+        self,
+        *,
+        account_id: UUID,
+        company_name: Optional[str] = None,
+        company_slug: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Complete account setup - simplified version that only handles account activation.
+        
+        This method:
+        1. Updates account information (company name/slug if provided)
+        2. Activates the account
+        3. Returns updated account and tokens
+        
+        NO workspace creation - that's handled separately by workspace endpoints.
+        """
+        logger.info(f"Completing account setup for {account_id}")
+        
+        async with async_session() as session:
+            account_repo = AccountRepository(session)
+            
+            try:
+                # Get account
+                account = await account_repo.get_by_id(account_id)
+                if not account:
+                    raise ResourceNotFoundException("Account not found")
+                
+                # Update account info if provided
+                update_fields = {}
+                if company_name:
+                    update_fields["name"] = company_name
+                    update_fields["display_name"] = company_name
+                if company_slug:
+                    # Ensure slug uniqueness
+                    final_slug = await account_repo.generate_unique_slug(company_slug)
+                    update_fields["slug"] = final_slug
+                
+                # Always activate the account
+                update_fields["status"] = ACCOUNT_STATUS_ACTIVE
+                
+                # Update account
+                account = await account_repo.update_by_id(account_id, **update_fields)
+                await session.commit()
+                
+                logger.info(f"Account setup completed: {account.id}")
+                
+                # Create new token with updated account info
+                token_service = TokenService()
+                access_token = token_service.create_token(
+                    user_id=str(account.created_by) if hasattr(account, 'created_by') else None,
+                    claims={
+                        "email": account.primary_email,
+                        "account_id": str(account.id),
+                        "account_slug": account.slug,
+                        "account_status": account.status,
+                    },
+                )
+                
+                return {
+                    "account": account,
+                    "tokens": {"access_token": access_token}
+                }
+                
+            except Exception as e:
+                logger.error(f"Account setup failed: {e}", exc_info=True)
+                await session.rollback()
+                raise
+    
+    # OLD DEPRECATED METHOD - kept for reference, will be removed later
     async def complete_account_setup_OLD_DEPRECATED(
         self,
         *,

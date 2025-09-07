@@ -79,7 +79,7 @@ async def public_signup(
 @router.post(
     "/setup",
     summary="Complete account setup",
-    description="Create first workspace, seed RBAC, activate account"
+    description="Update account information and activate account"
 )
 async def complete_setup(
     payload: SetupRequest = Body(...),
@@ -89,26 +89,18 @@ async def complete_setup(
     handler = ServiceHandler(session, current_user)
     result = await handler.execute_service(
         AccountService,
-        "setup_account_with_workspace",
+        "complete_account_setup",
         account_id=current_user.account_id,
-        user_id=current_user.id,
-        workspace_name=payload.workspace_name,
         company_name=payload.company_name,
         company_slug=payload.company_slug,
-        workspace_admin_emails=payload.workspace_admin_emails,
     )
     data = AccountMapper.to_setup_response(result)
-    # Include top-level progress for convenience
-    if "progress" in result:
-        data["progress"] = result["progress"]
 
     # Return SetupResponse object directly
     return SetupResponse(
         success=True,
         message="Account setup completed",
         account=data.get("account", {}),
-        workspace=data.get("workspace", {}),
-        seeded=data.get("seeded", True),
         tokens=data.get("tokens")
     )
 
