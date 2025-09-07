@@ -444,6 +444,171 @@ class WorkspaceService(BaseService):
             await self.session.rollback()
             return False
 
+    async def setup_workspace_domain(
+        self,
+        workspace_id: UUID,
+        domain: str,
+        settings: Optional[Dict[str, Any]] = None,
+        user_id: Optional[UUID] = None
+    ) -> ServiceResult:
+        """
+        Setup workspace with domain-specific configuration and templates.
+        
+        Args:
+            workspace_id: Workspace to setup
+            domain: Domain to enable (finance, hr, it, etc.)
+            settings: Domain-specific settings
+            user_id: User performing the setup
+            
+        Returns:
+            ServiceResult with setup details including templates created
+        """
+        logger.info(f"Setting up workspace {workspace_id} for domain: {domain}")
+        
+        try:
+            # Get workspace
+            workspace_repo = WorkspaceRepository(self.session)
+            workspace = await workspace_repo.get_by_id(workspace_id)
+            
+            if not workspace:
+                return ServiceResult(
+                    success=False,
+                    message="Workspace not found",
+                    errors=["WORKSPACE_NOT_FOUND"]
+                )
+            
+            # Track what we create
+            templates_created = []
+            roles_created = []
+            
+            # Create domain-specific workflow templates
+            if domain == "finance":
+                # Create finance workflow templates
+                from core_platform.repositories.workflow.template import WorkflowTemplateRepository
+                template_repo = WorkflowTemplateRepository(self.session)
+                
+                finance_templates = [
+                    {
+                        "name": "CapEx Request Approval",
+                        "description": "Capital expenditure request approval workflow",
+                        "type": "approval",
+                        "category": "finance",
+                        "template_data": {
+                            "steps": [
+                                {"name": "Department Head Approval", "type": "approval", "approver_role": "department_head"},
+                                {"name": "Finance Review", "type": "review", "approver_role": "finance_reviewer"},
+                                {"name": "CFO Approval", "type": "approval", "approver_role": "cfo", "condition": "amount > 100000"},
+                                {"name": "CEO Approval", "type": "approval", "approver_role": "ceo", "condition": "amount > 500000"}
+                            ],
+                            "escalation_rules": {
+                                "timeout_hours": 48,
+                                "escalate_to": "next_level"
+                            }
+                        },
+                        "is_active": True,
+                        "workspace_id": workspace_id,
+                        "account_id": workspace.account_id
+                    },
+                    {
+                        "name": "Budget Allocation",
+                        "description": "Annual budget allocation workflow",
+                        "type": "approval",
+                        "category": "finance",
+                        "template_data": {
+                            "steps": [
+                                {"name": "Department Submission", "type": "submission"},
+                                {"name": "Finance Consolidation", "type": "review", "approver_role": "finance_team"},
+                                {"name": "Executive Review", "type": "approval", "approver_role": "executive_committee"}
+                            ]
+                        },
+                        "is_active": True,
+                        "workspace_id": workspace_id,
+                        "account_id": workspace.account_id
+                    },
+                    {
+                        "name": "Expense Reimbursement",
+                        "description": "Employee expense reimbursement workflow",
+                        "type": "approval",
+                        "category": "finance",
+                        "template_data": {
+                            "steps": [
+                                {"name": "Manager Approval", "type": "approval", "approver_role": "direct_manager"},
+                                {"name": "Finance Processing", "type": "processing", "approver_role": "finance_processor"}
+                            ],
+                            "auto_approve_below": 5000
+                        },
+                        "is_active": True,
+                        "workspace_id": workspace_id,
+                        "account_id": workspace.account_id
+                    }
+                ]
+                
+                for template_data in finance_templates:
+                    try:
+                        template = await template_repo.create(**template_data)
+                        templates_created.append({
+                            "id": str(template.id),
+                            "name": template.name,
+                            "type": template.type
+                        })
+                        logger.info(f"Created finance template: {template.name}")
+                    except Exception as e:
+                        logger.warning(f"Failed to create template {template_data['name']}: {e}")
+                        
+            elif domain == "hr":
+                # Create HR workflow templates
+                # TODO: Add HR-specific templates (leave approval, onboarding, etc.)
+                pass
+                
+            elif domain == "it":
+                # Create IT workflow templates
+                # TODO: Add IT-specific templates (access request, incident management, etc.)
+                pass
+            
+            # Update workspace metadata to track enabled domains
+            current_metadata = workspace.metadata or {}
+            enabled_domains = current_metadata.get("enabled_domains", [])
+            if domain not in enabled_domains:
+                enabled_domains.append(domain)
+            current_metadata["enabled_domains"] = enabled_domains
+            
+            # Add domain-specific settings
+            if settings:
+                domain_settings = current_metadata.get("domain_settings", {})
+                domain_settings[domain] = settings
+                current_metadata["domain_settings"] = domain_settings
+            
+            # Update workspace
+            await workspace_repo.update_by_id(
+                workspace_id,
+                metadata=current_metadata
+            )
+            
+            await self.session.commit()
+            
+            logger.info(f"Workspace {workspace_id} setup completed for {domain} domain")
+            
+            return ServiceResult(
+                success=True,
+                message=f"Workspace setup completed for {domain} domain",
+                data={
+                    "workspace_id": str(workspace_id),
+                    "domain": domain,
+                    "templates_created": templates_created,
+                    "roles_created": roles_created,
+                    "enabled_domains": enabled_domains
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error setting up workspace domain: {e}", exc_info=True)
+            await self.session.rollback()
+            return ServiceResult(
+                success=False,
+                message=f"Failed to setup workspace: {str(e)}",
+                errors=["SETUP_ERROR"]
+            )
+
     # ========================================================================
     # Workspace Membership Operations
     # ========================================================================

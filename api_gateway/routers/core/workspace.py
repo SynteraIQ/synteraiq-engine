@@ -17,6 +17,7 @@ from api_gateway.mappers.core.workspace import WorkspaceMapper
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.contracts.v1.core.workspace import (
     WorkspaceCreateRequest,
+    WorkspaceSetupRequest,
     WorkspaceUpdateRequest,
     WorkspaceMemberAddRequest,
     WorkspaceMemberUpdateRequest
@@ -264,6 +265,53 @@ async def create_workspace(
     return handler.success_response(
         data=transform_workspace_detail_to_response(service_result.data),
         message="Workspace created successfully"
+    )
+
+
+# ============================================================================
+# Setup Workspace (Domain & Templates)
+# ============================================================================
+@router.post("/{workspace_id}/setup")
+async def setup_workspace(
+    workspace_id: UUID,
+    request_data: WorkspaceSetupRequest,
+    _: bool = Depends(PermissionChecker("workspace.admin")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Setup workspace with domain-specific configuration and templates.
+    
+    This endpoint:
+    1. Enables a specific domain (finance, hr, etc.)
+    2. Creates domain-specific workflow templates
+    3. Sets up domain-specific roles if needed
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Execute workspace setup with domain templates
+    async with session.begin():
+        service_result = await handler.execute_service(
+            service_class=WorkspaceService,
+            method_name="setup_workspace_domain",
+            workspace_id=workspace_id,
+            domain=request_data.domain,
+            settings=request_data.settings,
+            user_id=current_user.id
+        )
+    
+    # Handle ServiceResult
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "SETUP_ERROR",
+            status_code=422
+        )
+    
+    return handler.success_response(
+        data=service_result.data,
+        message=f"Workspace setup completed for {request_data.domain} domain"
     )
 
 

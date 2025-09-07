@@ -38,6 +38,20 @@ class WorkspaceCreateRequest(BaseModel):
         return v.strip()
 
 
+class WorkspaceSetupRequest(BaseModel):
+    """Request model for workspace setup - enables domains and creates templates"""
+    domain: str = Field(..., description="Domain to enable (e.g., 'finance', 'hr', 'it')")
+    settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Domain-specific settings")
+    
+    @validator('domain')
+    def validate_domain(cls, v) -> Any:
+        """Ensure domain is valid"""
+        valid_domains = ['finance', 'hr', 'it', 'sales', 'operations']
+        if v.lower() not in valid_domains:
+            raise ValueError(f"Domain must be one of: {', '.join(valid_domains)}")
+        return v.lower()
+
+
 class WorkspaceUpdateRequest(BaseModel):
     """Request model for updating a workspace"""
     name: Optional[str] = Field(None, min_length=1, max_length=100, description="Workspace name")
