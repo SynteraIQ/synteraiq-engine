@@ -64,7 +64,11 @@ class WorkspaceMapper:
                 
             workspace_dict["is_default"] = getattr(workspace, 'is_default', False)
             workspace_dict["is_active"] = True  # Default for all workspaces
-            workspace_dict["settings"] = {}  # Default empty
+            
+            # Extract settings from metadata if available
+            metadata = getattr(workspace, 'metadata', {}) or {}
+            workspace_dict["settings"] = metadata.get('settings', {})
+            
             workspace_dict["member_count"] = 0  # Will be enriched by service
             workspace_dict["created_at"] = WorkspaceMapper._format_datetime(getattr(workspace, 'created_at', None))
             workspace_dict["updated_at"] = WorkspaceMapper._format_datetime(getattr(workspace, 'updated_at', None))

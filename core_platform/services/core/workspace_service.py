@@ -61,10 +61,10 @@ class WorkspaceService(BaseService):
         slug: Optional[str] = None,
         description: Optional[str] = None,
         is_default: bool = False,
-        iq_modules: Optional[List[str]] = None
+        settings: Optional[Dict[str, Any]] = None
     ) -> Workspace:
         """
-        Create a new workspace.
+        Create a new workspace with settings and IQ modules.
 
         Args:
             account_id: Account this workspace belongs to
@@ -72,7 +72,7 @@ class WorkspaceService(BaseService):
             slug: URL-friendly identifier (auto-generated if not provided)
             description: Workspace description
             is_default: Whether this is the default workspace for the account
-            iq_modules: List of IQ module IDs to enable for this workspace
+            settings: Workspace settings including features and iq_modules
 
         Returns:
             Created workspace
@@ -80,6 +80,7 @@ class WorkspaceService(BaseService):
         Raises:
             ValidationException: Invalid input
             DuplicateResourceException: Slug already exists
+            DatabaseException: Database operation failed
         """
         logger.info(f"Creating workspace: {name} for account: {account_id}")
 
@@ -108,11 +109,18 @@ class WorkspaceService(BaseService):
                 logger.warning(f"Duplicate workspace slug: {slug} in account {account_id}")
                 raise DuplicateResourceException(f"Workspace with slug '{slug}' already exists in this account")
 
-            # Prepare metadata with IQ modules if provided
-            metadata = {}
-            if iq_modules:
-                metadata['iq_modules'] = iq_modules
-                logger.info(f"Enabling IQ modules for workspace: {iq_modules}")
+            # Extract IQ modules from settings
+            modules_to_enable = []
+            if settings and isinstance(settings, dict):
+                modules_to_enable = settings.get('iq_modules', [])
+                if modules_to_enable:
+                    logger.info(f"Enabling IQ modules for workspace: {modules_to_enable}")
+                
+            # Prepare metadata
+            metadata = {
+                'settings': settings or {},
+                'iq_modules': modules_to_enable  # Store at top level for quick access
+            }
             
             # Create workspace using BaseRepository.create_entity() with pre-constructed entity
             workspace = Workspace(
@@ -127,8 +135,8 @@ class WorkspaceService(BaseService):
             workspace = await workspace_repo.create_entity(workspace)
             
             # Create templates for each IQ module
-            if iq_modules:
-                await self._create_iq_templates(workspace.id, iq_modules)
+            if modules_to_enable:
+                await self._create_iq_templates(workspace.id, modules_to_enable)
 
             await self.session.commit()
 
@@ -832,15 +840,18 @@ class WorkspaceService(BaseService):
         
         for module_id in iq_modules:
             try:
-                if module_id == "knowledge_iq":
+                # Handle both formats: with and without "_iq" suffix
+                module_normalized = module_id.replace("_iq", "") if "_iq" in module_id else module_id
+                
+                if module_normalized == "knowledge":
                     await self._setup_knowledge_iq(workspace_id)
-                elif module_id == "capex_iq":
+                elif module_normalized == "capex":
                     await self._setup_capex_iq(workspace_id)
-                elif module_id == "field_iq":
+                elif module_normalized == "field":
                     await self._setup_field_iq(workspace_id)
-                elif module_id == "workflow_iq":
+                elif module_normalized == "workflow":
                     await self._setup_workflow_iq(workspace_id)
-                elif module_id == "safety_iq":
+                elif module_normalized == "safety":
                     await self._setup_safety_iq(workspace_id)
                 # Add other modules as needed
                 
@@ -855,9 +866,47 @@ class WorkspaceService(BaseService):
         logger.info(f"Setting up KnowledgeIQ for workspace {workspace_id}")
     
     async def _setup_capex_iq(self, workspace_id: UUID) -> None:
-        """Set up CapEx IQ module with templates."""
-        # TODO: Create CapEx proposal templates, approval workflows, etc.
+        """
+        Set up CapEx IQ module with templates and workflows.
+        
+        Creates:
+        1. Workflow templates for CapEx approvals
+        2. Default workflow definitions
+        3. Approval matrices
+        4. Document templates
+        """
         logger.info(f"Setting up CapEx IQ for workspace {workspace_id}")
+        
+        try:
+            # Import workflow builders
+            from flow.flows.finance.capex.standard_workflow_builder import StandardCapExWorkflowBuilder
+            from flow.flows.finance.capex.capex_default_builder import CapExDefaultBuilder
+            
+            # Get workspace to access account_id
+            workspace_repo = WorkspaceRepository(self.session)
+            workspace = await workspace_repo.get_by_id(workspace_id)
+            if not workspace:
+                logger.error(f"Workspace {workspace_id} not found for CapEx setup")
+                return
+                
+            # 1. Create CapEx workflow templates
+            await self._create_capex_workflow_templates(workspace.account_id, workspace_id)
+            
+            # 2. Create default CapEx workflow definitions
+            await self._create_capex_workflow_definitions(workspace.account_id, workspace_id)
+            
+            # 3. Create CapEx document templates
+            await self._create_capex_document_templates(workspace_id)
+            
+            # 4. Set up CapEx approval matrices
+            await self._setup_capex_approval_matrix(workspace_id)
+            
+            logger.info(f"Successfully set up CapEx IQ for workspace {workspace_id}")
+            
+        except Exception as e:
+            logger.error(f"Failed to set up CapEx IQ for workspace {workspace_id}: {e}", exc_info=True)
+            # Don't fail workspace creation if CapEx setup fails
+            # This allows workspace to be created and CapEx to be set up later
     
     async def _setup_field_iq(self, workspace_id: UUID) -> None:
         """Set up Field IQ module."""
@@ -873,6 +922,384 @@ class WorkspaceService(BaseService):
         """Set up Safety IQ module."""
         # TODO: Create safety checklists, incident templates, etc.
         logger.info(f"Setting up Safety IQ for workspace {workspace_id}")
+    
+    # ========================================================================
+    # CapEx IQ Helper Methods
+    # ========================================================================
+    
+    async def _create_capex_workflow_templates(self, account_id: UUID, workspace_id: UUID) -> None:
+        """Create CapEx workflow templates."""
+        from core_platform.entities.workflow.workflow_template import WorkflowTemplate
+        from flow.flows.finance.capex.standard_workflow_builder import StandardCapExWorkflowBuilder
+        from flow.flows.finance.capex.capex_default_builder import CapExDefaultBuilder
+        
+        templates = [
+            {
+                "slug": "capex-standard-approval",
+                "name": "Standard CapEx Approval",
+                "description": "Standard CapEx approval workflow with hierarchical approvals based on amount",
+                "domain": "finance",
+                "category": "capex",
+                "workflow_type": "approval",
+                "schema": StandardCapExWorkflowBuilder.build_standard_workflow(account_id),
+                "is_published": True
+            },
+            {
+                "slug": "capex-default-approval",
+                "name": "Default CapEx Approval",
+                "description": "Default CapEx approval workflow with comprehensive checks",
+                "domain": "finance",
+                "category": "capex",
+                "workflow_type": "approval",
+                "schema": CapExDefaultBuilder.build_default_workflow(account_id),
+                "is_published": True
+            },
+            {
+                "slug": "capex-standard-approval",
+                "name": "Standard CapEx Approval",
+                "description": "Clean hierarchical approval workflow for CapEx proposals",
+                "domain": "finance",
+                "category": "capex",
+                "workflow_type": "approval",
+                "schema": StandardCapExWorkflowBuilder.build_standard_workflow(account_id),
+                "is_published": True
+            }
+        ]
+        
+        for template_data in templates:
+            try:
+                template = WorkflowTemplate(
+                    account_id=account_id,
+                    **template_data
+                )
+                self.session.add(template)
+                logger.info(f"Created CapEx workflow template: {template_data['name']}")
+            except Exception as e:
+                logger.error(f"Failed to create template {template_data['name']}: {e}")
+    
+    async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
+        """Create default CapEx workflow definitions for the workspace."""
+        from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
+        
+        # Create a default standard approval workflow definition
+        try:
+            workflow_def = WorkflowDefinition(
+                account_id=account_id,
+                workspace_id=workspace_id,
+                name="Default CapEx Approval Workflow",
+                description="Default workflow for CapEx proposal approvals",
+                workflow_type="approval",
+                is_active=True,
+                configuration={
+                    "auto_assign": True,
+                    "allow_delegation": True,
+                    "require_comments": True,
+                    "notification_enabled": True
+                }
+            )
+            self.session.add(workflow_def)
+            logger.info(f"Created default CapEx workflow definition for workspace {workspace_id}")
+        except Exception as e:
+            logger.error(f"Failed to create workflow definition: {e}")
+    
+    async def _create_capex_document_templates(self, workspace_id: UUID) -> None:
+        """Create CapEx document templates."""
+        # TODO: Implement document template creation
+        # This would create:
+        # - CapEx proposal form template
+        # - Budget justification template
+        # - ROI calculation template
+        # - Vendor comparison template
+        logger.debug(f"Creating CapEx document templates for workspace {workspace_id}")
+    
+    async def _setup_capex_approval_matrix(self, workspace_id: UUID) -> None:
+        """
+        Set up CapEx approval matrix with roles and thresholds.
+        
+        Creates:
+        1. Approval roles (GM, VP, EVP, Deputy CEO, CEO)
+        2. CapEx-specific permissions
+        3. Approval threshold configurations
+        4. Role-to-threshold mappings
+        """
+        logger.info(f"Setting up CapEx approval matrix for workspace {workspace_id}")
+        
+        try:
+            # Get workspace for account_id
+            workspace_repo = WorkspaceRepository(self.session)
+            workspace = await workspace_repo.get_by_id(workspace_id)
+            if not workspace:
+                logger.error(f"Workspace {workspace_id} not found for approval matrix setup")
+                return
+            
+            account_id = workspace.account_id
+            
+            # 1. Create CapEx approval roles
+            await self._create_capex_approval_roles(account_id)
+            
+            # 2. Create CapEx approval permissions
+            await self._create_capex_approval_permissions(account_id)
+            
+            # 3. Assign permissions to roles
+            await self._assign_capex_permissions_to_roles(account_id)
+            
+            # 4. Create approval threshold configurations
+            await self._create_approval_thresholds(account_id, workspace_id)
+            
+            logger.info(f"Successfully set up CapEx approval matrix for workspace {workspace_id}")
+            
+        except Exception as e:
+            logger.error(f"Failed to set up approval matrix: {e}", exc_info=True)
+    
+    async def _create_capex_approval_roles(self, account_id: UUID) -> None:
+        """Create CapEx approval roles."""
+        from core_platform.entities.core.rbac import Role
+        from core_platform.repositories.core.role import RoleRepository
+        
+        role_repo = RoleRepository(self.session)
+        
+        roles_to_create = [
+            {
+                "slug": "gm",
+                "name": "General Manager",
+                "description": "General Manager - CapEx approver for amounts up to 5L"
+            },
+            {
+                "slug": "vp",
+                "name": "Vice President",
+                "description": "Vice President - CapEx approver for amounts 5L-10L"
+            },
+            {
+                "slug": "evp",
+                "name": "Executive VP",
+                "description": "Executive Vice President - CapEx approver for amounts 10L-15L"
+            },
+            {
+                "slug": "deputy-ceo",
+                "name": "Deputy CEO",
+                "description": "Deputy CEO - CapEx approver for amounts 15L-20L"
+            },
+            {
+                "slug": "ceo",
+                "name": "CEO",
+                "description": "Chief Executive Officer - CapEx approver for amounts above 20L"
+            }
+        ]
+        
+        for role_data in roles_to_create:
+            try:
+                # Check if role already exists
+                existing_role = await role_repo.get_by_slug(account_id, role_data["slug"])
+                if not existing_role:
+                    role = Role(
+                        account_id=account_id,
+                        slug=role_data["slug"],
+                        name=role_data["name"],
+                        description=role_data["description"],
+                        is_system=False
+                    )
+                    self.session.add(role)
+                    logger.info(f"Created CapEx approval role: {role_data['name']}")
+                else:
+                    logger.debug(f"Role already exists: {role_data['name']}")
+            except Exception as e:
+                logger.error(f"Failed to create role {role_data['name']}: {e}")
+    
+    async def _create_capex_approval_permissions(self, account_id: UUID) -> None:
+        """Create CapEx approval permissions."""
+        from core_platform.entities.core.rbac import Permission
+        from core_platform.repositories.core.permission import PermissionRepository
+        
+        permission_repo = PermissionRepository(self.session)
+        
+        permissions_to_create = [
+            {
+                "key": "capex.approve.level1",
+                "description": "Approve CapEx proposals up to 5L (GM level)"
+            },
+            {
+                "key": "capex.approve.level2",
+                "description": "Approve CapEx proposals 5L-10L (VP level)"
+            },
+            {
+                "key": "capex.approve.level3",
+                "description": "Approve CapEx proposals 10L-15L (EVP level)"
+            },
+            {
+                "key": "capex.approve.level4",
+                "description": "Approve CapEx proposals 15L-20L (Deputy CEO level)"
+            },
+            {
+                "key": "capex.approve.level5",
+                "description": "Approve CapEx proposals above 20L (CEO level)"
+            },
+            {
+                "key": "capex.delegate",
+                "description": "Delegate CapEx approval authority"
+            },
+            {
+                "key": "capex.escalate",
+                "description": "Escalate CapEx proposals to higher authority"
+            }
+        ]
+        
+        for perm_data in permissions_to_create:
+            try:
+                # Check if permission already exists
+                existing_perm = await permission_repo.get_by_key(account_id, perm_data["key"])
+                if not existing_perm:
+                    permission = Permission(
+                        account_id=account_id,
+                        key=perm_data["key"],
+                        description=perm_data["description"]
+                    )
+                    self.session.add(permission)
+                    logger.info(f"Created CapEx permission: {perm_data['key']}")
+                else:
+                    logger.debug(f"Permission already exists: {perm_data['key']}")
+            except Exception as e:
+                logger.error(f"Failed to create permission {perm_data['key']}: {e}")
+    
+    async def _assign_capex_permissions_to_roles(self, account_id: UUID) -> None:
+        """Assign CapEx permissions to approval roles."""
+        from core_platform.entities.core.rbac import RolePermission
+        from core_platform.repositories.core.role import RoleRepository
+        from core_platform.repositories.core.permission import PermissionRepository
+        
+        role_repo = RoleRepository(self.session)
+        permission_repo = PermissionRepository(self.session)
+        
+        # Define role-permission mappings
+        role_permission_mappings = [
+            # GM gets level 1 approval and delegation
+            ("gm", ["capex.approve.level1", "capex.delegate"]),
+            # VP gets level 1-2 approval, delegation, and escalation
+            ("vp", ["capex.approve.level1", "capex.approve.level2", "capex.delegate", "capex.escalate"]),
+            # EVP gets level 1-3 approval, delegation, and escalation
+            ("evp", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3", 
+                    "capex.delegate", "capex.escalate"]),
+            # Deputy CEO gets level 1-4 approval, delegation, and escalation
+            ("deputy-ceo", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
+                           "capex.approve.level4", "capex.delegate", "capex.escalate"]),
+            # CEO gets all levels
+            ("ceo", ["capex.approve.level1", "capex.approve.level2", "capex.approve.level3",
+                    "capex.approve.level4", "capex.approve.level5", "capex.delegate", "capex.escalate"])
+        ]
+        
+        for role_slug, permission_keys in role_permission_mappings:
+            try:
+                role = await role_repo.get_by_slug(account_id, role_slug)
+                if role:
+                    for perm_key in permission_keys:
+                        permission = await permission_repo.get_by_key(account_id, perm_key)
+                        if permission:
+                            # Check if assignment already exists
+                            from sqlalchemy import select, text
+                            stmt = text(
+                                "SELECT 1 FROM role_permissions WHERE role_id = :role_id AND permission_id = :perm_id"
+                            )
+                            result = await self.session.execute(
+                                stmt, {"role_id": str(role.id), "perm_id": str(permission.id)}
+                            )
+                            if not result.scalar():
+                                role_permission = RolePermission(
+                                    role_id=role.id,
+                                    permission_id=permission.id
+                                )
+                                self.session.add(role_permission)
+                                logger.debug(f"Assigned {perm_key} to {role_slug}")
+                else:
+                    logger.warning(f"Role not found: {role_slug}")
+            except Exception as e:
+                logger.error(f"Failed to assign permissions to {role_slug}: {e}")
+    
+    async def _create_approval_thresholds(self, account_id: UUID, workspace_id: UUID) -> None:
+        """Create CapEx approval threshold configurations."""
+        from core_platform.entities.finance.capex.approval_threshold import ApprovalThreshold
+        
+        thresholds = [
+            {
+                "workspace_id": workspace_id,
+                "min_amount": 0,
+                "max_amount": 500000,  # 5L in paise (smallest currency unit)
+                "approval_role": "gm",
+                "approval_level": 1,
+                "name": "GM Approval",
+                "is_active": True,
+                "description": "General Manager approval for amounts up to 5L"
+            },
+            {
+                "workspace_id": workspace_id,
+                "min_amount": 500001,
+                "max_amount": 1000000,  # 10L
+                "approval_role": "vp",
+                "approval_level": 2,
+                "name": "VP Approval",
+                "is_active": True,
+                "description": "VP approval for amounts 5L-10L"
+            },
+            {
+                "workspace_id": workspace_id,
+                "min_amount": 1000001,
+                "max_amount": 1500000,  # 15L
+                "approval_role": "evp",
+                "approval_level": 3,
+                "name": "EVP Approval",
+                "is_active": True,
+                "description": "EVP approval for amounts 10L-15L"
+            },
+            {
+                "workspace_id": workspace_id,
+                "min_amount": 1500001,
+                "max_amount": 2000000,  # 20L
+                "approval_role": "deputy-ceo",
+                "approval_level": 4,
+                "name": "Deputy CEO Approval",
+                "is_active": True,
+                "description": "Deputy CEO approval for amounts 15L-20L"
+            },
+            {
+                "workspace_id": workspace_id,
+                "min_amount": 2000001,
+                "max_amount": None,  # No upper limit
+                "approval_role": "ceo",
+                "approval_level": 5,
+                "name": "CEO Approval",
+                "is_active": True,
+                "description": "CEO approval for amounts above 20L"
+            }
+        ]
+        
+        for threshold_data in thresholds:
+            try:
+                threshold = ApprovalThreshold(
+                    account_id=account_id,
+                    **threshold_data
+                )
+                self.session.add(threshold)
+                logger.info(f"Created approval threshold: {threshold_data['name']}")
+            except Exception as e:
+                logger.error(f"Failed to create threshold {threshold_data['name']}: {e}")
+    
+    async def _setup_audit_iq(self, workspace_id: UUID) -> None:
+        """Set up Audit IQ module."""
+        # TODO: Create audit templates, compliance checklists, etc.
+        logger.info(f"Setting up Audit IQ for workspace {workspace_id}")
+    
+    async def _setup_resource_iq(self, workspace_id: UUID) -> None:
+        """Set up Resource IQ module."""
+        # TODO: Create resource allocation templates, capacity planning, etc.
+        logger.info(f"Setting up Resource IQ for workspace {workspace_id}")
+    
+    async def _setup_finops_iq(self, workspace_id: UUID) -> None:
+        """Set up FinOps IQ module."""
+        # TODO: Create financial operations templates, cost tracking, etc.
+        logger.info(f"Setting up FinOps IQ for workspace {workspace_id}")
+    
+    async def _setup_compliance_iq(self, workspace_id: UUID) -> None:
+        """Set up Compliance IQ module."""
+        # TODO: Create compliance templates, regulatory tracking, etc.
+        logger.info(f"Setting up Compliance IQ for workspace {workspace_id}")
     
     # ========================================================================
     # Metadata Operations

@@ -21,12 +21,17 @@ from api_gateway.contracts.v1.core.workspace import (
     WorkspaceUpdateRequest,
     WorkspaceMemberAddRequest,
     WorkspaceMemberUpdateRequest,
-    IQModule,
     IQModuleMetadata,
     WorkspaceMetadataResponse
 )
 from core_platform.services.core.workspace_service import WorkspaceService
+from core_platform.exceptions.business import (
+    ValidationException,
+    DuplicateResourceException
+)
+from core_platform.utils.logging import get_logger
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 
@@ -244,31 +249,48 @@ async def create_workspace(
     
     handler = ServiceHandler(session, current_user)
     
-    # Extract only the fields supported by the create_workspace method
-    workspace_data = {
-        "account_id": current_user.account_id,
-        "name": request_data.name,
-        "slug": request_data.slug,
-        "description": request_data.description,
-        "is_default": request_data.is_default
-    }
-    
-    # Add IQ modules if provided
-    if request_data.iq_modules:
-        # Convert enum values to strings
-        workspace_data["iq_modules"] = [module.value for module in request_data.iq_modules]
-    
-    # Execute service (services manage their own transactions)
-    workspace = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="create_workspace",
-        **workspace_data
-    )
-    
-    return handler.success_response(
-        data=transform_workspace_detail_to_response(workspace),
-        message="Workspace created successfully"
-    )
+    try:
+        # Prepare workspace data with clean structure
+        workspace_data = {
+            "account_id": current_user.account_id,
+            "name": request_data.name,
+            "slug": request_data.slug,
+            "description": request_data.description,
+            "is_default": request_data.is_default,
+            "settings": request_data.settings.model_dump() if request_data.settings else None
+        }
+        
+        # Execute service (services manage their own transactions)
+        workspace = await handler.execute_service(
+            service_class=WorkspaceService,
+            method_name="create_workspace",
+            **workspace_data
+        )
+        
+        return handler.success_response(
+            data=transform_workspace_detail_to_response(workspace),
+            message="Workspace created successfully"
+        )
+        
+    except ValidationException as e:
+        logger.warning(f"Validation error creating workspace: {e}")
+        return handler.validation_error(str(e))
+        
+    except DuplicateResourceException as e:
+        logger.warning(f"Duplicate workspace: {e}")
+        return handler.error_response(
+            message=str(e),
+            code="DUPLICATE_WORKSPACE",
+            status_code=409
+        )
+        
+    except Exception as e:
+        logger.error(f"Unexpected error creating workspace: {e}", exc_info=True)
+        return handler.error_response(
+            message="Failed to create workspace",
+            code="WORKSPACE_CREATE_ERROR",
+            status_code=500
+        )
 
 
 # ============================================================================

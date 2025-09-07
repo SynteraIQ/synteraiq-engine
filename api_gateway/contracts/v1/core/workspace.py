@@ -8,20 +8,9 @@ from typing import Optional, Dict, Any, List
 from uuid import UUID
 from pydantic import BaseModel, Field, validator
 import re
-from enum import Enum
 
-
-class IQModule(str, Enum):
-    """Available IQ modules for SynteraIQ platform"""
-    KNOWLEDGE_IQ = "knowledge_iq"
-    FIELD_IQ = "field_iq"
-    CAPEX_IQ = "capex_iq"
-    SAFETY_IQ = "safety_iq"
-    WORKFLOW_IQ = "workflow_iq"
-    AUDIT_IQ = "audit_iq"
-    RESOURCE_IQ = "resource_iq"
-    FINOPS_IQ = "finops_iq"
-    COMPLIANCE_IQ = "compliance_iq"
+# Import common settings
+from api_gateway.contracts.v1.common.settings import WorkspaceSettings
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -31,8 +20,7 @@ class WorkspaceCreateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     is_default: bool = Field(default=False, description="Set as default workspace")
-    settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Workspace settings")
-    iq_modules: Optional[List[IQModule]] = Field(default_factory=list, description="IQ modules to enable for this workspace")
+    settings: Optional[WorkspaceSettings] = Field(default_factory=WorkspaceSettings, description="Workspace settings")
     
     @validator('slug')
     def validate_slug(cls, v) -> Any:

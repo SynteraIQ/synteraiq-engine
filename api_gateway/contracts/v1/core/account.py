@@ -15,6 +15,7 @@ import re
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..base import BaseRequest, BaseResponse
+from api_gateway.contracts.v1.common.settings import AccountSettings
 
 
 class AccountResponse(BaseModel):
@@ -46,6 +47,12 @@ class CreateAccountRequest(BaseRequest):
     # Account info
     account_name: str = Field(..., min_length=1, max_length=255)
     account_slug: str = Field(..., min_length=2, max_length=50, pattern="^[a-z0-9-]+$")
+    
+    # Account Settings
+    settings: Optional[AccountSettings] = Field(
+        default_factory=AccountSettings,
+        description="Account settings including features and IQ modules"
+    )
 
     # Admin user
     admin_email: str = Field(..., description="Admin user email")
@@ -78,9 +85,10 @@ class GetAccountResponse(BaseResponse):
 
 
 class UpdateAccountRequest(BaseRequest):
-    """Update account basics."""
+    """Update account details."""
     name: Optional[str] = Field(None, min_length=1, max_length=255)
-    # Keep it simple for MVP - just name change allowed
+    description: Optional[str] = Field(None, max_length=500)
+    settings: Optional[AccountSettings] = Field(None, description="Updated account settings")
 
 
 # ==================== Account Signup Contracts ====================
@@ -169,12 +177,11 @@ class AccountSignupRequest(BaseModel):
         example="enterprise"
     )
     
-    # Regional settings (optional - auto-detected from email domain)
-    # .in domains -> India defaults, others -> USA defaults
-    country: Optional[str] = Field(None, description="Country code (ISO 3166-1 alpha-3). Auto-detected: .in->IND, others->USA", example="USA")
-    currency: Optional[str] = Field(None, description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD", example="USD") 
-    timezone: Optional[str] = Field(None, description="Timezone. Auto-detected: .in->Asia/Kolkata, others->America/New_York", example="America/New_York")
-    language: Optional[str] = Field(None, description="Language code. Auto-detected: .in->en-IN, others->en-US", example="en-US")
+    # Account Settings - comprehensive configuration
+    settings: Optional[AccountSettings] = Field(
+        default_factory=AccountSettings,
+        description="Account settings including features, IQ modules, and regional configuration"
+    )
 
     @field_validator('company_slug')
     @classmethod
