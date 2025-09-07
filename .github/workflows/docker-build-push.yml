@@ -116,6 +116,35 @@ jobs:
           echo "SSH Key present: ${{ secrets.SSH_PRIVATE_KEY != '' }}"
           echo "SSH Key length: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | wc -c)"
           echo "SSH Key starts with: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | head -1)"
+          echo "SSH Key ends with: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | tail -1)"
+          echo "============================="
+
+      # ---- Test SSH connection manually ----
+      - name: Test SSH connection with different methods
+        run: |
+          echo "=== Testing SSH Connection ==="
+          
+          # Save the key to a file
+          echo '${{ secrets.SSH_PRIVATE_KEY }}' > /tmp/ssh_key
+          chmod 600 /tmp/ssh_key
+          
+          # Test with different usernames
+          echo "Testing connection to ${{ secrets.DOCKER_SSH_HOST }}..."
+          
+          # Test 1: Original username
+          echo "Test 1: ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ${{ secrets.DOCKER_SSH_USER }}@${{ secrets.DOCKER_SSH_HOST }} 'echo Connected as ${{ secrets.DOCKER_SSH_USER }}'"
+          timeout 10 ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ${{ secrets.DOCKER_SSH_USER }}@${{ secrets.DOCKER_SSH_HOST }} 'echo "Connected as ${{ secrets.DOCKER_SSH_USER }}"' || echo "Failed with ${{ secrets.DOCKER_SSH_USER }}"
+          
+          # Test 2: root user
+          echo "Test 2: ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key root@${{ secrets.DOCKER_SSH_HOST }} 'echo Connected as root'"
+          timeout 10 ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key root@${{ secrets.DOCKER_SSH_HOST }} 'echo "Connected as root"' || echo "Failed with root"
+          
+          # Test 3: ubuntu user
+          echo "Test 3: ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ubuntu@${{ secrets.DOCKER_SSH_HOST }} 'echo Connected as ubuntu'"
+          timeout 10 ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ubuntu@${{ secrets.DOCKER_SSH_HOST }} 'echo "Connected as ubuntu"' || echo "Failed with ubuntu"
+          
+          # Cleanup
+          rm -f /tmp/ssh_key
           echo "============================="
 
       # ---- Deploy directly from GHCR on the droplet ----
