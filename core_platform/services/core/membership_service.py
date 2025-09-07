@@ -154,11 +154,7 @@ class MembershipService(BaseService):
                     
                     # Add to default workspace if requested
                     if auto_add_to_default_workspace:
-                        workspace_repo = WorkspaceRepository(
-                            self.session,
-                            current_user_id=self.current_user_id,
-                            request_id=self.request_id
-                        )
+                        workspace_repo = WorkspaceRepository(self.session)
                         
                         # Get default workspace (usually named "default" or first workspace)
                         workspaces = await workspace_repo.list_by_account(
@@ -396,23 +392,15 @@ class MembershipService(BaseService):
         with self.log_context:
             logger.info(f"Adding user {user_id} to workspace {workspace_id} as {role}")
             
-            async with DatabaseContext(self.session) as db_session:
+            async with TransactionManager(self.session).transaction("add_workspace_member"):
                 # Verify workspace exists
-                workspace_repo = WorkspaceRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                workspace_repo = WorkspaceRepository(self.session)
                 workspace = await workspace_repo.get_by_id(workspace_id)
                 if not workspace:
                     raise ResourceNotFoundException(f"Workspace {workspace_id} not found")
                 
                 # Verify user exists and belongs to the same account
-                user_repo = UserRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                user_repo = UserRepository(self.session)
                 user = await user_repo.get_by_id(user_id)
                 if not user:
                     raise ResourceNotFoundException(f"User {user_id} not found")
@@ -423,11 +411,7 @@ class MembershipService(BaseService):
                     )
                 
                 # Add membership
-                membership_repo = WorkspaceMembershipRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                membership_repo = WorkspaceMembershipRepository(self.session)
                 
                 try:
                     membership = await membership_repo.add_member(
@@ -438,7 +422,7 @@ class MembershipService(BaseService):
                         added_by=self.current_user_id
                     )
                     
-                    await db_session.commit()
+                    await self.session.commit()
                     
                     logger.info(
                         f"User added to workspace successfully",
