@@ -1,0 +1,147 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15
+    container_name: temporal-postgres
+    environment:
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_USER: temporal
+      POSTGRES_DB: temporal
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - synteraiq
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U temporal" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  temporal:
+    image: temporalio/auto-setup:1.22.4
+    container_name: temporal-server
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DB=postgresql
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=temporal
+      - POSTGRES_SEEDS=postgres
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
+    ports:
+      - "7233:7233"
+    volumes:
+      - ./dynamicconfig:/etc/temporal/config/dynamicconfig
+    networks:
+      - synteraiq
+    healthcheck:
+      test: [ "CMD", "tctl", "--address", "temporal:7233", "workflow", "list" ]
+      interval: 30s
+      timeout: 10s
+
+  # Temporal Web UI
+  temporal-web:
+    image: temporalio/web:1.15.0
+    container_name: temporal-web
+    environment:
+      - TEMPORAL_GRPC_ENDPOINT=temporal:7233
+      - TEMPORAL_PERMIT_WRITE_API=true
+      - TEMPORAL_ADDRESS=temporal:7233
+    ports:
+      - "8233:8088"
+    depends_on:
+      - temporal
+    networks:
+      - synteraiq
+    restart: unless-stopped
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: synteraiq-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - synteraiq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    command: redis-server --appendonly yes --maxmemory 1gb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-redis123}
+
+  engineapi:
+    # image: ghcr.io/synteraiq/web:1.15.0
+    image: ghcr.io/synteraiq/engine:main-9aa6606
+
+    container_name: synteraiq_engine
+    ports:
+      - "5001:5001"
+    depends_on:
+      - postgres
+      - temporal
+      - redis
+    environment:
+      # Match .env.example database environment variables
+      DATABASE_URL: "postgresql://doadmin:AVNS_RJRjCH417ECStWM32Fq@db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com:25060/defaultdb"
+      DB_HOST: "db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com"
+      DB_PORT: 25060
+      DB_USER: doadmin
+      OPENAI_API_KEY: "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"
+      DB_PASSWORD: AVNS_RJRjCH417ECStWM32Fq
+      DB_NAME: defaultdb
+      # SSL Configuration for cloud database
+      # DB_SSL_MODE: require
+      # Redis Configuration
+      REDIS_URL: "rediss://default:AVNS_F3hgW8nfH6AINOe0SxJ@db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com:25061"
+      REDIS_HOST: db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com
+      REDIS_PORT: 25061
+      REDIS_PASSWORD: AVNS_F3hgW8nfH6AINOe0SxJ
+      # Application Configuration
+      #RUN_MIGRATIONS: true
+      #INIT_TEST_DATA: true
+      TEMPORAL_HOST: temporal:7233
+      #CACHE_ENABLED: true
+    networks:
+      - synteraiq
+
+  # Temporal Worker
+  temporal-worker:
+    image: ghcr.io/synteraiq/worker:1.0.0
+    container_name: synteraiq-temporal-worker
+    environment:
+      - API_HOST=engineapi:5001
+      - TEMPORAL_HOST=temporal:7233
+    depends_on:
+      - temporal
+    networks:
+      - synteraiq
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "ps", "aux", "|", "grep", "main" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+  temporal_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  synteraiq:
+    driver: bridge
+    name: synteraiq_network
