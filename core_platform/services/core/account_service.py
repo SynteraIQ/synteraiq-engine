@@ -136,7 +136,8 @@ class AccountService(BaseService):
             fn = first_name or email.split("@")[0]
             ln = last_name or ""
             
-            user = await user_service.create_user(
+            # create_user returns a tuple of (user, temp_password)
+            user, _ = await user_service.create_user(
                 self.session,
                 email=email.lower(),
                 first_name=fn,
@@ -149,13 +150,73 @@ class AccountService(BaseService):
 
             # Use MembershipService for account membership
             membership_service = MembershipService(self.session)
-            await membership_service.create_account_membership(
+            await membership_service.add_account_member(
                 account_id=account.id,
                 user_id=user.id,
                 role="owner",
-                status=MEMBERSHIP_STATUS_ACTIVE,
-                attributes={"created_during": "minimal_signup"}
+                permissions=None,
+                auto_add_to_default_workspace=True
             )
+            
+            # Create and assign account-admin role
+            from core_platform.services.core.role_service import RoleService
+            from core_platform.services.core.user_role_service import UserRoleService
+            
+            role_service = RoleService(self.session)
+            user_role_service = UserRoleService(self.session)
+            
+            # Create account-admin role if it doesn't exist
+            admin_role = None
+            try:
+                admin_role = await role_service.create_role(
+                    account_id=account.id,
+                    name="Account Admin",
+                    slug="account-admin",
+                    description="Account-level administration"
+                )
+                logger.info(f"Created account-admin role for account {account.id}")
+            except Exception:
+                # Role might already exist, try to get it
+                from core_platform.repositories.core.role import RoleRepository
+                role_repo = RoleRepository(self.session)
+                admin_role = await role_repo.get_by_slug(account.id, "account-admin")
+                logger.debug(f"account-admin role already exists for account {account.id}")
+            
+            # Assign workspace.create permission to the role
+            if admin_role:
+                from core_platform.services.core.permission_service import PermissionService
+                permission_service = PermissionService(self.session)
+                
+                # Create workspace permissions
+                workspace_permissions = [
+                    {"key": "workspace.create", "description": "Create new workspaces"},
+                    {"key": "workspace.read", "description": "View workspace details"},
+                    {"key": "workspace.update", "description": "Update workspace information"},
+                    {"key": "workspace.delete", "description": "Delete workspaces"},
+                ]
+                
+                for perm_data in workspace_permissions:
+                    try:
+                        permission = await permission_service.create_permission(
+                            account_id=account.id,
+                            key=perm_data["key"],
+                            description=perm_data["description"]
+                        )
+                        await role_service.assign_permission(admin_role.id, permission.id)
+                        logger.debug(f"Assigned permission {perm_data['key']} to account-admin role")
+                    except Exception as e:
+                        logger.debug(f"Could not assign permission {perm_data['key']}: {e}")
+                
+                # Assign the role to the user
+                try:
+                    await user_role_service.assign_role(
+                        user_id=user.id,
+                        role_id=admin_role.id,
+                        account_id=account.id
+                    )
+                    logger.info(f"Assigned account-admin role to user {user.id}")
+                except Exception as e:
+                    logger.error(f"Failed to assign account-admin role: {e}")
 
             await self.session.commit()
 
