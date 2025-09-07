@@ -47,7 +47,7 @@ async def public_signup(
     # For public endpoints, we don't use ServiceHandler since it requires a CurrentUser
     # Instead, call the service directly
     service = AccountService(session)
-    
+
     try:
         result = await service.create_account_minimal(
             email=payload.email,
@@ -60,7 +60,7 @@ async def public_signup(
             language=payload.language,
         )
         data = AccountMapper.to_signup_min_response(result)
-        
+
         # Return success response directly
         return {
             "success": True,
@@ -89,7 +89,7 @@ async def complete_setup(
     handler = ServiceHandler(session, current_user)
     result = await handler.execute_service(
         AccountService,
-        "complete_account_setup",
+        "setup_account_with_workspace",
         account_id=current_user.account_id,
         user_id=current_user.id,
         workspace_name=payload.workspace_name,
@@ -101,7 +101,7 @@ async def complete_setup(
     # Include top-level progress for convenience
     if "progress" in result:
         data["progress"] = result["progress"]
-    
+
     # Return SetupResponse object directly
     return SetupResponse(
         success=True,
@@ -241,7 +241,7 @@ async def list_accounts(
     # Simple response following projects pattern
     total_count = len(accounts)
     total_pages = 1 if total_count == 0 else ((total_count - 1) // page_size + 1)
-    
+
     return handler.success_response(
         data={
             "items": [AccountMapper.to_response_dict(account) for account in accounts],
@@ -289,47 +289,3 @@ async def get_account(
     )
 
 
-# ============================================================================
-# Reset System (Development Only)
-# ============================================================================
-@router.post("/dev/reset")
-async def reset_system(
-    confirm_reset: bool = Body(..., description="Confirmation flag - must be true", embed=True),
-    session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
-    """Reset database to clean state - DEVELOPMENT ONLY."""
-
-    # Check if development mode
-    import os
-    if os.getenv("ENVIRONMENT", "production").lower() not in ["development", "dev", "local"]:
-        from fastapi import HTTPException
-        raise HTTPException(
-            status_code=403,
-            detail="Reset endpoint only available in development environment"
-        )
-
-    # Create temporary handler for reset endpoint
-    from api_gateway.dependencies.auth import CurrentUser
-    temp_user = CurrentUser(id=None, account_id=None, workspace_id=None)
-    handler = ServiceHandler(session, temp_user)
-    service = AccountService(session)
-
-    # Validate confirmation
-    if not confirm_reset:
-        handler.validation_error("Reset confirmation required", ["confirm_reset: Must be true"])
-
-    try:
-        # Use service to reset system (follows architecture)
-        reset_result = await service.reset_system()
-
-        return handler.success_response(
-            message="Database reset successfully",
-            data=reset_result
-        )
-
-    except Exception as e:
-        handler.error_response(
-            f"Failed to reset database: {str(e)}",
-            "RESET_ERROR",
-            500
-        )

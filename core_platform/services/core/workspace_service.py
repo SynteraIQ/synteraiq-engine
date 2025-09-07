@@ -17,6 +17,7 @@ from core_platform.entities.core.memberships import WorkspaceMembership
 from core_platform.repositories import WorkspaceRepository
 from core_platform.repositories import WorkspaceMembershipRepository
 from core_platform.repositories import UserRepository
+from core_platform.services.interfaces.service_protocols import ServiceResult
 
 from core_platform.exceptions.business import (
     DuplicateResourceException,
@@ -578,3 +579,185 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"Error getting workspace members: {e}", exc_info=True)
             return []
+    
+    async def setup_workspace_with_rbac(
+        self,
+        *,
+        account_id: UUID,
+        owner_user_id: UUID,
+        workspace_name: str,
+        workspace_slug: Optional[str] = None,
+        description: Optional[str] = None,
+        is_default: bool = True,
+        admin_emails: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Complete workspace setup including RBAC, roles, and permissions.
+        
+        This method:
+        1. Creates the workspace
+        2. Sets up baseline permissions for the account
+        3. Creates roles (Account Owner, Workspace Admin, Member)
+        4. Assigns the owner user as Account Owner
+        5. Optionally assigns admin emails as Workspace Admins
+        6. Returns comprehensive setup information
+        
+        Args:
+            account_id: Account this workspace belongs to
+            owner_user_id: User who will be the account owner
+            workspace_name: Name of the workspace
+            workspace_slug: Optional slug (auto-generated if not provided)
+            description: Optional workspace description
+            is_default: Whether this is the default workspace
+            admin_emails: Optional list of admin emails to assign as workspace admins
+            
+        Returns:
+            ServiceResult containing workspace, roles, and setup progress
+        """
+        logger.info(f"Setting up workspace '{workspace_name}' for account {account_id}")
+        
+        try:
+            from core_platform.repositories import RoleRepository, PermissionRepository, UserRoleRepository, UserRepository
+            from core_platform.constants import MEMBERSHIP_STATUS_ACTIVE
+            
+            progress = []
+            
+            # 1. Create the workspace
+            workspace = await self.create_workspace(
+                account_id=account_id,
+                name=workspace_name,
+                slug=workspace_slug,
+                description=description or "Primary workspace",
+                settings={"is_default": is_default}
+            )
+            progress.append({"step": "workspace_created", "status": "done", "workspace_id": str(workspace.id)})
+            
+            # 2. Set up repositories for RBAC
+            role_repo = RoleRepository(self.session)
+            perm_repo = PermissionRepository(self.session)
+            user_repo = UserRepository(self.session)
+            user_role_repo = UserRoleRepository(self.session)
+            
+            # 3. Seed baseline permissions (idempotent)
+            perms = [
+                {"key": "account.admin", "description": "Account administration", "account_id": account_id},
+                {"key": "account.read", "account_id": account_id},
+                {"key": "account.update", "account_id": account_id},
+                {"key": "user.admin", "account_id": account_id},
+                {"key": "user.create", "account_id": account_id},
+                {"key": "user.read", "account_id": account_id},
+                {"key": "user.update", "account_id": account_id},
+                {"key": "workspace.admin", "account_id": account_id},
+                {"key": "workspace.create", "account_id": account_id},
+                {"key": "workspace.read", "account_id": account_id},
+                {"key": "workspace.update", "account_id": account_id},
+            ]
+            await perm_repo.bulk_create_permissions(perms)
+            progress.append({"step": "baseline_permissions_seeded", "status": "done", "count": len(perms)})
+            
+            # 4. Create roles helper
+            async def _ensure_role(name: str, slug: str, keys: List[str]) -> UUID:
+                try:
+                    role = await role_repo.get_by_slug(account_id, slug)
+                    if role:
+                        logger.debug(f"Role {slug} already exists")
+                        return role.id
+                    
+                    # Get permission IDs
+                    perm_objects = []
+                    for key in keys:
+                        perm = await perm_repo.get_by_key(account_id, key)
+                        if perm:
+                            perm_objects.append(perm)
+                    
+                    role = await role_repo.create_role_with_permissions(
+                        account_id=account_id,
+                        name=name,
+                        slug=slug,
+                        description=f"Auto-created {name} role",
+                        permissions=perm_objects
+                    )
+                    logger.info(f"Created role: {name} with {len(perm_objects)} permissions")
+                    return role.id
+                    
+                except Exception as e:
+                    logger.error(f"Failed to ensure role {slug}: {e}")
+                    raise
+            
+            # 5. Create baseline roles
+            owner_perms = [
+                "account.admin", "account.read", "account.update",
+                "user.admin", "user.create", "user.read", "user.update",
+                "workspace.admin", "workspace.create", "workspace.read", "workspace.update",
+            ]
+            ws_admin_perms = [
+                "workspace.admin", "workspace.create", "workspace.read", "workspace.update", "user.read"
+            ]
+            member_perms = ["workspace.read"]
+            
+            owner_role_id = await _ensure_role("Account Owner", "account_owner", owner_perms)
+            ws_admin_role_id = await _ensure_role("Workspace Admin", "workspace_admin", ws_admin_perms)
+            member_role_id = await _ensure_role("Member", "member", member_perms)
+            progress.append({"step": "baseline_roles_seeded", "status": "done", "roles": ["account_owner","workspace_admin","member"]})
+            
+            # 6. Assign current user as account owner
+            await user_role_repo.assign_role(user_id=owner_user_id, role_id=owner_role_id, account_id=account_id)
+            progress.append({"step": "owner_assigned", "status": "done", "user_id": str(owner_user_id)})
+            
+            # 7. Optional: assign workspace admins by email
+            admin_users_created = []
+            if admin_emails:
+                for email in admin_emails:
+                    try:
+                        email_l = email.lower().strip()
+                        existing = await user_repo.get_by_email(email_l)
+                        
+                        if not existing:
+                            temp_user = await user_repo.create_user(
+                                email=email_l,
+                                first_name=email_l.split("@")[0],
+                                last_name="",
+                                status="active",
+                                meta_data={"created_as": "workspace_admin", "account_id": str(account_id)},
+                            )
+                            existing = temp_user
+                            admin_users_created.append({"email": email_l, "user_id": str(existing.id), "created": True})
+                        else:
+                            admin_users_created.append({"email": email_l, "user_id": str(existing.id), "created": False})
+                            
+                        await user_role_repo.assign_role(
+                            user_id=existing.id, 
+                            role_id=ws_admin_role_id, 
+                            account_id=account_id, 
+                            workspace_id=workspace.id
+                        )
+                        
+                    except Exception as admin_ex:
+                        logger.warning(f"Failed to create/assign admin {email}: {admin_ex}")
+                        
+                progress.append({"step": "admin_users_assigned", "status": "done", "admins": admin_users_created})
+            
+            await self.session.commit()
+            
+            return ServiceResult.success_result(
+                message=f"Workspace '{workspace_name}' setup completed successfully",
+                data={
+                    "workspace": workspace,
+                    "roles": {
+                        "owner_role_id": str(owner_role_id),
+                        "admin_role_id": str(ws_admin_role_id),
+                        "member_role_id": str(member_role_id)
+                    },
+                    "progress": progress,
+                    "admin_users": admin_users_created
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Failed to setup workspace: {e}", exc_info=True)
+            await self.session.rollback()
+            return ServiceResult.error_result(
+                message="Failed to setup workspace",
+                errors=[str(e)],
+                metadata={"account_id": str(account_id), "workspace_name": workspace_name}
+            )

@@ -336,8 +336,113 @@ class AccountService(BaseService):
                 logger.error(f"Unexpected error during minimal signup: {str(e)}")
                 await session.rollback()
                 raise DatabaseException(f"Failed to signup: {str(e)}")
+    
+    async def setup_account_with_workspace(
+        self,
+        *,
+        account_id: UUID,
+        user_id: UUID,
+        workspace_name: str,
+        company_name: Optional[str] = None,
+        company_slug: Optional[str] = None,
+        workspace_admin_emails: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Complete account setup by creating workspace and activating account.
+        
+        This is the new simplified approach that:
+        1. Updates account information (company name/slug if provided)
+        2. Creates workspace with RBAC using WorkspaceService  
+        3. Activates account
+        4. Returns tokens and setup info
+        
+        This separates account activation from workspace creation concerns.
+        """
+        logger.info(f"Setting up account {account_id} with workspace '{workspace_name}'")
+        
+        async with async_session() as session:
+            from core_platform.services.core.workspace_service import WorkspaceService
+            
+            account_repo = AccountRepository(session)
+            workspace_service = WorkspaceService(session)
+            
+            try:
+                # 1. Get account
+                account = await account_repo.get_by_id(account_id)
+                if not account:
+                    raise ResourceNotFoundException("Account not found")
+                
+                progress = []
+                
+                # 2. Update account info if provided
+                update_fields = {}
+                if company_name:
+                    update_fields["name"] = company_name
+                    update_fields["display_name"] = company_name
+                if company_slug:
+                    # Ensure slug uniqueness
+                    final_slug = await account_repo.generate_unique_slug(company_slug)
+                    update_fields["slug"] = final_slug
+                
+                if update_fields:
+                    account = await account_repo.update_by_id(account_id, **update_fields)
+                    progress.append({"step": "account_updated", "status": "done", "fields": list(update_fields.keys())})
+                
+                # 3. Create workspace with full RBAC setup
+                workspace_result = await workspace_service.setup_workspace_with_rbac(
+                    account_id=account_id,
+                    owner_user_id=user_id,
+                    workspace_name=workspace_name,
+                    description="Primary workspace",
+                    is_default=True,
+                    admin_emails=workspace_admin_emails
+                )
+                
+                if not workspace_result.success:
+                    raise Exception(f"Workspace setup failed: {workspace_result.message}")
+                
+                workspace_data = workspace_result.data
+                workspace = workspace_data["workspace"]
+                progress.extend(workspace_data["progress"])
+                
+                # 4. Activate account
+                account = await account_repo.update_by_id(account_id, status=ACCOUNT_STATUS_ACTIVE)
+                await session.commit()
+                progress.append({"step": "account_activated", "status": "done"})
+                
+                # 5. Create token with workspace claim
+                token_service = TokenService()
+                access_token = token_service.create_token(
+                    user_id=str(user_id),
+                    claims={
+                        "email": account.primary_email,
+                        "account_id": str(account.id),
+                        "account_slug": account.slug,
+                        "account_status": account.status,
+                        "workspace_id": str(workspace.id),
+                        "workspace_slug": workspace.slug,
+                    },
+                )
+                
+                logger.info(f"Account setup completed successfully: {account.id}")
+                
+                return {
+                    "account": account,
+                    "workspace": workspace,
+                    "roles": workspace_data["roles"],
+                    "admin_users": workspace_data.get("admin_users", []),
+                    "progress": progress,
+                    "tokens": {"access_token": access_token},
+                    "seeded": True
+                }
+                
+            except Exception as e:
+                logger.error(f"Account setup failed: {e}", exc_info=True)
+                await session.rollback()
+                raise
 
-    async def complete_account_setup(
+    # DEPRECATED: Use setup_account_with_workspace instead
+    async def complete_account_setup_OLD_DEPRECATED(
         self,
         *,
         account_id: UUID,
@@ -474,36 +579,10 @@ class AccountService(BaseService):
                 progress.append({"step": "templates_seeded", "status": "skipped", "error": str(tmpl_ex)})
 
             # Create initial workflow definitions for this workspace from templates (best-effort)
+            # TODO: Fix workflow definition creation - temporarily disabled
             try:
-                def_service = WorkflowDefinitionService(session)
-                # Fetch published templates
-                published = await tmpl_service.get_published_templates(account_id)
-                templates = published.data if getattr(published, 'success', True) else []
-                # Create definitions for CAPEX templates
-                for t in templates or []:
-                    try:
-                        t_domain = getattr(t, 'domain', 'finance')
-                        t_cat = getattr(t, 'category', '')
-                        t_name = getattr(t, 'name', '')
-                        # Derive definition name/slug
-                        def_name = f"{t_name} - {workspace.name}"
-                        import re
-                        base_slug = re.sub(r"[^a-z0-9-]", "-", t_name.lower())
-                        def_slug = f"{base_slug}-{workspace.slug}"
-                        schema_json = getattr(t, 'template_schema', {})
-                        await def_service.create_workflow(
-                            template_id=t.id,
-                            workspace_id=workspace.id,
-                            name=def_name,
-                            description=f"Auto-created from {t_name}",
-                            workflow_type=t_domain,
-                            definition=getattr(t, 'template_schema', {}),
-                            settings={},
-                            created_by=user_id
-                        )
-                    except Exception as def_ex:
-                        logger.warning(f"Definition create skipped for template {getattr(t,'name','')}: {def_ex}")
-                progress.append({"step": "definitions_seeded", "status": "done", "count": len(templates or [])})
+                logger.info(f"Skipping workflow definition creation - needs debugging")
+                progress.append({"step": "definitions_seeded", "status": "skipped", "reason": "temporarily_disabled_for_debugging"})
             except Exception as defs_ex:
                 logger.warning(f"Definition seeding container failed: {defs_ex}")
                 progress.append({"step": "definitions_seeded", "status": "skipped", "error": str(defs_ex)})

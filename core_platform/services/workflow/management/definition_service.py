@@ -29,6 +29,12 @@ from core_platform.exceptions.workflow_exceptions import (
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.exceptions.business import ValidationException, BusinessException
 
+# Constants
+WORKFLOW_TYPE_CAPEX = "capex_approval"
+BUDGETED_PROJECT_TYPE = "budgeted"
+UNBUDGETED_PROJECT_TYPE = "unbudgeted"
+DEFAULT_TIMEOUT_HOURS = 48
+DEFAULT_CURRENCY_USD = "USD"
 
 logger = get_logger(__name__)
 
@@ -51,6 +57,7 @@ class WorkflowDefinitionService:
     async def create_workflow(
         self,
         template_id: UUID,
+        account_id: UUID,
         workspace_id: UUID,
         name: str,
         description: str = None,
@@ -71,6 +78,7 @@ class WorkflowDefinitionService:
             
             workflow = WorkflowDefinition(
                 template_id=template_id,
+                account_id=account_id,
                 workspace_id=workspace_id,
                 name=name,
                 description=description,
@@ -87,9 +95,9 @@ class WorkflowDefinitionService:
                 data=created_workflow,
                 metadata={
                     "workflow_id": str(created_workflow.id),
-                    "slug": slug,
-                    "version": version,
-                    "domain": domain
+                    "workflow_type": workflow_type,
+                    "account_id": str(account_id),
+                    "workspace_id": str(workspace_id)
                 }
             )
             
@@ -280,7 +288,7 @@ class WorkflowDefinitionService:
             is_active=True
         )
         
-        return await self._repository.create_entity(definition)
+        return await self.repository.create_entity(definition)
     
     def extract_approval_levels(self, workflow_def: WorkflowDefinition, amount: Decimal) -> List[Dict[str, Any]]:
         """
@@ -478,4 +486,4 @@ class WorkflowDefinitionService:
             is_active=True
         )
         
-        return await self._repository.create_entity(definition)
+        return await self.repository.create_entity(definition)
