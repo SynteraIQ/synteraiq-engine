@@ -434,6 +434,28 @@ tasks:
       - ./venv/bin/alembic current
 
   # Testing
+  # Type checking tasks
+  types:
+    desc: "Check types for modified files"
+    cmds:
+      - ./venv/bin/python scripts/check_types.py
+
+  types:all:
+    desc: "Check types for all Python files"
+    cmds:
+      - ./venv/bin/python scripts/check_types.py --all
+
+  types:staged:
+    desc: "Check types for staged files only"
+    cmds:
+      - ./venv/bin/python scripts/check_types.py --staged-only
+
+  types:install:
+    desc: "Install pyright type checker"
+    cmds:
+      - npm install -g pyright
+      - echo "✅ Pyright installed successfully"
+
   test:
     desc: "Run all tests (auto-creates test database)"
     deps: [test:db:ensure]

@@ -121,54 +121,36 @@ class MembershipService(BaseService):
             
             async with TransactionManager(self.session).transaction("add_account_member"):
                 # Verify account exists
-                account_repo = AccountRepository(
-                    self.session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                account_repo = AccountRepository(self.session)
                 account = await account_repo.get_by_id(account_id)
                 if not account:
                     raise ResourceNotFoundException(f"Account {account_id} not found")
                 
                 # Verify user exists
-                user_repo = UserRepository(
-                    self.session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                user_repo = UserRepository(self.session)
                 user = await user_repo.get_by_id(user_id)
                 if not user:
                     raise ResourceNotFoundException(f"User {user_id} not found")
                 
                 # Check if user already has an account (users can only belong to one account)
-                if user.account_id and user.account_id != account_id:
-                    raise ValidationException(
-                        f"User {user_id} already belongs to another account"
-                    )
+                account_membership_repo = AccountMembershipRepository(self.session)
+                existing_memberships = await account_membership_repo.list_accounts_for_user(user_id)
+                for membership in existing_memberships:
+                    if membership.account_id != account_id:
+                        raise ValidationException(
+                            f"User {user_id} already belongs to another account"
+                        )
                 
                 # Add membership
-                membership_repo = AccountMembershipRepository(
-                    self.session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                membership_repo = AccountMembershipRepository(self.session)
                 
                 try:
-                    membership = await membership_repo.add_member(
+                    membership = await membership_repo.upsert(
                         account_id=account_id,
                         user_id=user_id,
-                        role=role,
-                        permissions=permissions,
-                        added_by=self.current_user_id
+                        status="active",
+                        role_hint=role
                     )
-                    
-                    # Update user's account_id if not set
-                    if not user.account_id:
-                        await user_repo.update(
-                            user_id,
-                            account_id=account_id,
-                            updated_by=self.current_user_id
-                        )
                     
                     # Add to default workspace if requested
                     if auto_add_to_default_workspace:
@@ -209,7 +191,6 @@ class MembershipService(BaseService):
                     return membership
                     
                 except IntegrityError as e:
-                    await db_session.rollback()
                     if "unique" in str(e).lower():
                         raise DuplicateResourceException(
                             f"User {user_id} is already a member of account {account_id}"

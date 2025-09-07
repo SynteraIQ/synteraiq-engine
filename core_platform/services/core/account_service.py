@@ -137,7 +137,7 @@ class AccountService(BaseService):
             ln = last_name or ""
 
             # create_user returns a tuple of (user, temp_password)
-            user, _ = await user_service.create_user(
+            user, temp_password = await user_service.create_user(
                 self.session,
                 email=email.lower(),
                 first_name=fn,

@@ -668,7 +668,7 @@ class UserService(BaseService):
         send_welcome_email: bool = True,
         current_user_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
-    ) -> Tuple[ Optional[str]]:
+    ) -> Tuple[User, Optional[str]]:
         """
         Create a new user with optional account/workspace memberships.
         
