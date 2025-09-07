@@ -687,7 +687,9 @@ class RoleService(BaseService):
         """List all roles for an account"""
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
-                query = select(Role)
+                query = select(Role).options(
+                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+                )
 
                 if account_id:
                     if include_system:
@@ -717,8 +719,11 @@ class RoleService(BaseService):
         """Get a specific role by ID"""
         try:
             async with DatabaseContext(async_session, "get_role") as ctx:
-                role_repo = RoleRepository(ctx.session)
-                return await role_repo.get_by_id(role_id)
+                query = select(Role).options(
+                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+                ).where(Role.id == role_id)
+                result = await ctx.session.execute(query)
+                return result.scalar_one_or_none()
         except Exception as e:
             logger.error(f"Error getting role {role_id}: {e}")
             raise
