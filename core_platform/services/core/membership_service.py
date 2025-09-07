@@ -154,23 +154,27 @@ class MembershipService(BaseService):
                     
                     # Add to default workspace if requested
                     if auto_add_to_default_workspace:
-                        workspace_repo = WorkspaceRepository(self.session)
-                        
-                        # Get default workspace (usually named "default" or first workspace)
-                        workspaces = await workspace_repo.list_by_account(
-                            account_id=account_id,
-                            limit=1
-                        )
-                        
-                        if workspaces:
-                            default_workspace = workspaces[0]
+                        # Try to find default workspace; fallback to any workspace
+                        from core_platform.entities.core.workspace import Workspace
+                        from sqlalchemy import select
+                        stmt = select(Workspace).where(
+                            Workspace.account_id == account_id,
+                            Workspace.is_default == True
+                        ).limit(1)
+                        result = await self.session.execute(stmt)
+                        default_workspace = result.scalar_one_or_none()
+                        if not default_workspace:
+                            stmt = select(Workspace).where(Workspace.account_id == account_id).limit(1)
+                            result = await self.session.execute(stmt)
+                            default_workspace = result.scalar_one_or_none()
+                        if default_workspace:
                             await self.add_workspace_member(
                                 workspace_id=default_workspace.id,
                                 user_id=user_id,
-                                role="member"  # Default role for workspace
+                                role="member"
                             )
                             logger.info(
-                                f"Added user {user_id} to default workspace {default_workspace.id}"
+                                f"Added user {user_id} to workspace {default_workspace.id}"
                             )
                     
                     await self.session.commit()
