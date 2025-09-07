@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.utils.logging import get_logger
 from core_platform.services.base_service import BaseService
+from core_platform.db.async_session import get_async_session
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from typing import Optional, Any, Dict
 
@@ -126,20 +127,26 @@ class AuditService(BaseService):
                 )
             """)
             
-            await self.session.execute(
-                query,
-                {
-                    "entity_id": entity_id,
-                    "action": action,
-                    "performed_by": performed_by,
-                    "performed_at": datetime.utcnow(),
-                    "new_values": details,
-                    "ip_address": ip_address,
-                    "user_agent": user_agent
-                }
-            )
-            
-            # Note: Commit is handled by the caller or transaction decorator
+            # Use independent session for audit logging to avoid transaction conflicts
+            async for audit_session in get_async_session():
+                try:
+                    await audit_session.execute(
+                        query,
+                        {
+                            "entity_id": entity_id,
+                            "action": action,
+                            "performed_by": performed_by,
+                            "performed_at": datetime.utcnow(),
+                            "new_values": details,
+                            "ip_address": ip_address,
+                            "user_agent": user_agent
+                        }
+                    )
+                    await audit_session.commit()
+                except Exception as e:
+                    await audit_session.rollback()
+                    logger.error(f"Failed to commit audit log: {e}")
+                    raise
             
             logger.debug(
                 f"Audit logged for {entity_type} {entity_id}: {action}",
@@ -221,6 +228,60 @@ class AuditService(BaseService):
             ip_address=ip_address,
             user_agent=user_agent
         )
+    
+    async def log_change(
+        self,
+        entity,
+        action: str,
+        old_values: Optional[Dict[str, Any]] = None,
+        new_values: Optional[Dict[str, Any]] = None,
+        reason: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        severity: Optional[AuditSeverity] = None,
+        alert: bool = False
+    ) -> None:
+        """
+        Log an entity change for audit trail.
+        
+        This method uses an independent session to avoid transaction conflicts.
+        """
+        try:
+            # Extract entity information
+            entity_type = entity.__class__.__name__.lower()
+            entity_id = getattr(entity, 'id', None)
+            
+            if not entity_id:
+                logger.warning(f"Cannot audit entity without ID: {entity}")
+                return
+            
+            # Prepare audit details
+            details = {}
+            if old_values:
+                details["old_values"] = old_values
+            if new_values:
+                details["new_values"] = new_values
+            if reason:
+                details["reason"] = reason
+            if metadata:
+                details.update(metadata)
+            
+            # Default severity
+            if not severity:
+                severity = AuditSeverity.LOW
+            
+            # Use log_audit with independent session
+            await self.log_audit(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                action=action,
+                performed_by=self.current_user_id,
+                details=details,
+                severity=severity
+            )
+            
+        except Exception as e:
+            logger.error(f"Failed to log change audit for {entity}: {e}")
+            # Don't raise - audit failures shouldn't break main operations
     
     async def log_account_audit(
         self,
