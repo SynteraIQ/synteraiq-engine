@@ -502,3 +502,23 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         items = list(items_result.scalars().all())
         
         return items, total, total_pages
+    
+    async def count_by_account(self, account_id: UUID) -> int:
+        """
+        Count workspaces in an account.
+        
+        Args:
+            account_id: Account ID
+            
+        Returns:
+            Number of workspaces in the account
+        """
+        stmt = select(func.count(Workspace.id)).where(
+            and_(
+                Workspace.account_id == account_id,
+                Workspace.deleted_at.is_(None)
+            )
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0

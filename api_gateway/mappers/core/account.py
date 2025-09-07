@@ -269,9 +269,10 @@ class AccountMapper:
             "Configure approval workflows"
         ]
 
-    # ==================== Signup / Setup Mappers ====================
+    # ==================== New Signup / Setup Mappers ====================
     @staticmethod
-    def to_signup_response(result: Dict[str, Any]) -> Dict[str, Any]:
+    def to_signup_min_response(result: Dict[str, Any]) -> Dict[str, Any]:
+        """Transform minimal signup result to response format"""
         from api_gateway.contracts.v1.core.account import AccountResponse, UserResponse, TokenResponse
         
         account = result.get("account")
@@ -338,3 +339,162 @@ class AccountMapper:
         if "progress" in result:
             out["progress"] = result["progress"]
         return out
+
+    # ==================== List & Detail Mappers ====================
+    
+    @staticmethod
+    def to_list_item_response(
+        account: Account, 
+        user_count: int = 0, 
+        workspace_count: int = 0,
+        admin_user_name: Optional[str] = None,
+        admin_user_email: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Transform account entity to list item response"""
+        from datetime import datetime, timezone
+        
+        now = datetime.now(timezone.utc)
+        created_at = account.created_at if account.created_at else now
+        updated_at = account.updated_at if account.updated_at else now
+        
+        # Calculate relative times
+        created_diff = now - created_at
+        updated_diff = now - updated_at
+        
+        def format_relative_time(diff):
+            days = diff.days
+            hours = diff.seconds // 3600
+            if days > 0:
+                return f"{days} day{'s' if days > 1 else ''} ago"
+            elif hours > 0:
+                return f"{hours} hour{'s' if hours > 1 else ''} ago"
+            else:
+                return "Just now"
+        
+        # Format display labels
+        status = getattr(account, 'status', 'active')
+        status_labels = {
+            'trial': 'Trial',
+            'active': 'Active', 
+            'inactive': 'Inactive',
+            'suspended': 'Suspended'
+        }
+        
+        status_semantics = {
+            'trial': 'warning',
+            'active': 'success',
+            'inactive': 'secondary',
+            'suspended': 'error'
+        }
+        
+        subscription_tier = getattr(account, 'subscription_tier', 'trial')
+        tier_labels = {
+            'trial': 'Trial',
+            'professional': 'Professional',
+            'enterprise': 'Enterprise'
+        }
+        
+        country = getattr(account, 'country', 'IND')
+        country_labels = {
+            'IND': 'India',
+            'USA': 'United States',
+            'GBR': 'United Kingdom',
+            'CAN': 'Canada',
+            'AUS': 'Australia'
+        }
+        
+        return {
+            # Core Fields
+            "id": str(account.id),
+            "name": account.name,
+            "slug": account.slug,
+            "display_name": getattr(account, 'display_name', account.name),
+            "description": account.description,
+            
+            # Status & Type
+            "status": status,
+            "status_label": status_labels.get(status, status.title()),
+            "status_semantic": status_semantics.get(status, 'secondary'),
+            "type": getattr(account, 'type', 'business'),
+            "subscription_tier": subscription_tier,
+            "subscription_tier_label": tier_labels.get(subscription_tier, subscription_tier.title()),
+            
+            # Regional Info
+            "country": country,
+            "country_label": country_labels.get(country, country),
+            "currency": getattr(account, 'currency', 'INR'),
+            "timezone": getattr(account, 'timezone', 'Asia/Kolkata'),
+            "language": getattr(account, 'language', 'en-IN'),
+            
+            # Stats
+            "user_count": user_count,
+            "workspace_count": workspace_count,
+            
+            # Dates
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "created_at_display": created_at.strftime("%d/%m/%Y"),
+            "created_at_relative": format_relative_time(created_diff),
+            "updated_at_display": updated_at.strftime("%d/%m/%Y"),
+            "updated_at_relative": format_relative_time(updated_diff),
+            
+            # Admin User Info
+            "admin_user_name": admin_user_name,
+            "admin_user_email": admin_user_email,
+            
+            # Flags
+            "is_active": status == 'active',
+            "has_workspaces": workspace_count > 0
+        }
+    
+    @staticmethod
+    def to_paginated_list_response(
+        accounts_data: List[Dict[str, Any]],
+        total: int,
+        page: int,
+        page_size: int
+    ) -> Dict[str, Any]:
+        """Transform paginated accounts data to list response"""
+        total_pages = (total + page_size - 1) // page_size  # Ceiling division
+        
+        return {
+            "success": True,
+            "data": {
+                "items": accounts_data,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1
+            }
+        }
+    
+    @staticmethod
+    def to_detail_response(account: Account, user_count: int = 0, workspace_count: int = 0) -> Dict[str, Any]:
+        """Transform account entity to detail response"""
+        from api_gateway.contracts.v1.core.account import AccountResponse
+        
+        account_response = AccountResponse(
+            id=account.id,
+            name=account.name,
+            slug=account.slug,
+            display_name=getattr(account, 'display_name', account.name),
+            description=account.description,
+            type=getattr(account, 'type', 'business'),
+            status=getattr(account, 'status', 'active'),
+            subscription_tier=getattr(account, 'subscription_tier', 'trial'),
+            created_at=account.created_at if account.created_at else datetime.now(),
+            updated_at=account.updated_at if account.updated_at else datetime.now(),
+            country=getattr(account, 'country', 'IND'),
+            currency=getattr(account, 'currency', 'INR'),
+            timezone=getattr(account, 'timezone', 'Asia/Kolkata'),
+            language=getattr(account, 'language', 'en-IN'),
+            user_count=user_count,
+            workspace_count=workspace_count
+        )
+        
+        return {
+            "success": True,
+            "data": account_response.model_dump()
+        }
