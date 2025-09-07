@@ -21,7 +21,7 @@ class AuthMapper:
         refresh_token: str,
         user_data: Dict[str, Any],
         account_data: Dict[str, Any],
-        workspace_data: Dict[str, Any]
+        workspace_data: Optional[Dict[str, Any]]
     ) -> Dict[str, Any]:
         """
         Transform login result to response dictionary
@@ -31,7 +31,7 @@ class AuthMapper:
             refresh_token: JWT refresh token
             user_data: User information
             account_data: Account information
-            workspace_data: Workspace information
+            workspace_data: Workspace information (optional - can be None)
             
         Returns:
             Dictionary with login response data
@@ -47,9 +47,9 @@ class AuthMapper:
             "account_id": str(account_data.get("id", "")),
             "account_slug": account_data.get("slug", ""),
             "account_name": account_data.get("name"),
-            "workspace_id": str(workspace_data.get("id", "")),
-            "workspace_slug": workspace_data.get("slug", ""),
-            "workspace_name": workspace_data.get("name")
+            "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
+            "workspace_slug": workspace_data.get("slug", "") if workspace_data else None,
+            "workspace_name": workspace_data.get("name") if workspace_data else None
         }
     
     @staticmethod
