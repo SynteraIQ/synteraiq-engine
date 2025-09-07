@@ -21,7 +21,9 @@ from api_gateway.contracts.v1.core.account import (
     SignupRequest,
     SetupRequest, SetupResponse,
     DomainEnableRequest, DomainEnableResponse,
-    UpdateAccountRequest
+    UpdateAccountRequest,
+    AccountListRequest, AccountListResponse,
+    AccountDetailResponse
 )
 from api_gateway.middleware.authorization import PermissionChecker
 
@@ -57,7 +59,7 @@ async def public_signup(
             timezone=payload.timezone,
             language=payload.language,
         )
-        data = AccountMapper.to_signup_response(result)
+        data = AccountMapper.to_signup_min_response(result)
         
         # Return success response directly
         return {
@@ -219,20 +221,38 @@ async def list_accounts(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """List all accounts (super admin only)."""
+    """List all accounts with pagination and filters (super admin only)."""
 
     handler = ServiceHandler(session, current_user)
 
-    # TODO: Implement list_accounts method in AccountService
-    # For now, return placeholder response
+    # Calculate offset from page
+    offset = (page - 1) * page_size
+
+    # Use execute_service to call the existing list_accounts method
+    accounts = await handler.execute_service(
+        service_class=AccountService,
+        method_name="list_accounts",
+        limit=page_size,
+        offset=offset,
+        search=search,
+        status=status
+    )
+
+    # Simple response following projects pattern
+    total_count = len(accounts)
+    total_pages = 1 if total_count == 0 else ((total_count - 1) // page_size + 1)
+    
     return handler.success_response(
         data={
-            "items": [],
-            "total": 0,
+            "items": [AccountMapper.to_response_dict(account) for account in accounts],
+            "total": total_count,
             "page": page,
-            "page_size": page_size
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "has_next": len(accounts) == page_size,
+            "has_prev": page > 1
         },
-        message="Account listing not yet implemented"
+        message="Accounts retrieved successfully"
     )
 
 
@@ -250,7 +270,7 @@ async def get_account(
 
     handler = ServiceHandler(session, current_user)
 
-    # Use execute_service for consistency
+    # Use execute_service for consistency with existing pattern
     account = await handler.execute_service(
         service_class=AccountService,
         method_name="get_account",
@@ -260,8 +280,8 @@ async def get_account(
     if not account:
         handler.not_found("Account", account_id)
 
-    # Use mapper for transformation with admin details
-    account_data = AccountMapper.to_admin_response_dict(account)
+    # Use mapper for transformation
+    account_data = AccountMapper.to_response_dict(account)
 
     return handler.success_response(
         data=account_data,

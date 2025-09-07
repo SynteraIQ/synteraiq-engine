@@ -650,3 +650,51 @@ class UserRepository(BaseRepository[User]):
         users = list(result.scalars().all())
         
         return users, total, total_pages
+    
+    async def count_by_account(self, account_id: UUID) -> int:
+        """
+        Count users in an account.
+        
+        Args:
+            account_id: Account ID
+            
+        Returns:
+            Number of users in the account
+        """
+        from core_platform.entities.core.memberships import AccountMembership
+        
+        stmt = select(func.count(User.id)).select_from(
+            User.join(AccountMembership, User.id == AccountMembership.user_id)
+        ).where(
+            and_(
+                AccountMembership.account_id == account_id,
+                User.deleted_at.is_(None)
+            )
+        )
+        
+        result = await self.session.execute(stmt)
+        return result.scalar() or 0
+    
+    async def get_account_admin(self, account_id: UUID) -> Optional[User]:
+        """
+        Get the admin user for an account (first user created).
+        
+        Args:
+            account_id: Account ID
+            
+        Returns:
+            Admin user or None
+        """
+        from core_platform.entities.core.memberships import AccountMembership
+        
+        stmt = select(User).select_from(
+            User.join(AccountMembership, User.id == AccountMembership.user_id)
+        ).where(
+            and_(
+                AccountMembership.account_id == account_id,
+                User.deleted_at.is_(None)
+            )
+        ).order_by(User.created_at.asc()).limit(1)
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()

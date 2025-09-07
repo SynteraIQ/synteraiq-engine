@@ -364,6 +364,158 @@ class AccountRepository(AuditedRepository[Account]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
     
+    async def find_with_filters(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None
+    ) -> List[Account]:
+        """
+        Find accounts with simple filters.
+        
+        Args:
+            limit: Maximum number of accounts to return
+            offset: Number of accounts to skip
+            search: Search term for name or slug
+            status: Filter by account status
+            
+        Returns:
+            List of accounts
+        """
+        # Base query for accounts that are not soft deleted
+        stmt = select(Account).where(Account.deleted_at.is_(None))
+        
+        # Apply filters
+        if search:
+            search_term = f"%{search.lower()}%"
+            stmt = stmt.where(
+                or_(
+                    func.lower(Account.name).like(search_term),
+                    func.lower(Account.slug).like(search_term)
+                )
+            )
+        
+        if status:
+            stmt = stmt.where(Account.status == status)
+        
+        # Apply ordering and pagination
+        stmt = stmt.order_by(Account.created_at.desc())
+        stmt = stmt.offset(offset).limit(limit)
+        
+        # Execute query
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def find_with_filters_paginated(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        type: Optional[str] = None,
+        subscription_tier: Optional[str] = None,
+        country: Optional[str] = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc"
+    ) -> Dict[str, Any]:
+        """
+        Find accounts with filters and pagination.
+        
+        Args:
+            limit: Maximum number of accounts to return
+            offset: Number of accounts to skip
+            search: Search term for name, slug, or admin email
+            status: Filter by account status
+            type: Filter by account type
+            subscription_tier: Filter by subscription tier
+            country: Filter by country
+            sort_by: Field to sort by
+            sort_order: Sort order (asc or desc)
+            
+        Returns:
+            Dict with accounts list and total count
+        """
+        # Base query for accounts that are not soft deleted
+        base_query = select(Account).where(Account.deleted_at.is_(None))
+        
+        # Build filter conditions
+        filters = []
+        
+        if search:
+            search_term = f"%{search.lower()}%"
+            # Search in account name, slug, or join with users to search email
+            search_conditions = [
+                func.lower(Account.name).like(search_term),
+                func.lower(Account.slug).like(search_term)
+            ]
+            # Also search in admin user emails via membership
+            from core_platform.entities.core.memberships import AccountMembership
+            user_subquery = select(AccountMembership.account_id).join(
+                User, AccountMembership.user_id == User.id
+            ).where(
+                func.lower(User.email).like(search_term)
+            )
+            search_conditions.append(Account.id.in_(user_subquery))
+            filters.append(or_(*search_conditions))
+        
+        if status:
+            filters.append(Account.status == status)
+            
+        if type:
+            filters.append(Account.type == type)
+            
+        if subscription_tier:
+            filters.append(Account.subscription_tier == subscription_tier)
+            
+        if country:
+            filters.append(Account.country == country)
+        
+        # Apply filters
+        if filters:
+            base_query = base_query.where(and_(*filters))
+        
+        # Count query for total
+        count_query = select(func.count(Account.id)).where(Account.deleted_at.is_(None))
+        if filters:
+            count_query = count_query.where(and_(*filters))
+        
+        # Execute count query
+        count_result = await self.session.execute(count_query)
+        total = count_result.scalar()
+        
+        # Apply sorting
+        if sort_by == "created_at":
+            order_field = Account.created_at
+        elif sort_by == "updated_at":
+            order_field = Account.updated_at
+        elif sort_by == "name":
+            order_field = Account.name
+        elif sort_by == "user_count":
+            # For now, sort by name as user_count requires joins
+            order_field = Account.name
+        else:
+            order_field = Account.created_at
+            
+        if sort_order.lower() == "desc":
+            base_query = base_query.order_by(order_field.desc())
+        else:
+            base_query = base_query.order_by(order_field.asc())
+        
+        # Apply pagination
+        base_query = base_query.offset(offset).limit(limit)
+        
+        # Execute main query
+        result = await self.session.execute(base_query)
+        accounts = list(result.scalars().all())
+        
+        return {
+            "accounts": accounts,
+            "total": total
+        }
+    
     async def generate_unique_slug(self, base_slug: str, max_attempts: int = 10) -> str:
         """
         Generate a unique slug for an account.

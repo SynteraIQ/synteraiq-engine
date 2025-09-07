@@ -899,6 +899,84 @@ class AccountService(BaseService):
             return False, []
 
     # ========================================================================
+    # List & Detail Methods
+    # ========================================================================
+    
+    async def list_accounts(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None
+    ) -> List[Account]:
+        """
+        List accounts with pagination and filtering.
+        Args:
+            limit: Maximum number of accounts to return
+            offset: Number of accounts to skip
+            search: Search term for name or slug
+            status: Filter by account status
+        Returns:
+            List of accounts
+        """
+        logger.debug(f"Listing accounts (limit={limit}, offset={offset})")
+        try:
+            account_repo = AccountRepository(self.session)
+            accounts = await account_repo.find_with_filters(
+                limit=limit,
+                offset=offset,
+                search=search,
+                status=status
+            )
+            logger.info(f"Retrieved {len(accounts)} accounts")
+            return accounts
+        except Exception as e:
+            logger.error(f"Error listing accounts: {e}", exc_info=True)
+            raise DatabaseException(f"Failed to list accounts: {str(e)}")
+    
+    async def get_account_with_stats(self, *, account_id: UUID) -> Dict[str, Any]:
+        """
+        Get account details with user and workspace statistics.
+        
+        Args:
+            account_id: UUID of the account to retrieve
+            
+        Returns:
+            Dict containing account entity and statistics
+        """
+        logger.debug(f"Getting account with stats: {account_id}")
+        
+        try:
+            account_repo = AccountRepository(self.session)
+            user_repo = UserRepository(self.session)
+            workspace_repo = WorkspaceRepository(self.session)
+            
+            # Get the account
+            account = await account_repo.get_by_id(account_id)
+            if not account:
+                raise ResourceNotFoundException(f"Account with ID {account_id} not found")
+            
+            # Get statistics
+            user_count = await user_repo.count_by_account(account_id)
+            workspace_count = await workspace_repo.count_by_account(account_id)
+            
+            logger.info(f"Retrieved account {account.name} with {user_count} users and {workspace_count} workspaces")
+            
+            return {
+                "account": account,
+                "user_count": user_count,
+                "workspace_count": workspace_count
+            }
+            
+        except ResourceNotFoundException:
+            # Re-raise as is
+            raise
+        except Exception as e:
+            logger.error(f"Error getting account with stats: {e}", exc_info=True)
+            raise DatabaseException(f"Failed to get account details: {str(e)}")
+
+    # ========================================================================
     # Helper Methods
     # ========================================================================
 

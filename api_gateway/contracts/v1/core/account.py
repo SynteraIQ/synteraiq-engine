@@ -310,6 +310,165 @@ class SetupResponse(BaseResponse):
     tokens: Optional[Dict[str, str]] = None
 
 
+# ==================== Account List & Get Contracts ====================
+
+class AccountListRequest(BaseRequest):
+    """Contract for listing accounts with filters and pagination"""
+    
+    # Pagination
+    page: int = Field(
+        1,
+        ge=1,
+        description="Page number"
+    )
+    
+    page_size: int = Field(
+        20,
+        ge=1,
+        le=100,
+        description="Items per page"
+    )
+    
+    # Search
+    search: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Search in account name, slug, or email"
+    )
+    
+    # Filters
+    status: Optional[str] = Field(
+        None,
+        description="Filter by account status (trial, active, inactive, suspended)"
+    )
+    
+    type: Optional[str] = Field(
+        None,
+        description="Filter by account type (business, personal, enterprise)"
+    )
+    
+    subscription_tier: Optional[str] = Field(
+        None,
+        description="Filter by subscription tier (trial, professional, enterprise)"
+    )
+    
+    country: Optional[str] = Field(
+        None,
+        description="Filter by country code"
+    )
+    
+    # Date filters
+    created_after: Optional[datetime] = Field(
+        None,
+        description="Filter accounts created after this date"
+    )
+    
+    created_before: Optional[datetime] = Field(
+        None,
+        description="Filter accounts created before this date"
+    )
+    
+    # Sorting
+    sort_by: str = Field(
+        "created_at",
+        description="Sort field: created_at, updated_at, name, user_count"
+    )
+    
+    sort_order: str = Field(
+        "desc",
+        description="Sort order: asc or desc"
+    )
+    
+    class Config:
+        title = "Account List Request"
+        description = "Contract for listing accounts with filters and pagination"
+
+
+class AccountListItemResponse(BaseModel):
+    """Streamlined account response for list views"""
+    
+    # Core Fields
+    id: str  # String for UI consistency
+    name: str
+    slug: str
+    display_name: Optional[str] = None
+    description: Optional[str] = None
+    
+    # Status & Type
+    status: str
+    status_label: str = Field(..., description="Human-readable status")
+    status_semantic: str = Field(..., description="Semantic status for UI styling")
+    type: str
+    subscription_tier: str
+    subscription_tier_label: str = Field(..., description="Human-readable subscription tier")
+    
+    # Regional Info
+    country: str
+    country_label: str = Field(..., description="Human-readable country name")
+    currency: str
+    timezone: str
+    language: str
+    
+    # Stats
+    user_count: int = 0
+    workspace_count: int = 0
+    
+    # Dates
+    created_at: datetime
+    updated_at: datetime
+    created_at_display: str = Field(..., description="Formatted creation date")
+    created_at_relative: str = Field(..., description="Relative time")
+    updated_at_display: str = Field(..., description="Formatted update date")
+    updated_at_relative: str = Field(..., description="Relative update time")
+    
+    # Admin User Info
+    admin_user_name: Optional[str] = None
+    admin_user_email: Optional[str] = None
+    
+    # Flags
+    is_active: bool
+    has_workspaces: bool
+    
+    class Config:
+        title = "Account List Item"
+        description = "Lightweight account info for list views"
+
+
+class AccountListResponse(BaseModel):
+    """Contract for paginated account list"""
+    
+    success: bool = True
+    
+    data: Dict[str, Any] = Field(
+        ...,
+        description="Response data containing items and pagination"
+    )
+    
+    # Will contain:
+    # - items: List[AccountListItemResponse] 
+    # - total: int
+    # - page: int
+    # - page_size: int  
+    # - total_pages: int
+    # - has_next: bool
+    # - has_prev: bool
+    
+    class Config:
+        title = "Account List Response"
+        description = "Paginated list of accounts"
+
+
+class AccountDetailResponse(BaseModel):
+    """Complete account details response"""
+    
+    success: bool = True
+    data: AccountResponse
+    
+    class Config:
+        title = "Account Detail Response"
+        description = "Complete account details"
+
+
 # ==================== Domain Enable/Disable ====================
 
 class DomainEnableRequest(BaseRequest):
