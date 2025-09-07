@@ -111,11 +111,11 @@ jobs:
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
         with:
-          host: ${{ env.DOCKER_SSH_HOST }}
-          username: ${{ env.DOCKER_SSH_USER }}
+          host: ${{ secrets.DOCKER_SSH_HOST }}
+          username: ${{ secrets.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           fingerprint: ${{ secrets.SSH_FINGERPRINT }}
-          # port: 22
+          port: 22
           script: |
             set -euo pipefail
 
