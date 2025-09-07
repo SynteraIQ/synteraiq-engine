@@ -20,7 +20,10 @@ from api_gateway.contracts.v1.core.workspace import (
     WorkspaceSetupRequest,
     WorkspaceUpdateRequest,
     WorkspaceMemberAddRequest,
-    WorkspaceMemberUpdateRequest
+    WorkspaceMemberUpdateRequest,
+    IQModule,
+    IQModuleMetadata,
+    WorkspaceMetadataResponse
 )
 from core_platform.services.core.workspace_service import WorkspaceService
 
@@ -249,6 +252,11 @@ async def create_workspace(
         "description": request_data.description,
         "is_default": request_data.is_default
     }
+    
+    # Add IQ modules if provided
+    if request_data.iq_modules:
+        # Convert enum values to strings
+        workspace_data["iq_modules"] = [module.value for module in request_data.iq_modules]
     
     # Execute service (services manage their own transactions)
     workspace = await handler.execute_service(
@@ -743,3 +751,238 @@ async def get_workspace_statistics(
         data=service_result.data,
         message="Statistics retrieved successfully"
     )
+
+
+# ============================================================================
+# Workspace Metadata
+# ============================================================================
+@router.get(
+    "/metadata",
+    summary="Get Workspace Metadata",
+    description="Get comprehensive metadata for workspace creation including available IQ modules, workspace types, settings schema, and limits.",
+    response_model=WorkspaceMetadataResponse
+)
+async def get_workspace_metadata(
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> WorkspaceMetadataResponse:
+    """
+    Get comprehensive metadata for workspace configuration.
+    
+    Returns:
+    - Available IQ modules with descriptions and pricing
+    - Workspace types and templates
+    - Settings schema for workspace configuration
+    - Limits and quotas based on account plan
+    - Statistics about current workspace usage
+    """
+    
+    handler = ServiceHandler(session, current_user)
+    
+    # Get metadata from service
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_workspace_metadata",
+        account_id=current_user.account_id
+    )
+    
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code="METADATA_ERROR",
+            status_code=500
+        )
+    
+    # Transform to response model
+    metadata = service_result.data
+    
+    # Define IQ modules metadata (this could be moved to a configuration file)
+    iq_modules = [
+        IQModuleMetadata(
+            id="knowledge_iq",
+            name="KnowledgeIQ",
+            description="Foundation intelligence layer - Transform organizational documents into searchable knowledge",
+            category="Foundation",
+            is_foundation=True,
+            dependencies=[],
+            features=[
+                "Document ingestion and processing",
+                "RAG-powered search",
+                "SME review workflows",
+                "Continuous learning"
+            ],
+            pricing_tier="enterprise",
+            monthly_price=40000,
+            status="available"
+        ),
+        IQModuleMetadata(
+            id="field_iq",
+            name="Field IQ",
+            description="Field operations intelligence - Real-time insights from field data",
+            category="Operations",
+            dependencies=["knowledge_iq"],
+            features=[
+                "Mobile field reporting",
+                "Asset tracking",
+                "Maintenance scheduling",
+                "Field analytics"
+            ],
+            pricing_tier="professional",
+            monthly_price=25000,
+            status="available"
+        ),
+        IQModuleMetadata(
+            id="capex_iq",
+            name="CapEx IQ",
+            description="Capital expenditure intelligence - Smart CapEx planning and tracking",
+            category="Finance",
+            dependencies=["knowledge_iq"],
+            features=[
+                "CapEx proposal management",
+                "Budget tracking",
+                "Approval workflows",
+                "ROI analytics"
+            ],
+            pricing_tier="professional",
+            monthly_price=30000,
+            status="available"
+        ),
+        IQModuleMetadata(
+            id="safety_iq",
+            name="Safety IQ",
+            description="Safety and compliance intelligence - Proactive safety management",
+            category="Compliance",
+            dependencies=["knowledge_iq", "field_iq"],
+            features=[
+                "Incident tracking",
+                "Safety analytics",
+                "Compliance monitoring",
+                "Risk assessment"
+            ],
+            pricing_tier="professional",
+            monthly_price=15000,
+            status="available"
+        ),
+        IQModuleMetadata(
+            id="workflow_iq",
+            name="Workflow IQ",
+            description="Intelligent workflow automation - Streamline business processes",
+            category="Automation",
+            dependencies=["knowledge_iq"],
+            features=[
+                "Process automation",
+                "Approval chains",
+                "Task management",
+                "Workflow analytics"
+            ],
+            pricing_tier="professional",
+            monthly_price=20000,
+            status="available"
+        ),
+        IQModuleMetadata(
+            id="finops_iq",
+            name="FinOps IQ",
+            description="Financial operations intelligence - Comprehensive financial insights",
+            category="Finance",
+            dependencies=["knowledge_iq", "capex_iq"],
+            features=[
+                "Financial planning",
+                "Cost optimization",
+                "Budget analytics",
+                "Spend insights"
+            ],
+            pricing_tier="enterprise",
+            monthly_price=35000,
+            status="coming_soon"
+        ),
+        IQModuleMetadata(
+            id="audit_iq",
+            name="Audit IQ",
+            description="Audit and compliance intelligence - Automated audit trails",
+            category="Compliance",
+            dependencies=["knowledge_iq"],
+            features=[
+                "Audit trail tracking",
+                "Compliance reporting",
+                "Risk management",
+                "Policy enforcement"
+            ],
+            pricing_tier="enterprise",
+            monthly_price=25000,
+            status="coming_soon"
+        ),
+        IQModuleMetadata(
+            id="resource_iq",
+            name="Resource IQ",
+            description="Resource optimization intelligence - Smart resource allocation",
+            category="Operations",
+            dependencies=["knowledge_iq", "field_iq"],
+            features=[
+                "Resource planning",
+                "Utilization tracking",
+                "Capacity planning",
+                "Performance analytics"
+            ],
+            pricing_tier="enterprise",
+            monthly_price=28000,
+            status="coming_soon"
+        ),
+        IQModuleMetadata(
+            id="compliance_iq",
+            name="Compliance IQ",
+            description="Regulatory compliance intelligence - Stay ahead of regulations",
+            category="Compliance",
+            dependencies=["knowledge_iq", "audit_iq"],
+            features=[
+                "Regulatory tracking",
+                "Compliance dashboards",
+                "Policy management",
+                "Violation detection"
+            ],
+            pricing_tier="enterprise",
+            monthly_price=32000,
+            status="coming_soon"
+        )
+    ]
+    
+    # Build response
+    response = WorkspaceMetadataResponse(
+        available_iq_modules=iq_modules,
+        workspace_types=metadata.get("workspace_types", [
+            {"id": "default", "name": "Standard Workspace", "description": "General purpose workspace"},
+            {"id": "project", "name": "Project Workspace", "description": "Project-focused workspace"},
+            {"id": "department", "name": "Department Workspace", "description": "Department-specific workspace"},
+            {"id": "regional", "name": "Regional Workspace", "description": "Regional operations workspace"}
+        ]),
+        settings_schema=metadata.get("settings_schema", {
+            "theme": {"type": "string", "enum": ["light", "dark", "auto"]},
+            "timezone": {"type": "string", "format": "timezone"},
+            "currency": {"type": "string", "enum": ["USD", "EUR", "INR", "GBP"]},
+            "fiscal_year_start": {"type": "integer", "min": 1, "max": 12},
+            "notifications": {
+                "type": "object",
+                "properties": {
+                    "email": {"type": "boolean"},
+                    "in_app": {"type": "boolean"},
+                    "sms": {"type": "boolean"}
+                }
+            }
+        }),
+        limits=metadata.get("limits", {
+            "max_users": 1000,
+            "max_projects": 10000,
+            "max_storage_gb": 1000,
+            "max_api_calls_per_month": 1000000,
+            "max_iq_modules": 10
+        }),
+        statistics=metadata.get("statistics", {
+            "total_workspaces": 0,
+            "active_workspaces": 0,
+            "total_users": 0,
+            "active_iq_modules": [],
+            "storage_used_gb": 0
+        })
+    )
+    
+    return response

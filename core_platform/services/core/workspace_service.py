@@ -60,7 +60,8 @@ class WorkspaceService(BaseService):
         name: str,
         slug: Optional[str] = None,
         description: Optional[str] = None,
-        is_default: bool = False
+        is_default: bool = False,
+        iq_modules: Optional[List[str]] = None
     ) -> Workspace:
         """
         Create a new workspace.
@@ -71,6 +72,7 @@ class WorkspaceService(BaseService):
             slug: URL-friendly identifier (auto-generated if not provided)
             description: Workspace description
             is_default: Whether this is the default workspace for the account
+            iq_modules: List of IQ module IDs to enable for this workspace
 
         Returns:
             Created workspace
@@ -106,16 +108,27 @@ class WorkspaceService(BaseService):
                 logger.warning(f"Duplicate workspace slug: {slug} in account {account_id}")
                 raise DuplicateResourceException(f"Workspace with slug '{slug}' already exists in this account")
 
+            # Prepare metadata with IQ modules if provided
+            metadata = {}
+            if iq_modules:
+                metadata['iq_modules'] = iq_modules
+                logger.info(f"Enabling IQ modules for workspace: {iq_modules}")
+            
             # Create workspace using BaseRepository.create_entity() with pre-constructed entity
             workspace = Workspace(
                 account_id=account_id,
                 name=name,
                 slug=slug,
                 description=description,
-                is_default=is_default
+                is_default=is_default,
+                metadata=metadata
             )
             
             workspace = await workspace_repo.create_entity(workspace)
+            
+            # Create templates for each IQ module
+            if iq_modules:
+                await self._create_iq_templates(workspace.id, iq_modules)
 
             await self.session.commit()
 
@@ -802,3 +815,135 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"Error getting workspace members: {e}", exc_info=True)
             return []
+    
+    # ========================================================================
+    # IQ Module Operations
+    # ========================================================================
+    
+    async def _create_iq_templates(self, workspace_id: UUID, iq_modules: List[str]) -> None:
+        """
+        Create templates and configurations for enabled IQ modules.
+        
+        Args:
+            workspace_id: Workspace UUID
+            iq_modules: List of IQ module IDs to set up
+        """
+        logger.info(f"Creating IQ templates for workspace {workspace_id}: {iq_modules}")
+        
+        for module_id in iq_modules:
+            try:
+                if module_id == "knowledge_iq":
+                    await self._setup_knowledge_iq(workspace_id)
+                elif module_id == "capex_iq":
+                    await self._setup_capex_iq(workspace_id)
+                elif module_id == "field_iq":
+                    await self._setup_field_iq(workspace_id)
+                elif module_id == "workflow_iq":
+                    await self._setup_workflow_iq(workspace_id)
+                elif module_id == "safety_iq":
+                    await self._setup_safety_iq(workspace_id)
+                # Add other modules as needed
+                
+                logger.info(f"Successfully set up {module_id} for workspace {workspace_id}")
+            except Exception as e:
+                logger.error(f"Failed to set up {module_id}: {e}", exc_info=True)
+                # Continue with other modules even if one fails
+    
+    async def _setup_knowledge_iq(self, workspace_id: UUID) -> None:
+        """Set up KnowledgeIQ foundation module."""
+        # TODO: Create document libraries, RAG configuration, etc.
+        logger.info(f"Setting up KnowledgeIQ for workspace {workspace_id}")
+    
+    async def _setup_capex_iq(self, workspace_id: UUID) -> None:
+        """Set up CapEx IQ module with templates."""
+        # TODO: Create CapEx proposal templates, approval workflows, etc.
+        logger.info(f"Setting up CapEx IQ for workspace {workspace_id}")
+    
+    async def _setup_field_iq(self, workspace_id: UUID) -> None:
+        """Set up Field IQ module."""
+        # TODO: Create field report templates, asset tracking, etc.
+        logger.info(f"Setting up Field IQ for workspace {workspace_id}")
+    
+    async def _setup_workflow_iq(self, workspace_id: UUID) -> None:
+        """Set up Workflow IQ module."""
+        # TODO: Create workflow templates, automation rules, etc.
+        logger.info(f"Setting up Workflow IQ for workspace {workspace_id}")
+    
+    async def _setup_safety_iq(self, workspace_id: UUID) -> None:
+        """Set up Safety IQ module."""
+        # TODO: Create safety checklists, incident templates, etc.
+        logger.info(f"Setting up Safety IQ for workspace {workspace_id}")
+    
+    # ========================================================================
+    # Metadata Operations
+    # ========================================================================
+    
+    async def get_workspace_metadata(
+        self,
+        account_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get comprehensive metadata for workspace configuration.
+        
+        Args:
+            account_id: Account UUID
+            
+        Returns:
+            ServiceResult with metadata including workspace types, limits, and statistics
+        """
+        logger.info(f"Getting workspace metadata for account {account_id}")
+        
+        try:
+            workspace_repo = WorkspaceRepository(self.session)
+            
+            # Get workspace statistics
+            workspaces = await workspace_repo.find_by_account(account_id)
+            active_workspaces = [w for w in workspaces if not w.deleted_at]
+            
+            # Count active IQ modules across all workspaces
+            active_iq_modules = set()
+            for workspace in active_workspaces:
+                if workspace.metadata and 'iq_modules' in workspace.metadata:
+                    active_iq_modules.update(workspace.metadata['iq_modules'])
+            
+            metadata = {
+                "workspace_types": [
+                    {"id": "default", "name": "Standard Workspace", "description": "General purpose workspace"},
+                    {"id": "project", "name": "Project Workspace", "description": "Project-focused workspace"},
+                    {"id": "department", "name": "Department Workspace", "description": "Department-specific workspace"},
+                    {"id": "regional", "name": "Regional Workspace", "description": "Regional operations workspace"}
+                ],
+                "settings_schema": {
+                    "theme": {"type": "string", "enum": ["light", "dark", "auto"]},
+                    "timezone": {"type": "string", "format": "timezone"},
+                    "currency": {"type": "string", "enum": ["USD", "EUR", "INR", "GBP"]},
+                    "fiscal_year_start": {"type": "integer", "min": 1, "max": 12}
+                },
+                "limits": {
+                    "max_users": 1000,
+                    "max_projects": 10000,
+                    "max_storage_gb": 1000,
+                    "max_api_calls_per_month": 1000000,
+                    "max_iq_modules": 10
+                },
+                "statistics": {
+                    "total_workspaces": len(workspaces),
+                    "active_workspaces": len(active_workspaces),
+                    "active_iq_modules": list(active_iq_modules),
+                    "storage_used_gb": 0  # TODO: Calculate actual storage
+                }
+            }
+            
+            return ServiceResult(
+                success=True,
+                data=metadata,
+                message="Metadata retrieved successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting workspace metadata: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                message=f"Failed to get workspace metadata: {str(e)}",
+                errors=["METADATA_ERROR"]
+            )

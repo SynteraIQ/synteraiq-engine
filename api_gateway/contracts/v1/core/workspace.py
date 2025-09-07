@@ -4,10 +4,24 @@ Workspace Contracts - API request/response models
 Defines Pydantic models for workspace-related API operations.
 """
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from uuid import UUID
 from pydantic import BaseModel, Field, validator
 import re
+from enum import Enum
+
+
+class IQModule(str, Enum):
+    """Available IQ modules for SynteraIQ platform"""
+    KNOWLEDGE_IQ = "knowledge_iq"
+    FIELD_IQ = "field_iq"
+    CAPEX_IQ = "capex_iq"
+    SAFETY_IQ = "safety_iq"
+    WORKFLOW_IQ = "workflow_iq"
+    AUDIT_IQ = "audit_iq"
+    RESOURCE_IQ = "resource_iq"
+    FINOPS_IQ = "finops_iq"
+    COMPLIANCE_IQ = "compliance_iq"
 
 
 class WorkspaceCreateRequest(BaseModel):
@@ -18,6 +32,7 @@ class WorkspaceCreateRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     is_default: bool = Field(default=False, description="Set as default workspace")
     settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Workspace settings")
+    iq_modules: Optional[List[IQModule]] = Field(default_factory=list, description="IQ modules to enable for this workspace")
     
     @validator('slug')
     def validate_slug(cls, v) -> Any:
@@ -98,3 +113,26 @@ class WorkspaceMemberUpdateRequest(BaseModel):
                 raise ValueError(f"Role must be one of: {', '.join(valid_roles)}")
             return v.lower()
         return v
+
+
+class IQModuleMetadata(BaseModel):
+    """Metadata for an IQ module"""
+    id: str = Field(..., description="Module identifier")
+    name: str = Field(..., description="Display name")
+    description: str = Field(..., description="Module description")
+    category: str = Field(..., description="Module category")
+    is_foundation: bool = Field(default=False, description="Whether this is a foundation module")
+    dependencies: List[str] = Field(default_factory=list, description="Required modules")
+    features: List[str] = Field(default_factory=list, description="Key features")
+    pricing_tier: str = Field(..., description="Pricing tier")
+    monthly_price: Optional[int] = Field(None, description="Monthly price in USD")
+    status: str = Field(default="available", description="Module availability status")
+
+
+class WorkspaceMetadataResponse(BaseModel):
+    """Response model for workspace metadata"""
+    available_iq_modules: List[IQModuleMetadata] = Field(..., description="Available IQ modules")
+    workspace_types: List[Dict[str, Any]] = Field(..., description="Available workspace types")
+    settings_schema: Dict[str, Any] = Field(..., description="Workspace settings schema")
+    limits: Dict[str, Any] = Field(..., description="Workspace limits and quotas")
+    statistics: Dict[str, Any] = Field(..., description="Workspace statistics")
