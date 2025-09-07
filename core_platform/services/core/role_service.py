@@ -782,12 +782,8 @@ class RoleService(BaseService):
 
                 await ctx.commit()
 
-                # Re-query the role with permissions to ensure they're loaded
-                query = select(Role).options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-                ).where(Role.id == role.id)
-                result = await ctx.session.execute(query)
-                role = result.scalar_one()
+                # Refresh to get the complete role with permissions
+                await ctx.session.refresh(role)
 
                 logger.info(f"Created role: {role.name} ({role.id})")
                 return role
