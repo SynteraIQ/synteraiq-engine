@@ -179,7 +179,7 @@ class AccountService(BaseService):
                 # Role might already exist, try to get it
                 from core_platform.repositories.core.role import RoleRepository
                 role_repo = RoleRepository(self.session)
-                admin_role = await role_repo.get_by_slug(account.id, "account-admin")
+                admin_role = await role_repo.get_by_slug("account-admin", account.id)
                 logger.debug(f"account-admin role already exists for account {account.id}")
 
             # Assign workspace.create permission to the role
