@@ -16,7 +16,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  DOCKER_SSH_HOST: ${{ secrets.SSH_HOST }}
+  DOCKER_SSH_HOST: ${{ secrets.DOCKER_SSH_HOST_PRO }}
   DOCKER_SSH_USER: ${{ secrets.SSH_USERNAME }}
 
 jobs:
@@ -111,7 +111,7 @@ jobs:
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
         with:
-          host: ${{ secrets.DOCKER_SSH_HOST }}
+          host: ${{ secrets.DOCKER_SSH_HOST_PRO }}
           username: ${{ secrets.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
