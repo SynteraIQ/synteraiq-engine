@@ -28,7 +28,7 @@ from core_platform.exceptions import (
     UnauthorizedException,
     DatabaseException
 )
-from core_platform.utils.database import DatabaseContext, with_retry
+from core_platform.utils.database import DatabaseContext, TransactionManager, with_retry
 from core_platform.utils.logging import get_logger, LogContext, log_timing
 from core_platform.utils.transaction import transactional, TransactionMode
 from core_platform.utils.audit_decorator import audit_action, audit_security
@@ -119,10 +119,10 @@ class MembershipService(BaseService):
             if role not in valid_roles:
                 raise ValidationException(f"Invalid role: {role}. Must be one of {valid_roles}")
             
-            async with DatabaseContext(self.session) as db_session:
+            async with TransactionManager(self.session).transaction("add_account_member"):
                 # Verify account exists
                 account_repo = AccountRepository(
-                    db_session,
+                    self.session,
                     current_user_id=self.current_user_id,
                     request_id=self.request_id
                 )
@@ -132,7 +132,7 @@ class MembershipService(BaseService):
                 
                 # Verify user exists
                 user_repo = UserRepository(
-                    db_session,
+                    self.session,
                     current_user_id=self.current_user_id,
                     request_id=self.request_id
                 )
@@ -148,7 +148,7 @@ class MembershipService(BaseService):
                 
                 # Add membership
                 membership_repo = AccountMembershipRepository(
-                    db_session,
+                    self.session,
                     current_user_id=self.current_user_id,
                     request_id=self.request_id
                 )
@@ -173,7 +173,7 @@ class MembershipService(BaseService):
                     # Add to default workspace if requested
                     if auto_add_to_default_workspace:
                         workspace_repo = WorkspaceRepository(
-                            db_session,
+                            self.session,
                             current_user_id=self.current_user_id,
                             request_id=self.request_id
                         )
@@ -195,7 +195,7 @@ class MembershipService(BaseService):
                                 f"Added user {user_id} to default workspace {default_workspace.id}"
                             )
                     
-                    await db_session.commit()
+                    await self.session.commit()
                     
                     logger.info(
                         f"User added to account successfully",
