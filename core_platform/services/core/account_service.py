@@ -20,6 +20,7 @@ from core_platform.services.token_service import TokenService
 
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.memberships import AccountMembership
+from core_platform.entities.core.rbac import RolePermission
 from core_platform.constants import (
     ACCOUNT_TYPE_BUSINESS,
     ACCOUNT_STATUS_ACTIVE,
@@ -190,16 +191,20 @@ class AccountService(BaseService):
         self,
         *,
         account_id: UUID,
-        company_name: Optional[str] = None,
-        company_slug: Optional[str] = None,
+        user_id: UUID,
+        company_name: str,
+        slug: str,
+        is_admin: bool = True,
+        admin_invite_email: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Complete account setup - simplified version that only handles account activation.
         
         This method:
-        1. Updates account information (company name/slug if provided)
-        2. Activates the account
-        3. Returns updated account and tokens
+        1. Updates account information (company name and slug)
+        2. Handles admin assignment or invitation
+        3. Activates the account
+        4. Returns updated account and tokens
         
         NO workspace creation - that's handled separately by workspace endpoints.
         """
@@ -207,6 +212,10 @@ class AccountService(BaseService):
         
         async with async_session() as session:
             account_repo = AccountRepository(session)
+            user_repo = UserRepository(session)
+            role_repo = RoleRepository(session)
+            permission_repo = PermissionRepository(session)
+            user_role_repo = UserRoleRepository(session)
             
             try:
                 # Get account
@@ -214,21 +223,163 @@ class AccountService(BaseService):
                 if not account:
                     raise ResourceNotFoundException("Account not found")
                 
-                # Update account info if provided
-                update_fields = {}
-                if company_name:
-                    update_fields["name"] = company_name
-                    update_fields["display_name"] = company_name
-                if company_slug:
-                    # Ensure slug uniqueness
-                    final_slug = await account_repo.generate_unique_slug(company_slug)
-                    update_fields["slug"] = final_slug
+                # Update account info
+                update_fields = {
+                    "name": company_name,
+                    "display_name": company_name,
+                    "slug": slug,
+                    "status": ACCOUNT_STATUS_ACTIVE
+                }
                 
-                # Always activate the account
-                update_fields["status"] = ACCOUNT_STATUS_ACTIVE
+                # Ensure slug uniqueness
+                final_slug = await account_repo.generate_unique_slug(slug)
+                update_fields["slug"] = final_slug
                 
                 # Update account
                 account = await account_repo.update_by_id(account_id, **update_fields)
+                
+                # Seed RBAC permissions and roles
+                logger.info(f"Seeding RBAC for account {account_id}")
+                
+                # Define core permissions for the account
+                permissions_data = [
+                    # Account management
+                    {"key": "account.view", "description": "View account details"},
+                    {"key": "account.update", "description": "Update account information"},
+                    {"key": "account.delete", "description": "Delete account"},
+                    {"key": "account.admin", "description": "Full account administration"},
+                    
+                    # Workspace management
+                    {"key": "workspace.create", "description": "Create new workspaces"},
+                    {"key": "workspace.view", "description": "View workspace details"},
+                    {"key": "workspace.update", "description": "Update workspace information"},
+                    {"key": "workspace.delete", "description": "Delete workspaces"},
+                    {"key": "workspace.admin", "description": "Full workspace administration"},
+                    
+                    # User management
+                    {"key": "user.create", "description": "Create new users"},
+                    {"key": "user.view", "description": "View user details"},
+                    {"key": "user.update", "description": "Update user information"},
+                    {"key": "user.delete", "description": "Delete users"},
+                    {"key": "user.admin", "description": "Full user administration"},
+                    
+                    # Role management
+                    {"key": "role.create", "description": "Create new roles"},
+                    {"key": "role.view", "description": "View role details"},
+                    {"key": "role.update", "description": "Update role information"},
+                    {"key": "role.delete", "description": "Delete roles"},
+                    {"key": "role.assign", "description": "Assign roles to users"},
+                    {"key": "role.admin", "description": "Full role administration"},
+                ]
+                
+                # Create permissions
+                created_permissions = []
+                for perm_data in permissions_data:
+                    # Create permission (idempotent - will handle duplicates)
+                    try:
+                        permission = await permission_repo.create(
+                            account_id=account_id,
+                            **perm_data
+                        )
+                        created_permissions.append(permission)
+                        logger.debug(f"Created permission: {perm_data['key']}")
+                    except IntegrityError:
+                        # Permission already exists, fetch it
+                        logger.debug(f"Permission already exists: {perm_data['key']}")
+                        # For now, skip duplicate permissions
+                        continue
+                
+                # Create Admin role with all permissions
+                admin_role = None
+                member_role = None
+                
+                try:
+                    admin_role = await role_repo.create(
+                        account_id=account_id,
+                        name="Admin",
+                        slug="admin",
+                        description="Full administrative access to the account",
+                        is_system=True
+                    )
+                    logger.info(f"Created Admin role for account {account_id}")
+                    
+                    # Assign all permissions to Admin role
+                    for permission in created_permissions:
+                        # Create RolePermission association directly
+                        role_permission = RolePermission(
+                            role_id=admin_role.id,
+                            permission_id=permission.id
+                        )
+                        session.add(role_permission)
+                    logger.info(f"Assigned {len(created_permissions)} permissions to Admin role")
+                except IntegrityError:
+                    logger.debug("Admin role already exists")
+                
+                # Create Member role with basic permissions
+                try:
+                    member_role = await role_repo.create(
+                        account_id=account_id,
+                        name="Member",
+                        slug="member",
+                        description="Basic member access",
+                        is_system=True
+                    )
+                    logger.info(f"Created Member role for account {account_id}")
+                    
+                    # Assign basic permissions to Member role
+                    basic_permissions = ["account.view", "workspace.view", "user.view", "role.view"]
+                    for perm_name in basic_permissions:
+                        permission = next((p for p in created_permissions if p.key == perm_name), None)
+                        if permission:
+                            # Create RolePermission association directly
+                            role_permission = RolePermission(
+                                role_id=member_role.id,
+                                permission_id=permission.id
+                            )
+                            session.add(role_permission)
+                    logger.info(f"Assigned basic permissions to Member role")
+                except IntegrityError:
+                    logger.debug("Member role already exists")
+                
+                # Handle admin assignment or invitation
+                admin_info = {}
+                if is_admin and admin_role:
+                    # Current user is the admin - assign Admin role
+                    logger.info(f"Setting user {user_id} as account admin")
+                    
+                    # Assign Admin role to current user
+                    try:
+                        await user_role_repo.create(
+                            user_id=user_id,
+                            role_id=admin_role.id,
+                            account_id=account_id
+                        )
+                        
+                        admin_info["admin_user_id"] = str(user_id)
+                        admin_info["admin_assigned"] = True
+                        admin_info["admin_role_id"] = str(admin_role.id)
+                        logger.info(f"Assigned Admin role to user {user_id}")
+                    except IntegrityError:
+                        logger.debug(f"User {user_id} already has Admin role")
+                        admin_info["admin_user_id"] = str(user_id)
+                        admin_info["admin_assigned"] = True
+                    
+                elif admin_invite_email:
+                    # Send invitation to the specified admin email
+                    logger.info(f"Admin invitation requested for: {admin_invite_email}")
+                    # TODO: Implement email invitation logic here
+                    # For now, just track the invitation request
+                    admin_info["admin_invite_email"] = admin_invite_email
+                    admin_info["admin_invitation_sent"] = False  # Will be true when email service is implemented
+                    admin_info["message"] = "Admin invitation feature pending implementation"
+                
+                # Summary of what was created
+                rbac_summary = {
+                    "permissions_created": len([p for p in created_permissions if p]),
+                    "roles_created": 2 if admin_role and member_role else 0,
+                    "admin_role_assigned": is_admin
+                }
+                
                 await session.commit()
                 
                 logger.info(f"Account setup completed: {account.id}")
@@ -236,7 +387,7 @@ class AccountService(BaseService):
                 # Create new token with updated account info
                 token_service = TokenService()
                 access_token = token_service.create_token(
-                    user_id=str(account.created_by) if hasattr(account, 'created_by') else None,
+                    user_id=str(user_id),
                     claims={
                         "email": account.primary_email,
                         "account_id": str(account.id),
@@ -247,7 +398,9 @@ class AccountService(BaseService):
                 
                 return {
                     "account": account,
-                    "tokens": {"access_token": access_token}
+                    "tokens": {"access_token": access_token},
+                    "admin_info": admin_info,
+                    "rbac_summary": rbac_summary
                 }
                 
             except Exception as e:

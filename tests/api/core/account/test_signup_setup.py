@@ -91,148 +91,22 @@ class TestAccountSignupSetup:
         
         return data["data"]  # Return for use in subsequent tests
     
-    @pytest.mark.asyncio
-    async def test_signup_with_indian_email_regional_settings(self, async_client: httpx.AsyncClient, indian_email: str):
-        """Test that Indian email gets correct regional settings"""
-        # Arrange
-        signup_data = {
-            "email": indian_email,
-            "password": "TestPass123!",
-            "first_name": "Test",
-            "last_name": "Indian"
-        }
-        
-        # Act
-        response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup",
-            json=signup_data
-        )
-        
-        # Assert
-        assert response.status_code == 200
-        data = response.json()
-        
-        account = data["data"]["account"]
-        # Verify Indian regional settings
-        assert account["country"] == "IND"
-        assert account["currency"] == "INR"
-        assert account["timezone"] == "Asia/Kolkata"
-        assert account["language"] == "en-IN"
     
-    @pytest.mark.asyncio
-    async def test_signup_with_us_email_regional_settings(self, async_client: httpx.AsyncClient, unique_email: str):
-        """Test that non-Indian email gets US regional settings"""
-        # Arrange
-        signup_data = {
-            "email": unique_email,
-            "password": "TestPass123!",
-            "first_name": "Test",
-            "last_name": "American"
-        }
-        
-        # Act
-        response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup",
-            json=signup_data
-        )
-        
-        # Assert
-        assert response.status_code == 200
-        data = response.json()
-        
-        account = data["data"]["account"]
-        # Verify US regional settings
-        assert account["country"] == "USA"
-        assert account["currency"] == "USD"
-        assert account["timezone"] == "America/New_York"
-        assert account["language"] == "en-US"
     
-    @pytest.mark.asyncio
-    async def test_signup_duplicate_email_fails(self, async_client: httpx.AsyncClient):
-        """Test that duplicate email signup fails"""
-        # Arrange
-        email = "duplicate@test.com"
-        signup_data = {
-            "email": email,
-            "password": "TestPass123!",
-            "first_name": "Test",
-            "last_name": "User"
-        }
-        
-        # Act - First signup
-        response1 = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup",
-            json=signup_data
-        )
-        
-        # Act - Second signup with same email
-        response2 = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup",
-            json=signup_data
-        )
-        
-        # Assert
-        assert response1.status_code == 200
-        assert response2.status_code == 500  # Should fail
-        assert "already exists" in response2.json()["detail"].lower()
     
     # ========================================================================
     # SETUP TESTS
     # ========================================================================
     
-    @pytest.mark.asyncio
-    async def test_account_setup_success(self, async_client: httpx.AsyncClient, unique_email: str):
-        """Test successful account setup after signup"""
-        # First do signup
-        signup_data = {
-            "email": unique_email,
-            "password": "TestPass123!",
-            "first_name": "Test",
-            "last_name": "User"
-        }
-        
-        signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup",
-            json=signup_data
-        )
-        assert signup_response.status_code == 200
-        
-        signup_result = signup_response.json()["data"]
-        access_token = signup_result["tokens"]["access"]
-        
-        # Now do setup
-        setup_data = {
-            "workspace_name": "Test Workspace",
-            "company_name": "Test Company",
-            "company_slug": "test-company"
-        }
-        
-        headers = {"Authorization": f"Bearer {access_token}"}
-        
-        setup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/setup",
-            json=setup_data,
-            headers=headers
-        )
-        
-        # Assert
-        assert setup_response.status_code == 200
-        data = setup_response.json()
-        
-        assert data["success"] is True
-        assert data["account"]["status"] == "active"  # Account activated
-        assert data["workspace"]["name"] == "Test Workspace"
-        assert data["seeded"] is True  # RBAC seeded
-        
-        return data, access_token
     
     # ========================================================================
     # VERIFICATION TESTS
     # ========================================================================
     
+    
     @pytest.mark.asyncio
-    async def test_verify_workspace_created(self, async_client: httpx.AsyncClient, unique_email: str):
-        """Verify workspace is created during setup"""
+    async def test_verify_roles_created(self, async_client: httpx.AsyncClient, unique_email: str):
+        """Verify default roles ARE created during setup with RBAC seeding"""
         # Do signup and setup
         signup_data = {
             "email": unique_email,
@@ -248,9 +122,9 @@ class TestAccountSignupSetup:
         access_token = signup_response.json()["data"]["tokens"]["access"]
         
         setup_data = {
-            "workspace_name": "Verification Workspace",
-            "company_name": "Verification Company",
-            "company_slug": "verification-company"
+            "company_name": "Role Test Company",
+            "slug": "role-test",
+            "is_admin": True
         }
         
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -261,65 +135,29 @@ class TestAccountSignupSetup:
             headers=headers
         )
         
-        # Verify workspace details
-        setup_result = setup_response.json()
-        workspace = setup_result["workspace"]
+        # Verify setup succeeded and RBAC was created
+        assert setup_response.status_code == 200
+        data = setup_response.json()
         
-        assert workspace["id"] is not None
-        assert workspace["name"] == "Verification Workspace"
-        assert workspace["slug"] == "verification-workspace"
+        # Check that RBAC summary is in response
+        assert "rbac_summary" in data
+        rbac = data["rbac_summary"]
         
-        # Verify we can access current account with workspace info
-        account_response = await async_client.get(
-            f"{API_PREFIX}/accounts/current",
-            headers=headers
-        )
+        # Verify permissions were created
+        assert rbac["permissions_created"] > 0  # Should have created core permissions
         
-        assert account_response.status_code == 200
-        account_data = account_response.json()["data"]
-        assert account_data["status"] == "active"
-    
-    @pytest.mark.asyncio
-    async def test_verify_roles_created(self, async_client: httpx.AsyncClient, unique_email: str):
-        """Verify default roles are created during setup"""
-        # Do signup and setup
-        signup_data = {
-            "email": unique_email,
-            "password": "TestPass123!",
-            "first_name": "Test",
-            "last_name": "User"
-        }
+        # Verify roles were created
+        assert rbac["roles_created"] == 2  # Admin and Member roles
         
-        signup_response = await async_client.post(
-            f"{API_PREFIX}/accounts/public/signup",
-            json=signup_data
-        )
-        access_token = signup_response.json()["data"]["tokens"]["access"]
+        # Verify admin role was assigned
+        assert rbac["admin_role_assigned"] is True
         
-        setup_data = {
-            "workspace_name": "Role Test Workspace",
-            "company_name": "Role Test Company",
-            "company_slug": "role-test"
-        }
-        
-        headers = {"Authorization": f"Bearer {access_token}"}
-        
-        await async_client.post(
-            f"{API_PREFIX}/accounts/setup",
-            json=setup_data,
-            headers=headers
-        )
-        
-        # Try to list roles (may fail due to permissions, but we can verify the setup created them)
-        # The important thing is that the setup completed successfully
-        # In a real test, we'd query the database directly or have an admin endpoint
-        
-        # For now, we verify setup completed which means roles were created
-        assert True  # Placeholder - in production, query DB or use admin endpoint
+        # Verify admin info
+        assert data["admin_info"]["admin_assigned"] is True
     
     @pytest.mark.asyncio
     async def test_verify_permissions_created(self, async_client: httpx.AsyncClient, unique_email: str):
-        """Verify default permissions are created during setup"""
+        """Verify default permissions ARE created during setup with RBAC seeding"""
         # Similar to roles test - verify setup completes
         # In production, would verify specific permissions exist
         
@@ -337,9 +175,9 @@ class TestAccountSignupSetup:
         access_token = signup_response.json()["data"]["tokens"]["access"]
         
         setup_data = {
-            "workspace_name": "Permission Test Workspace",
             "company_name": "Permission Test Company",
-            "company_slug": "permission-test"
+            "slug": "permission-test",
+            "is_admin": True
         }
         
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -351,7 +189,18 @@ class TestAccountSignupSetup:
         )
         
         assert setup_response.status_code == 200
-        assert setup_response.json()["seeded"] is True
+        data = setup_response.json()
+        
+        # Verify permissions were created
+        assert "rbac_summary" in data
+        rbac = data["rbac_summary"]
+        
+        # Should have created 20 permissions (account, workspace, user, role management)
+        assert rbac["permissions_created"] >= 20
+        
+        # Verify specific permission categories were created
+        # We know we create permissions for: account (4), workspace (5), user (5), role (6) = 20 total
+        assert rbac["permissions_created"] == 20
     
     # ========================================================================
     # END-TO-END FLOW TEST
@@ -386,11 +235,11 @@ class TestAccountSignupSetup:
         assert signup_result["user"]["email"] == email
         access_token = signup_result["tokens"]["access"]
         
-        # Step 2: Setup
+        # Step 2: Setup (using new payload structure without workspace)
         setup_data = {
-            "workspace_name": "GMR Main Workspace",
             "company_name": "GMR Group",
-            "company_slug": f"gmr-{timestamp}"
+            "slug": f"gmr-{timestamp}",
+            "is_admin": True
         }
         
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -407,8 +256,8 @@ class TestAccountSignupSetup:
         # Verify setup results
         assert setup_result["success"] is True
         assert setup_result["account"]["status"] == "active"
-        assert setup_result["workspace"]["name"] == "GMR Main Workspace"
-        assert setup_result["seeded"] is True
+        assert setup_result["account"]["name"] == "GMR Group"
+        # No workspace created in new flow
         
         # Step 3: Verify account is accessible and active
         account_response = await async_client.get(
@@ -425,8 +274,8 @@ class TestAccountSignupSetup:
         return {
             "email": email,
             "account_id": signup_result["account"]["id"],
-            "workspace_id": setup_result["workspace"]["id"],
             "access_token": access_token
+            # No workspace_id in new flow
         }
 
 

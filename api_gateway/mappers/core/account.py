@@ -318,24 +318,37 @@ class AccountMapper:
 
     @staticmethod
     def to_setup_response(result: Dict[str, Any]) -> Dict[str, Any]:
+        """Transform account setup result to response format - includes RBAC summary"""
         account = result.get("account")
-        workspace = result.get("workspace")
-        token = result.get("access_token")
-
-        acc = AccountMapper.to_response_dict(account) if isinstance(account, Account) else account
-        ws = {
-            "id": str(workspace.id),
-            "name": workspace.name,
-            "slug": getattr(workspace, 'slug', workspace.name.lower().replace(' ', '-'))
-        } if hasattr(workspace, 'id') else workspace
-
+        tokens = result.get("tokens", {})
+        admin_info = result.get("admin_info", {})
+        rbac_summary = result.get("rbac_summary", {})
+        
+        # Convert account entity to full dict if needed
+        if hasattr(account, 'id'):  # It's an entity
+            acc = AccountMapper.to_response_dict(account)
+        else:
+            acc = account
+        
+        # Build response with full account details
         out = {
-            "account": {k: acc[k] for k in ["id", "slug", "status", "type"] if k in acc},
-            "workspace": ws,
-            "seeded": True
+            "account": acc  # Return full account details, not just subset
         }
-        if token:
-            out["tokens"] = {"access": token}
+        
+        # Add tokens if provided
+        if tokens and tokens.get("access_token"):
+            out["tokens"] = {"access": tokens["access_token"]}
+        elif tokens:
+            out["tokens"] = tokens
+            
+        # Add admin info
+        if admin_info:
+            out["admin_info"] = admin_info
+            
+        # Add RBAC summary
+        if rbac_summary:
+            out["rbac_summary"] = rbac_summary
+            
         if "progress" in result:
             out["progress"] = result["progress"]
         return out
