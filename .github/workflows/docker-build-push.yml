@@ -107,6 +107,17 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
 
+      # ---- Debug SSH secrets before deployment ----
+      - name: Debug SSH connection info
+        run: |
+          echo "=== SSH Debug Information ==="
+          echo "SSH Host: ${{ secrets.DOCKER_SSH_HOST }}"
+          echo "SSH User: ${{ secrets.DOCKER_SSH_USER }}"
+          echo "SSH Key present: ${{ secrets.SSH_PRIVATE_KEY != '' }}"
+          echo "SSH Key length: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | wc -c)"
+          echo "SSH Key starts with: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | head -1)"
+          echo "============================="
+
       # ---- Deploy directly from GHCR on the droplet ----
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
@@ -114,14 +125,10 @@ jobs:
           host: ${{ secrets.DOCKER_SSH_HOST }}
           username: ${{ secrets.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          # fingerprint: ${{ secrets.SSH_FINGERPRINT }}
           port: 22
+          debug: true
           script: |
             set -euo pipefail
-
-            test -n "${SSH_HOST:-}" || (echo "SSH_HOST empty" && exit 1)
-            test -n "${SSH_USER:-}" || (echo "SSH_USER empty" && exit 1)
-            test -n "${SSH_PRIVATE_KEY:-}" || (echo "SSH_PRIVATE_KEY empty" && exit 1)
 
             OWNER="${{ steps.lc.outputs.owner }}"
             TAG="${{ steps.picktag.outputs.tag }}"
