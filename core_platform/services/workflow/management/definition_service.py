@@ -51,40 +51,32 @@ class WorkflowDefinitionService:
     async def create_workflow(
         self,
         template_id: UUID,
-        account_id: UUID,
         workspace_id: UUID,
         name: str,
-        slug: str,
-        description: str,
-        domain: str,
-        schema_json: Dict[str, Any],
-        config: Dict[str, Any] = None,
-        created_by: UUID = None,
-        version: str = "1.0.0"
+        description: str = None,
+        workflow_type: str = "general",
+        definition: Dict[str, Any] = None,
+        settings: Dict[str, Any] = None,
+        created_by: UUID = None
     ) -> ServiceResult[WorkflowDefinition]:
         """Create a new workflow definition from a template."""
         try:
             # Validate required fields
-            if not name or not slug:
+            if not name:
                 return ServiceResult.error_result(
-                    message="Workflow name and slug are required",
-                    errors=["Missing required fields: name or slug"],
+                    message="Workflow name is required",
+                    errors=["Missing required field: name"],
                     metadata={"validation_error": True}
                 )
             
             workflow = WorkflowDefinition(
-                id=uuid4(),
                 template_id=template_id,
-                account_id=account_id,
                 workspace_id=workspace_id,
                 name=name,
-                slug=slug,
                 description=description,
-                domain=domain,
-                version=version,
-                schema_json=schema_json,
-                config=config or {},
-                created_by=created_by,
+                workflow_type=workflow_type,
+                definition=definition or {},
+                settings=settings or {},
                 is_active=True
             )
             

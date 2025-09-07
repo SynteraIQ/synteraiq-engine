@@ -438,16 +438,17 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         parent_id: Optional[UUID] = None
     ) -> Tuple[List[Workspace], int, int]:
         """
-        Get workspaces by account with pagination using BaseRepository pattern.
+        Get workspaces by account with pagination.
+        Only uses fields that exist in the Workspace entity: account_id, name, slug, description, is_default
         
         Args:
             account_id: Account ID
             page: Page number (1-based)
             page_size: Items per page
             search: Search by name, slug, or description
-            status: Filter by status
-            workspace_type: Filter by workspace type
-            parent_id: Filter by parent workspace
+            status: Filter by status (ignored - no status field)
+            workspace_type: Filter by workspace type (ignored - no type field)
+            parent_id: Filter by parent workspace (ignored - no parent_id field)
             
         Returns:
             Tuple of (items, total_count, total_pages)
@@ -456,9 +457,10 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         # Build base query with account isolation (CRITICAL for tenant isolation)
         base_stmt = select(Workspace).where(
             Workspace.account_id == account_id,  # REQUIRED - Tenant isolation
+            Workspace.deleted_at.is_(None)  # Only active workspaces (soft delete check)
         )
         
-        # Add filters
+        # Add search filter if provided
         if search:
             search_pattern = f"%{search}%"
             base_stmt = base_stmt.where(
@@ -468,15 +470,6 @@ class WorkspaceRepository(BaseRepository[Workspace]):
                     Workspace.description.ilike(search_pattern)
                 )
             )
-        
-        if status:
-            base_stmt = base_stmt.where(Workspace.status == status)
-            
-        if workspace_type:
-            base_stmt = base_stmt.where(Workspace.type == workspace_type)
-            
-        if parent_id is not None:
-            base_stmt = base_stmt.where(Workspace.parent_id == parent_id)
         
         # Get total count
         count_stmt = select(func.count()).select_from(base_stmt.subquery())
@@ -492,7 +485,7 @@ class WorkspaceRepository(BaseRepository[Workspace]):
             Workspace.name
         ).limit(page_size).offset(offset)
         
-        # Load relationships
+        # Load account relationship
         items_stmt = items_stmt.options(
             selectinload(Workspace.account)
         )
@@ -522,3 +515,4 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         
         result = await self.session.execute(stmt)
         return result.scalar() or 0
+    

@@ -493,16 +493,13 @@ class AccountService(BaseService):
                         schema_json = getattr(t, 'template_schema', {})
                         await def_service.create_workflow(
                             template_id=t.id,
-                            account_id=account_id,
                             workspace_id=workspace.id,
                             name=def_name,
-                            slug=def_slug,
                             description=f"Auto-created from {t_name}",
-                            domain=t_domain,
-                            schema_json=schema_json,
-                            config={},
-                            created_by=user_id,
-                            version="1.0.0",
+                            workflow_type=t_domain,
+                            definition=getattr(t, 'template_schema', {}),
+                            settings={},
+                            created_by=user_id
                         )
                     except Exception as def_ex:
                         logger.warning(f"Definition create skipped for template {getattr(t,'name','')}: {def_ex}")

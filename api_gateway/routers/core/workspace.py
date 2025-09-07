@@ -106,7 +106,7 @@ async def list_workspaces(
     
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
-        method_name="list_workspaces",
+        method_name="list_workspaces_paginated",
         account_id=current_user.account_id,
         limit=page_size,
         offset=offset,
@@ -116,7 +116,7 @@ async def list_workspaces(
     
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
             status_code=500
@@ -162,7 +162,7 @@ async def get_current_workspace(
     handler = ServiceHandler(session, current_user)
     
     if not current_user.workspace_id:
-        handler.error_response("No current workspace", "NO_WORKSPACE", 400)
+        return handler.error_response("No current workspace", "NO_WORKSPACE", 400)
     
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
@@ -173,14 +173,14 @@ async def get_current_workspace(
     
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "WORKSPACE_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", current_user.workspace_id)
+        return handler.not_found("Workspace", current_user.workspace_id)
     
     return handler.success_response(
         data=transform_workspace_detail_to_response(service_result.data),
@@ -211,14 +211,14 @@ async def get_workspace(
     
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
-        handler.error_response(
+        return handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "WORKSPACE_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", workspace_id)
+        return handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
         data=transform_workspace_detail_to_response(service_result.data),
@@ -304,7 +304,7 @@ async def update_workspace(
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", workspace_id)
+        return handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
         data=transform_workspace_detail_to_response(service_result.data),
@@ -344,7 +344,7 @@ async def delete_workspace(
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", workspace_id)
+        return handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
         message="Workspace deleted successfully"
@@ -583,7 +583,7 @@ async def get_workspace_settings(
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", workspace_id)
+        return handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
         data=transform_settings_to_response(service_result.data),
@@ -628,7 +628,7 @@ async def update_workspace_settings(
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", workspace_id)
+        return handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
         data=transform_settings_to_response(service_result.data),
@@ -694,7 +694,7 @@ async def get_workspace_statistics(
         )
     
     if not service_result.data:
-        handler.not_found("Workspace", workspace_id)
+        return handler.not_found("Workspace", workspace_id)
     
     return handler.success_response(
         data=service_result.data,

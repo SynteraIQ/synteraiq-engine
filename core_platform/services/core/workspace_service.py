@@ -26,6 +26,7 @@ from core_platform.exceptions.business import (
 
 from core_platform.utils.logging import get_logger
 from core_platform.services.base_service import BaseService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
 logger = get_logger(__name__)
 
@@ -189,40 +190,156 @@ class WorkspaceService(BaseService):
             logger.error(f"Error retrieving workspace by slug {slug}: {e}", exc_info=True)
             return None
     
-    async def list_workspaces(
+    
+    async def list_workspaces_paginated(
         self,
         account_id: UUID,
         *,
-        parent_workspace_id: Optional[UUID] = None,
-        is_active: bool = True
-    ) -> List[Workspace]:
+        limit: int = 20,
+        offset: int = 0,
+        search: Optional[str] = None,
+        status: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
         """
-        List workspaces for an account.
+        List workspaces with pagination and filtering.
         
         Args:
             account_id: Account UUID
-            parent_workspace_id: Filter by parent workspace
-            is_active: Filter by active status
+            limit: Maximum number of workspaces to return
+            offset: Number of workspaces to skip
+            search: Search term for name or description
+            status: Filter by status
             
         Returns:
-            List of workspaces
+            Dict with items and total count
         """
-        logger.debug(f"Listing workspaces for account: {account_id}")
+        logger.debug(f"Listing workspaces with pagination for account: {account_id}")
         
         try:
             workspace_repo = WorkspaceRepository(self.session)
-            workspaces = await workspace_repo.find_by_account(
+            
+            # Get paginated results
+            page = (offset // limit) + 1 if limit > 0 else 1
+            result = await workspace_repo.find_by_account_with_pagination(
                 account_id=account_id,
-                parent_workspace_id=parent_workspace_id,
-                is_active=is_active
+                page=page,
+                page_size=limit,
+                search=search,
+                status=status
             )
             
-            logger.debug(f"Found {len(workspaces)} workspaces for account {account_id}")
-            return workspaces
+            workspaces = result[0]  # items
+            total = result[1]       # total count
+            
+            # Convert SQLAlchemy entities to dicts to avoid serialization issues
+            # This is necessary because ServiceResult will be serialized by FastAPI
+            serializable_workspaces = []
+            for workspace in workspaces:
+                workspace_dict = {
+                    "id": workspace.id,
+                    "name": workspace.name,
+                    "slug": workspace.slug,
+                    "description": workspace.description,
+                    "account_id": workspace.account_id,
+                    "is_default": workspace.is_default,
+                    "created_at": workspace.created_at,
+                    "updated_at": workspace.updated_at
+                }
+                serializable_workspaces.append(workspace_dict)
+            
+            logger.info(f"Found {len(workspaces)} workspaces (total: {total}) for account {account_id}")
+            
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message=f"Found {total} workspaces",
+                data={
+                    "items": serializable_workspaces,
+                    "total": total
+                }
+            )
             
         except Exception as e:
-            logger.error(f"Error listing workspaces for account {account_id}: {e}", exc_info=True)
-            return []
+            logger.error(f"Error listing workspaces with pagination for account {account_id}: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.ERROR,
+                message="Failed to list workspaces",
+                data={"items": [], "total": 0},
+                errors=[str(e)]
+            )
+    
+    async def get_workspace_details(
+        self,
+        workspace_id: UUID,
+        account_id: UUID
+    ) -> ServiceResult[Optional[Workspace]]:
+        """
+        Get workspace details by ID with account scoping.
+        
+        Args:
+            workspace_id: Workspace UUID
+            account_id: Account UUID for security scoping
+            
+        Returns:
+            ServiceResult with workspace details or None if not found
+        """
+        logger.debug(f"Getting workspace details: {workspace_id} for account: {account_id}")
+        
+        try:
+            workspace_repo = WorkspaceRepository(self.session)
+            workspace = await workspace_repo.get_by_id(workspace_id)
+            
+            if not workspace:
+                logger.warning(f"Workspace not found: {workspace_id}")
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Workspace not found",
+                    data=None,
+                    errors=["NOT_FOUND"]
+                )
+            
+            # Ensure workspace belongs to the account (security check)
+            if workspace.account_id != account_id:
+                logger.warning(f"Workspace {workspace_id} does not belong to account {account_id}")
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Workspace not found",
+                    data=None,
+                    errors=["NOT_FOUND"]
+                )
+            
+            # Convert SQLAlchemy entity to dict to avoid serialization issues
+            workspace_dict = {
+                "id": workspace.id,
+                "name": workspace.name,
+                "slug": workspace.slug,
+                "description": workspace.description,
+                "account_id": workspace.account_id,
+                "is_default": workspace.is_default,
+                "created_at": workspace.created_at,
+                "updated_at": workspace.updated_at
+            }
+            
+            logger.debug(f"Workspace found: {workspace.name}")
+            return ServiceResult(
+                success=True,
+                status=ServiceResultStatus.SUCCESS,
+                message="Workspace details retrieved successfully",
+                data=workspace_dict
+            )
+            
+        except Exception as e:
+            logger.error(f"Error retrieving workspace {workspace_id}: {e}", exc_info=True)
+            return ServiceResult(
+                success=False,
+                status=ServiceResultStatus.ERROR,
+                message="Failed to retrieve workspace details",
+                data=None,
+                errors=[str(e)]
+            )
     
     async def update_workspace(
         self,
@@ -275,7 +392,7 @@ class WorkspaceService(BaseService):
                 update_data["metadata"] = current_metadata
             
             if update_data:
-                updated_workspace = await workspace_repo.update(workspace_id, **update_data)
+                updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
                 await self.session.commit()
                 
                 logger.info(f"Workspace updated successfully: {workspace_id}")
@@ -311,10 +428,7 @@ class WorkspaceService(BaseService):
         try:
             workspace_repo = WorkspaceRepository(self.session)
             
-            if soft_delete:
-                success = await workspace_repo.soft_delete(workspace_id)
-            else:
-                success = await workspace_repo.hard_delete(workspace_id)
+            success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete)
             
             if success:
                 await self.session.commit()
