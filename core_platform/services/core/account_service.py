@@ -48,6 +48,52 @@ class AccountService(BaseService):
         return "AccountService"
 
     # ========================================================================
+    # HELPER METHODS
+    # ========================================================================
+    async def _has_existing_account_admin(self, account_id: UUID) -> bool:
+        """
+        Check if there's already an account admin for this account.
+        
+        Args:
+            account_id: The account ID to check
+            
+        Returns:
+            True if account admin already exists, False otherwise
+        """
+        try:
+            # Import here to avoid circular imports
+            from core_platform.repositories.core.user_role import UserRoleRepository
+            from core_platform.repositories.core.role import RoleRepository
+            
+            # Get the account-admin role for this account
+            role_repo = RoleRepository(self.session)
+            admin_role = await role_repo.get_by_slug("account-admin", account_id)
+            
+            if not admin_role:
+                logger.debug(f"No account-admin role found for account {account_id}")
+                return False
+            
+            # Check if any users have this role
+            user_role_repo = UserRoleRepository(self.session)
+            admin_users = await user_role_repo.get_users_by_role(
+                role_id=admin_role.id,
+                account_id=account_id
+            )
+            
+            has_admin = len(admin_users) > 0
+            if has_admin:
+                logger.info(f"Account {account_id} already has {len(admin_users)} account admin(s)")
+            else:
+                logger.debug(f"No account admins found for account {account_id}")
+                
+            return has_admin
+            
+        except Exception as e:
+            logger.error(f"Error checking for existing account admin: {e}")
+            # In case of error, assume no admin exists (safer to assign than not)
+            return False
+
+    # ========================================================================
     # PUBLIC SIGNUP - Creates account and admin user (minimal setup)
     # ========================================================================
     async def create_account_minimal(
@@ -61,9 +107,15 @@ class AccountService(BaseService):
         currency: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
+        is_admin: bool = True,
     ) -> Dict[str, Any]:
         """
-        Minimal signup: create account (status=trial) and admin user.
+        Minimal signup: create account (status=trial) and user.
+        
+        Args:
+            is_admin: If True and no existing account admin, assign account-admin role.
+                     If False or existing admin exists, assign member role instead.
+                     
         Returns account, user and an access token with basic claims.
         """
 
@@ -207,16 +259,59 @@ class AccountService(BaseService):
                     except Exception as e:
                         logger.debug(f"Could not assign permission {perm_data['key']}: {e}")
 
-                # Assign the role to the user
-                try:
-                    await user_role_service.assign_role(
-                        user_id=user.id,
-                        role_id=admin_role.id,
-                        account_id=account.id
-                    )
-                    logger.info(f"Assigned account-admin role to user {user.id}")
-                except Exception as e:
-                    logger.error(f"Failed to assign account-admin role: {e}")
+                # Determine which role to assign based on is_admin and existing admins
+                role_to_assign = None
+                role_name = None
+                
+                if is_admin:
+                    # Check if there's already an account admin for this account
+                    has_existing_admin = await self._has_existing_account_admin(account.id)
+                    
+                    if has_existing_admin:
+                        logger.info(f"Account {account.id} already has account admin(s). Assigning member role instead.")
+                        role_to_assign = None  # Will create member role below
+                        role_name = "member"
+                    else:
+                        logger.info(f"No existing account admin found. Assigning account-admin role.")
+                        role_to_assign = admin_role
+                        role_name = "account-admin"
+                else:
+                    logger.info(f"is_admin=False. Assigning member role.")
+                    role_to_assign = None  # Will create member role below
+                    role_name = "member"
+                
+                # If not assigning admin role, create and assign member role
+                if role_to_assign is None:
+                    try:
+                        member_role = await role_service.create_role(
+                            account_id=account.id,
+                            name="Member",
+                            slug="member",
+                            description="Basic member access"
+                        )
+                        role_to_assign = member_role
+                        logger.info(f"Created member role for account {account.id}")
+                    except Exception:
+                        # Role might already exist, try to get it
+                        from core_platform.repositories.core.role import RoleRepository
+                        role_repo = RoleRepository(self.session)
+                        member_role = await role_repo.get_by_slug("member", account.id)
+                        role_to_assign = member_role
+                        logger.debug(f"Member role already exists for account {account.id}")
+                
+                # Assign the determined role to the user
+                if role_to_assign:
+                    try:
+                        await user_role_service.assign_role(
+                            user_id=user.id,
+                            role_id=role_to_assign.id,
+                            account_id=account.id
+                        )
+                        logger.info(f"Assigned {role_name} role to user {user.id}")
+                    except Exception as e:
+                        logger.error(f"Failed to assign {role_name} role: {e}")
+                else:
+                    logger.error(f"Could not determine role to assign for user {user.id}")
 
             await self.session.commit()
 
