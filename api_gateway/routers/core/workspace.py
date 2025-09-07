@@ -241,29 +241,24 @@ async def create_workspace(
     
     handler = ServiceHandler(session, current_user)
     
-    # Convert Pydantic model to dict and add account context
-    workspace_data = request_data.model_dump()
-    workspace_data["account_id"] = current_user.account_id
-    workspace_data["created_by"] = current_user.id
+    # Extract only the fields supported by the create_workspace method
+    workspace_data = {
+        "account_id": current_user.account_id,
+        "name": request_data.name,
+        "slug": request_data.slug,
+        "description": request_data.description,
+        "is_default": request_data.is_default
+    }
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="create_workspace",
-            **workspace_data
-        )
-    
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "CREATE_ERROR",
-            status_code=422 if "VALIDATION" in str(service_result.errors) else 500
-        )
+    # Execute service (services manage their own transactions)
+    workspace = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="create_workspace",
+        **workspace_data
+    )
     
     return handler.success_response(
-        data=transform_workspace_detail_to_response(service_result.data),
+        data=transform_workspace_detail_to_response(workspace),
         message="Workspace created successfully"
     )
 

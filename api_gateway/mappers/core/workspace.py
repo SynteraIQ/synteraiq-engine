@@ -37,29 +37,40 @@ class WorkspaceMapper:
                 "is_default": workspace.get("is_default", False),
                 "is_active": workspace.get("is_active", True),
                 "settings": workspace.get("settings", {}),
-                "metadata": workspace.get("metadata", {}),
                 "member_count": workspace.get("member_count", 0),
                 "created_at": WorkspaceMapper._format_datetime(workspace.get("created_at")),
                 "updated_at": WorkspaceMapper._format_datetime(workspace.get("updated_at")),
                 "created_by": str(workspace.get("created_by")) if workspace.get("created_by") else None
             }
         else:
-            # Handle entity object
-            return {
-                "id": str(workspace.id) if hasattr(workspace, 'id') else None,
-                "name": workspace.name if hasattr(workspace, 'name') else None,
-                "slug": workspace.slug if hasattr(workspace, 'slug') else None,
-                "description": workspace.description if hasattr(workspace, 'description') else None,
-                "account_id": str(workspace.account_id) if hasattr(workspace, 'account_id') and workspace.account_id else None,
-                "is_default": workspace.is_default if hasattr(workspace, 'is_default') else False,
-                "is_active": workspace.is_active if hasattr(workspace, 'is_active') else True,
-                "settings": workspace.settings if hasattr(workspace, 'settings') else {},
-                "metadata": workspace.metadata if hasattr(workspace, 'metadata') else {},
-                "member_count": 0,  # Will be enriched by service
-                "created_at": WorkspaceMapper._format_datetime(workspace.created_at if hasattr(workspace, 'created_at') else None),
-                "updated_at": WorkspaceMapper._format_datetime(workspace.updated_at if hasattr(workspace, 'updated_at') else None),
-                "created_by": str(workspace.created_by) if hasattr(workspace, 'created_by') and workspace.created_by else None
-            }
+            # Handle SQLAlchemy entity object - extract only the specific fields we need
+            # This prevents SQLAlchemy metadata and other internal attributes from being serialized
+            workspace_dict = {}
+            
+            # Primary fields
+            if hasattr(workspace, 'id') and workspace.id:
+                workspace_dict["id"] = str(workspace.id)
+            else:
+                workspace_dict["id"] = None
+                
+            workspace_dict["name"] = getattr(workspace, 'name', None)
+            workspace_dict["slug"] = getattr(workspace, 'slug', None) 
+            workspace_dict["description"] = getattr(workspace, 'description', None)
+            
+            if hasattr(workspace, 'account_id') and workspace.account_id:
+                workspace_dict["account_id"] = str(workspace.account_id)
+            else:
+                workspace_dict["account_id"] = None
+                
+            workspace_dict["is_default"] = getattr(workspace, 'is_default', False)
+            workspace_dict["is_active"] = True  # Default for all workspaces
+            workspace_dict["settings"] = {}  # Default empty
+            workspace_dict["member_count"] = 0  # Will be enriched by service
+            workspace_dict["created_at"] = WorkspaceMapper._format_datetime(getattr(workspace, 'created_at', None))
+            workspace_dict["updated_at"] = WorkspaceMapper._format_datetime(getattr(workspace, 'updated_at', None))
+            workspace_dict["created_by"] = None  # Field doesn't exist on entity
+            
+            return workspace_dict
     
     @staticmethod
     def to_list_response_dict(workspaces: List[Any], total: int = 0) -> Dict[str, Any]:

@@ -60,10 +60,7 @@ class WorkspaceService(BaseService):
         name: str,
         slug: Optional[str] = None,
         description: Optional[str] = None,
-        parent_workspace_id: Optional[UUID] = None,
-        settings: Optional[Dict[str, Any]] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-        owner_id: Optional[UUID] = None
+        is_default: bool = False
     ) -> Workspace:
         """
         Create a new workspace.
@@ -73,10 +70,7 @@ class WorkspaceService(BaseService):
             name: Workspace name
             slug: URL-friendly identifier (auto-generated if not provided)
             description: Workspace description
-            parent_workspace_id: Parent workspace for hierarchical structure
-            settings: Workspace settings
-            metadata: Additional metadata
-            owner_id: Workspace owner (defaults to current user)
+            is_default: Whether this is the default workspace for the account
 
         Returns:
             Created workspace
@@ -107,22 +101,21 @@ class WorkspaceService(BaseService):
             workspace_repo = WorkspaceRepository(self.session)
 
             # Check for duplicate slug within account
-            existing = await workspace_repo.get_by_slug(account_id, slug)
+            existing = await workspace_repo.get_by_slug(slug, account_id)
             if existing:
                 logger.warning(f"Duplicate workspace slug: {slug} in account {account_id}")
                 raise DuplicateResourceException(f"Workspace with slug '{slug}' already exists in this account")
 
-            # Create workspace
-            workspace = await workspace_repo.create(
+            # Create workspace using BaseRepository.create_entity() with pre-constructed entity
+            workspace = Workspace(
                 account_id=account_id,
                 name=name,
                 slug=slug,
                 description=description,
-                parent_workspace_id=parent_workspace_id,
-                settings=settings or {},
-                metadata=metadata or {},
-                is_active=True
+                is_default=is_default
             )
+            
+            workspace = await workspace_repo.create_entity(workspace)
 
             await self.session.commit()
 
@@ -479,81 +472,139 @@ class WorkspaceService(BaseService):
             
             # Track what we create
             templates_created = []
+            definitions_created = []
             roles_created = []
+            
+            # Use service layer instead of repositories
+            from core_platform.services.workflow.management.template_service import WorkflowTemplateService
+            from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
+            from core_platform.services.core.role_service import RoleService
+            from core_platform.services.core.user_role_service import UserRoleService
+            
+            template_service = WorkflowTemplateService(self.session)
+            definition_service = WorkflowDefinitionService(self.session)
+            role_service = RoleService(self.session)
+            user_role_service = UserRoleService(self.session)
             
             # Create domain-specific workflow templates
             if domain == "finance":
-                # Create finance workflow templates
-                from core_platform.repositories.workflow.template import WorkflowTemplateRepository
-                template_repo = WorkflowTemplateRepository(self.session)
+                # Create workspace-specific finance workflow templates using service
+                templates_result = await template_service.create_core_templates(
+                    account_id=workspace.account_id,
+                    created_by=user_id
+                )
                 
-                finance_templates = [
-                    {
-                        "name": "CapEx Request Approval",
-                        "description": "Capital expenditure request approval workflow",
-                        "type": "approval",
-                        "category": "finance",
-                        "template_data": {
-                            "steps": [
-                                {"name": "Department Head Approval", "type": "approval", "approver_role": "department_head"},
-                                {"name": "Finance Review", "type": "review", "approver_role": "finance_reviewer"},
-                                {"name": "CFO Approval", "type": "approval", "approver_role": "cfo", "condition": "amount > 100000"},
-                                {"name": "CEO Approval", "type": "approval", "approver_role": "ceo", "condition": "amount > 500000"}
-                            ],
-                            "escalation_rules": {
-                                "timeout_hours": 48,
-                                "escalate_to": "next_level"
-                            }
-                        },
-                        "is_active": True,
-                        "workspace_id": workspace_id,
-                        "account_id": workspace.account_id
-                    },
-                    {
-                        "name": "Budget Allocation",
-                        "description": "Annual budget allocation workflow",
-                        "type": "approval",
-                        "category": "finance",
-                        "template_data": {
-                            "steps": [
-                                {"name": "Department Submission", "type": "submission"},
-                                {"name": "Finance Consolidation", "type": "review", "approver_role": "finance_team"},
-                                {"name": "Executive Review", "type": "approval", "approver_role": "executive_committee"}
-                            ]
-                        },
-                        "is_active": True,
-                        "workspace_id": workspace_id,
-                        "account_id": workspace.account_id
-                    },
-                    {
-                        "name": "Expense Reimbursement",
-                        "description": "Employee expense reimbursement workflow",
-                        "type": "approval",
-                        "category": "finance",
-                        "template_data": {
-                            "steps": [
-                                {"name": "Manager Approval", "type": "approval", "approver_role": "direct_manager"},
-                                {"name": "Finance Processing", "type": "processing", "approver_role": "finance_processor"}
-                            ],
-                            "auto_approve_below": 5000
-                        },
-                        "is_active": True,
-                        "workspace_id": workspace_id,
-                        "account_id": workspace.account_id
-                    }
-                ]
-                
-                for template_data in finance_templates:
-                    try:
-                        template = await template_repo.create(**template_data)
+                if templates_result.success:
+                    for template in templates_result.data:
                         templates_created.append({
                             "id": str(template.id),
                             "name": template.name,
-                            "type": template.type
+                            "type": "approval",
+                            "domain": template.domain,
+                            "category": template.category
                         })
                         logger.info(f"Created finance template: {template.name}")
+                        
+                        # Create workflow definitions from templates
+                        definition_result = await definition_service.create_workflow(
+                            template_id=template.id,
+                            account_id=workspace.account_id,
+                            workspace_id=workspace_id,
+                            name=f"{template.name} - {workspace.name}",
+                            description=f"Workspace-specific {template.description}",
+                            workflow_type="finance_approval",
+                            created_by=user_id
+                        )
+                        
+                        if definition_result.success:
+                            definitions_created.append({
+                                "id": str(definition_result.data.id),
+                                "name": definition_result.data.name,
+                                "workflow_type": definition_result.data.workflow_type
+                            })
+                            logger.info(f"Created workflow definition: {definition_result.data.name}")
+                        else:
+                            logger.warning(f"Failed to create definition from template {template.name}: {definition_result.errors}")
+                else:
+                    logger.warning(f"Failed to create finance templates: {templates_result.errors}")
+                    
+                # Create finance-specific workspace roles
+                finance_roles = [
+                    {
+                        "name": "Workspace Admin",
+                        "account_id": workspace.account_id,
+                        "description": "Full control over workspace",
+                        "permissions": ["workspace.admin", "workspace.manage", "workflow.create", "workflow.manage"],
+                        "created_by": user_id
+                    },
+                    {
+                        "name": "Finance Manager", 
+                        "account_id": workspace.account_id,
+                        "description": "Approve finance requests",
+                        "permissions": ["workflow.approve", "finance.manage", "proposal.approve"],
+                        "created_by": user_id
+                    },
+                    {
+                        "name": "Department Head",
+                        "account_id": workspace.account_id,
+                        "description": "Approve department expenses", 
+                        "permissions": ["department.manage", "proposal.approve.department"],
+                        "created_by": user_id
+                    },
+                    {
+                        "name": "CFO",
+                        "account_id": workspace.account_id,
+                        "description": "Approve high-value items",
+                        "permissions": ["finance.cfo", "proposal.approve.high_value"],
+                        "created_by": user_id
+                    },
+                    {
+                        "name": "Finance Reviewer",
+                        "account_id": workspace.account_id,
+                        "description": "Review and process requests",
+                        "permissions": ["finance.review", "proposal.process"],
+                        "created_by": user_id
+                    },
+                    {
+                        "name": "Finance Viewer",
+                        "account_id": workspace.account_id,
+                        "description": "Read-only access to finance data",
+                        "permissions": ["finance.view", "proposal.view"],
+                        "created_by": user_id
+                    }
+                ]
+                
+                for role_data in finance_roles:
+                    try:
+                        role_result = await role_service.create(role_data)
+                        if role_result.success:
+                            role_info = role_result.data["role"]
+                            roles_created.append({
+                                "id": role_info["id"],
+                                "name": role_info["name"],
+                                "description": role_info["description"]
+                            })
+                            logger.info(f"Created workspace role: {role_info['name']}")
+                            
+                            # Assign workspace admin role to the user who setup the workspace
+                            if role_info["name"] == "Workspace Admin" and user_id:
+                                assignment_result = await user_role_service.assign_role(
+                                    user_id=user_id,
+                                    role_id=UUID(role_info["id"]),
+                                    scope="workspace",
+                                    account_id=workspace.account_id,
+                                    workspace_id=workspace_id,
+                                    assigned_by=user_id
+                                )
+                                
+                                if assignment_result.success:
+                                    logger.info(f"Assigned Workspace Admin role to user {user_id}")
+                                else:
+                                    logger.warning(f"Failed to assign admin role: {assignment_result.errors}")
+                        else:
+                            logger.warning(f"Failed to create role {role_data['name']}: {role_result.errors}")
                     except Exception as e:
-                        logger.warning(f"Failed to create template {template_data['name']}: {e}")
+                        logger.warning(f"Failed to create role {role_data['name']}: {e}")
                         
             elif domain == "hr":
                 # Create HR workflow templates
@@ -595,8 +646,15 @@ class WorkspaceService(BaseService):
                     "workspace_id": str(workspace_id),
                     "domain": domain,
                     "templates_created": templates_created,
+                    "definitions_created": definitions_created,
                     "roles_created": roles_created,
-                    "enabled_domains": enabled_domains
+                    "enabled_domains": enabled_domains,
+                    "setup_summary": {
+                        "templates_count": len(templates_created),
+                        "definitions_count": len(definitions_created),
+                        "roles_count": len(roles_created),
+                        "admin_assigned": any(role["name"] == "Workspace Admin" for role in roles_created)
+                    }
                 }
             )
             
