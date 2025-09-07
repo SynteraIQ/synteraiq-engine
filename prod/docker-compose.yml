@@ -1,25 +1,6 @@
 version: '3.8'
 
 services:
-  nginx:
-    image: nginx:alpine
-    container_name: temporal-nginx
-    depends_on:
-      - temporal
-      - temporal-web
-    ports:
-      - "80:80"
-      - "50051:50051"
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf
-    networks:
-      - synteraiq
-    healthcheck:
-      test: [ "CMD", "nginx", "-t" ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
   # PostgreSQL Database
   postgres:
     image: postgres:15
@@ -101,7 +82,8 @@ services:
 
   engineapi:
     # image: ghcr.io/synteraiq/web:1.15.0
-    image: ghcr.io/synteraiq/engine:main-3ece868
+    image: ghcr.io/synteraiq/engine:main-9aa6606
+
     container_name: synteraiq_engine
     ports:
       - "5001:5001"
@@ -111,13 +93,15 @@ services:
       - redis
     environment:
       # Match .env.example database environment variables
-      DATABASE_URL: "ppostgresql://doadmin:AVNS_RJRjCH417ECStWM32Fq@db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com:25060/defaultdb?sslmode=require"
-      DB_HOST: db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com
+      DATABASE_URL: "postgresql://doadmin:AVNS_RJRjCH417ECStWM32Fq@db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com:25060/defaultdb"
+      DB_HOST: "db-postgresql-sfo2-08195-do-user-24163332-0.f.db.ondigitalocean.com"
       DB_PORT: 25060
       DB_USER: doadmin
       OPENAI_API_KEY: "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"
       DB_PASSWORD: AVNS_RJRjCH417ECStWM32Fq
       DB_NAME: defaultdb
+      # SSL Configuration for cloud database
+      # DB_SSL_MODE: require
       # Redis Configuration
       REDIS_URL: "rediss://default:AVNS_F3hgW8nfH6AINOe0SxJ@db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com:25061"
       REDIS_HOST: db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com
