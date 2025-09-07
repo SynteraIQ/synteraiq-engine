@@ -124,7 +124,7 @@ async def create_role(
             )
         
         # Convert Pydantic model to dict for validator
-        request_dict = request_body.model_dump(mode='json')
+        request_dict = request_body.model_dump()
         
         # Validate request using validator
         is_valid, validated_data, error_msg = RoleValidator.validate_create(request_dict)
@@ -144,23 +144,23 @@ async def create_role(
             created_by=current_user.id
         )
         
-        # TODO: Add ROLE_CREATE to AuditAction enum first
-        # audit_logger.log(
-        #     action=AuditAction.ROLE_CREATE,
-        #     user_id=current_user.id,
-        #     account_id=current_user.account_id,
-        #     entity_type="role",
-        #     entity_id=role.id,
-        #     ip_address=client_ip,
-        #     user_agent=user_agent,
-        #     request_id=request_id,
-        #     details={
-        #         "role_name": validated_data["name"],
-        #         "permissions_count": len(validated_data.get("permissions", [])),
-        #         "description": validated_data.get("description"),
-        #         "created_by": current_user.email
-        #     }
-        # )
+        # Audit log role creation
+        audit_logger.log(
+            action=AuditAction.ROLE_CREATE,
+            user_id=current_user.id,
+            account_id=current_user.account_id,
+            entity_type="role",
+            entity_id=role.id,
+            ip_address=client_ip,
+            user_agent=user_agent,
+            request_id=request_id,
+            details={
+                "role_name": validated_data["name"],
+                "permissions_count": len(validated_data.get("permissions", [])),
+                "description": validated_data.get("description"),
+                "created_by": current_user.email
+            }
+        )
         
         # Transform to response format
         return RoleMapper.to_response_dict(role)
@@ -188,12 +188,8 @@ async def assign_role_to_user(
 ) -> Dict[str, Any]:
     """Assign a role to a user."""
     try:
-        # Convert Pydantic model to dict for validator with explicit UUID string conversion
+        # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        # Ensure UUIDs are converted to strings
-        for key, value in request_dict.items():
-            if hasattr(value, '__str__') and 'UUID' in str(type(value)):
-                request_dict[key] = str(value)
         
         # Validate request
         is_valid, validated_data, error_msg = RoleValidator.validate_assign(request_dict)
@@ -205,22 +201,14 @@ async def assign_role_to_user(
         
         service = RoleService()
         
-        # Get role name for response (use the already converted role_id)
-        role_id_for_lookup = validated_data["role_id"] if isinstance(validated_data["role_id"], UUID) else UUID(validated_data["role_id"])
-        role = await service.get_role(role_id_for_lookup)
-        
-        # Safely convert to UUID (handle both string and UUID inputs)
-        user_id = validated_data["user_id"] if isinstance(validated_data["user_id"], UUID) else UUID(validated_data["user_id"])
-        role_id = validated_data["role_id"] if isinstance(validated_data["role_id"], UUID) else UUID(validated_data["role_id"])
-        workspace_id = None
-        if validated_data.get("workspace_id"):
-            workspace_id = validated_data["workspace_id"] if isinstance(validated_data["workspace_id"], UUID) else UUID(validated_data["workspace_id"])
+        # Get role name for response
+        role = await service.get_role(UUID(validated_data["role_id"]))
         
         await service.assign_role_to_user(
-            user_id=user_id,
-            role_id=role_id,
+            user_id=UUID(validated_data["user_id"]),
+            role_id=UUID(validated_data["role_id"]),
             scope=validated_data.get("scope", "account"),
-            workspace_id=workspace_id,
+            workspace_id=UUID(validated_data["workspace_id"]) if validated_data.get("workspace_id") else None,
             assigned_by=current_user.id
         )
         
@@ -359,12 +347,8 @@ async def check_permission(
     This endpoint is used by the UI to check permissions dynamically.
     """
     try:
-        # Convert Pydantic model to dict for validator with explicit UUID string conversion
+        # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        # Ensure UUIDs are converted to strings
-        for key, value in request_dict.items():
-            if hasattr(value, '__str__') and 'UUID' in str(type(value)):
-                request_dict[key] = str(value)
         
         # Validate request
         is_valid, validated_data, error_msg = RoleValidator.validate_permission_check(request_dict)
@@ -374,11 +358,8 @@ async def check_permission(
                 detail=f"Validation error: {error_msg}"
             )
         
-        # Use current user's ID if not specified, safely convert UUID
-        if validated_data.get("user_id"):
-            user_id = validated_data["user_id"] if isinstance(validated_data["user_id"], UUID) else UUID(validated_data["user_id"])
-        else:
-            user_id = current_user.id
+        # Use current user's ID if not specified
+        user_id = UUID(validated_data["user_id"]) if validated_data.get("user_id") else current_user.id
         
         # Initialize Role service
         service = RoleService()
