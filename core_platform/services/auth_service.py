@@ -139,10 +139,16 @@ class AuthService(BaseService):
                 "first_name": auth_context["user"]["first_name"],
                 "last_name": auth_context["user"]["last_name"],
                 "account_id": str(auth_context["account"]["id"]),
-                "account_slug": auth_context["account"]["slug"],
-                "workspace_id": str(auth_context["workspace"]["id"]),
-                "workspace_slug": auth_context["workspace"]["slug"]
+                "account_slug": auth_context["account"]["slug"]
             }
+            
+            # Add workspace info to token only if workspace exists
+            if auth_context["workspace"]:
+                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
+                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
+            else:
+                token_data["workspace_id"] = None
+                token_data["workspace_slug"] = None
             
             access_token = create_access_token(token_data)
             
@@ -213,13 +219,10 @@ class AuthService(BaseService):
             
             account = account_membership.account
             
-            # Get workspace
+            # Get workspace (optional)
             workspace = await self._get_account_workspace(account.id)
             if not workspace:
-                return {
-                    "success": False,
-                    "message": "No workspace found"
-                }
+                logger.info(f"No workspace found for account: {account.slug} - refreshing token without workspace")
             
             # Create new token with same data
             token_data = {
@@ -228,10 +231,16 @@ class AuthService(BaseService):
                 "first_name": user.first_name,
                 "last_name": user.last_name,
                 "account_id": str(account.id),
-                "account_slug": account.slug,
-                "workspace_id": str(workspace.id),
-                "workspace_slug": workspace.slug
+                "account_slug": account.slug
             }
+            
+            # Add workspace info if available
+            if workspace:
+                token_data["workspace_id"] = str(workspace.id)
+                token_data["workspace_slug"] = workspace.slug
+            else:
+                token_data["workspace_id"] = None
+                token_data["workspace_slug"] = None
             
             access_token = create_access_token(token_data)
             
@@ -319,10 +328,16 @@ class AuthService(BaseService):
                 "first_name": auth_context["user"]["first_name"],
                 "last_name": auth_context["user"]["last_name"],
                 "account_id": str(auth_context["account"]["id"]),
-                "account_slug": auth_context["account"]["slug"],
-                "workspace_id": str(auth_context["workspace"]["id"]),
-                "workspace_slug": auth_context["workspace"]["slug"]
+                "account_slug": auth_context["account"]["slug"]
             }
+            
+            # Add workspace info to token only if workspace exists
+            if auth_context["workspace"]:
+                token_data["workspace_id"] = str(auth_context["workspace"]["id"])
+                token_data["workspace_slug"] = auth_context["workspace"]["slug"]
+            else:
+                token_data["workspace_id"] = None
+                token_data["workspace_slug"] = None
             
             access_token = create_access_token(token_data)
             
@@ -434,13 +449,12 @@ class AuthService(BaseService):
         
         account = account_membership.account
         
-        # Get workspace for the account
+        # Get workspace for the account (optional - user can login without workspace)
         workspace = await self._get_account_workspace(account.id)
         if not workspace:
-            logger.error(f"No workspace for account: {account.slug}")
-            return None
+            logger.info(f"No workspace found for account: {account.slug} - user can create one after login")
         
-        return {
+        response = {
             "user": {
                 "id": user.id,
                 "email": user.email,
@@ -451,13 +465,20 @@ class AuthService(BaseService):
                 "id": account.id,
                 "slug": account.slug,
                 "name": account.name
-            },
-            "workspace": {
+            }
+        }
+        
+        # Add workspace info if available
+        if workspace:
+            response["workspace"] = {
                 "id": workspace.id,
                 "slug": workspace.slug,
                 "name": workspace.name
             }
-        }
+        else:
+            response["workspace"] = None
+            
+        return response
     
     async def _get_user_account_membership(
         self,

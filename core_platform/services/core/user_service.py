@@ -70,7 +70,7 @@ class UserService(BaseService):
     # Security constants
     MAX_LOGIN_ATTEMPTS = 5
     LOCKOUT_DURATION_MINUTES = 30
-    PASSWORD_MIN_LENGTH = 12
+    PASSWORD_MIN_LENGTH = 8
     PASSWORD_REQUIRE_SPECIAL = True
     PASSWORD_REQUIRE_NUMBER = True
     PASSWORD_REQUIRE_UPPERCASE = True
@@ -1801,6 +1801,170 @@ class UserService(BaseService):
                 errors=["BATCH_FETCH_ERROR"]
             )
 
+    # ---------- Password Reset Methods ----------
+    
+    async def request_password_reset(self, email: str) -> Dict[str, Any]:
+        """
+        Request password reset for a user.
+        
+        This method:
+        1. Checks if user exists (but doesn't reveal if not)
+        2. Generates secure reset token
+        3. Stores token with expiration
+        4. Would send email (currently logged only)
+        
+        Returns success regardless of user existence for security.
+        """
+        logger.info(f"Password reset requested for: {email}")
+        
+        try:
+            user_repo = UserRepository(self.session)
+            
+            # Check if user exists
+            user = await user_repo.get_by_email(email.lower())
+            
+            if user:
+                # Generate secure reset token
+                reset_token = self._generate_reset_token()
+                reset_expires = datetime.now(timezone.utc) + timedelta(hours=1)  # 1 hour expiry
+                
+                # Store reset token in user metadata
+                metadata = user.metadata or {}
+                metadata.update({
+                    'password_reset_token': reset_token,
+                    'password_reset_expires': reset_expires.isoformat(),
+                    'password_reset_requested_at': datetime.now(timezone.utc).isoformat()
+                })
+                
+                # Update user with reset token
+                await user_repo.update_by_id(user.id, metadata=metadata)
+                await self.session.commit()
+                
+                logger.info(
+                    f"Password reset token generated for user: {user.id}",
+                    extra={
+                        'user_id': str(user.id),
+                        'email': email,
+                        'token_expires': reset_expires.isoformat()
+                    }
+                )
+                
+                # TODO: Send actual email
+                await self._send_password_reset_email(user, reset_token)
+                
+            else:
+                logger.info(f"Password reset requested for non-existent email: {email}")
+                # Still log as if successful to prevent email enumeration
+            
+            # Always return success to prevent email enumeration attacks
+            return {
+                "success": True,
+                "message": "If the email exists, a password reset link has been sent",
+                "email": email
+            }
+            
+        except Exception as e:
+            logger.error(f"Error processing password reset request: {e}", exc_info=True)
+            await self.session.rollback()
+            # Still return success for security
+            return {
+                "success": True,
+                "message": "If the email exists, a password reset link has been sent",
+                "email": email
+            }
+    
+    async def confirm_password_reset(self, token: str, new_password: str) -> Dict[str, Any]:
+        """
+        Confirm password reset with token and set new password.
+        
+        This method:
+        1. Validates the reset token
+        2. Checks token expiration
+        3. Updates user password
+        4. Clears reset token
+        5. Logs security event
+        """
+        logger.info("Processing password reset confirmation")
+        
+        try:
+            user_repo = UserRepository(self.session)
+            
+            # Find user with this reset token
+            users = await user_repo.find_by_metadata_key('password_reset_token', token)
+            
+            if not users:
+                logger.warning("Invalid password reset token attempted")
+                raise ValidationException("Invalid or expired reset token")
+            
+            user = users[0]  # Should only be one user with this token
+            metadata = user.metadata or {}
+            
+            # Check token expiration
+            expires_str = metadata.get('password_reset_expires')
+            if not expires_str:
+                logger.warning(f"Password reset token missing expiration for user: {user.id}")
+                raise ValidationException("Invalid or expired reset token")
+            
+            try:
+                expires_at = datetime.fromisoformat(expires_str)
+                if expires_at < datetime.now(timezone.utc):
+                    logger.warning(f"Expired password reset token used for user: {user.id}")
+                    raise ValidationException("Reset token has expired. Please request a new one.")
+            except (ValueError, TypeError) as e:
+                logger.warning(f"Invalid expiration format in reset token: {e}")
+                raise ValidationException("Invalid or expired reset token")
+            
+            # Validate new password
+            password_errors = self._validate_password(new_password)
+            if password_errors:
+                raise ValidationException(f"Password validation failed: {'; '.join(password_errors)}")
+            
+            # Hash new password
+            password_hash = hash_password(new_password)
+            
+            # Clear reset token from metadata
+            metadata.pop('password_reset_token', None)
+            metadata.pop('password_reset_expires', None)
+            metadata.pop('password_reset_requested_at', None)
+            
+            # Add reset completion info
+            metadata.update({
+                'password_reset_completed_at': datetime.now(timezone.utc).isoformat(),
+                'password_last_changed': datetime.now(timezone.utc).isoformat()
+            })
+            
+            # Update user password and clear token
+            await user_repo.update_by_id(
+                user.id,
+                password_hash=password_hash,
+                metadata=metadata,
+                updated_by=user.id  # User updating their own password
+            )
+            
+            await self.session.commit()
+            
+            logger.info(
+                f"Password reset completed for user: {user.id}",
+                extra={
+                    'user_id': str(user.id),
+                    'email': user.email
+                }
+            )
+            
+            return {
+                "success": True,
+                "message": "Password has been reset successfully",
+                "user_id": str(user.id)
+            }
+            
+        except ValidationException:
+            # Re-raise validation errors as-is
+            raise
+        except Exception as e:
+            logger.error(f"Error confirming password reset: {e}", exc_info=True)
+            await self.session.rollback()
+            raise DatabaseException("Failed to reset password. Please try again.")
+
     # ---------- Helper Methods ----------
     
     def _generate_temporary_password(self) -> str:
@@ -1812,6 +1976,93 @@ class UserService(BaseService):
         password = ''.join(secrets.choice(alphabet) for _ in range(12))
         return password
     
+    def _generate_reset_token(self) -> str:
+        """Generate a secure password reset token."""
+        import secrets
+        # Generate URL-safe token (64 characters)
+        return secrets.token_urlsafe(48)
+    
+    async def _send_password_reset_email(self, user, reset_token: str) -> None:
+        """Send password reset email to user."""
+        # TODO: Implement actual email sending
+        # For now, log the token for development/testing
+        reset_url = f"http://localhost:3000/reset-password?token={reset_token}"
+        
+        logger.info(
+            f"Password reset email would be sent to: {user.email}",
+            extra={
+                'user_id': str(user.id),
+                'reset_url': reset_url,
+                'token': reset_token[:8] + "..." # Log partial token for debugging
+            }
+        )
+        
+        # In production, this would integrate with email service:
+        # await email_service.send_password_reset_email(
+        #     to_email=user.email,
+        #     user_name=user.first_name or user.email,
+        #     reset_url=reset_url
+        # )
+    
+    async def direct_password_reset(self, email: str, new_password: str) -> Dict[str, Any]:
+        """
+        Direct password reset - for development/testing when no email service is available.
+        
+        Args:
+            email: User email address
+            new_password: New password to set
+            
+        Returns:
+            Dict with success status and message
+        """
+        try:
+            # Validate password
+            if len(new_password) < 8:  # Using 8 as minimum length
+                return {
+                    "success": False,
+                    "message": f"Password must be at least 8 characters long"
+                }
+            
+            # Create user repository
+            user_repo = UserRepository(self.session)
+            
+            # Get user by email
+            user = await user_repo.get_by_email(email.lower())
+            if not user:
+                return {
+                    "success": False,
+                    "message": "User not found"
+                }
+            
+            logger.info(f"Direct password reset for user: {user.id}")
+            
+            # Hash the new password
+            password_hash = hash_password(new_password)
+            
+            # Update user password and clear any existing reset tokens
+            updated_user = await user_repo.update_by_id(
+                user.id,
+                password_hash=password_hash,
+                reset_token=None,
+                reset_token_expires=None,
+                updated_at=datetime.utcnow()
+            )
+            
+            logger.info(f"Password reset successful for user: {updated_user.id}")
+            
+            return {
+                "success": True,
+                "message": "Password has been reset successfully",
+                "user_id": str(updated_user.id)
+            }
+            
+        except Exception as e:
+            logger.error(f"Error in direct password reset: {str(e)}", exc_info=True)
+            return {
+                "success": False,
+                "message": "Password reset failed. Please try again."
+            }
+
     async def _send_welcome_email(
         self,
         user: User,

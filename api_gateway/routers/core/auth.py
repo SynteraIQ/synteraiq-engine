@@ -21,12 +21,17 @@ from api_gateway.mappers.core.auth import AuthMapper
 from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.auth_service import AuthService
+from core_platform.services.core.user_service import UserService
 from core_platform.exceptions.business import (
-    AuthenticationException
+    AuthenticationException,
+    ValidationException
 )
 from api_gateway.contracts.v1.core.auth import (
     LoginRequest,
-    RefreshTokenRequest
+    RefreshTokenRequest,
+    PasswordResetRequest,
+    PasswordResetConfirmRequest,
+    DirectPasswordResetRequest
 )
 
 logger = logging.getLogger(__name__)
@@ -308,5 +313,252 @@ async def logout(
         logger.error(f"Error during logout: {str(e)}", exc_info=True)
         # Logout should always succeed from user perspective
         return AuthMapper.to_logout_response(logged_out=True)
+
+
+@router.post(
+    "/password-reset/request",
+    summary="Request password reset",
+    description="Send password reset email to user",
+    responses={
+        200: {"description": "Reset email sent (if email exists)"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too many requests"}
+    }
+)
+@limiter.limit("3 per 15 minutes")  # Rate limit password reset requests
+async def request_password_reset(
+    request: Request,
+    request_body: PasswordResetRequest,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Request password reset for a user email.
+    
+    This endpoint:
+    1. Always returns success (to prevent email enumeration)
+    2. Sends reset email if user exists
+    3. Generates secure reset token
+    4. Rate limited to prevent abuse
+    """
+    try:
+        # Get email from validated request
+        email = request_body.email
+        
+        logger.info(
+            f"Password reset requested",
+            extra={"email": email, "request_id": request_id, "ip": client_ip}
+        )
+        
+        # Create UserService and process request
+        user_service = UserService(session)
+        result = await user_service.request_password_reset(email)
+        
+        # Log the request for security monitoring
+        audit_logger.log(
+            action=AuditAction.AUTH_PASSWORD_RESET_REQUEST,
+            user_id=None,  # No user ID for security
+            account_id=None,
+            ip_address=client_ip,
+            request_id=request_id,
+            details={"email": email}
+        )
+        
+        return {
+            "success": True,
+            "message": result["message"],
+            "request_id": request_id
+        }
+        
+    except Exception as e:
+        logger.error(f"Error processing password reset request: {str(e)}", exc_info=True)
+        # Return success even on error to prevent information disclosure
+        return {
+            "success": True,
+            "message": "If the email exists, a password reset link has been sent",
+            "request_id": request_id
+        }
+
+
+@router.post(
+    "/password-reset/confirm",
+    summary="Confirm password reset",
+    description="Reset password using token from email",
+    responses={
+        200: {"description": "Password reset successfully"},
+        400: {"description": "Invalid or expired token"},
+        422: {"description": "Validation error"}
+    }
+)
+async def confirm_password_reset(
+    request_body: PasswordResetConfirmRequest,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Confirm password reset with token and new password.
+    
+    This endpoint:
+    1. Validates the reset token
+    2. Checks token expiration
+    3. Updates user password
+    4. Clears reset token
+    """
+    try:
+        # Get data from validated request
+        token = request_body.token
+        new_password = request_body.new_password
+        
+        logger.info(
+            f"Password reset confirmation attempt",
+            extra={"token_prefix": token[:8], "request_id": request_id, "ip": client_ip}
+        )
+        
+        # Create UserService and process confirmation
+        user_service = UserService(session)
+        result = await user_service.confirm_password_reset(token, new_password)
+        
+        if result["success"]:
+            # Log successful password reset
+            audit_logger.log(
+                action=AuditAction.AUTH_PASSWORD_RESET_SUCCESS,
+                user_id=result.get("user_id"),
+                account_id=None,
+                ip_address=client_ip,
+                request_id=request_id,
+                details={"token_used": True}
+            )
+            
+            return {
+                "success": True,
+                "message": result["message"],
+                "login_required": True
+            }
+        else:
+            raise ValidationException("Password reset failed")
+            
+    except ValidationException as e:
+        logger.warning(f"Password reset validation error: {str(e)}")
+        
+        # Log failed attempt
+        audit_logger.log(
+            action=AuditAction.AUTH_PASSWORD_RESET_FAILURE,
+            user_id=None,
+            account_id=None,
+            ip_address=client_ip,
+            request_id=request_id,
+            details={"error": str(e)}
+        )
+        
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": str(e),
+                "code": "RESET_TOKEN_INVALID"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Error confirming password reset: {str(e)}", exc_info=True)
+        
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to reset password. Please try again.",
+                "code": "RESET_ERROR"
+            }
+        )
+
+
+@router.post(
+    "/password-reset/direct",
+    summary="Direct password reset",
+    description="Reset password directly with email and new password (for development/testing)",
+    responses={
+        200: {"description": "Password reset successfully"},
+        400: {"description": "Invalid credentials or user not found"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too many requests"}
+    }
+)
+@limiter.limit("5 per 15 minutes")  # Rate limit direct password reset
+async def direct_password_reset(
+    request: Request,
+    request_body: DirectPasswordResetRequest,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Direct password reset endpoint for development/testing.
+    
+    This endpoint:
+    1. Takes email and new password directly
+    2. Updates password immediately without email verification
+    3. Should only be used in development environments
+    4. Rate limited to prevent abuse
+    """
+    try:
+        # Get data from validated request
+        email = request_body.email
+        new_password = request_body.new_password
+        
+        logger.info(
+            f"Direct password reset attempt",
+            extra={"email": email, "request_id": request_id, "ip": client_ip}
+        )
+        
+        # Create UserService and process reset
+        user_service = UserService(session)
+        result = await user_service.direct_password_reset(email, new_password)
+        
+        if result["success"]:
+            # Log successful password reset
+            audit_logger.log(
+                action=AuditAction.AUTH_LOGIN,  # Use existing auth action
+                user_id=result.get("user_id"),
+                account_id=None,
+                ip_address=client_ip,
+                request_id=request_id,
+                details={"method": "direct_password_reset", "email": email, "success": True}
+            )
+            
+            return {
+                "success": True,
+                "message": result["message"],
+                "login_required": True
+            }
+        else:
+            # Log failed attempt  
+            audit_logger.log(
+                action=AuditAction.AUTH_FAILED,  # Use existing auth failed action
+                user_id=None,
+                account_id=None,
+                ip_address=client_ip,
+                request_id=request_id,
+                details={"method": "direct_password_reset", "email": email, "error": result["message"]}
+            )
+            
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "message": result["message"],
+                    "code": "RESET_FAILED"
+                }
+            )
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in direct password reset: {str(e)}", exc_info=True)
+        
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to reset password. Please try again.",
+                "code": "RESET_ERROR"
+            }
+        )
 
 
