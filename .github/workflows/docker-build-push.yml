@@ -107,46 +107,6 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "**Tag chosen for deploy:** \`${{ steps.picktag.outputs.tag }}\`" >> $GITHUB_STEP_SUMMARY
 
-      # ---- Debug SSH secrets before deployment ----
-      - name: Debug SSH connection info
-        run: |
-          echo "=== SSH Debug Information ==="
-          echo "SSH Host: ${{ secrets.DOCKER_SSH_HOST }}"
-          echo "SSH User: ${{ secrets.DOCKER_SSH_USER }}"
-          echo "SSH Key present: ${{ secrets.SSH_PRIVATE_KEY != '' }}"
-          echo "SSH Key length: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | wc -c)"
-          echo "SSH Key starts with: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | head -1)"
-          echo "SSH Key ends with: $(echo '${{ secrets.SSH_PRIVATE_KEY }}' | tail -1)"
-          echo "============================="
-
-      # ---- Test SSH connection manually ----
-      - name: Test SSH connection with different methods
-        run: |
-          echo "=== Testing SSH Connection ==="
-          
-          # Save the key to a file
-          echo '${{ secrets.SSH_PRIVATE_KEY }}' > /tmp/ssh_key
-          chmod 600 /tmp/ssh_key
-          
-          # Test with different usernames
-          echo "Testing connection to ${{ secrets.DOCKER_SSH_HOST }}..."
-          
-          # Test 1: Original username
-          echo "Test 1: ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ${{ secrets.DOCKER_SSH_USER }}@${{ secrets.DOCKER_SSH_HOST }} 'echo Connected as ${{ secrets.DOCKER_SSH_USER }}'"
-          timeout 10 ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ${{ secrets.DOCKER_SSH_USER }}@${{ secrets.DOCKER_SSH_HOST }} 'echo "Connected as ${{ secrets.DOCKER_SSH_USER }}"' || echo "Failed with ${{ secrets.DOCKER_SSH_USER }}"
-          
-          # Test 2: root user
-          echo "Test 2: ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key root@${{ secrets.DOCKER_SSH_HOST }} 'echo Connected as root'"
-          timeout 10 ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key root@${{ secrets.DOCKER_SSH_HOST }} 'echo "Connected as root"' || echo "Failed with root"
-          
-          # Test 3: ubuntu user
-          echo "Test 3: ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ubuntu@${{ secrets.DOCKER_SSH_HOST }} 'echo Connected as ubuntu'"
-          timeout 10 ssh -o StrictHostKeyChecking=no -i /tmp/ssh_key ubuntu@${{ secrets.DOCKER_SSH_HOST }} 'echo "Connected as ubuntu"' || echo "Failed with ubuntu"
-          
-          # Cleanup
-          rm -f /tmp/ssh_key
-          echo "============================="
-
       # ---- Deploy directly from GHCR on the droplet ----
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
@@ -155,7 +115,6 @@ jobs:
           username: ${{ secrets.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
-          debug: true
           script: |
             set -euo pipefail
 
@@ -184,7 +143,14 @@ jobs:
 
             # --- Update image line in compose to the new GHCR tag (works whether it was DOCR or GHCR before) ---
             # Replace any existing engine image reference to our new GHCR one
-            sed -i -E "s|(image:\s*)(ghcr\.io|registry\.digitalocean\.com)/[a-z0-9\-]+/engine:[^[:space:]]+|\1ghcr.io/${OWNER}/engine:${TAG}|i" "$COMPOSE_FILE"
+            echo "Updating docker-compose.yml with new image: ghcr.io/${OWNER}/engine:${TAG}"
+            
+            # More robust approach: replace any line containing engine image
+            sed -i.bak -E "s|image: +(ghcr\.io\|registry\.digitalocean\.com)/[^/]+/engine:[^ ]+|image: ghcr.io/${OWNER}/engine:${TAG}|g" "$COMPOSE_FILE"
+            
+            # Verify the change
+            echo "Updated compose file:"
+            grep "image.*engine" "$COMPOSE_FILE" || echo "No engine image found in compose file"
 
             # --- Restart stack ---
             if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
