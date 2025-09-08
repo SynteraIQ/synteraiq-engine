@@ -21,8 +21,7 @@ from core_platform.services.token_service import TokenService
 
 from core_platform.entities.core.account import Account
 from core_platform.constants import (
-    ACCOUNT_STATUS_ACTIVE,
-    MEMBERSHIP_STATUS_ACTIVE
+    ACCOUNT_STATUS_ACTIVE
 )
 
 from core_platform.exceptions.business import (
@@ -108,7 +107,6 @@ class AccountService(BaseService):
             
             # Import services for cross-domain operations
             from core_platform.services.core.user_service import UserService
-            from core_platform.services.core.membership_service import MembershipService
             
             final_slug = await account_repo.generate_unique_slug(base_slug)
 
@@ -147,16 +145,9 @@ class AccountService(BaseService):
                 role_slug=None
             )
 
-            # Use MembershipService for account membership
-            membership_service = MembershipService(self.session)
-            await membership_service.create_account_membership(
-                account_id=account.id,
-                user_id=user.id,
-                role="owner",
-                status=MEMBERSHIP_STATUS_ACTIVE,
-                attributes={"created_during": "minimal_signup"}
-            )
-
+            # Note: RBAC roles are assigned separately in complete_account_setup
+            # The minimal signup only creates the account and user without roles
+            
             await self.session.commit()
 
             token_service = TokenService()

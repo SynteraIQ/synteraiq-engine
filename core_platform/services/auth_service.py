@@ -454,17 +454,44 @@ class AuthService(BaseService):
         if not workspace:
             logger.info(f"No workspace found for account: {account.slug} - user can create one after login")
         
+        # Get user roles for this account
+        from core_platform.services.core.user_role_service import UserRoleService
+        user_role_service = UserRoleService(self.session)
+        roles_result = await user_role_service.get_user_roles(
+            user_id=user.id,
+            account_id=account.id
+        )
+        
+        # Extract role names and permissions
+        roles = []
+        permissions = set()
+        if roles_result.success and roles_result.data:
+            for role_data in roles_result.data:
+                role_name = role_data.get("role", {}).get("name")
+                if role_name:
+                    roles.append(role_name)
+                # Collect permissions from each role
+                role_permissions = role_data.get("role", {}).get("permissions", [])
+                for perm in role_permissions:
+                    if isinstance(perm, dict):
+                        permissions.add(perm.get("name", ""))
+                    else:
+                        permissions.add(str(perm))
+        
         response = {
             "user": {
                 "id": user.id,
                 "email": user.email,
                 "first_name": user.first_name,
-                "last_name": user.last_name
+                "last_name": user.last_name,
+                "roles": roles,
+                "permissions": list(permissions)
             },
             "account": {
                 "id": account.id,
                 "slug": account.slug,
-                "name": account.name
+                "name": account.name,
+                "status": account.status  # Include account status for setup detection
             }
         }
         

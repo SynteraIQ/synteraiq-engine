@@ -47,6 +47,9 @@ class AuthMapper:
             "account_id": str(account_data.get("id", "")),
             "account_slug": account_data.get("slug", ""),
             "account_name": account_data.get("name"),
+            "account_status": account_data.get("status", ""),  # Include for setup detection
+            "roles": user_data.get("roles", []),  # Include roles for setup detection
+            "permissions": user_data.get("permissions", []),  # Include permissions
             "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
             "workspace_slug": workspace_data.get("slug", "") if workspace_data else None,
             "workspace_name": workspace_data.get("name") if workspace_data else None
