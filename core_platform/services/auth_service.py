@@ -469,10 +469,16 @@ class AuthService(BaseService):
                 account_id=account_id
             )
             
-            role_names = [role.slug for role in roles if role.slug]
-            permission_keys = [perm.key for perm in permissions if perm.key]
+            role_names = [role.slug for role in roles]
+            permission_keys = [perm.key for perm in permissions]
             
-            logger.debug(f"User {user_id} has roles: {role_names} and permissions: {permission_keys}")
+            # Log at INFO level for better visibility
+            if role_names:
+                logger.info(f"User {user_id} has roles: {role_names}")
+            else:
+                logger.warning(f"User {user_id} has NO roles assigned for account {account_id}")
+            
+            logger.debug(f"User {user_id} permissions: {permission_keys}")
             
             return {
                 "roles": role_names,
