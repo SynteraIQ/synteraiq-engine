@@ -107,8 +107,10 @@ class AuditService(BaseService):
                 time_column = 'performed_at'
             
             # Build and execute the insert query
+            import uuid
             query = text(f"""
                 INSERT INTO {table_name} (
+                    id,
                     entity_id,
                     action,
                     {user_column},
@@ -117,6 +119,7 @@ class AuditService(BaseService):
                     ip_address,
                     user_agent
                 ) VALUES (
+                    :id,
                     :entity_id,
                     :action,
                     :performed_by,
@@ -133,11 +136,12 @@ class AuditService(BaseService):
                     await audit_session.execute(
                         query,
                         {
+                            "id": uuid.uuid4(),
                             "entity_id": entity_id,
                             "action": action,
                             "performed_by": performed_by,
                             "performed_at": datetime.utcnow(),
-                            "new_values": details,
+                            "new_values": json.dumps(details) if details else None,
                             "ip_address": ip_address,
                             "user_agent": user_agent
                         }
