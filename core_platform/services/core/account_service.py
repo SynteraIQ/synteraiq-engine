@@ -231,9 +231,8 @@ class AccountService(BaseService):
             try:
                 logger.info(f"Attempting to create account-admin role for account {account.id}")
                 admin_role = await role_service.create_role(
-                    account_id=account.id,
                     name="Account Admin",
-                    slug="account-admin",
+                    account_id=account.id,
                     description="Account-level administration"
                 )
                 logger.info(f"✅ Created account-admin role successfully: ID={admin_role.id}")
@@ -303,9 +302,8 @@ class AccountService(BaseService):
             if role_to_assign is None:
                 try:
                     member_role = await role_service.create_role(
-                        account_id=account.id,
                         name="Member",
-                        slug="member",
+                        account_id=account.id,
                         description="Basic member access"
                     )
                     role_to_assign = member_role
@@ -464,9 +462,8 @@ class AccountService(BaseService):
             admin_role = None
             try:
                 admin_role = await role_service.create_role(
-                    account_id=account_id,
                     name="Admin",
-                    slug="admin",
+                    account_id=account_id,
                     description="Full administrative access to the account"
                 )
 
@@ -481,9 +478,8 @@ class AccountService(BaseService):
             # Create Member role using RoleService
             try:
                 member_role = await role_service.create_role(
-                    account_id=account_id,
                     name="Member",
-                    slug="member",
+                    account_id=account_id,
                     description="Basic member access"
                 )
                 logger.info(f"Created Member role for account {account_id}")
@@ -617,9 +613,8 @@ class AccountService(BaseService):
             async def _ensure_role(slug: str, name: str, perm_keys: List[str]) -> UUID:
                 try:
                     role = await role_service.create_role(
-                        account_id=account_id,
                         name=name,
-                        slug=slug,
+                        account_id=account_id,
                         description=f"{name} role"
                     )
                     # Assign permissions to role
