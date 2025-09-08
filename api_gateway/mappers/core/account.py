@@ -273,11 +273,16 @@ class AccountMapper:
     @staticmethod
     def to_signup_min_response(result: Dict[str, Any]) -> Dict[str, Any]:
         """Transform minimal signup result to response format"""
-        from api_gateway.contracts.v1.core.account import AccountResponse, UserResponse, TokenResponse
+        from api_gateway.contracts.v1.core.account import AccountResponse, UserResponse
         
         account = result.get("account")
         user = result.get("user")
-        token = result.get("access_token")
+        access_token = result.get("access_token")
+        refresh_token = result.get("refresh_token")
+        
+        # Get roles and permissions from the result (already included by service)
+        roles = result.get("roles", [])
+        permissions = result.get("permissions", [])
 
         # Map account entity to AccountResponse
         account_response = AccountResponse(
@@ -299,16 +304,6 @@ class AccountMapper:
             workspace_count=0  # Will be calculated later if needed
         )
 
-        # Extract roles and permissions from JWT token
-        roles = []
-        permissions = []
-        if token:
-            from core_platform.services.token_service import decode_token
-            token_payload = decode_token(token)
-            if token_payload:
-                roles = token_payload.get("roles", [])
-                permissions = token_payload.get("permissions", [])
-
         # Map user entity to UserResponse with roles and permissions
         user_response = {
             "id": str(user.id),
@@ -319,13 +314,16 @@ class AccountMapper:
             "permissions": permissions
         }
 
-        # Map token to TokenResponse
-        token_response = TokenResponse(access=token) if token else TokenResponse(access="")
+        # Return tokens in the correct format (matching login endpoint)
+        tokens_response = {
+            "access_token": access_token,
+            "refresh_token": refresh_token
+        }
         
         return {
             "account": account_response.model_dump(),
             "user": user_response,
-            "tokens": token_response.model_dump()
+            "tokens": tokens_response
         }
 
     @staticmethod

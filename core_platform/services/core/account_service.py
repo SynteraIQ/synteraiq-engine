@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core_platform.repositories import AccountRepository
 from core_platform.services.token_service import TokenService
+from core_platform.auth.core.token_helpers import create_refresh_token
 
 from core_platform.entities.core.account import Account
 from core_platform.constants import (
@@ -391,6 +392,25 @@ class AccountService(BaseService):
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
 
+            # Get user's roles and permissions for the token
+            user_roles = []
+            user_permissions = []
+            
+            if role_to_assign:
+                # Get the role's slug/name for the token
+                user_roles.append(role_to_assign.slug if hasattr(role_to_assign, 'slug') else role_name)
+                
+                # Set permissions based on role
+                if role_name == "account-admin":
+                    user_permissions = ["*"]  # Admin gets all permissions
+                elif role_name == "viewer":
+                    user_permissions = ["read", "list"]  # Viewer gets read-only permissions
+                else:
+                    user_permissions = []  # Default no permissions
+                    
+            logger.info(f"User roles for token: {user_roles}")
+            logger.info(f"User permissions for token: {user_permissions[:5]}...")  # Log first 5 for brevity
+
             token_service = TokenService()
             access_token = token_service.create_token(
                 user_id=str(user.id),
@@ -399,7 +419,18 @@ class AccountService(BaseService):
                     "account_id": str(account.id),
                     "account_slug": account.slug,
                     "account_status": account.status,
+                    "roles": user_roles,
+                    "permissions": user_permissions,
                 },
+            )
+            
+            # Create refresh token
+            user_email = user.email if user else ""
+            refresh_token = create_refresh_token(
+                user_id=str(user.id),
+                email=user_email,
+                username=user_email,  # Using email as username
+                roles=user_roles
             )
 
             logger.info(f"=== SIGNUP COMPLETED SUCCESSFULLY ===")
@@ -411,6 +442,9 @@ class AccountService(BaseService):
                 "account": account,
                 "user": user,
                 "access_token": access_token,
+                "refresh_token": refresh_token,
+                "roles": user_roles,
+                "permissions": user_permissions,
             }
 
         except IntegrityError as e:
