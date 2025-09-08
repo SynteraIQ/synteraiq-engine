@@ -53,6 +53,7 @@ class AccountService(BaseService):
     async def _has_existing_account_admin(self, account_id: UUID) -> bool:
         """
         Check if there's already an account admin for this account.
+        Uses a fresh database session to ensure we see committed data.
         
         Args:
             account_id: The account ID to check
@@ -61,35 +62,46 @@ class AccountService(BaseService):
             True if account admin already exists, False otherwise
         """
         try:
-            # Import here to avoid circular imports
+            # Use a fresh session to see committed data
+            from core_platform.db.async_session import get_async_session
             from core_platform.repositories.core.user_role import UserRoleRepository
             from core_platform.repositories.core.role import RoleRepository
             
-            # Get the account-admin role for this account
-            role_repo = RoleRepository(self.session)
-            admin_role = await role_repo.get_by_slug("account_admin", account_id)
+            async for fresh_session in get_async_session():
+                try:
+                    # Get the account-admin role for this account
+                    role_repo = RoleRepository(fresh_session)
+                    admin_role = await role_repo.get_by_slug("account_admin", account_id)
+                    
+                    if not admin_role:
+                        logger.debug(f"No account-admin role found for account {account_id}")
+                        return False
+                    
+                    # Check if any users have this role
+                    user_role_repo = UserRoleRepository(fresh_session)
+                    logger.info(f"Checking for users with role_id={admin_role.id} in account={account_id}")
+                    admin_users = await user_role_repo.get_users_by_role(
+                        role_id=admin_role.id,
+                        account_id=account_id
+                    )
+                    
+                    has_admin = len(admin_users) > 0
+                    if has_admin:
+                        logger.info(f"✅ Account {account_id} already has {len(admin_users)} account admin(s)")
+                        for admin_user in admin_users:
+                            logger.info(f"  - Admin user: {admin_user.email}")
+                    else:
+                        logger.info(f"❌ No account admins found for account {account_id}")
+                    
+                    return has_admin
+                finally:
+                    await fresh_session.close()
             
-            if not admin_role:
-                logger.debug(f"No account-admin role found for account {account_id}")
-                return False
-            
-            # Check if any users have this role
-            user_role_repo = UserRoleRepository(self.session)
-            admin_users = await user_role_repo.get_users_by_role(
-                role_id=admin_role.id,
-                account_id=account_id
-            )
-            
-            has_admin = len(admin_users) > 0
-            if has_admin:
-                logger.info(f"Account {account_id} already has {len(admin_users)} account admin(s)")
-            else:
-                logger.debug(f"No account admins found for account {account_id}")
-                
-            return has_admin
+            # Should never reach here but return False as default
+            return False
             
         except Exception as e:
-            logger.error(f"Error checking for existing account admin: {e}")
+            logger.error(f"Error checking for existing account admin: {e}", exc_info=True)
             # In case of error, assume no admin exists (safer to assign than not)
             return False
 
@@ -308,7 +320,12 @@ class AccountService(BaseService):
             if is_admin:
                 logger.info(f"Checking if account {account.id} already has an account admin...")
                 # Check if there's already an account admin for this account
-                has_existing_admin = await self._has_existing_account_admin(account.id)
+                try:
+                    has_existing_admin = await self._has_existing_account_admin(account.id)
+                    logger.info(f"Admin check result: has_existing_admin={has_existing_admin}")
+                except Exception as e:
+                    logger.error(f"Failed to check for existing admin: {e}", exc_info=True)
+                    has_existing_admin = False
                 
                 if has_existing_admin:
                     logger.info(f"⚠️ Account {account.id} already has account admin(s). Will assign viewer role instead.")
