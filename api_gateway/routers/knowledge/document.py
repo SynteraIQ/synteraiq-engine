@@ -47,7 +47,46 @@ async def init_document_upload(
     """
     Initialize document upload process.
     
-    Creates a KnowledgeItem record and returns a presigned URL for file upload.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Creates a KnowledgeItem record and returns a presigned S3 URL for secure file upload.
+    
+    **Required Data:**
+    - `filename`: Original filename (e.g., "SOP_AGL_202.pdf")
+    - `content_type`: MIME type (e.g., "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    - `size_bytes`: File size in bytes (max 50MB)
+    
+    **Optional Data:**
+    - `title`: Document title (if not provided, uses filename)
+    - `tags`: Array of strings for categorization (e.g., ["AGL", "SOP", "Lighting"])
+    - `attributes`: Object with document-specific metadata:
+      ```json
+      {
+        "document_type": "SOP",
+        "sop_no": "P&E/AGL/SOP/202",
+        "revision_no": "R4",
+        "effective_date": "2023-11-01",
+        "domain": "AGL",
+        "process_kinds": ["preventive", "corrective"],
+        "runways": ["09/27", "10/28"],
+        "terminals": ["T1", "T2"]
+      }
+      ```
+    
+    **Response Data:**
+    - `doc_id`: UUID for the created document
+    - `upload_url`: Presigned S3 URL for file upload
+    - `expires_at`: URL expiration timestamp
+    
+    **Frontend Flow:**
+    1. Call this endpoint with file metadata
+    2. Use returned `upload_url` to PUT file to S3
+    3. Call `/ingest` endpoint to start processing
+    4. Use `doc_id` for all subsequent operations
+    
+    **Rate Limit:** 10 requests per minute
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have document creation rights in workspace
     """
     # TODO: Implement document upload initialization
     # 1. Create KnowledgeItem with status='draft'
@@ -71,7 +110,36 @@ async def start_document_ingestion(
     """
     Start document ingestion process.
     
-    Triggers the IngestIQ workflow: parse → chunk → embed → index.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Triggers the IngestIQ workflow: parse → chunk → embed → index.
+    
+    **Required Data:**
+    - `doc_id`: UUID of the document (from upload-init response)
+    
+    **Optional Data:**
+    - `force_reprocess`: Boolean (default: false) - Force reprocessing even if already processed
+    
+    **Response Data:**
+    - `doc_id`: UUID of the document
+    - `status`: Current processing status ("parsing", "chunking", "embedding", "indexing", "ready")
+    - `workflow_id`: Temporal workflow ID for tracking (optional)
+    
+    **Frontend Flow:**
+    1. Call after successful file upload to S3
+    2. Use returned `workflow_id` for status tracking
+    3. Poll `/status` endpoint to monitor progress
+    4. Show progress indicators in UI
+    
+    **Processing Steps:**
+    1. **Parsing**: Extract text from PDF/Word documents
+    2. **Chunking**: Split text into semantic chunks
+    3. **Embedding**: Generate vector embeddings for search
+    4. **Indexing**: Add to search index
+    
+    **Rate Limit:** 5 requests per minute
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must own the document or have admin rights
     """
     # TODO: Implement document ingestion
     # 1. Validate document exists and is in 'draft' status
@@ -120,7 +188,40 @@ async def get_document_status(
     """
     Get document processing status.
     
-    Returns current status, progress, and any error messages.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Returns current status, progress, and any error messages for document processing.
+    
+    **Required Data:**
+    - `doc_id`: UUID of the document
+    
+    **Response Data:**
+    - `doc_id`: UUID of the document
+    - `status`: Current status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
+    - `progress_percentage`: Progress percentage (0-100)
+    - `current_step`: Current processing step description
+    - `error_message`: Error message if processing failed
+    - `chunks_count`: Number of chunks created
+    - `last_updated`: Last status update timestamp
+    
+    **Frontend Flow:**
+    1. Poll this endpoint every 2-3 seconds during processing
+    2. Show progress bar using `progress_percentage`
+    3. Display current step using `current_step`
+    4. Handle errors using `error_message`
+    5. Stop polling when status is "ready" or "error"
+    
+    **Status Values:**
+    - `draft`: Document uploaded, not yet processed
+    - `parsing`: Extracting text from document
+    - `chunking`: Splitting text into chunks
+    - `embedding`: Generating vector embeddings
+    - `indexing`: Adding to search index
+    - `ready`: Processing complete, document searchable
+    - `error`: Processing failed
+    
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have access to the document
     """
     # TODO: Implement document status retrieval
     # 1. Get document from database
@@ -168,7 +269,47 @@ async def list_documents(
     """
     List documents in workspace.
     
-    Returns paginated list of documents with optional filtering.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Returns paginated list of documents with optional filtering.
+    
+    **Query Parameters:**
+    - `page`: Page number (default: 1)
+    - `page_size`: Items per page (default: 20, max: 100)
+    - `status_filter`: Filter by status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
+    - `type_filter`: Filter by type ("document", "faq", "procedure", "asset", "workflow", "image", "video", "policy")
+    - `search_query`: Search in title and summary (partial match)
+    
+    **Response Data:**
+    - `documents`: Array of document objects with:
+      - `id`: Document UUID
+      - `title`: Document title
+      - `status`: Current status
+      - `type`: Document type
+      - `summary`: Document summary
+      - `tags`: Array of tags
+      - `attributes`: Document-specific attributes
+      - `created_at`: Creation timestamp
+      - `updated_at`: Last update timestamp
+    - `total_count`: Total number of documents
+    - `page`: Current page number
+    - `page_size`: Page size
+    - `has_next`: Whether there are more pages
+    
+    **Frontend Flow:**
+    1. Call with pagination parameters
+    2. Display documents in table/list view
+    3. Show status badges and tags
+    4. Implement pagination controls
+    5. Add filtering UI for status and type
+    
+    **Example Usage:**
+    ```
+    GET /api/v1/knowledge/documents?page=1&page_size=20&status_filter=ready&search_query=SOP
+    ```
+    
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have access to workspace documents
     """
     # TODO: Implement document listing
     # 1. Build query with filters

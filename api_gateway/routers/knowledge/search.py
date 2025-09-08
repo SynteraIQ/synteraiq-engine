@@ -48,7 +48,72 @@ async def search_knowledge(
     """
     Search knowledge items using hybrid search.
     
-    Combines metadata filtering with vector similarity search.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Combines metadata filtering with vector similarity search for comprehensive results.
+    
+    **Required Parameters:**
+    - `q`: Search query string (1-500 characters)
+    
+    **Optional Parameters:**
+    - `filters`: JSON string with filter criteria:
+      ```json
+      {
+        "status": ["ready", "published"],
+        "type": ["document"],
+        "tags": ["AGL", "SOP"],
+        "attributes": {
+          "document_type": "SOP",
+          "domain": "AGL"
+        },
+        "date_range": {
+          "from": "2023-01-01",
+          "to": "2023-12-31"
+        }
+      }
+      ```
+    - `page`: Page number (default: 1)
+    - `page_size`: Results per page (default: 20, max: 100)
+    - `sort_by`: Sort field ("relevance", "created_at", "updated_at", "title")
+    - `sort_order`: Sort direction ("asc", "desc")
+    - `include_content`: Include content snippets in results (default: false)
+    
+    **Response Data:**
+    - `results`: Array of search results with:
+      - `id`: Knowledge item UUID
+      - `type`: Item type
+      - `title`: Item title
+      - `summary`: Item summary
+      - `status`: Item status
+      - `relevance_score`: Search relevance score (0-1)
+      - `content_snippet`: Content snippet (if include_content=true)
+      - `page_numbers`: Page numbers where content appears
+      - `tags`: Array of tags
+      - `attributes`: Item attributes
+      - `created_at`: Creation timestamp
+      - `updated_at`: Last update timestamp
+    - `total_count`: Total number of results
+    - `page`: Current page number
+    - `page_size`: Page size
+    - `has_next`: Whether there are more pages
+    - `query_time_ms`: Query execution time
+    - `suggestions`: Search suggestions (optional)
+    
+    **Frontend Flow:**
+    1. Implement search input with autocomplete
+    2. Show search results with relevance scores
+    3. Display content snippets for context
+    4. Implement pagination and sorting
+    5. Add filter UI for advanced search
+    
+    **Example Usage:**
+    ```
+    GET /api/v1/knowledge/search?q=stop bar lighting&filters={"tags":["AGL"]}&include_content=true
+    ```
+    
+    **Rate Limit:** 100 requests per minute
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have access to workspace knowledge items
     """
     # TODO: Implement hybrid search
     # 1. Parse filters from JSON string
@@ -96,7 +161,81 @@ async def query_knowledge(
     """
     Query knowledge using RAG (Retrieval-Augmented Generation).
     
-    Retrieves relevant chunks and generates contextual answers.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Retrieves relevant chunks and generates contextual answers using AI.
+    
+    **Required Data:**
+    - `query`: Question or query string (1-1000 characters)
+    
+    **Optional Data:**
+    - `scope`: Query scope object:
+      ```json
+      {
+        "doc_ids": ["uuid1", "uuid2"],
+        "folders": ["folder1", "folder2"],
+        "tags": ["AGL", "SOP"],
+        "attributes": {
+          "document_type": "SOP",
+          "domain": "AGL"
+        }
+      }
+      ```
+    - `max_results`: Maximum chunks to retrieve (default: 5, max: 20)
+    - `include_citations`: Include source citations (default: true)
+    - `stream`: Stream response for real-time answers (default: false)
+    - `context`: Additional context object:
+      ```json
+      {
+        "user_role": "ATC",
+        "current_task": "emergency_procedures",
+        "previous_queries": ["query1", "query2"]
+      }
+      ```
+    
+    **Response Data:**
+    - `query_id`: Unique query ID for tracking
+    - `answer`: Generated answer text
+    - `citations`: Array of source citations with:
+      - `chunk_id`: Chunk UUID
+      - `knowledge_item_id`: Document UUID
+      - `page`: Page number
+      - `section`: Section name
+      - `text_snippet`: Relevant text snippet
+      - `confidence`: Citation confidence score (0-1)
+      - `anchor_start`: Start position in text
+      - `anchor_end`: End position in text
+    - `confidence`: Answer confidence score (0-1)
+    - `retrieved_chunks`: Number of chunks retrieved
+    - `processing_time_ms`: Total processing time
+    - `token_count`: Number of tokens used
+    - `model_used`: LLM model used for generation
+    - `created_at`: Query timestamp
+    
+    **Frontend Flow:**
+    1. Implement chat-like interface for queries
+    2. Show answer with confidence score
+    3. Display citations with clickable page links
+    4. Implement "Ask this document" functionality
+    5. Show processing time and token usage
+    
+    **Example Usage:**
+    ```json
+    POST /api/v1/knowledge/search/query
+    {
+      "query": "What are the procedures for stop bar lighting failures?",
+      "scope": {
+        "tags": ["AGL", "Lighting"],
+        "attributes": {"document_type": "SOP"}
+      },
+      "max_results": 5,
+      "include_citations": true
+    }
+    ```
+    
+    **Rate Limit:** 50 requests per minute
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have access to queried documents
     """
     # TODO: Implement RAG query
     # 1. Retrieve relevant chunks using hybrid search

@@ -45,7 +45,73 @@ async def submit_review(
     """
     Submit a review for a knowledge item.
     
-    SME reviews that can approve, reject, or request changes.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** SME reviews that can approve, reject, or request changes to knowledge items.
+    
+    **Required Data:**
+    - `doc_id`: UUID of the document to review
+    - `decision`: Review decision ("approve", "reject", "request_changes", "needs_more_info")
+    
+    **Optional Data:**
+    - `comments`: Review comments (max 2000 characters)
+    - `scores`: Review scores object:
+      ```json
+      {
+        "accuracy": 8.5,
+        "completeness": 7.0,
+        "clarity": 9.0,
+        "relevance": 8.0
+      }
+      ```
+    - `metadata`: Additional review metadata:
+      ```json
+      {
+        "review_duration_minutes": 15,
+        "reviewer_experience": "senior",
+        "review_type": "technical"
+      }
+      ```
+    
+    **Response Data:**
+    - `review_id`: UUID of the created review
+    - `knowledge_item_id`: UUID of the reviewed document
+    - `decision`: Review decision
+    - `status`: Review status ("completed")
+    - `reviewer_id`: UUID of the reviewer
+    - `submitted_at`: Submission timestamp
+    - `knowledge_item_status`: Updated document status (if approved/rejected)
+    
+    **Frontend Flow:**
+    1. Display document for review
+    2. Show review form with decision options
+    3. Allow scoring and comments
+    4. Submit review and show confirmation
+    5. Update document status based on decision
+    
+    **Decision Impact:**
+    - `approve`: Document status → "approved" or "published"
+    - `reject`: Document status → "draft" (needs revision)
+    - `request_changes`: Document status → "draft" (with comments)
+    - `needs_more_info`: Document status unchanged (awaiting clarification)
+    
+    **Example Usage:**
+    ```json
+    POST /api/v1/knowledge/reviews/{doc_id}/submit
+    {
+      "decision": "approve",
+      "comments": "Document is accurate and complete. Ready for publication.",
+      "scores": {
+        "accuracy": 9.0,
+        "completeness": 8.5,
+        "clarity": 9.0
+      }
+    }
+    ```
+    
+    **Rate Limit:** 20 requests per minute
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have review permissions for the document
     """
     # TODO: Implement review submission
     # 1. Validate document exists and is in reviewable status
@@ -165,7 +231,44 @@ async def get_pending_reviews(
     """
     Get pending reviews for current user.
     
-    Returns reviews that need attention from the current user.
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Returns reviews that need attention from the current user.
+    
+    **Query Parameters:**
+    - `page`: Page number (default: 1)
+    - `page_size`: Items per page (default: 20, max: 100)
+    
+    **Response Data:**
+    - `reviews`: Array of pending review objects with:
+      - `id`: Review UUID
+      - `knowledge_item_id`: Document UUID
+      - `reviewer_id`: Reviewer UUID
+      - `decision`: Review decision (null for pending)
+      - `status`: Review status ("pending", "in_progress")
+      - `scores`: Review scores (empty for pending)
+      - `comments`: Review comments (empty for pending)
+      - `created_at`: Review creation timestamp
+      - `updated_at`: Last update timestamp
+    - `total_count`: Total number of pending reviews
+    - `page`: Current page number
+    - `page_size`: Page size
+    - `has_next`: Whether there are more pages
+    
+    **Frontend Flow:**
+    1. Display pending reviews dashboard
+    2. Show review queue with document titles
+    3. Allow users to start reviews
+    4. Implement pagination for large queues
+    5. Show review priorities and deadlines
+    
+    **Example Usage:**
+    ```
+    GET /api/v1/knowledge/reviews/pending?page=1&page_size=10
+    ```
+    
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must have review permissions
     """
     # TODO: Implement pending reviews
     # 1. Get reviews assigned to current user
