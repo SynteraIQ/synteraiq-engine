@@ -94,7 +94,8 @@ class AuthMapper:
         current_user: Any,
         user_info: Dict[str, Any],
         default_workspace_id: Optional[UUID] = None,
-        roles: Optional[list] = None
+        roles: Optional[list] = None,
+        account_info: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Transform user info to response dictionary
@@ -104,18 +105,20 @@ class AuthMapper:
             user_info: User info from service
             default_workspace_id: User's default workspace ID
             roles: User's roles list
+            account_info: Account info dict with slug and status
             
         Returns:
             Dictionary with user info response data
         """
+        account_info = account_info or {}
         return {
             "id": str(current_user.id),
             "email": current_user.email,
             "first_name": current_user.first_name,
             "last_name": current_user.last_name,
             "account_id": str(current_user.account_id) if current_user.account_id else None,
-            "account_slug": user_info.get("account", {}).get("slug", ""),
-            "account_status": user_info.get("account", {}).get("status", ""),
+            "account_slug": account_info.get("slug", ""),
+            "account_status": account_info.get("status", ""),
             "workspace_id": str(default_workspace_id) if default_workspace_id else None,
             "roles": roles if roles is not None else [],
             "permissions": current_user.permissions,

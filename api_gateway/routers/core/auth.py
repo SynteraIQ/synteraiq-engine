@@ -258,6 +258,15 @@ async def get_current_user_info(
         user_id=current_user.id
     )
     
+    # Get account info
+    from core_platform.services.core.account_service import AccountService
+    account_service = AccountService(session)
+    account = await account_service.get_account(account_id=current_user.account_id)
+    account_info = {
+        "slug": account.slug if account else "",
+        "status": account.status if account else ""
+    }
+    
     # Get user's default workspace
     default_workspace_id = await get_user_default_workspace(current_user, session)
     
@@ -283,7 +292,8 @@ async def get_current_user_info(
         current_user=current_user,
         user_info=user_info,
         default_workspace_id=default_workspace_id,
-        roles=roles
+        roles=roles,
+        account_info=account_info
     )
     
     return handler.success_response(
