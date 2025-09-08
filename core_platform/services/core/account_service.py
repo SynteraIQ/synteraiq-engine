@@ -259,59 +259,60 @@ class AccountService(BaseService):
                     except Exception as e:
                         logger.debug(f"Could not assign permission {perm_data['key']}: {e}")
 
-                # Determine which role to assign based on is_admin and existing admins
-                role_to_assign = None
-                role_name = None
+            # Determine which role to assign based on is_admin and existing admins
+            # NOTE: This MUST be outside the if admin_role block to ensure role assignment always happens
+            role_to_assign = None
+            role_name = None
+            
+            if is_admin:
+                # Check if there's already an account admin for this account
+                has_existing_admin = await self._has_existing_account_admin(account.id)
                 
-                if is_admin:
-                    # Check if there's already an account admin for this account
-                    has_existing_admin = await self._has_existing_account_admin(account.id)
-                    
-                    if has_existing_admin:
-                        logger.info(f"Account {account.id} already has account admin(s). Assigning member role instead.")
-                        role_to_assign = None  # Will create member role below
-                        role_name = "member"
-                    else:
-                        logger.info(f"No existing account admin found. Assigning account-admin role.")
-                        role_to_assign = admin_role
-                        role_name = "account-admin"
-                else:
-                    logger.info(f"is_admin=False. Assigning member role.")
+                if has_existing_admin:
+                    logger.info(f"Account {account.id} already has account admin(s). Assigning member role instead.")
                     role_to_assign = None  # Will create member role below
                     role_name = "member"
-                
-                # If not assigning admin role, create and assign member role
-                if role_to_assign is None:
-                    try:
-                        member_role = await role_service.create_role(
-                            account_id=account.id,
-                            name="Member",
-                            slug="member",
-                            description="Basic member access"
-                        )
-                        role_to_assign = member_role
-                        logger.info(f"Created member role for account {account.id}")
-                    except Exception:
-                        # Role might already exist, try to get it
-                        from core_platform.repositories.core.role import RoleRepository
-                        role_repo = RoleRepository(self.session)
-                        member_role = await role_repo.get_by_slug("member", account.id)
-                        role_to_assign = member_role
-                        logger.debug(f"Member role already exists for account {account.id}")
-                
-                # Assign the determined role to the user
-                if role_to_assign:
-                    try:
-                        await user_role_service.assign_role(
-                            user_id=user.id,
-                            role_id=role_to_assign.id,
-                            account_id=account.id
-                        )
-                        logger.info(f"Assigned {role_name} role to user {user.id}")
-                    except Exception as e:
-                        logger.error(f"Failed to assign {role_name} role: {e}")
                 else:
-                    logger.error(f"Could not determine role to assign for user {user.id}")
+                    logger.info(f"No existing account admin found. Assigning account-admin role.")
+                    role_to_assign = admin_role
+                    role_name = "account-admin"
+            else:
+                logger.info(f"is_admin=False. Assigning member role.")
+                role_to_assign = None  # Will create member role below
+                role_name = "member"
+            
+            # If not assigning admin role, create and assign member role
+            if role_to_assign is None:
+                try:
+                    member_role = await role_service.create_role(
+                        account_id=account.id,
+                        name="Member",
+                        slug="member",
+                        description="Basic member access"
+                    )
+                    role_to_assign = member_role
+                    logger.info(f"Created member role for account {account.id}")
+                except Exception:
+                    # Role might already exist, try to get it
+                    from core_platform.repositories.core.role import RoleRepository
+                    role_repo = RoleRepository(self.session)
+                    member_role = await role_repo.get_by_slug("member", account.id)
+                    role_to_assign = member_role
+                    logger.debug(f"Member role already exists for account {account.id}")
+            
+            # Assign the determined role to the user
+            if role_to_assign:
+                try:
+                    await user_role_service.assign_role(
+                        user_id=user.id,
+                        role_id=role_to_assign.id,
+                        account_id=account.id
+                    )
+                    logger.info(f"Assigned {role_name} role to user {user.id}")
+                except Exception as e:
+                    logger.error(f"Failed to assign {role_name} role: {e}")
+            else:
+                logger.error(f"Could not determine role to assign for user {user.id}")
 
             await self.session.commit()
 
