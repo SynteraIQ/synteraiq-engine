@@ -243,13 +243,14 @@ async def create_user(
     handler = ServiceHandler(session, current_user)
     
     # Convert Pydantic model to dict and add account context
-    user_data = request_data.model_dump()
+    user_data = request_data.model_dump(exclude_none=True)
     user_data["account_id"] = current_user.account_id
+    user_data["created_by"] = current_user.id
     
     # Execute service (session already manages transaction)
     result = await handler.execute_service(
         service_class=UserService,
-        method_name="create_user",
+        method_name="create_user_simple",
         **user_data
     )
     

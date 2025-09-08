@@ -25,8 +25,6 @@ class UserCreateRequest(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=100, description="User's first name")
     last_name: str = Field(..., min_length=1, max_length=100, description="User's last name")
     password: str = Field(..., min_length=8, max_length=128, description="User's password")
-    is_active: bool = Field(default=True, description="Whether user is active")
-    workspace_id: Optional[UUID] = Field(None, description="Initial workspace ID")
     
     @validator('password')
     def validate_password(cls, v) -> Any:
