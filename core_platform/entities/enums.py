@@ -120,6 +120,117 @@ class CompanySize(str, enum.Enum):
 
 
 # ============================================================================
+# KNOWLEDGEIQ ENUMS
+# ============================================================================
+
+class KnowledgeItemType(str, enum.Enum):
+    """Types of knowledge items"""
+    DOCUMENT = "document"
+    FAQ = "faq"
+    PROCEDURE = "procedure"
+    ASSET = "asset"
+    WORKFLOW = "workflow"
+    IMAGE = "image"
+    VIDEO = "video"
+    POLICY = "policy"
+
+
+class KnowledgeItemStatus(str, enum.Enum):
+    """Knowledge item lifecycle status"""
+    DRAFT = "draft"
+    PARSED = "parsed"
+    CHUNKED = "chunked"
+    APPROVED = "approved"
+    PUBLISHED = "published"
+    ARCHIVED = "archived"
+
+
+class KnowledgeItemSource(str, enum.Enum):
+    """Source of knowledge item"""
+    MANUAL_UPLOAD = "manual_upload"
+    INTEGRATION = "integration"
+    CRAWLER = "crawler"
+
+
+class KnowledgeItemVisibility(str, enum.Enum):
+    """Visibility level for knowledge items"""
+    PRIVATE = "private"
+    WORKSPACE = "workspace"
+    ORG = "org"
+
+
+class ContentBlobKind(str, enum.Enum):
+    """Types of content blobs"""
+    RAW = "raw"
+    PARSED = "parsed"
+    NORMALIZED = "normalized"
+
+
+class DocumentType(str, enum.Enum):
+    """Document types for SOPs and manuals"""
+    SOP = "SOP"
+    MANUAL = "Manual"
+    CHECKLIST = "Checklist"
+    OEM = "OEM"
+    POLICY = "Policy"
+
+
+class Domain(str, enum.Enum):
+    """Domain categories for aviation/airport operations"""
+    AGL = "AGL"  # Airfield Ground Lighting
+    ATC = "ATC"  # Air Traffic Control
+    LIGHTING = "Lighting"
+    GMC = "GMC"  # Ground Movement Control
+    SECURITY = "Security"
+    MAINTENANCE = "Maintenance"
+    OPERATIONS = "Operations"
+
+
+class ProcessKind(str, enum.Enum):
+    """Process types for procedures"""
+    COMPLAINT = "complaint"
+    CORRECTIVE = "corrective"
+    PREVENTIVE = "preventive"
+    ESCALATION = "escalation"
+    HANDOVER = "handover"
+    PERMISSIONS = "permissions"
+
+
+class ContactRole(str, enum.Enum):
+    """Contact roles in aviation operations"""
+    AOCC = "AOCC"  # Airport Operations Control Center
+    SE = "SE"  # Senior Engineer
+    SE1 = "SE1"  # Senior Engineer 1
+    CMS_ENGINEER = "CMS Engineer"
+    ODM = "ODM"  # Operations Duty Manager
+    AMI = "AMI"  # Airport Management Interface
+    ATC = "ATC"  # Air Traffic Control
+
+
+class ReviewDecision(str, enum.Enum):
+    """Review decisions for knowledge items"""
+    APPROVE = "approve"
+    REJECT = "reject"
+    REQUEST_CHANGES = "request_changes"
+    NEEDS_MORE_INFO = "needs_more_info"
+
+
+class ReviewStatus(str, enum.Enum):
+    """Review status"""
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
+class QueryFeedback(str, enum.Enum):
+    """User feedback on query results"""
+    HELPFUL = "helpful"
+    NOT_HELPFUL = "not_helpful"
+    PARTIALLY_HELPFUL = "partially_helpful"
+
+
+# ============================================================================
 # HELPER FUNCTIONS
 # ============================================================================
 

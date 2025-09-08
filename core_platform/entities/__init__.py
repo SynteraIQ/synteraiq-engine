@@ -5,7 +5,13 @@ Provides base classes, mixins, and entity definitions.
 """
 
 from .base import Base, BaseEntity, MinimalEntity
-from .enums import AccountType, AccountStatus, UserStatus, Currency, validate_enum
+from .enums import (
+    AccountType, AccountStatus, UserStatus, Currency, validate_enum,
+    # KnowledgeIQ enums
+    KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource, KnowledgeItemVisibility,
+    ContentBlobKind, DocumentType, Domain, ProcessKind, ContactRole,
+    ReviewDecision, ReviewStatus, QueryFeedback
+)
 
 # Core entities
 from .core.account import Account
@@ -29,11 +35,20 @@ from .finance.capex import (
     CapExApprovalHistory, ApprovalThreshold
 )
 
+# KnowledgeIQ entities
+from .knowledge import (
+    KnowledgeItem, ContentBlob, Chunk, Citation, Review, Telemetry
+)
+
 __all__ = [
     # Base classes
     "Base", "BaseEntity", "MinimalEntity",
     # Enums
     "AccountType", "AccountStatus", "UserStatus", "Currency", "validate_enum",
+    # KnowledgeIQ enums
+    "KnowledgeItemType", "KnowledgeItemStatus", "KnowledgeItemSource", "KnowledgeItemVisibility",
+    "ContentBlobKind", "DocumentType", "Domain", "ProcessKind", "ContactRole",
+    "ReviewDecision", "ReviewStatus", "QueryFeedback",
     # Core entities
     "Account", "User", "Workspace", "Department",
     # Memberships
@@ -46,4 +61,6 @@ __all__ = [
     "AOPProject", "AOPProjectYear",
     "CapExProposal", "CapExAttachment",
     "CapExApprovalHistory", "ApprovalThreshold",
+    # KnowledgeIQ
+    "KnowledgeItem", "ContentBlob", "Chunk", "Citation", "Review", "Telemetry",
 ]
