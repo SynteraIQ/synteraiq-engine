@@ -133,6 +133,7 @@ class AuthService(BaseService):
                 }
             
             # Get user roles and permissions for token
+            logger.info(f"Fetching roles/permissions for user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
             roles_and_perms = await self._get_user_roles_and_permissions(
                 user_id=auth_context["user"]["id"],
                 account_id=auth_context["account"]["id"]
@@ -149,6 +150,8 @@ class AuthService(BaseService):
                 "roles": roles_and_perms["roles"],
                 "permissions": roles_and_perms["permissions"]
             }
+            
+            logger.info(f"Token for {auth_context['user']['email']} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Token for {auth_context['user']['email']} has NO roles")
             
             # Add workspace info to token only if workspace exists
             if auth_context["workspace"]:
@@ -233,6 +236,7 @@ class AuthService(BaseService):
                 logger.info(f"No workspace found for account: {account.slug} - refreshing token without workspace")
             
             # Get user roles and permissions for refreshed token
+            logger.info(f"Fetching roles/permissions for user {user.email} during token refresh")
             roles_and_perms = await self._get_user_roles_and_permissions(
                 user_id=user.id,
                 account_id=account.id
@@ -249,6 +253,8 @@ class AuthService(BaseService):
                 "roles": roles_and_perms["roles"],
                 "permissions": roles_and_perms["permissions"]
             }
+            
+            logger.info(f"Refreshed token for {user.email} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Refreshed token for {user.email} has NO roles")
             
             # Add workspace info if available
             if workspace:
