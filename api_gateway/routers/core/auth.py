@@ -261,11 +261,29 @@ async def get_current_user_info(
     # Get user's default workspace
     default_workspace_id = await get_user_default_workspace(current_user, session)
     
+    # Get user's roles and permissions
+    from core_platform.services.core.user_role_service import UserRoleService
+    user_role_service = UserRoleService(session)
+    roles_result = await user_role_service.get_user_roles(
+        user_id=current_user.id,
+        account_id=current_user.account_id
+    )
+    
+    # Extract role names
+    roles = []
+    if roles_result.success and roles_result.data:
+        roles_list = roles_result.data.get("roles", [])
+        for role_data in roles_list:
+            role_name = role_data.get("role_name")
+            if role_name:
+                roles.append(role_name)
+    
     # Use mapper for transformation
     response_data = AuthMapper.to_user_info_response(
         current_user=current_user,
         user_info=user_info,
-        default_workspace_id=default_workspace_id
+        default_workspace_id=default_workspace_id,
+        roles=roles
     )
     
     return handler.success_response(

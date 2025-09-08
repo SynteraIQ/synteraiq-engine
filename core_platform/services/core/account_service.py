@@ -134,7 +134,7 @@ class AccountService(BaseService):
             fn = first_name or email.split("@")[0]
             ln = last_name or ""
             
-            user = await user_service.create_user(
+            user, _ = await user_service.create_user(
                 self.session,
                 email=email.lower(),
                 first_name=fn,

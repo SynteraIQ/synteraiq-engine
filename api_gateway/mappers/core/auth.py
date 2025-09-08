@@ -48,8 +48,6 @@ class AuthMapper:
             "account_slug": account_data.get("slug", ""),
             "account_name": account_data.get("name"),
             "account_status": account_data.get("status", ""),  # Include for setup detection
-            "roles": user_data.get("roles", []),  # Include roles for setup detection
-            "permissions": user_data.get("permissions", []),  # Include permissions
             "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
             "workspace_slug": workspace_data.get("slug", "") if workspace_data else None,
             "workspace_name": workspace_data.get("name") if workspace_data else None
@@ -95,7 +93,8 @@ class AuthMapper:
     def to_user_info_response(
         current_user: Any,
         user_info: Dict[str, Any],
-        default_workspace_id: Optional[UUID] = None
+        default_workspace_id: Optional[UUID] = None,
+        roles: Optional[list] = None
     ) -> Dict[str, Any]:
         """
         Transform user info to response dictionary
@@ -104,6 +103,7 @@ class AuthMapper:
             current_user: CurrentUser object
             user_info: User info from service
             default_workspace_id: User's default workspace ID
+            roles: User's roles list
             
         Returns:
             Dictionary with user info response data
@@ -114,8 +114,10 @@ class AuthMapper:
             "first_name": current_user.first_name,
             "last_name": current_user.last_name,
             "account_id": str(current_user.account_id) if current_user.account_id else None,
+            "account_slug": user_info.get("account", {}).get("slug", ""),
+            "account_status": user_info.get("account", {}).get("status", ""),
             "workspace_id": str(default_workspace_id) if default_workspace_id else None,
-            "roles": current_user.roles,
+            "roles": roles if roles is not None else [],
             "permissions": current_user.permissions,
             "accounts": user_info.get("accounts", [])
         }
