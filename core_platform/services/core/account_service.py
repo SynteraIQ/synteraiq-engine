@@ -211,7 +211,6 @@ class AccountService(BaseService):
 
             # Import services for cross-domain operations
             from core_platform.services.core.user_service import UserService
-            from core_platform.services.core.membership_service import MembershipService
 
             # Only create account if it doesn't exist
             if not existing_account and not similar_accounts:
@@ -257,19 +256,7 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
-            # Use MembershipService for account membership
-            logger.info(f"Adding user as account member with 'owner' role")
-            membership_service = MembershipService(self.session)
-            await membership_service.add_account_member(
-                account_id=account.id,
-                user_id=user.id,
-                role="owner",
-                permissions=None,
-                auto_add_to_default_workspace=True
-            )
-            logger.info(f"✅ User added as account member")
-
-            # Create and assign account-admin role
+            # Create and assign account-admin role using RBAC system
             logger.info(f"=== STARTING ROLE ASSIGNMENT PROCESS ===")
             from core_platform.services.core.role_service import RoleService
             from core_platform.services.core.user_role_service import UserRoleService
