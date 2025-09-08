@@ -67,7 +67,7 @@ class AccountService(BaseService):
             
             # Get the account-admin role for this account
             role_repo = RoleRepository(self.session)
-            admin_role = await role_repo.get_by_slug("account-admin", account_id)
+            admin_role = await role_repo.get_by_slug("account_admin", account_id)
             
             if not admin_role:
                 logger.debug(f"No account-admin role found for account {account_id}")
@@ -157,35 +157,62 @@ class AccountService(BaseService):
             account_name = "Personal"
 
         try:
-            logger.info(f"Creating account with base slug: {base_slug}, type: {account_type}")
+            logger.info(f"Checking for existing account with base slug: {base_slug}")
             account_repo = AccountRepository(self.session)
+            
+            # Check if account already exists with this slug or similar
+            existing_account = await account_repo.get_by_slug(base_slug)
+            account = None
+            similar_accounts = []
+            
+            if existing_account:
+                logger.info(f"Account already exists with slug: {base_slug}")
+                account = existing_account
+            else:
+                # Also check for numbered variations (e.g., company-1, company-2)
+                import re
+                slug_pattern = f"{base_slug}%"
+                from sqlalchemy import select
+                from core_platform.entities.core.account import Account
+                stmt = select(Account).where(Account.slug.like(slug_pattern))
+                result = await self.session.execute(stmt)
+                similar_accounts = result.scalars().all()
+                
+                if similar_accounts:
+                    # Use the first matching account (usually the primary one)
+                    account = similar_accounts[0]
+                    logger.info(f"Found similar account with slug: {account.slug}, using it instead of creating new")
+                else:
+                    logger.info(f"No existing account found, creating new account with base slug: {base_slug}")
 
             # Import services for cross-domain operations
             from core_platform.services.core.user_service import UserService
             from core_platform.services.core.membership_service import MembershipService
 
-            final_slug = await account_repo.generate_unique_slug(base_slug)
-            logger.info(f"Generated unique slug: {final_slug}")
+            # Only create account if it doesn't exist
+            if not existing_account and not similar_accounts:
+                final_slug = await account_repo.generate_unique_slug(base_slug)
+                logger.info(f"Generated unique slug: {final_slug}")
 
-            account = await account_repo.create(
-                name=account_name,
-                display_name=account_name,
-                slug=final_slug,
-                type=account_type,
-                status="trial",  # Start with trial status
-                primary_email=email.lower(),
-                country=country,
-                currency=currency,
-                timezone=timezone,
-                language=language,
-                subscription_tier="trial",
-                max_workspaces=10,
-                max_users=50,
-                ui_labels={},
-                settings={},
-                config={}
-            )
-            logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
+                account = await account_repo.create(
+                    name=account_name,
+                    display_name=account_name,
+                    slug=final_slug,
+                    type=account_type,
+                    status="trial",  # Start with trial status
+                    primary_email=email.lower(),
+                    country=country,
+                    currency=currency,
+                    timezone=timezone,
+                    language=language,
+                    subscription_tier="trial",
+                    max_workspaces=10,
+                    max_users=50,
+                    ui_labels={},
+                    settings={},
+                    config={}
+                )
+                logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
 
             # Use UserService for user creation
             logger.info(f"Creating user for email: {email}")
@@ -241,7 +268,7 @@ class AccountService(BaseService):
                 logger.info(f"Account-admin role creation failed ({e}), attempting to retrieve existing role")
                 from core_platform.repositories.core.role import RoleRepository
                 role_repo = RoleRepository(self.session)
-                admin_role = await role_repo.get_by_slug("account-admin", account.id)
+                admin_role = await role_repo.get_by_slug("account_admin", account.id)
                 if admin_role:
                     logger.info(f"✅ Found existing account-admin role: ID={admin_role.id}")
                 else:
@@ -284,9 +311,9 @@ class AccountService(BaseService):
                 has_existing_admin = await self._has_existing_account_admin(account.id)
                 
                 if has_existing_admin:
-                    logger.info(f"⚠️ Account {account.id} already has account admin(s). Will assign member role instead.")
-                    role_to_assign = None  # Will create member role below
-                    role_name = "member"
+                    logger.info(f"⚠️ Account {account.id} already has account admin(s). Will assign viewer role instead.")
+                    role_to_assign = None  # Will create viewer role below
+                    role_name = "viewer"
                 else:
                     logger.info(f"✅ No existing account admin found. Will assign account-admin role.")
                     role_to_assign = admin_role
@@ -294,27 +321,27 @@ class AccountService(BaseService):
                     if not admin_role:
                         logger.error(f"❌ CRITICAL: Cannot assign account-admin role because it doesn't exist!")
             else:
-                logger.info(f"is_admin=False. Will assign member role.")
-                role_to_assign = None  # Will create member role below
-                role_name = "member"
+                logger.info(f"is_admin=False. Will assign viewer role.")
+                role_to_assign = None  # Will create viewer role below
+                role_name = "viewer"
             
-            # If not assigning admin role, create and assign member role
+            # If not assigning admin role, create and assign viewer role
             if role_to_assign is None:
                 try:
-                    member_role = await role_service.create_role(
-                        name="Member",
+                    viewer_role = await role_service.create_role(
+                        name="Viewer",
                         account_id=account.id,
-                        description="Basic member access"
+                        description="Read-only access"
                     )
-                    role_to_assign = member_role
-                    logger.info(f"Created member role for account {account.id}")
+                    role_to_assign = viewer_role
+                    logger.info(f"Created viewer role for account {account.id}")
                 except Exception:
                     # Role might already exist, try to get it
                     from core_platform.repositories.core.role import RoleRepository
                     role_repo = RoleRepository(self.session)
-                    member_role = await role_repo.get_by_slug("member", account.id)
-                    role_to_assign = member_role
-                    logger.debug(f"Member role already exists for account {account.id}")
+                    viewer_role = await role_repo.get_by_slug("viewer", account.id)
+                    role_to_assign = viewer_role
+                    logger.debug(f"Viewer role already exists for account {account.id}")
             
             # Assign the determined role to the user
             logger.info(f"=== ASSIGNING ROLE TO USER ===")
