@@ -132,14 +132,22 @@ class AuthService(BaseService):
                     "message": "Account is not active or no valid account membership"
                 }
             
-            # Create access token with complete user context
+            # Get user roles and permissions for token
+            roles_and_perms = await self._get_user_roles_and_permissions(
+                user_id=auth_context["user"]["id"],
+                account_id=auth_context["account"]["id"]
+            )
+            
+            # Create access token with complete user context including roles/permissions
             token_data = {
                 "sub": str(auth_context["user"]["id"]),
                 "email": auth_context["user"]["email"],
                 "first_name": auth_context["user"]["first_name"],
                 "last_name": auth_context["user"]["last_name"],
                 "account_id": str(auth_context["account"]["id"]),
-                "account_slug": auth_context["account"]["slug"]
+                "account_slug": auth_context["account"]["slug"],
+                "roles": roles_and_perms["roles"],
+                "permissions": roles_and_perms["permissions"]
             }
             
             # Add workspace info to token only if workspace exists
@@ -224,14 +232,22 @@ class AuthService(BaseService):
             if not workspace:
                 logger.info(f"No workspace found for account: {account.slug} - refreshing token without workspace")
             
-            # Create new token with same data
+            # Get user roles and permissions for refreshed token
+            roles_and_perms = await self._get_user_roles_and_permissions(
+                user_id=user.id,
+                account_id=account.id
+            )
+            
+            # Create new token with same data including roles/permissions
             token_data = {
                 "sub": str(user.id),
                 "email": user.email,
                 "first_name": user.first_name,
                 "last_name": user.last_name,
                 "account_id": str(account.id),
-                "account_slug": account.slug
+                "account_slug": account.slug,
+                "roles": roles_and_perms["roles"],
+                "permissions": roles_and_perms["permissions"]
             }
             
             # Add workspace info if available
@@ -418,6 +434,58 @@ class AuthService(BaseService):
             "success": True,
             "message": "Logged out successfully"
         }
+
+    async def _get_user_roles_and_permissions(
+        self,
+        user_id: UUID,
+        account_id: UUID
+    ) -> Dict[str, List[str]]:
+        """
+        Get user's roles and permissions for token inclusion.
+        
+        Args:
+            user_id: User's UUID
+            account_id: Account's UUID
+            
+        Returns:
+            Dictionary with roles and permissions lists
+        """
+        try:
+            from core_platform.repositories.core.user_role import UserRoleRepository
+            
+            # Get user roles and permissions
+            user_role_repo = UserRoleRepository(self.session)
+            
+            # Get roles
+            roles = await user_role_repo.get_user_roles(
+                user_id=user_id,
+                account_id=account_id,
+                include_inherited=True
+            )
+            
+            # Get permissions
+            permissions = await user_role_repo.get_user_permissions(
+                user_id=user_id,
+                account_id=account_id
+            )
+            
+            role_names = [role.slug for role in roles if role.slug]
+            permission_keys = [perm.key for perm in permissions if perm.key]
+            
+            logger.debug(f"User {user_id} has roles: {role_names} and permissions: {permission_keys}")
+            
+            return {
+                "roles": role_names,
+                "permissions": permission_keys
+            }
+            
+        except Exception as e:
+            logger.error(f"Error fetching user roles/permissions for {user_id}: {e}")
+            # Return empty lists if error occurs - don't break authentication
+            return {
+                "roles": [],
+                "permissions": []
+            }
 
     # Private helper methods
     

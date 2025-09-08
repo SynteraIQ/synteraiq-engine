@@ -36,6 +36,10 @@ class AuthMapper:
         Returns:
             Dictionary with login response data
         """
+        # Extract roles and permissions from JWT token
+        from core_platform.services.token_service import decode_token
+        token_payload = decode_token(access_token)
+        
         return {
             "access_token": access_token,
             "refresh_token": refresh_token,
@@ -49,7 +53,9 @@ class AuthMapper:
             "account_name": account_data.get("name"),
             "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
             "workspace_slug": workspace_data.get("slug", "") if workspace_data else None,
-            "workspace_name": workspace_data.get("name") if workspace_data else None
+            "workspace_name": workspace_data.get("name") if workspace_data else None,
+            "roles": token_payload.get("roles", []) if token_payload else [],
+            "permissions": token_payload.get("permissions", []) if token_payload else []
         }
     
     @staticmethod

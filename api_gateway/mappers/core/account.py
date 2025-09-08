@@ -299,20 +299,32 @@ class AccountMapper:
             workspace_count=0  # Will be calculated later if needed
         )
 
-        # Map user entity to UserResponse
-        user_response = UserResponse(
-            id=user.id,
-            email=user.email,
-            first_name=user.first_name,
-            last_name=user.last_name
-        )
+        # Extract roles and permissions from JWT token
+        roles = []
+        permissions = []
+        if token:
+            from core_platform.services.token_service import decode_token
+            token_payload = decode_token(token)
+            if token_payload:
+                roles = token_payload.get("roles", [])
+                permissions = token_payload.get("permissions", [])
+
+        # Map user entity to UserResponse with roles and permissions
+        user_response = {
+            "id": str(user.id),
+            "email": user.email,
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "roles": roles,
+            "permissions": permissions
+        }
 
         # Map token to TokenResponse
         token_response = TokenResponse(access=token) if token else TokenResponse(access="")
         
         return {
             "account": account_response.model_dump(),
-            "user": user_response.model_dump(),
+            "user": user_response,
             "tokens": token_response.model_dump()
         }
 
