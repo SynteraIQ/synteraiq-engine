@@ -131,7 +131,8 @@ class AccountService(BaseService):
         if not language:
             language = "en-IN" if is_indian_email else "en-US"
 
-        logger.info(f"Minimal signup for email: {email}")
+        logger.info(f"=== STARTING MINIMAL SIGNUP for {email} ===")
+        logger.info(f"Signup parameters: is_admin={is_admin}, country={country}, timezone={timezone}")
 
         domain = email.split("@")[-1].lower() if "@" in email else ""
         generic_domains = {
@@ -156,6 +157,7 @@ class AccountService(BaseService):
             account_name = "Personal"
 
         try:
+            logger.info(f"Creating account with base slug: {base_slug}, type: {account_type}")
             account_repo = AccountRepository(self.session)
 
             # Import services for cross-domain operations
@@ -163,6 +165,7 @@ class AccountService(BaseService):
             from core_platform.services.core.membership_service import MembershipService
 
             final_slug = await account_repo.generate_unique_slug(base_slug)
+            logger.info(f"Generated unique slug: {final_slug}")
 
             account = await account_repo.create(
                 name=account_name,
@@ -182,8 +185,10 @@ class AccountService(BaseService):
                 settings={},
                 config={}
             )
+            logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
 
             # Use UserService for user creation
+            logger.info(f"Creating user for email: {email}")
             user_service = UserService(self.session)
             fn = first_name or email.split("@")[0]
             ln = last_name or ""
@@ -199,8 +204,10 @@ class AccountService(BaseService):
                 workspace_ids=None,
                 role_slug=None
             )
+            logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
             # Use MembershipService for account membership
+            logger.info(f"Adding user as account member with 'owner' role")
             membership_service = MembershipService(self.session)
             await membership_service.add_account_member(
                 account_id=account.id,
@@ -209,8 +216,10 @@ class AccountService(BaseService):
                 permissions=None,
                 auto_add_to_default_workspace=True
             )
+            logger.info(f"✅ User added as account member")
 
             # Create and assign account-admin role
+            logger.info(f"=== STARTING ROLE ASSIGNMENT PROCESS ===")
             from core_platform.services.core.role_service import RoleService
             from core_platform.services.core.user_role_service import UserRoleService
 
@@ -220,19 +229,24 @@ class AccountService(BaseService):
             # Create account-admin role if it doesn't exist
             admin_role = None
             try:
+                logger.info(f"Attempting to create account-admin role for account {account.id}")
                 admin_role = await role_service.create_role(
                     account_id=account.id,
                     name="Account Admin",
                     slug="account-admin",
                     description="Account-level administration"
                 )
-                logger.info(f"Created account-admin role for account {account.id}")
-            except Exception:
+                logger.info(f"✅ Created account-admin role successfully: ID={admin_role.id}")
+            except Exception as e:
                 # Role might already exist, try to get it
+                logger.info(f"Account-admin role creation failed ({e}), attempting to retrieve existing role")
                 from core_platform.repositories.core.role import RoleRepository
                 role_repo = RoleRepository(self.session)
                 admin_role = await role_repo.get_by_slug("account-admin", account.id)
-                logger.debug(f"account-admin role already exists for account {account.id}")
+                if admin_role:
+                    logger.info(f"✅ Found existing account-admin role: ID={admin_role.id}")
+                else:
+                    logger.error(f"❌ CRITICAL: Could not create or find account-admin role for account {account.id}")
 
             # Assign workspace.create permission to the role
             if admin_role:
@@ -261,23 +275,27 @@ class AccountService(BaseService):
 
             # Determine which role to assign based on is_admin and existing admins
             # NOTE: This MUST be outside the if admin_role block to ensure role assignment always happens
+            logger.info(f"=== DETERMINING ROLE TO ASSIGN (is_admin={is_admin}) ===")
             role_to_assign = None
             role_name = None
             
             if is_admin:
+                logger.info(f"Checking if account {account.id} already has an account admin...")
                 # Check if there's already an account admin for this account
                 has_existing_admin = await self._has_existing_account_admin(account.id)
                 
                 if has_existing_admin:
-                    logger.info(f"Account {account.id} already has account admin(s). Assigning member role instead.")
+                    logger.info(f"⚠️ Account {account.id} already has account admin(s). Will assign member role instead.")
                     role_to_assign = None  # Will create member role below
                     role_name = "member"
                 else:
-                    logger.info(f"No existing account admin found. Assigning account-admin role.")
+                    logger.info(f"✅ No existing account admin found. Will assign account-admin role.")
                     role_to_assign = admin_role
                     role_name = "account-admin"
+                    if not admin_role:
+                        logger.error(f"❌ CRITICAL: Cannot assign account-admin role because it doesn't exist!")
             else:
-                logger.info(f"is_admin=False. Assigning member role.")
+                logger.info(f"is_admin=False. Will assign member role.")
                 role_to_assign = None  # Will create member role below
                 role_name = "member"
             
@@ -301,20 +319,23 @@ class AccountService(BaseService):
                     logger.debug(f"Member role already exists for account {account.id}")
             
             # Assign the determined role to the user
+            logger.info(f"=== ASSIGNING ROLE TO USER ===")
             if role_to_assign:
                 try:
+                    logger.info(f"Assigning {role_name} role (ID={role_to_assign.id}) to user {user.id}")
                     await user_role_service.assign_role(
                         user_id=user.id,
                         role_id=role_to_assign.id,
                         account_id=account.id
                     )
-                    logger.info(f"Assigned {role_name} role to user {user.id}")
+                    logger.info(f"✅ SUCCESS: Assigned {role_name} role to user {user.id}")
                 except Exception as e:
-                    logger.error(f"Failed to assign {role_name} role: {e}")
+                    logger.error(f"❌ FAILED to assign {role_name} role: {e}", exc_info=True)
             else:
-                logger.error(f"Could not determine role to assign for user {user.id}")
+                logger.error(f"❌ CRITICAL: Could not determine role to assign for user {user.id}")
 
             await self.session.commit()
+            logger.info(f"✅ Database transaction committed successfully")
 
             token_service = TokenService()
             access_token = token_service.create_token(
@@ -327,6 +348,11 @@ class AccountService(BaseService):
                 },
             )
 
+            logger.info(f"=== SIGNUP COMPLETED SUCCESSFULLY ===")
+            logger.info(f"Account: {account.slug} (ID: {account.id})")
+            logger.info(f"User: {user.email} (ID: {user.id})")
+            logger.info(f"Role assigned: {role_name}")
+            
             return {
                 "account": account,
                 "user": user,
