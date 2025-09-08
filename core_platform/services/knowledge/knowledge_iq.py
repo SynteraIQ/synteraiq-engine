@@ -25,6 +25,9 @@ from core_platform.services.iq_framework.base.iq_composition_mixin import IQComp
 from core_platform.services.iq_framework.base.iq_service_protocols import IQResult, IQContext
 from core_platform.services.iq_framework.core.ingest_iq import IngestIQ
 from core_platform.services.iq_framework.core.ask_iq import AskIQ
+from core_platform.services.iq_framework.core.search_iq import SearchIQ
+from core_platform.services.iq_framework.core.publish_iq import PublishIQ
+from core_platform.services.iq_framework.core.train_iq import TrainIQ
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -86,14 +89,33 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             request_id=self.request_id
         )
         
-        # TODO: Initialize other IQ services when implemented
-        # search_iq = SearchIQ(...)
-        # publish_iq = PublishIQ(...)
-        # train_iq = TrainIQ(...)
+        search_iq = SearchIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id,
+            workspace_id=self.workspace_id
+        )
+        
+        publish_iq = PublishIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id,
+            workspace_id=self.workspace_id
+        )
+        
+        train_iq = TrainIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id,
+            workspace_id=self.workspace_id
+        )
         
         # Add services to composition
-        self.add_service(ingest_iq, position=0)  # First in pipeline
-        self.add_service(ask_iq, position=1)     # Second in pipeline
+        self.add_service(ingest_iq, position=0)   # First in pipeline
+        self.add_service(ask_iq, position=1)      # Second in pipeline
+        self.add_service(search_iq, position=2)   # Third in pipeline
+        self.add_service(publish_iq, position=3)  # Fourth in pipeline
+        self.add_service(train_iq, position=4)    # Fifth in pipeline
         
         logger.info(f"Initialized KnowledgeIQ with services: {self.get_pipeline()}")
     
