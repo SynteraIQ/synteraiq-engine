@@ -57,6 +57,13 @@ from .retrieval import (
     RetrieverFactory
 )
 
+from .storage import (
+    BaseStorage,
+    StorageResult,
+    FileSystemStorage,
+    StorageFactory
+)
+
 __all__ = [
     # Parsing components
     "BaseParser",
@@ -96,4 +103,10 @@ __all__ = [
     "BM25Retriever",
     "HybridRetriever",
     "RetrieverFactory",
+    
+    # Storage components
+    "BaseStorage",
+    "StorageResult",
+    "FileSystemStorage",
+    "StorageFactory",
 ]

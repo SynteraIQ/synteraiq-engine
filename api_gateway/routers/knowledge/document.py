@@ -8,12 +8,14 @@ Phase 1 endpoints:
 - Document status and retrieval
 """
 
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Form, File, UploadFile
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
+import json
+from datetime import datetime
 
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
@@ -26,6 +28,8 @@ from api_gateway.contracts.knowledge.document import (
 )
 from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
+from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
+from core_platform.services.iq_framework.components import StorageFactory
 
 # Rate limiting
 limiter = Limiter(key_func=get_remote_address)
@@ -35,6 +39,147 @@ router = APIRouter(prefix="/documents", tags=["KnowledgeIQ Documents"])
 # Add rate limit exceeded handler
 router.state.limiter = limiter
 router.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@router.post("/upload", response_model=Dict[str, Any])
+@limiter.limit("5 per minute")  # Limit upload requests
+async def upload_document(
+    # Frontend sends data as JSON string in 'data' field
+    data: Optional[str] = Form(default=None),
+    # File upload - frontend sends as 'file'
+    file: UploadFile = File(...),
+    # Authorization and dependencies
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace)
+) -> Dict[str, Any]:
+    """
+    Upload a document with file attachment.
+    
+    This endpoint accepts multipart/form-data with:
+    - 'data' field: JSON string containing document metadata
+    - 'file' field: Document file (PDF, Word, text)
+    
+    Files are automatically stored and processed for ingestion.
+    """
+    try:
+        # Parse request data from JSON data field
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing 'data' field with document information"
+            )
+        
+        try:
+            request_data = json.loads(data)
+        except json.JSONDecodeError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid JSON in 'data' field: {str(e)}"
+            )
+        
+        # Validate file
+        if not file.filename:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No file provided"
+            )
+        
+        # Read file content
+        file_content = await file.read()
+        if len(file_content) > 50 * 1024 * 1024:  # 50MB limit
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File {file.filename} exceeds 50MB limit"
+            )
+        
+        # Create storage instance
+        storage = StorageFactory.create_storage("filesystem", {
+            "base_path": "./public",
+            "max_file_size": 50 * 1024 * 1024
+        })
+        
+        if not storage:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to initialize storage"
+            )
+        
+        # Create KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ()
+        
+        # Create document metadata
+        document_metadata = {
+            "title": request_data.get("title", file.filename),
+            "filename": file.filename,
+            "content_type": file.content_type,
+            "size_bytes": len(file_content),
+            "workspace_id": str(current_workspace.id),
+            "created_by": str(current_user.id),
+            "tags": request_data.get("tags", []),
+            "attributes": request_data.get("attributes", {})
+        }
+        
+        # Store file
+        storage_result = await storage.store_file(
+            file_content=file_content,
+            filename=file.filename,
+            workspace_id=current_workspace.id,
+            metadata=document_metadata,
+            service_type="knowledge"
+        )
+        
+        if not storage_result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"File storage failed: {storage_result.error}"
+            )
+        
+        # Create KnowledgeItem
+        document_data = {
+            "workspace_id": current_workspace.id,
+            "title": document_metadata["title"],
+            "source": "manual_upload",
+            "source_uri": storage_result.file_url,
+            "file_hash": f"hash_{len(file_content)}",  # Simple hash for now
+            "owner_id": current_user.id,
+            "visibility": "workspace",
+            "tags": document_metadata["tags"],
+            "attributes": document_metadata["attributes"]
+        }
+        
+        # Use KnowledgeIQ to create document
+        result = await knowledge_iq.ingest_document(
+            document_data=document_data,
+            current_user_id=current_user.id
+        )
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Document creation failed: {result.message}"
+            )
+        
+        # Return success response
+        return {
+            "success": True,
+            "data": {
+                "doc_id": result.data.get("item_id"),
+                "filename": file.filename,
+                "file_url": storage_result.file_url,
+                "file_size": len(file_content),
+                "status": "uploaded"
+            },
+            "message": "Document uploaded successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Upload failed: {str(e)}"
+        )
 
 
 @router.post("/upload-init", response_model=DocumentUploadInitResponse)
