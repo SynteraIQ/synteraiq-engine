@@ -16,6 +16,7 @@ from datetime import datetime
 
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
+from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.knowledge.document import (
     DocumentUploadInitRequest, DocumentUploadInitResponse,
     DocumentIngestRequest, DocumentIngestResponse,
@@ -32,7 +33,7 @@ from core_platform.services.iq_framework.components import StorageFactory
 router = APIRouter(prefix="/documents", tags=["KnowledgeIQ Documents"])
 
 
-@router.post("/upload", response_model=Dict[str, Any])
+@router.post("/upload-init", response_model=Dict[str, Any])
 @limiter.limit("5 per minute")  # Limit upload requests
 async def upload_document(
     request: Request,
@@ -42,7 +43,8 @@ async def upload_document(
     file: UploadFile = File(...),
     # Authorization and dependencies
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Upload a document with file attachment.
@@ -63,6 +65,7 @@ async def upload_document(
         
         try:
             request_data = json.loads(data)
+
         except json.JSONDecodeError as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -83,21 +86,14 @@ async def upload_document(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"File {file.filename} exceeds 50MB limit"
             )
-        
-        # Create storage instance
-        storage = StorageFactory.create_storage("filesystem", {
-            "base_path": "./public",
-            "max_file_size": 50 * 1024 * 1024
-        })
-        
-        if not storage:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to initialize storage"
-            )
-        
+
         # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown"),
+            workspace_id=current_workspace.id
+        )
         
         # Create document metadata
         document_metadata = {
@@ -109,34 +105,6 @@ async def upload_document(
             "created_by": str(current_user.id),
             "tags": request_data.get("tags", []),
             "attributes": request_data.get("attributes", {})
-        }
-        
-        # Store file
-        storage_result = await storage.store_file(
-            file_content=file_content,
-            filename=file.filename,
-            workspace_id=current_workspace.id,
-            metadata=document_metadata,
-            service_type="knowledge"
-        )
-        
-        if not storage_result.success:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"File storage failed: {storage_result.error}"
-            )
-        
-        # Create KnowledgeItem
-        document_data = {
-            "workspace_id": current_workspace.id,
-            "title": document_metadata["title"],
-            "source": "manual_upload",
-            "source_uri": storage_result.file_url,
-            "file_hash": f"hash_{len(file_content)}",  # Simple hash for now
-            "owner_id": current_user.id,
-            "visibility": "workspace",
-            "tags": document_metadata["tags"],
-            "attributes": document_metadata["attributes"]
         }
         
         # Use KnowledgeIQ to upload document
@@ -155,9 +123,9 @@ async def upload_document(
         return {
             "success": True,
             "data": {
-                "doc_id": result.data.get("item_id"),
+                "doc_id": result.data.get("doc_id"),
                 "filename": file.filename,
-                "file_url": storage_result.file_url,
+                "file_url": result.data.get("file_url"),
                 "file_size": len(file_content),
                 "status": "uploaded"
             },
@@ -174,69 +142,6 @@ async def upload_document(
         )
 
 
-@router.post("/upload-init", response_model=DocumentUploadInitResponse)
-@limiter.limit("10 per minute")  # Limit upload init requests
-async def init_document_upload(
-    request: Request,
-    request_data: DocumentUploadInitRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
-) -> DocumentUploadInitResponse:
-    """
-    Initialize document upload process.
-    
-    **Frontend Integration Guide:**
-    
-    **Purpose:** Creates a KnowledgeItem record and returns a presigned S3 URL for secure file upload.
-    
-    **Required Data:**
-    - `filename`: Original filename (e.g., "SOP_AGL_202.pdf")
-    - `content_type`: MIME type (e.g., "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-    - `size_bytes`: File size in bytes (max 50MB)
-    
-    **Optional Data:**
-    - `title`: Document title (if not provided, uses filename)
-    - `tags`: Array of strings for categorization (e.g., ["AGL", "SOP", "Lighting"])
-    - `attributes`: Object with document-specific metadata:
-      ```json
-      {
-        "document_type": "SOP",
-        "sop_no": "P&E/AGL/SOP/202",
-        "revision_no": "R4",
-        "effective_date": "2023-11-01",
-        "domain": "AGL",
-        "process_kinds": ["preventive", "corrective"],
-        "runways": ["09/27", "10/28"],
-        "terminals": ["T1", "T2"]
-      }
-      ```
-    
-    **Response Data:**
-    - `doc_id`: UUID for the created document
-    - `upload_url`: Presigned S3 URL for file upload
-    - `expires_at`: URL expiration timestamp
-    
-    **Frontend Flow:**
-    1. Call this endpoint with file metadata
-    2. Use returned `upload_url` to PUT file to S3
-    3. Call `/ingest` endpoint to start processing
-    4. Use `doc_id` for all subsequent operations
-    
-    **Rate Limit:** 10 requests per minute
-    **Authentication:** Required (JWT token)
-    **Permissions:** User must have document creation rights in workspace
-    """
-    # TODO: Implement document upload initialization
-    # 1. Create KnowledgeItem with status='draft'
-    # 2. Generate presigned S3 URL
-    # 3. Return upload URL and document ID
-    
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Document upload initialization not yet implemented"
-    )
-
-
 @router.post("/{doc_id}/ingest", response_model=DocumentIngestResponse)
 @limiter.limit("5 per minute")  # Limit ingest requests
 async def start_document_ingestion(
@@ -244,7 +149,8 @@ async def start_document_ingestion(
     doc_id: UUID,
     request_data: DocumentIngestRequest,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> DocumentIngestResponse:
     """
     Start document ingestion process.
@@ -282,7 +188,12 @@ async def start_document_ingestion(
     """
     try:
         # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown"),
+            workspace_id=current_workspace.id
+        )
         
         # Get document from database (simplified - in real implementation, fetch from DB)
         # For now, we'll use the doc_id to construct a file URL
@@ -323,7 +234,8 @@ async def process_document(
     doc_id: UUID,
     request_data: DocumentProcessRequest,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> DocumentProcessResponse:
     """
     Process document (parse → chunk → embed).
@@ -347,7 +259,8 @@ async def process_document(
 async def get_document_status(
     doc_id: UUID,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> DocumentStatusResponse:
     """
     Get document processing status.
@@ -389,7 +302,12 @@ async def get_document_status(
     """
     try:
         # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id="unknown",  # No request object available
+            workspace_id=current_workspace.id
+        )
         
         # Get document status using KnowledgeIQ
         result = await knowledge_iq.get_document_status(doc_id=doc_id)
@@ -421,7 +339,8 @@ async def get_document_status(
 async def get_document(
     doc_id: UUID,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> DocumentResponse:
     """
     Get document information.
@@ -430,7 +349,12 @@ async def get_document(
     """
     try:
         # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id="unknown",  # No request object available
+            workspace_id=current_workspace.id
+        )
         
         # Get document status (includes all document info)
         result = await knowledge_iq.get_document_status(doc_id=doc_id)
@@ -469,7 +393,8 @@ async def list_documents(
     type_filter: Optional[str] = Query(None, description="Filter by type"),
     search_query: Optional[str] = Query(None, description="Search in title and summary"),
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> DocumentListResponse:
     """
     List documents in workspace.
@@ -518,14 +443,19 @@ async def list_documents(
     """
     try:
         # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id="unknown",  # No request object available
+            workspace_id=current_workspace.id
+        )
         
         # List documents using KnowledgeIQ
         result = await knowledge_iq.list_documents(
             page=page,
-            limit=limit,
-            status_filter=status,
-            tags_filter=tags
+            limit=page_size,
+            status_filter=status_filter,
+            tags_filter=None  # TODO: Add tags filter support
         )
         
         if result.success:
@@ -557,7 +487,8 @@ async def delete_document(
     request: Request,
     doc_id: UUID,
     current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
 ) -> dict:
     """
     Delete document (soft delete).
@@ -566,7 +497,12 @@ async def delete_document(
     """
     try:
         # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown"),
+            workspace_id=current_workspace.id
+        )
         
         # Delete document using KnowledgeIQ
         result = await knowledge_iq.delete_document(doc_id=doc_id)

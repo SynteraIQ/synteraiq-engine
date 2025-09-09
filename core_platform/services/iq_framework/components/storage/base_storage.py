@@ -20,6 +20,7 @@ class StorageResult:
         file_url: Optional[str] = None,
         file_path: Optional[str] = None,
         file_size: Optional[int] = None,
+        file_hash: Optional[str] = None,
         error: Optional[str] = None,
         processing_time_ms: Optional[float] = None,
         metadata: Optional[Dict[str, Any]] = None
@@ -28,6 +29,7 @@ class StorageResult:
         self.file_url = file_url
         self.file_path = file_path
         self.file_size = file_size
+        self.file_hash = file_hash
         self.error = error
         self.processing_time_ms = processing_time_ms or 0.0
         self.metadata = metadata or {}
@@ -191,21 +193,26 @@ class BaseStorage(ABC):
         Returns:
             Generated file path
         """
-        # Create safe filename
+        # Create safe filename with timestamp prefix
         safe_filename = self._sanitize_filename(filename)
+        
+        # Add timestamp prefix to filename
+        from datetime import datetime
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamped_filename = f"{timestamp}_{safe_filename}"
         
         # Generate path structure: service_type/workspace_id/entity_id/filename
         if service_type:
             if knowledge_item_id:
-                return f"{service_type}/{workspace_id}/{knowledge_item_id}/{safe_filename}"
+                return f"{service_type}/{workspace_id}/{knowledge_item_id}/{timestamped_filename}"
             else:
-                return f"{service_type}/{workspace_id}/temp/{safe_filename}"
+                return f"{service_type}/{workspace_id}/{timestamped_filename}"
         else:
             # Default to knowledge service
             if knowledge_item_id:
-                return f"knowledge/{workspace_id}/{knowledge_item_id}/{safe_filename}"
+                return f"knowledge/{workspace_id}/{knowledge_item_id}/{timestamped_filename}"
             else:
-                return f"knowledge/{workspace_id}/temp/{safe_filename}"
+                return f"knowledge/{workspace_id}/temp/{timestamped_filename}"
     
     def _sanitize_filename(self, filename: str) -> str:
         """Sanitize filename for safe storage."""

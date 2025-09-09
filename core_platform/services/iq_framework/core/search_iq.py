@@ -41,9 +41,11 @@ class SearchIQ(BaseIQService, ISearchIQ):
         super().__init__(
             session=session,
             current_user_id=current_user_id,
-            request_id=request_id,
-            workspace_id=workspace_id
+            request_id=request_id
         )
+        
+        # Store workspace_id separately
+        self.workspace_id = workspace_id
         
         # Initialize repositories
         self.knowledge_item_repo = KnowledgeItemRepository(session)
@@ -55,6 +57,41 @@ class SearchIQ(BaseIQService, ISearchIQ):
         self.default_text_weight = 0.3
         self.default_similarity_threshold = 0.7
         self.default_max_results = 20
+    
+    def get_service_name(self) -> str:
+        """Get the service name for this IQ service."""
+        return "SearchIQ"
+    
+    async def process(
+        self, 
+        input_data: Any, 
+        context: Any
+    ) -> Any:
+        """
+        Process search input using the search method.
+        
+        Args:
+            input_data: Search input data
+            context: IQ operation context
+            
+        Returns:
+            Search results
+        """
+        # Extract search parameters from input_data
+        query = input_data.get("query", "") if isinstance(input_data, dict) else str(input_data)
+        filters = input_data.get("filters", {}) if isinstance(input_data, dict) else {}
+        search_type = input_data.get("search_type", "hybrid") if isinstance(input_data, dict) else "hybrid"
+        max_results = input_data.get("max_results", 20) if isinstance(input_data, dict) else 20
+        include_content = input_data.get("include_content", False) if isinstance(input_data, dict) else False
+        
+        # Call the search method
+        return await self.search(
+            query=query,
+            filters=filters,
+            search_type=search_type,
+            max_results=max_results,
+            include_content=include_content
+        )
     
     async def search(
         self,

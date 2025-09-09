@@ -21,7 +21,7 @@ class FileSystemStorage(BaseStorage):
         super().__init__(config)
         
         # FileSystem-specific settings
-        self.base_path = self.config.get("base_path", "/tmp/knowledgeiq")
+        self.base_path = self.config.get("base_path", "/")
         self.create_directories = self.config.get("create_directories", True)
         self.file_permissions = self.config.get("file_permissions", 0o644)
         self.directory_permissions = self.config.get("directory_permissions", 0o755)
@@ -80,14 +80,26 @@ class FileSystemStorage(BaseStorage):
             # Ensure directory exists
             directory = os.path.dirname(full_path)
             Path(directory).mkdir(parents=True, exist_ok=True)
-            os.chmod(directory, self.directory_permissions)
+            try:
+                os.chmod(directory, self.directory_permissions)
+            except PermissionError:
+                # Ignore permission errors for temp directories
+                logger.debug(f"Could not set permissions for directory: {directory}")
             
             # Write file
             with open(full_path, 'wb') as f:
                 f.write(file_content)
             
             # Set file permissions
-            os.chmod(full_path, self.file_permissions)
+            try:
+                os.chmod(full_path, self.file_permissions)
+            except PermissionError:
+                # Ignore permission errors for temp files
+                logger.debug(f"Could not set permissions for file: {full_path}")
+            
+            # Generate file hash
+            import hashlib
+            file_hash = hashlib.sha256(file_content).hexdigest()
             
             # Generate file URL (relative to base path)
             file_url = f"/storage/{relative_path}"
@@ -99,6 +111,7 @@ class FileSystemStorage(BaseStorage):
                 file_url=file_url,
                 file_path=relative_path,
                 file_size=len(file_content),
+                file_hash=file_hash,
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000,
                 metadata={
                     "full_path": full_path,

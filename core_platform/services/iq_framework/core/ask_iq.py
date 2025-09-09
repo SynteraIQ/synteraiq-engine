@@ -308,6 +308,10 @@ class AskIQ(BaseIQService):
         except Exception as e:
             return IQResult.error_result(f"Answer generation failed: {str(e)}")
     
+    def get_service_name(self) -> str:
+        """Get the service name for this IQ service."""
+        return "AskIQ"
+    
     def _get_capabilities(self) -> List[str]:
         """Get list of service capabilities."""
         return [

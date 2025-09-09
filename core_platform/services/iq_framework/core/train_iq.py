@@ -41,9 +41,11 @@ class TrainIQ(BaseIQService, ITrainIQ):
         super().__init__(
             session=session,
             current_user_id=current_user_id,
-            request_id=request_id,
-            workspace_id=workspace_id
+            request_id=request_id
         )
+        
+        # Store workspace_id separately
+        self.workspace_id = workspace_id
         
         # Initialize repositories
         self.knowledge_item_repo = KnowledgeItemRepository(session)
@@ -55,6 +57,58 @@ class TrainIQ(BaseIQService, ITrainIQ):
         self.default_training_batch_size = 100
         self.min_training_samples = 50
         self.evaluation_metrics = ["precision", "recall", "f1_score", "ndcg"]
+    
+    def get_service_name(self) -> str:
+        """Get the service name for this IQ service."""
+        return "TrainIQ"
+    
+    async def process(
+        self, 
+        input_data: Any, 
+        context: Any
+    ) -> Any:
+        """
+        Process training input using the appropriate training method.
+        
+        Args:
+            input_data: Training input data
+            context: IQ operation context
+            
+        Returns:
+            Training results
+        """
+        # Extract training parameters from input_data
+        training_type = input_data.get("training_type", "chunking") if isinstance(input_data, dict) else "chunking"
+        
+        if training_type == "chunking":
+            knowledge_item_ids = input_data.get("knowledge_item_ids") if isinstance(input_data, dict) else None
+            optimization_goals = input_data.get("optimization_goals", {}) if isinstance(input_data, dict) else {}
+            return await self.optimize_chunking_strategy(
+                knowledge_item_ids=knowledge_item_ids,
+                optimization_goals=optimization_goals
+            )
+        elif training_type == "embedding":
+            model_name = input_data.get("model_name", "text-embedding-ada-002") if isinstance(input_data, dict) else "text-embedding-ada-002"
+            training_data = input_data.get("training_data") if isinstance(input_data, dict) else None
+            fine_tune_params = input_data.get("fine_tune_params", {}) if isinstance(input_data, dict) else {}
+            return await self.optimize_embedding_model(
+                model_name=model_name,
+                training_data=training_data,
+                fine_tune_params=fine_tune_params
+            )
+        elif training_type == "retrieval":
+            query_data = input_data.get("query_data") if isinstance(input_data, dict) else None
+            optimization_goals = input_data.get("optimization_goals", {}) if isinstance(input_data, dict) else {}
+            return await self.optimize_retrieval_parameters(
+                query_data=query_data,
+                optimization_goals=optimization_goals
+            )
+        else:
+            return {
+                "success": False,
+                "error": f"Unknown training type: {training_type}",
+                "supported_types": ["chunking", "embedding", "retrieval"]
+            }
     
     async def optimize_chunking_strategy(
         self,

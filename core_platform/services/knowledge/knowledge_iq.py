@@ -30,6 +30,14 @@ from core_platform.services.iq_framework.core.ask_iq import AskIQ
 from core_platform.services.iq_framework.core.search_iq import SearchIQ
 from core_platform.services.iq_framework.core.publish_iq import PublishIQ
 from core_platform.services.iq_framework.core.train_iq import TrainIQ
+from core_platform.repositories.knowledge import (
+    KnowledgeItemRepository,
+    ContentBlobRepository,
+    ChunkRepository,
+    CitationRepository,
+    ReviewRepository,
+    TelemetryRepository
+)
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -73,8 +81,22 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         
         self.workspace_id = workspace_id
         
+        # Initialize repositories
+        self._initialize_repositories()
+        
         # Initialize and compose base IQ services
         self._initialize_iq_services()
+    
+    def _initialize_repositories(self):
+        """Initialize knowledge repositories."""
+        self.knowledge_item_repo = KnowledgeItemRepository(self.session)
+        self.content_blob_repo = ContentBlobRepository(self.session)
+        self.chunk_repo = ChunkRepository(self.session)
+        self.citation_repo = CitationRepository(self.session)
+        self.review_repo = ReviewRepository(self.session)
+        self.telemetry_repo = TelemetryRepository(self.session)
+        
+        logger.info("Initialized KnowledgeIQ repositories")
     
     def _initialize_iq_services(self):
         """Initialize and compose the base IQ services."""
@@ -145,7 +167,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("ingest", workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to ingest document")
+                return ServiceResult.error_result("Insufficient permissions to ingest document")
             
             # Create IQ context
             context = IQContext(
@@ -165,24 +187,24 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get IngestIQ service
             ingest_service = self.get_service("IngestIQ")
             if not ingest_service:
-                return ServiceResult.error("IngestIQ service not available")
+                return ServiceResult.error_result("IngestIQ service not available")
             
             # Execute ingestion
             result = await ingest_service._execute_with_monitoring(ingest_input, context)
             
             if result.success:
                 logger.info(f"Successfully ingested document: {source_uri}")
-                return ServiceResult.success(
+                return ServiceResult.success_result(
                     result.data,
                     message="Document ingested successfully"
                 )
             else:
                 logger.error(f"Failed to ingest document: {result.message}")
-                return ServiceResult.error(f"Ingestion failed: {result.message}")
+                return ServiceResult.error_result(f"Ingestion failed: {result.message}")
                 
         except Exception as e:
             logger.error(f"Error in document ingestion: {e}")
-            return ServiceResult.error("Document ingestion failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Document ingestion failed", ServiceResultStatus.SERVER_ERROR)
     
     async def ask_question(
         self,
@@ -208,7 +230,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("ask", workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to ask questions")
+                return ServiceResult.error_result("Insufficient permissions to ask questions")
             
             # Create IQ context
             iq_context = IQContext(
@@ -228,24 +250,24 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get AskIQ service
             ask_service = self.get_service("AskIQ")
             if not ask_service:
-                return ServiceResult.error("AskIQ service not available")
+                return ServiceResult.error_result("AskIQ service not available")
             
             # Execute question answering
             result = await ask_service._execute_with_monitoring(ask_input, iq_context)
             
             if result.success:
                 logger.info(f"Successfully answered question: {query[:50]}...")
-                return ServiceResult.success(
+                return ServiceResult.success_result(
                     result.data,
                     message="Question answered successfully"
                 )
             else:
                 logger.error(f"Failed to answer question: {result.message}")
-                return ServiceResult.error(f"Question answering failed: {result.message}")
+                return ServiceResult.error_result(f"Question answering failed: {result.message}")
                 
         except Exception as e:
             logger.error(f"Error in question answering: {e}")
-            return ServiceResult.error("Question answering failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Question answering failed", ServiceResultStatus.SERVER_ERROR)
     
     async def search_content(
         self,
@@ -271,18 +293,18 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("search", workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to search content")
+                return ServiceResult.error_result("Insufficient permissions to search content")
             
             # TODO: Implement SearchIQ when available
             # For now, return a placeholder
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 {"results": [], "total_count": 0},
                 message="Search functionality coming soon"
             )
                 
         except Exception as e:
             logger.error(f"Error in content search: {e}")
-            return ServiceResult.error("Content search failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Content search failed", ServiceResultStatus.SERVER_ERROR)
     
     async def publish_content(
         self,
@@ -306,18 +328,18 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("publish", resource_id=item_id, workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to publish content")
+                return ServiceResult.error_result("Insufficient permissions to publish content")
             
             # TODO: Implement PublishIQ when available
             # For now, return a placeholder
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 {"item_id": str(item_id), "status": "published"},
                 message="Publishing functionality coming soon"
             )
                 
         except Exception as e:
             logger.error(f"Error in content publishing: {e}")
-            return ServiceResult.error("Content publishing failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Content publishing failed", ServiceResultStatus.SERVER_ERROR)
     
     async def train_models(
         self,
@@ -341,18 +363,22 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("train", workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to train models")
+                return ServiceResult.error_result("Insufficient permissions to train models")
             
             # TODO: Implement TrainIQ when available
             # For now, return a placeholder
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 {"model_id": "placeholder", "accuracy": 0.0},
                 message="Training functionality coming soon"
             )
                 
         except Exception as e:
             logger.error(f"Error in model training: {e}")
-            return ServiceResult.error("Model training failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Model training failed", ServiceResultStatus.SERVER_ERROR)
+    
+    def get_service_name(self) -> str:
+        """Get the service name for this IQ service."""
+        return "KnowledgeIQ"
     
     def get_knowledge_iq_info(self) -> Dict[str, Any]:
         """
@@ -417,16 +443,28 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("create", workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to upload document")
+                return ServiceResult.error_result("Insufficient permissions to upload document")
             
             # Import storage components
             from core_platform.services.iq_framework.components import StorageFactory
             
             # Create storage instance
+            import tempfile
+            import os
+
+            # Create custom file path structure: /tmp/knowledgeiq/{workspace_id}/
+            now = datetime.now()
+            date_str = now.strftime("%Y%m%d")
+            storage_dir = f"./public/storage/"
+            os.makedirs(storage_dir, exist_ok=True)
+            
             storage = StorageFactory.create_storage("filesystem", {
-                "base_path": "./public",
+                "base_path": storage_dir,
                 "max_file_size": 50 * 1024 * 1024
             })
+            
+            if not storage:
+                return ServiceResult.error_result("Failed to create storage instance")
             
             # Read file content
             file_content = await file.read()
@@ -441,31 +479,29 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             )
             
             if not storage_result.success:
-                return ServiceResult.error(f"File storage failed: {storage_result.error}")
+                return ServiceResult.error_result(f"File storage failed: {storage_result.error}")
             
-            # Create KnowledgeItem
-            from core_platform.entities.knowledge import KnowledgeItem
+            
+            # Create KnowledgeItem using repository
             from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
             
-            knowledge_item = KnowledgeItem(
-                workspace_id=self.workspace_id,
-                type=KnowledgeItemType.DOCUMENT,
-                title=metadata.get("title", file.filename),
-                summary=metadata.get("summary", ""),
-                status=KnowledgeItemStatus.DRAFT,
-                source=KnowledgeItemSource.MANUAL_UPLOAD,
-                source_uri=storage_result.file_url,
-                file_hash=storage_result.file_hash,
-                owner_id=self.current_user_id,
-                visibility=metadata.get("visibility", "workspace"),
-                tags=metadata.get("tags", []),
-                attributes=metadata.get("attributes", {})
-            )
+            knowledge_item_data = {
+                "workspace_id": self.workspace_id,
+                "type": KnowledgeItemType.DOCUMENT,
+                "title": metadata.get("title", file.filename),
+                "summary": metadata.get("summary", ""),
+                "status": KnowledgeItemStatus.DRAFT,
+                "source": KnowledgeItemSource.MANUAL_UPLOAD,
+                "source_uri": storage_result.file_url,
+                "file_hash": storage_result.file_hash,
+                "owner_id": self.current_user_id,
+                "visibility": metadata.get("visibility", "workspace"),
+                "tags": metadata.get("tags", []),
+                "attributes": metadata.get("attributes", {})
+            }
             
-            # Save to database
-            self.session.add(knowledge_item)
-            await self.session.commit()
-            await self.session.refresh(knowledge_item)
+            # Create knowledge item using repository
+            knowledge_item = await self.knowledge_item_repo.create_from_dict(knowledge_item_data)
             
             upload_data = {
                 "doc_id": knowledge_item.id,
@@ -476,14 +512,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "created_at": knowledge_item.created_at.isoformat()
             }
             
-            return ServiceResult.success(
-                upload_data,
-                message="Document uploaded successfully"
+            return ServiceResult.success_result(
+                "Document uploaded successfully",
+                data=upload_data
             )
             
         except Exception as e:
             logger.error(f"Error in document upload: {e}")
-            return ServiceResult.error("Document upload failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Document upload failed", ServiceResultStatus.SERVER_ERROR)
     
     async def start_ingestion(
         self,
@@ -507,21 +543,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("ingest", resource_id=doc_id, workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to start ingestion")
+                return ServiceResult.error_result("Insufficient permissions to start ingestion")
             
-            # Get document from database
-            from core_platform.entities.knowledge import KnowledgeItem
-            from sqlalchemy import select
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            stmt = select(KnowledgeItem).where(
-                KnowledgeItem.id == doc_id,
-                KnowledgeItem.workspace_id == self.workspace_id
-            )
-            result = await self.session.execute(stmt)
-            knowledge_item = result.scalar_one_or_none()
-            
-            if not knowledge_item:
-                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Start ingestion using IngestIQ
             result = await self.ingest_document(
@@ -544,16 +572,16 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "message": "Document ingestion started successfully"
                 }
                 
-                return ServiceResult.success(
+                return ServiceResult.success_result(
                     ingestion_data,
                     message="Ingestion started successfully"
                 )
             else:
-                return ServiceResult.error(f"Ingestion failed: {result.message}")
+                return ServiceResult.error_result(f"Ingestion failed: {result.message}")
                 
         except Exception as e:
             logger.error(f"Error starting ingestion: {e}")
-            return ServiceResult.error("Failed to start ingestion", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to start ingestion", ServiceResultStatus.SERVER_ERROR)
     
     async def get_document_status(
         self,
@@ -575,27 +603,16 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to get document status")
+                return ServiceResult.error_result("Insufficient permissions to get document status")
             
-            # Get document from database
-            from core_platform.entities.knowledge import KnowledgeItem
-            from sqlalchemy import select
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            stmt = select(KnowledgeItem).where(
-                KnowledgeItem.id == doc_id,
-                KnowledgeItem.workspace_id == self.workspace_id
-            )
-            result = await self.session.execute(stmt)
-            knowledge_item = result.scalar_one_or_none()
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
             
-            if not knowledge_item:
-                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
-            
-            # Get chunk count
-            from core_platform.entities.knowledge import Chunk
-            chunk_stmt = select(Chunk).where(Chunk.knowledge_item_id == doc_id)
-            chunk_result = await self.session.execute(chunk_stmt)
-            chunks = chunk_result.scalars().all()
+            # Get chunk count using repository
+            chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
             
             status_data = {
                 "doc_id": doc_id,
@@ -608,14 +625,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "attributes": knowledge_item.attributes
             }
             
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 status_data,
                 message="Document status retrieved successfully"
             )
             
         except Exception as e:
             logger.error(f"Error getting document status: {e}")
-            return ServiceResult.error("Failed to get document status", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document status", ServiceResultStatus.SERVER_ERROR)
     
     async def list_documents(
         self,
@@ -643,37 +660,23 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("read", workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to list documents")
+                return ServiceResult.error_result("Insufficient permissions to list documents")
             
-            # Build query
-            from core_platform.entities.knowledge import KnowledgeItem
+            # Use repository to list documents with filters
             from core_platform.entities.enums import KnowledgeItemStatus
-            from sqlalchemy import select, and_, or_
             
-            stmt = select(KnowledgeItem).where(
-                KnowledgeItem.workspace_id == self.workspace_id
-            )
-            
-            # Apply filters
+            # Build filters
+            filters = {"workspace_id": self.workspace_id}
             if status_filter:
-                stmt = stmt.where(KnowledgeItem.status == KnowledgeItemStatus(status_filter))
+                filters["status"] = KnowledgeItemStatus(status_filter)
             
-            if tags_filter:
-                # Filter by tags (PostgreSQL array contains)
-                stmt = stmt.where(KnowledgeItem.tags.op('&&')(tags_filter))
-            
-            # Count total
-            count_stmt = select(KnowledgeItem.id).where(stmt.whereclause)
-            count_result = await self.session.execute(count_stmt)
-            total_count = len(count_result.scalars().all())
-            
-            # Apply pagination
-            offset = (page - 1) * limit
-            stmt = stmt.offset(offset).limit(limit).order_by(KnowledgeItem.created_at.desc())
-            
-            # Execute query
-            result = await self.session.execute(stmt)
-            knowledge_items = result.scalars().all()
+            # Get documents using repository
+            knowledge_items, total_count = await self.knowledge_item_repo.list_with_pagination(
+                filters=filters,
+                page=page,
+                limit=limit,
+                tags_filter=tags_filter
+            )
             
             # Format results
             documents = []
@@ -697,14 +700,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "total_pages": (total_count + limit - 1) // limit
             }
             
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 list_data,
                 message="Documents retrieved successfully"
             )
             
         except Exception as e:
             logger.error(f"Error listing documents: {e}")
-            return ServiceResult.error("Failed to list documents", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to list documents", ServiceResultStatus.SERVER_ERROR)
     
     async def delete_document(
         self,
@@ -726,25 +729,16 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("delete", resource_id=doc_id, workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to delete document")
+                return ServiceResult.error_result("Insufficient permissions to delete document")
             
-            # Get document from database
-            from core_platform.entities.knowledge import KnowledgeItem
-            from sqlalchemy import select
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            stmt = select(KnowledgeItem).where(
-                KnowledgeItem.id == doc_id,
-                KnowledgeItem.workspace_id == self.workspace_id
-            )
-            result = await self.session.execute(stmt)
-            knowledge_item = result.scalar_one_or_none()
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
             
-            if not knowledge_item:
-                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
-            
-            # Soft delete - set deleted_at timestamp
-            knowledge_item.deleted_at = datetime.utcnow()
-            await self.session.commit()
+            # Soft delete using repository
+            await self.knowledge_item_repo.soft_delete(doc_id)
             
             deletion_data = {
                 "doc_id": doc_id,
@@ -752,14 +746,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "message": "Document deleted successfully"
             }
             
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 deletion_data,
                 message="Document deleted successfully"
             )
             
         except Exception as e:
             logger.error(f"Error deleting document: {e}")
-            return ServiceResult.error("Failed to delete document", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to delete document", ServiceResultStatus.SERVER_ERROR)
     
     async def submit_review(
         self,
@@ -787,44 +781,32 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 self._create_auth_context("review", resource_id=doc_id, workspace_id=self.workspace_id)
             )
             if not auth_result.success:
-                return ServiceResult.error("Insufficient permissions to submit review")
+                return ServiceResult.error_result("Insufficient permissions to submit review")
             
-            # Get document from database
-            from core_platform.entities.knowledge import KnowledgeItem
-            from sqlalchemy import select
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            stmt = select(KnowledgeItem).where(
-                KnowledgeItem.id == doc_id,
-                KnowledgeItem.workspace_id == self.workspace_id
-            )
-            result = await self.session.execute(stmt)
-            knowledge_item = result.scalar_one_or_none()
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
             
-            if not knowledge_item:
-                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
-            
-            # Create review record
-            from core_platform.entities.knowledge import Review
+            # Create review record using repository
             from core_platform.entities.enums import ReviewStatus
             
-            review = Review(
-                knowledge_item_id=doc_id,
-                reviewer_id=self.current_user_id,
-                decision=decision,
-                scores=scores or {},
-                comments=comments,
-                status=ReviewStatus.SUBMITTED
-            )
+            review_data = {
+                "knowledge_item_id": doc_id,
+                "reviewer_id": self.current_user_id,
+                "decision": decision,
+                "scores": scores or {},
+                "comments": comments,
+                "status": ReviewStatus.SUBMITTED
+            }
             
-            self.session.add(review)
-            await self.session.commit()
-            await self.session.refresh(review)
+            review = await self.review_repo.create_from_dict(review_data)
             
             # Update document status based on decision
             if decision == "approve":
                 from core_platform.entities.enums import KnowledgeItemStatus
-                knowledge_item.status = KnowledgeItemStatus.APPROVED
-                await self.session.commit()
+                await self.knowledge_item_repo.update(doc_id, {"status": KnowledgeItemStatus.APPROVED})
             
             review_data = {
                 "review_id": review.id,
@@ -837,11 +819,11 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "created_at": review.created_at.isoformat()
             }
             
-            return ServiceResult.success(
+            return ServiceResult.success_result(
                 review_data,
                 message="Review submitted successfully"
             )
             
         except Exception as e:
             logger.error(f"Error submitting review: {e}")
-            return ServiceResult.error("Failed to submit review", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to submit review", ServiceResultStatus.SERVER_ERROR)

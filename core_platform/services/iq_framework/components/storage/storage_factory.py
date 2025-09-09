@@ -22,7 +22,7 @@ class StorageFactory:
     
     @classmethod
     def create_storage(
-        self,
+        cls,
         storage_type: str,
         config: Optional[Dict[str, Any]] = None
     ) -> Optional[BaseStorage]:
@@ -41,7 +41,7 @@ class StorageFactory:
             normalized_type = storage_type.lower().strip()
             
             # Get storage class
-            storage_class = self._storages.get(normalized_type)
+            storage_class = cls._storages.get(normalized_type)
             if not storage_class:
                 logger.warning(f"No storage available for type: {storage_type}")
                 return None
@@ -83,19 +83,19 @@ class StorageFactory:
             storage_config = config or {}
             storage_config.update(requirements)
             
-            return self.create_storage(storage_type, storage_config)
+            return cls.create_storage(storage_type, storage_config)
             
         except Exception as e:
             logger.error(f"Failed to create storage for requirements {requirements}: {e}")
             return None
     
     @classmethod
-    def get_available_types(self) -> list[str]:
+    def get_available_types(cls) -> list[str]:
         """Get list of available storage types."""
-        return list(self._storages.keys())
+        return list(cls._storages.keys())
     
     @classmethod
-    def get_storage_capabilities(self) -> Dict[str, list[str]]:
+    def get_storage_capabilities(cls) -> Dict[str, list[str]]:
         """Get capabilities of each storage type."""
         return {
             "filesystem": [
@@ -125,21 +125,21 @@ class StorageFactory:
         if not issubclass(storage_class, BaseStorage):
             raise ValueError(f"Storage class must inherit from BaseStorage")
         
-        self._storages[storage_type] = storage_class
+        cls._storages[storage_type] = storage_class
         logger.info(f"Registered {storage_class.__name__} for type: {storage_type}")
     
     @classmethod
-    def get_storage_info(self) -> Dict[str, Any]:
+    def get_storage_info(cls) -> Dict[str, Any]:
         """Get information about available storage backends."""
         info = {
-            "available_types": self.get_available_types(),
-            "capabilities": self.get_storage_capabilities(),
-            "storage_count": len(self._storages),
+            "available_types": cls.get_available_types(),
+            "capabilities": cls.get_storage_capabilities(),
+            "storage_count": len(cls._storages),
             "storages": {}
         }
         
         # Get info for each storage
-        for storage_type, storage_class in self._storages.items():
+        for storage_type, storage_class in cls._storages.items():
             try:
                 # Create temporary instance to get info
                 temp_storage = storage_class()
@@ -159,7 +159,7 @@ class StorageFactory:
         return info
     
     @classmethod
-    def _determine_storage_type(self, requirements: Dict[str, Any]) -> Optional[str]:
+    def _determine_storage_type(cls, requirements: Dict[str, Any]) -> Optional[str]:
         """Determine the best storage type based on requirements."""
         # Check for specific requirements
         if requirements.get("local_storage") or requirements.get("filesystem"):

@@ -40,9 +40,11 @@ class PublishIQ(BaseIQService, IPublishIQ):
         super().__init__(
             session=session,
             current_user_id=current_user_id,
-            request_id=request_id,
-            workspace_id=workspace_id
+            request_id=request_id
         )
+        
+        # Store workspace_id separately
+        self.workspace_id = workspace_id
         
         # Initialize repositories
         self.knowledge_item_repo = KnowledgeItemRepository(session)
@@ -52,6 +54,35 @@ class PublishIQ(BaseIQService, IPublishIQ):
         # Publishing configuration
         self.auto_publish_threshold = 0.8  # Auto-publish if confidence > 80%
         self.require_review_for_publish = True
+    
+    def get_service_name(self) -> str:
+        """Get the service name for this IQ service."""
+        return "PublishIQ"
+    
+    async def process(
+        self, 
+        input_data: Any, 
+        context: Any
+    ) -> Any:
+        """
+        Process publishing input using the publish_content method.
+        
+        Args:
+            input_data: Publishing input data
+            context: IQ operation context
+            
+        Returns:
+            Publishing results
+        """
+        # Extract publishing parameters from input_data
+        knowledge_item_id = input_data.get("knowledge_item_id") if isinstance(input_data, dict) else input_data
+        publish_options = input_data.get("publish_options", {}) if isinstance(input_data, dict) else {}
+        
+        # Call the publish_content method
+        return await self.publish_content(
+            knowledge_item_id=knowledge_item_id,
+            publish_options=publish_options
+        )
     
     async def publish_content(
         self,
