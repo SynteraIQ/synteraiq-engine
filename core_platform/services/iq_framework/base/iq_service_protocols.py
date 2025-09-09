@@ -110,6 +110,7 @@ class IQContext:
     workspace_id: Optional[UUID] = None
     request_id: Optional[str] = None
     session_id: Optional[str] = None
+    session: Optional[Any] = None  # Database session
     metadata: Optional[Dict[str, Any]] = None
     
     def to_dict(self) -> Dict[str, Any]:

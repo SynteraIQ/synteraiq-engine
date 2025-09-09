@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from .document import router as document_router
 from .search import router as search_router
 from .review import router as review_router
+from .qa import router as qa_router
 
 # Create main KnowledgeIQ router
 knowledge_router = APIRouter(prefix="/knowledge", tags=["KnowledgeIQ"])
@@ -20,5 +21,6 @@ knowledge_router = APIRouter(prefix="/knowledge", tags=["KnowledgeIQ"])
 knowledge_router.include_router(document_router)
 knowledge_router.include_router(search_router)
 knowledge_router.include_router(review_router)
+knowledge_router.include_router(qa_router)
 
 __all__ = ["knowledge_router"]

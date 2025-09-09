@@ -55,15 +55,10 @@ class ChunkRepository(BaseRepository[Chunk]):
             List of chunks
         """
         stmt = select(Chunk).where(
-            and_(
-                Chunk.knowledge_item_id == knowledge_item_id,
-                Chunk.deleted_at.is_(None)
-            )
+            Chunk.knowledge_item_id == knowledge_item_id
         ).order_by(Chunk.chunk_index)
         
-        if not include_embeddings:
-            # Exclude embedding column for performance
-            stmt = stmt.options(selectinload(Chunk.embedding).load_only())
+        # Note: Removed load_only() optimization for embedding_vector due to SQLAlchemy array field issues
         
         stmt = stmt.limit(limit).offset(offset)
         
@@ -94,12 +89,10 @@ class ChunkRepository(BaseRepository[Chunk]):
                 Chunk.knowledge_item_id == knowledge_item_id,
                 Chunk.page_number >= start_page,
                 Chunk.page_number <= end_page,
-                Chunk.deleted_at.is_(None)
             )
         ).order_by(Chunk.chunk_index)
         
-        if not include_embeddings:
-            stmt = stmt.options(selectinload(Chunk.embedding).load_only())
+        # Note: Removed load_only() optimization for embedding_vector due to SQLAlchemy array field issues
         
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -125,12 +118,10 @@ class ChunkRepository(BaseRepository[Chunk]):
             and_(
                 Chunk.knowledge_item_id == knowledge_item_id,
                 Chunk.section == section,
-                Chunk.deleted_at.is_(None)
             )
         ).order_by(Chunk.chunk_index)
         
-        if not include_embeddings:
-            stmt = stmt.options(selectinload(Chunk.embedding).load_only())
+        # Note: Removed load_only() optimization for embedding_vector due to SQLAlchemy array field issues
         
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
@@ -161,14 +152,13 @@ class ChunkRepository(BaseRepository[Chunk]):
         # Build the vector search query
         stmt = select(
             Chunk,
-            func.cosine_similarity(Chunk.embedding, array(query_embedding)).label('similarity')
+            func.cosine_similarity(Chunk.embedding_vector, array(query_embedding)).label('similarity')
         ).join(
             Chunk.knowledge_item
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.deleted_at.is_(None),
-                func.cosine_similarity(Chunk.embedding, array(query_embedding)) >= similarity_threshold
+                func.cosine_similarity(Chunk.embedding_vector, array(query_embedding)) >= similarity_threshold
             )
         )
         
@@ -221,7 +211,7 @@ class ChunkRepository(BaseRepository[Chunk]):
         stmt = select(
             Chunk,
             (
-                vector_weight * func.cosine_similarity(Chunk.embedding, array(query_embedding)) +
+                vector_weight * func.cosine_similarity(Chunk.embedding_vector, array(query_embedding)) +
                 text_weight * func.to_tsvector('english', Chunk.text).match(func.plainto_tsquery('english', query_text))
             ).label('combined_score')
         ).join(
@@ -229,7 +219,6 @@ class ChunkRepository(BaseRepository[Chunk]):
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.deleted_at.is_(None)
             )
         )
         
@@ -269,11 +258,7 @@ class ChunkRepository(BaseRepository[Chunk]):
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.deleted_at.is_(None),
-                or_(
-                    Chunk.text.ilike(f"%{query_text}%"),
-                    Chunk.title.ilike(f"%{query_text}%")
-                )
+                Chunk.text.ilike(f"%{query_text}%")
             )
         )
         
@@ -311,7 +296,6 @@ class ChunkRepository(BaseRepository[Chunk]):
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.deleted_at.is_(None)
             )
         )
         
@@ -346,7 +330,6 @@ class ChunkRepository(BaseRepository[Chunk]):
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.deleted_at.is_(None)
             )
         )
         
@@ -355,8 +338,7 @@ class ChunkRepository(BaseRepository[Chunk]):
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.embedding.isnot(None),
-                Chunk.deleted_at.is_(None)
+                Chunk.embedding_vector.isnot(None),
             )
         )
         
@@ -367,13 +349,12 @@ class ChunkRepository(BaseRepository[Chunk]):
         embedded_count = embedded_result.scalar() or 0
         
         # Get embedding dimensions (assuming all embeddings have same dimension)
-        dim_stmt = select(func.array_length(Chunk.embedding, 1)).join(
+        dim_stmt = select(func.array_length(Chunk.embedding_vector, 1)).join(
             Chunk.knowledge_item
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.embedding.isnot(None),
-                Chunk.deleted_at.is_(None)
+                Chunk.embedding_vector.isnot(None),
             )
         ).limit(1)
         
@@ -439,8 +420,7 @@ class ChunkRepository(BaseRepository[Chunk]):
         ).where(
             and_(
                 Chunk.knowledge_item.has(workspace_id=workspace_id),
-                Chunk.embedding.is_(None),
-                Chunk.deleted_at.is_(None)
+                Chunk.embedding_vector.is_(None),
             )
         ).order_by(Chunk.created_at).limit(limit)
         

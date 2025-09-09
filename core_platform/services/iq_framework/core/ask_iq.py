@@ -6,6 +6,7 @@ This service can be composed with other IQ services for complex workflows.
 """
 
 from __future__ import annotations
+import os
 from typing import Optional, Dict, Any, List
 from uuid import UUID
 from datetime import datetime
@@ -173,40 +174,96 @@ class AskIQ(BaseIQService):
         try:
             logger.info("Retrieving relevant content")
             
-            # TODO: Implement hybrid retrieval
-            # This would integrate with:
-            # - Vector search
-            # - BM25 search
-            # - Metadata filtering
-            # - Result fusion
+            # Get the query and context
+            query = query_data.get("original_query", "")
+            query_context = query_data.get("context", {})
             
-            # Mock retrieval results
-            chunks = [
-                {
-                    "id": f"chunk_{i}",
-                    "text": f"Relevant content chunk {i}",
-                    "score": 0.9 - (i * 0.1),
-                    "metadata": {
-                        "page": i + 1,
-                        "section": f"Section {i + 1}",
-                        "source": "document_123"
-                    }
-                }
-                for i in range(min(self.max_retrieval_results, 5))
-            ]
+            # Check if we're searching specific documents or all documents
+            document_ids = query_context.get("document_ids", [])
+            workspace_id = context.workspace_id
             
-            retrieval_data = {
-                "chunks": chunks,
-                "total_found": len(chunks),
-                "retrieval_method": "hybrid"
+            if not workspace_id:
+                return IQResult.error_result("Workspace ID is required for content retrieval")
+            
+            # Import here to avoid circular imports
+            from core_platform.repositories.knowledge.chunk_repository import ChunkRepository
+            from core_platform.services.iq_framework.components.embedding.embedder_factory import EmbedderFactory
+            
+            # Get database session from context
+            session = context.session
+            if not session:
+                return IQResult.error_result("Database session is required for content retrieval")
+            
+            # Create repositories
+            chunk_repo = ChunkRepository(session)
+            
+            # Generate query embedding for vector search
+            embedder_factory = EmbedderFactory()
+            embedder = embedder_factory.create_embedder("openai")
+            
+            # Embed the query
+            embed_result = await embedder.embed_text(query)
+            if not embed_result.success or not embed_result.embeddings:
+                return IQResult.error_result("Failed to generate query embedding")
+            
+            query_embedding = embed_result.embeddings[0]
+            
+            # Build search filters
+            filters = {
+                "workspace_id": workspace_id,
+                "limit": self.max_retrieval_results
             }
             
+            # Add document-specific filter if provided
+            if document_ids:
+                filters["knowledge_item_ids"] = document_ids
+            
+            # Perform vector similarity search using Pinecone
+            from core_platform.services.vector import PineconeVectorService
+            
+            pinecone_service = PineconeVectorService()
+            
+            # Search Pinecone for similar vectors
+            pinecone_results = await pinecone_service.search_chunks(
+                query_vector=query_embedding,
+                workspace_id=str(workspace_id),
+                knowledge_item_ids=document_ids,
+                top_k=self.max_retrieval_results,
+                similarity_threshold=0.3
+            )
+            
+            # Format chunks for RAG
+            formatted_chunks = []
+            for result in pinecone_results:
+                formatted_chunk = {
+                    "id": result.metadata.get("chunk_id", result.id),
+                    "text": result.metadata.get("text", ""),
+                    "score": result.score,
+                    "metadata": {
+                        "chunk_index": result.metadata.get("chunk_index"),
+                        "page": result.metadata.get("page"),
+                        "section": result.metadata.get("section"),
+                        "knowledge_item_id": result.metadata.get("knowledge_item_id"),
+                        "chunk_metadata": {}
+                    }
+                }
+                formatted_chunks.append(formatted_chunk)
+            
+            retrieval_data = {
+                "chunks": formatted_chunks,
+                "total_found": len(formatted_chunks),
+                "retrieval_method": "vector_similarity",
+                "query_embedding_dim": len(query_embedding)
+            }
+            
+            logger.info(f"Retrieved {len(formatted_chunks)} chunks for query")
             return IQResult.success_result(
                 retrieval_data,
                 message="Content retrieved successfully"
             )
             
         except Exception as e:
+            logger.error(f"Content retrieval failed: {e}")
             return IQResult.error_result(f"Content retrieval failed: {str(e)}")
     
     async def _rerank_results(
@@ -271,41 +328,91 @@ class AskIQ(BaseIQService):
         try:
             logger.info("Generating answer with LLM")
             
-            # TODO: Implement LLM answer generation
-            # This would:
-            # - Format context from retrieved chunks
-            # - Call LLM with query and context
-            # - Extract citations from response
-            # - Calculate confidence score
-            
             chunks = content_data.get("chunks", [])
+            if not chunks:
+                return IQResult.error_result("No content retrieved for answer generation")
             
-            # Mock answer generation
-            answer = f"Based on the available information, here is the answer to your question: '{query}'. The relevant information comes from multiple sources and provides comprehensive coverage of the topic."
+            # Import LLM client
+            from llm.providers.openai import OpenAIProvider
+            from llm.base import LLMRequest, LLMMessage
             
-            citations = [
-                {
+            # Create OpenAI provider
+            llm_provider = OpenAIProvider(api_key=os.getenv("OPENAI_API_KEY", ""))
+            
+            # Prepare context from retrieved chunks
+            context_text = "\n\n".join([
+                f"Source {i+1} (Page {chunk['metadata'].get('page', 'N/A')}):\n{chunk['text']}"
+                for i, chunk in enumerate(chunks[:self.max_final_results])
+            ])
+            
+            # Create RAG prompt
+            prompt = f"""You are a helpful AI assistant that answers questions based on the provided context from documents. 
+
+Context from documents:
+{context_text}
+
+Question: {query}
+
+Instructions:
+1. Answer the question based ONLY on the information provided in the context above
+2. If the context doesn't contain enough information to answer the question, say so clearly
+3. Provide specific citations by referencing the source numbers (e.g., "According to Source 1...")
+4. Be concise but comprehensive
+5. If you quote directly from the context, use quotation marks
+
+Answer:"""
+            
+            # Create LLM request
+            llm_request = LLMRequest(
+                messages=[
+                    LLMMessage(role="user", content=prompt)
+                ],
+                model=self.llm_model,
+                max_tokens=1000,
+                temperature=0.1
+            )
+            
+            # Generate answer using LLM
+            try:
+                llm_response = await llm_provider.complete(llm_request)
+                answer = llm_response.content
+            except Exception as e:
+                return IQResult.error_result(f"LLM generation failed: {str(e)}")
+            
+            # Extract citations from the answer and create citation objects
+            citations = []
+            for i, chunk in enumerate(chunks[:self.max_final_results]):
+                citation = {
                     "chunk_id": chunk["id"],
-                    "text_snippet": chunk["text"][:100] + "...",
-                    "page": chunk["metadata"]["page"],
-                    "section": chunk["metadata"]["section"],
-                    "confidence": chunk["score"]
+                    "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
+                    "page": chunk["metadata"].get("page"),
+                    "section": chunk["metadata"].get("section"),
+                    "knowledge_item_id": chunk["metadata"].get("knowledge_item_id"),
+                    "similarity_score": chunk["score"],
+                    "source_number": i + 1
                 }
-                for chunk in chunks
-            ]
+                citations.append(citation)
+            
+            # Calculate confidence based on similarity scores and answer quality
+            avg_similarity = sum(chunk["score"] for chunk in chunks[:self.max_final_results]) / len(chunks[:self.max_final_results])
+            confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))  # Scale and bound confidence
             
             generation_data = {
                 "answer": answer,
                 "citations": citations,
-                "confidence": 0.85  # Mock confidence score
+                "confidence": confidence,
+                "context_chunks_used": len(chunks[:self.max_final_results]),
+                "total_chunks_retrieved": len(chunks)
             }
             
+            logger.info(f"Generated answer with {len(citations)} citations, confidence: {confidence:.2f}")
             return IQResult.success_result(
                 generation_data,
                 message="Answer generated successfully"
             )
             
         except Exception as e:
+            logger.error(f"Answer generation failed: {e}")
             return IQResult.error_result(f"Answer generation failed: {str(e)}")
     
     def get_service_name(self) -> str:
