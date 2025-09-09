@@ -206,27 +206,13 @@ class BaseChunker(ABC):
             knowledge_item_id=knowledge_item.id,
             chunk_index=chunk_index,
             text=text,
-            title=self._generate_chunk_title(text),
-            page_number=page_number,
+            page=page_number,
             section=section,
-            chunk_metadata=chunk_metadata,
-            created_by=knowledge_item.created_by,
-            workspace_id=knowledge_item.workspace_id
+            chunk_metadata=chunk_metadata
         )
         
         return chunk
     
-    def _generate_chunk_title(self, text: str) -> Optional[str]:
-        """Generate a title for a chunk based on its content."""
-        if not text:
-            return None
-        
-        # Take first sentence or first 50 characters
-        first_sentence = text.split('.')[0].strip()
-        if len(first_sentence) <= 50:
-            return first_sentence
-        else:
-            return text[:50].strip() + "..."
     
     def _split_text_by_sentences(self, text: str) -> List[str]:
         """Split text into sentences."""

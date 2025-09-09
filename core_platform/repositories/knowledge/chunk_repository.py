@@ -20,6 +20,21 @@ class ChunkRepository(BaseRepository[Chunk]):
     def __init__(self, session: AsyncSession):
         super().__init__(Chunk, session)
     
+    async def get_by_knowledge_item_id(
+        self,
+        knowledge_item_id: UUID
+    ) -> List[Chunk]:
+        """
+        Get all chunks for a knowledge item.
+        
+        Args:
+            knowledge_item_id: Knowledge item ID
+            
+        Returns:
+            List of chunks
+        """
+        return await self.get_by_knowledge_item(knowledge_item_id)
+    
     async def get_by_knowledge_item(
         self,
         knowledge_item_id: UUID,

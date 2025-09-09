@@ -104,6 +104,10 @@ class PDFParser(BaseParser):
         try:
             import fitz  # PyMuPDF
             
+            # Validate content is not empty
+            if not content_blob.content_data or len(content_blob.content_data) == 0:
+                raise ValueError("Cannot read an empty file")
+            
             # Open PDF from bytes
             pdf_document = fitz.open(stream=content_blob.content_data, filetype="pdf")
             
@@ -182,6 +186,10 @@ class PDFParser(BaseParser):
             import pdfplumber
             import io
             
+            # Validate content is not empty
+            if not content_blob.content_data or len(content_blob.content_data) == 0:
+                raise ValueError("Cannot read an empty file")
+            
             # Open PDF from bytes
             pdf_file = io.BytesIO(content_blob.content_data)
             
@@ -243,14 +251,18 @@ class PDFParser(BaseParser):
             raise
     
     async def _parse_with_pypdf(self, content_blob, options: Dict[str, Any]) -> ParsedContent:
-        """Parse PDF using pypdf (fallback)."""
+        """Parse PDF using PyPDF2 (fallback)."""
         try:
-            import pypdf
+            import PyPDF2
             import io
+            
+            # Validate content is not empty
+            if not content_blob.content_data or len(content_blob.content_data) == 0:
+                raise ValueError("Cannot read an empty file")
             
             # Open PDF from bytes
             pdf_file = io.BytesIO(content_blob.content_data)
-            pdf_reader = pypdf.PdfReader(pdf_file)
+            pdf_reader = PyPDF2.PdfReader(pdf_file)
             
             text_content = []
             pages = []
@@ -277,7 +289,7 @@ class PDFParser(BaseParser):
             
             # Create metadata
             metadata = {
-                "parser": "pypdf",
+                "parser": "PyPDF2",
                 "total_pages": len(pages),
                 "extraction_method": "text_extraction"
             }

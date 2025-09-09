@@ -292,7 +292,8 @@ class BM25Indexer(BaseIndexer):
     async def _create_text_index_table(self):
         """Create text index table if it doesn't exist."""
         try:
-            query = f"""
+            from sqlalchemy import text
+            query = text(f"""
             CREATE TABLE IF NOT EXISTS {self.table_name} (
                 id UUID PRIMARY KEY,
                 chunk_id UUID NOT NULL,
@@ -305,7 +306,7 @@ class BM25Indexer(BaseIndexer):
                 created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
                 updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
             );
-            """
+            """)
             await self.db_session.execute(query)
             await self.db_session.commit()
             logger.info(f"Created text index table: {self.table_name}")
@@ -317,11 +318,12 @@ class BM25Indexer(BaseIndexer):
         """Create text search index."""
         try:
             # Create GIN index for full-text search
-            index_query = f"""
+            from sqlalchemy import text
+            index_query = text(f"""
             CREATE INDEX IF NOT EXISTS {index_name}_text_idx 
             ON {self.table_name} 
             USING gin(to_tsvector('english', processed_text));
-            """
+            """)
             await self.db_session.execute(index_query)
             await self.db_session.commit()
             logger.info(f"Created text search index: {index_name}_text_idx")
@@ -332,7 +334,8 @@ class BM25Indexer(BaseIndexer):
     async def _drop_text_search_index(self, index_name: str):
         """Drop text search index."""
         try:
-            query = f"DROP INDEX IF EXISTS {index_name}_text_idx;"
+            from sqlalchemy import text
+            query = text(f"DROP INDEX IF EXISTS {index_name}_text_idx;")
             await self.db_session.execute(query)
             await self.db_session.commit()
             logger.info(f"Dropped text search index: {index_name}_text_idx")
@@ -405,7 +408,8 @@ class BM25Indexer(BaseIndexer):
                 document_length = len(processed_text.split())
                 
                 # Insert into text index table
-                query = f"""
+                from sqlalchemy import text
+                query = text(f"""
                 INSERT INTO {self.table_name} 
                 (id, chunk_id, knowledge_item_id, text, processed_text, term_frequencies, document_length, metadata, created_at, updated_at)
                 VALUES (:id, :chunk_id, :knowledge_item_id, :text, :processed_text, :term_frequencies, :document_length, :metadata, :created_at, :updated_at)
@@ -416,7 +420,7 @@ class BM25Indexer(BaseIndexer):
                     document_length = EXCLUDED.document_length,
                     metadata = EXCLUDED.metadata,
                     updated_at = NOW();
-                """
+                """)
                 
                 await self.db_session.execute(query, {
                     "id": str(chunk.id),
@@ -451,7 +455,8 @@ class BM25Indexer(BaseIndexer):
         """Perform BM25 text search."""
         try:
             # Build base query using PostgreSQL full-text search
-            base_query = f"""
+            from sqlalchemy import text
+            base_query = text(f"""
             SELECT 
                 cti.chunk_id,
                 cti.knowledge_item_id,
@@ -462,22 +467,23 @@ class BM25Indexer(BaseIndexer):
                 ts_rank(to_tsvector('english', cti.processed_text), plainto_tsquery('english', :query)) as bm25_score
             FROM {self.table_name} cti
             WHERE to_tsvector('english', cti.processed_text) @@ plainto_tsquery('english', :query)
-            """
+            """)
             
             # Add filters if provided
             params = {"query": processed_query}
+            query_str = str(base_query)
             
             if filters:
                 if "knowledge_item_id" in filters:
-                    base_query += " AND cti.knowledge_item_id = :knowledge_item_id"
+                    query_str += " AND cti.knowledge_item_id = :knowledge_item_id"
                     params["knowledge_item_id"] = str(filters["knowledge_item_id"])
                 
                 if "workspace_id" in filters:
-                    base_query += " AND cti.metadata->>'workspace_id' = :workspace_id"
+                    query_str += " AND cti.metadata->>'workspace_id' = :workspace_id"
                     params["workspace_id"] = str(filters["workspace_id"])
             
             # Add ordering and limiting
-            base_query += f"""
+            query_str += f"""
             ORDER BY bm25_score DESC
             LIMIT :limit OFFSET :offset;
             """
@@ -485,8 +491,11 @@ class BM25Indexer(BaseIndexer):
             params["limit"] = limit
             params["offset"] = offset
             
+            # Create final query
+            final_query = text(query_str)
+            
             # Execute query
-            result = await self.db_session.execute(base_query, params)
+            result = await self.db_session.execute(final_query, params)
             rows = result.fetchall()
             
             # Format results
@@ -519,7 +528,8 @@ class BM25Indexer(BaseIndexer):
             chunk_id_strings = [str(chunk_id) for chunk_id in chunk_ids]
             
             # Delete from text index
-            query = f"DELETE FROM {self.table_name} WHERE chunk_id = ANY(:chunk_ids);"
+            from sqlalchemy import text
+            query = text(f"DELETE FROM {self.table_name} WHERE chunk_id = ANY(:chunk_ids);")
             result = await self.db_session.execute(query, {"chunk_ids": chunk_id_strings})
             await self.db_session.commit()
             

@@ -110,7 +110,8 @@ async def upload_document(
         # Use KnowledgeIQ to upload document
         result = await knowledge_iq.upload_document(
             file=file,
-            metadata=document_metadata
+            metadata=document_metadata,
+            file_content=file_content
         )
         
         if not result.success:
@@ -195,10 +196,6 @@ async def start_document_ingestion(
             workspace_id=current_workspace.id
         )
         
-        # Get document from database (simplified - in real implementation, fetch from DB)
-        # For now, we'll use the doc_id to construct a file URL
-        file_url = f"/storage/knowledge/{current_workspace.id}/{doc_id}/document.pdf"
-        
         # Start ingestion using KnowledgeIQ
         result = await knowledge_iq.start_ingestion(
             doc_id=doc_id,
@@ -206,11 +203,12 @@ async def start_document_ingestion(
         )
         
         if result.success:
+            # Extract status from the ingestion result
+            ingestion_data = result.data
             return DocumentIngestResponse(
                 doc_id=doc_id,
-                status="processing",
-                workflow_id=f"workflow_{doc_id}",  # Mock workflow ID
-                message="Document ingestion started successfully"
+                status=ingestion_data.get("status", "completed"),
+                workflow_id=ingestion_data.get("workflow_id", f"workflow_{doc_id}")
             )
         else:
             raise HTTPException(
@@ -225,35 +223,6 @@ async def start_document_ingestion(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Ingestion failed: {str(e)}"
         )
-
-
-@router.post("/{doc_id}/process", response_model=DocumentProcessResponse)
-@limiter.limit("5 per minute")  # Limit processing requests
-async def process_document(
-    request: Request,
-    doc_id: UUID,
-    request_data: DocumentProcessRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
-) -> DocumentProcessResponse:
-    """
-    Process document (parse → chunk → embed).
-    
-    Advanced processing with custom chunking and embedding strategies.
-    """
-    # TODO: Implement document processing
-    # 1. Validate document exists and is in 'parsed' status
-    # 2. Apply custom chunking strategy
-    # 3. Generate embeddings with specified model
-    # 4. Update status to 'chunked'
-    # 5. Return processing results
-    
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Document processing not yet implemented"
-    )
-
 
 @router.get("/{doc_id}/status", response_model=DocumentStatusResponse)
 async def get_document_status(

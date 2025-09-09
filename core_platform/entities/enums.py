@@ -143,6 +143,7 @@ class KnowledgeItemStatus(str, enum.Enum):
     APPROVED = "approved"
     PUBLISHED = "published"
     ARCHIVED = "archived"
+    FAILED = "failed"
 
 
 class KnowledgeItemSource(str, enum.Enum):
