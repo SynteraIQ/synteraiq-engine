@@ -9,11 +9,7 @@ Phase 1 endpoints:
 
 from typing import Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
 from api_gateway.contracts.knowledge.review import (
@@ -21,24 +17,19 @@ from api_gateway.contracts.knowledge.review import (
     ReviewResponse, ReviewListResponse,
     ReviewStatsResponse
 )
+from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 
-# Rate limiting
-limiter = Limiter(key_func=get_remote_address)
-
 router = APIRouter(prefix="/reviews", tags=["KnowledgeIQ Reviews"])
-
-# Add rate limit exceeded handler
-router.state.limiter = limiter
-router.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 @router.post("/{doc_id}/submit", response_model=ReviewSubmitResponse)
 @limiter.limit("20 per minute")  # Limit review submissions
 async def submit_review(
+    request: Request,
     doc_id: UUID,
-    request: ReviewSubmitRequest,
+    request_data: ReviewSubmitRequest,
     current_user: User = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace)
 ) -> ReviewSubmitResponse:
@@ -113,17 +104,40 @@ async def submit_review(
     **Authentication:** Required (JWT token)
     **Permissions:** User must have review permissions for the document
     """
-    # TODO: Implement review submission
-    # 1. Validate document exists and is in reviewable status
-    # 2. Check user has review permissions
-    # 3. Create review record
-    # 4. Update knowledge item status based on decision
-    # 5. Return review information
-    
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Review submission not yet implemented"
-    )
+    try:
+        # Create KnowledgeIQ service
+        from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
+        knowledge_iq = KnowledgeIQ()
+        
+        # Submit review using KnowledgeIQ
+        result = await knowledge_iq.submit_review(
+            doc_id=doc_id,
+            decision=request_data.decision,
+            scores=request_data.scores,
+            comments=request_data.comments
+        )
+        
+        if result.success:
+            return ReviewSubmitResponse(
+                review_id=result.data["review_id"],
+                doc_id=doc_id,
+                decision=result.data["decision"],
+                status=result.data["status"],
+                message=result.message
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=result.message
+            )
+            
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to submit review: {str(e)}"
+        )
 
 
 @router.get("/{doc_id}", response_model=ReviewListResponse)

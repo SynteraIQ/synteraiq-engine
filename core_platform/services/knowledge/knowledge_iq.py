@@ -12,11 +12,13 @@ This demonstrates the IQ Framework composition pattern.
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Union
 from uuid import UUID
 from datetime import datetime
+import json
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import UploadFile
 
 from core_platform.services.base_authorized_service import BaseAuthorizedService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -384,3 +386,462 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             action=action,
             workspace_id=workspace_id or self.workspace_id
         )
+    
+    # ============================================================================
+    # COMPREHENSIVE WORKFLOW METHODS
+    # ============================================================================
+    
+    async def upload_document(
+        self,
+        file: UploadFile,
+        metadata: Dict[str, Any],
+        force_reprocess: bool = False
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Complete document upload workflow.
+        
+        Handles file storage and initial document creation.
+        
+        Args:
+            file: Uploaded file
+            metadata: Document metadata
+            force_reprocess: Whether to force reprocessing
+            
+        Returns:
+            ServiceResult with upload results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "upload_document",
+                self._create_auth_context("create", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error("Insufficient permissions to upload document")
+            
+            # Import storage components
+            from core_platform.services.iq_framework.components import StorageFactory
+            
+            # Create storage instance
+            storage = StorageFactory.create_storage("filesystem", {
+                "base_path": "./public",
+                "max_file_size": 50 * 1024 * 1024
+            })
+            
+            # Read file content
+            file_content = await file.read()
+            
+            # Store file
+            storage_result = await storage.store_file(
+                file_content=file_content,
+                filename=file.filename,
+                workspace_id=self.workspace_id,
+                metadata=metadata,
+                service_type="knowledge"
+            )
+            
+            if not storage_result.success:
+                return ServiceResult.error(f"File storage failed: {storage_result.error}")
+            
+            # Create KnowledgeItem
+            from core_platform.entities.knowledge import KnowledgeItem
+            from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
+            
+            knowledge_item = KnowledgeItem(
+                workspace_id=self.workspace_id,
+                type=KnowledgeItemType.DOCUMENT,
+                title=metadata.get("title", file.filename),
+                summary=metadata.get("summary", ""),
+                status=KnowledgeItemStatus.DRAFT,
+                source=KnowledgeItemSource.MANUAL_UPLOAD,
+                source_uri=storage_result.file_url,
+                file_hash=storage_result.file_hash,
+                owner_id=self.current_user_id,
+                visibility=metadata.get("visibility", "workspace"),
+                tags=metadata.get("tags", []),
+                attributes=metadata.get("attributes", {})
+            )
+            
+            # Save to database
+            self.session.add(knowledge_item)
+            await self.session.commit()
+            await self.session.refresh(knowledge_item)
+            
+            upload_data = {
+                "doc_id": knowledge_item.id,
+                "filename": file.filename,
+                "file_url": storage_result.file_url,
+                "file_size": len(file_content),
+                "status": "uploaded",
+                "created_at": knowledge_item.created_at.isoformat()
+            }
+            
+            return ServiceResult.success(
+                upload_data,
+                message="Document uploaded successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error in document upload: {e}")
+            return ServiceResult.error("Document upload failed", ServiceResultStatus.SERVER_ERROR)
+    
+    async def start_ingestion(
+        self,
+        doc_id: UUID,
+        force_reprocess: bool = False
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Start document ingestion workflow.
+        
+        Args:
+            doc_id: Document ID to ingest
+            force_reprocess: Whether to force reprocessing
+            
+        Returns:
+            ServiceResult with ingestion start results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "start_ingestion",
+                self._create_auth_context("ingest", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error("Insufficient permissions to start ingestion")
+            
+            # Get document from database
+            from core_platform.entities.knowledge import KnowledgeItem
+            from sqlalchemy import select
+            
+            stmt = select(KnowledgeItem).where(
+                KnowledgeItem.id == doc_id,
+                KnowledgeItem.workspace_id == self.workspace_id
+            )
+            result = await self.session.execute(stmt)
+            knowledge_item = result.scalar_one_or_none()
+            
+            if not knowledge_item:
+                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Start ingestion using IngestIQ
+            result = await self.ingest_document(
+                source_uri=knowledge_item.source_uri,
+                content_type="application/pdf",  # Default, should be stored in metadata
+                metadata={
+                    "doc_id": str(doc_id),
+                    "force_reprocess": force_reprocess,
+                    "title": knowledge_item.title,
+                    "tags": knowledge_item.tags,
+                    "attributes": knowledge_item.attributes
+                }
+            )
+            
+            if result.success:
+                ingestion_data = {
+                    "doc_id": doc_id,
+                    "status": "processing",
+                    "workflow_id": f"workflow_{doc_id}",
+                    "message": "Document ingestion started successfully"
+                }
+                
+                return ServiceResult.success(
+                    ingestion_data,
+                    message="Ingestion started successfully"
+                )
+            else:
+                return ServiceResult.error(f"Ingestion failed: {result.message}")
+                
+        except Exception as e:
+            logger.error(f"Error starting ingestion: {e}")
+            return ServiceResult.error("Failed to start ingestion", ServiceResultStatus.SERVER_ERROR)
+    
+    async def get_document_status(
+        self,
+        doc_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get document processing status.
+        
+        Args:
+            doc_id: Document ID
+            
+        Returns:
+            ServiceResult with document status
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "get_document_status",
+                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error("Insufficient permissions to get document status")
+            
+            # Get document from database
+            from core_platform.entities.knowledge import KnowledgeItem
+            from sqlalchemy import select
+            
+            stmt = select(KnowledgeItem).where(
+                KnowledgeItem.id == doc_id,
+                KnowledgeItem.workspace_id == self.workspace_id
+            )
+            result = await self.session.execute(stmt)
+            knowledge_item = result.scalar_one_or_none()
+            
+            if not knowledge_item:
+                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Get chunk count
+            from core_platform.entities.knowledge import Chunk
+            chunk_stmt = select(Chunk).where(Chunk.knowledge_item_id == doc_id)
+            chunk_result = await self.session.execute(chunk_stmt)
+            chunks = chunk_result.scalars().all()
+            
+            status_data = {
+                "doc_id": doc_id,
+                "title": knowledge_item.title,
+                "status": knowledge_item.status.value,
+                "chunks_count": len(chunks),
+                "created_at": knowledge_item.created_at.isoformat(),
+                "updated_at": knowledge_item.updated_at.isoformat(),
+                "tags": knowledge_item.tags,
+                "attributes": knowledge_item.attributes
+            }
+            
+            return ServiceResult.success(
+                status_data,
+                message="Document status retrieved successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document status: {e}")
+            return ServiceResult.error("Failed to get document status", ServiceResultStatus.SERVER_ERROR)
+    
+    async def list_documents(
+        self,
+        page: int = 1,
+        limit: int = 20,
+        status_filter: Optional[str] = None,
+        tags_filter: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List documents with filtering and pagination.
+        
+        Args:
+            page: Page number
+            limit: Results per page
+            status_filter: Filter by status
+            tags_filter: Filter by tags
+            
+        Returns:
+            ServiceResult with document list
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "list_documents",
+                self._create_auth_context("read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error("Insufficient permissions to list documents")
+            
+            # Build query
+            from core_platform.entities.knowledge import KnowledgeItem
+            from core_platform.entities.enums import KnowledgeItemStatus
+            from sqlalchemy import select, and_, or_
+            
+            stmt = select(KnowledgeItem).where(
+                KnowledgeItem.workspace_id == self.workspace_id
+            )
+            
+            # Apply filters
+            if status_filter:
+                stmt = stmt.where(KnowledgeItem.status == KnowledgeItemStatus(status_filter))
+            
+            if tags_filter:
+                # Filter by tags (PostgreSQL array contains)
+                stmt = stmt.where(KnowledgeItem.tags.op('&&')(tags_filter))
+            
+            # Count total
+            count_stmt = select(KnowledgeItem.id).where(stmt.whereclause)
+            count_result = await self.session.execute(count_stmt)
+            total_count = len(count_result.scalars().all())
+            
+            # Apply pagination
+            offset = (page - 1) * limit
+            stmt = stmt.offset(offset).limit(limit).order_by(KnowledgeItem.created_at.desc())
+            
+            # Execute query
+            result = await self.session.execute(stmt)
+            knowledge_items = result.scalars().all()
+            
+            # Format results
+            documents = []
+            for item in knowledge_items:
+                documents.append({
+                    "doc_id": item.id,
+                    "title": item.title,
+                    "summary": item.summary,
+                    "status": item.status.value,
+                    "tags": item.tags,
+                    "created_at": item.created_at.isoformat(),
+                    "updated_at": item.updated_at.isoformat(),
+                    "owner_id": item.owner_id
+                })
+            
+            list_data = {
+                "documents": documents,
+                "total_count": total_count,
+                "page": page,
+                "limit": limit,
+                "total_pages": (total_count + limit - 1) // limit
+            }
+            
+            return ServiceResult.success(
+                list_data,
+                message="Documents retrieved successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing documents: {e}")
+            return ServiceResult.error("Failed to list documents", ServiceResultStatus.SERVER_ERROR)
+    
+    async def delete_document(
+        self,
+        doc_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Delete document (soft delete).
+        
+        Args:
+            doc_id: Document ID to delete
+            
+        Returns:
+            ServiceResult with deletion results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "delete_document",
+                self._create_auth_context("delete", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error("Insufficient permissions to delete document")
+            
+            # Get document from database
+            from core_platform.entities.knowledge import KnowledgeItem
+            from sqlalchemy import select
+            
+            stmt = select(KnowledgeItem).where(
+                KnowledgeItem.id == doc_id,
+                KnowledgeItem.workspace_id == self.workspace_id
+            )
+            result = await self.session.execute(stmt)
+            knowledge_item = result.scalar_one_or_none()
+            
+            if not knowledge_item:
+                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Soft delete - set deleted_at timestamp
+            knowledge_item.deleted_at = datetime.utcnow()
+            await self.session.commit()
+            
+            deletion_data = {
+                "doc_id": doc_id,
+                "deleted_at": knowledge_item.deleted_at.isoformat(),
+                "message": "Document deleted successfully"
+            }
+            
+            return ServiceResult.success(
+                deletion_data,
+                message="Document deleted successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting document: {e}")
+            return ServiceResult.error("Failed to delete document", ServiceResultStatus.SERVER_ERROR)
+    
+    async def submit_review(
+        self,
+        doc_id: UUID,
+        decision: str,
+        scores: Optional[Dict[str, float]] = None,
+        comments: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Submit a review for a document.
+        
+        Args:
+            doc_id: Document ID to review
+            decision: Review decision (approve, reject, needs_revision)
+            scores: Optional scoring criteria
+            comments: Optional review comments
+            
+        Returns:
+            ServiceResult with review submission results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "submit_review",
+                self._create_auth_context("review", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error("Insufficient permissions to submit review")
+            
+            # Get document from database
+            from core_platform.entities.knowledge import KnowledgeItem
+            from sqlalchemy import select
+            
+            stmt = select(KnowledgeItem).where(
+                KnowledgeItem.id == doc_id,
+                KnowledgeItem.workspace_id == self.workspace_id
+            )
+            result = await self.session.execute(stmt)
+            knowledge_item = result.scalar_one_or_none()
+            
+            if not knowledge_item:
+                return ServiceResult.error("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Create review record
+            from core_platform.entities.knowledge import Review
+            from core_platform.entities.enums import ReviewStatus
+            
+            review = Review(
+                knowledge_item_id=doc_id,
+                reviewer_id=self.current_user_id,
+                decision=decision,
+                scores=scores or {},
+                comments=comments,
+                status=ReviewStatus.SUBMITTED
+            )
+            
+            self.session.add(review)
+            await self.session.commit()
+            await self.session.refresh(review)
+            
+            # Update document status based on decision
+            if decision == "approve":
+                from core_platform.entities.enums import KnowledgeItemStatus
+                knowledge_item.status = KnowledgeItemStatus.APPROVED
+                await self.session.commit()
+            
+            review_data = {
+                "review_id": review.id,
+                "doc_id": doc_id,
+                "reviewer_id": self.current_user_id,
+                "decision": decision,
+                "scores": scores or {},
+                "comments": comments,
+                "status": "submitted",
+                "created_at": review.created_at.isoformat()
+            }
+            
+            return ServiceResult.success(
+                review_data,
+                message="Review submitted successfully"
+            )
+            
+        except Exception as e:
+            logger.error(f"Error submitting review: {e}")
+            return ServiceResult.error("Failed to submit review", ServiceResultStatus.SERVER_ERROR)

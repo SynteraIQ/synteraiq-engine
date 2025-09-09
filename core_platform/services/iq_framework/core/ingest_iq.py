@@ -112,7 +112,7 @@ class IngestIQ(BaseIQService):
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
-        Parse content from source.
+        Parse content from source using parsing components.
         
         Args:
             input_data: IngestInput with source information
@@ -122,16 +122,29 @@ class IngestIQ(BaseIQService):
             IQResult with parsed content data
         """
         try:
-            # TODO: Implement actual parsing logic
-            # This would integrate with parsing components
             logger.info(f"Parsing content from {input_data.source_uri}")
             
-            # Mock parsing result
+            # Import parsing components
+            from core_platform.services.iq_framework.components import ParserFactory
+            
+            # Determine parser type based on content type
+            parser_type = self._get_parser_type(input_data.content_type)
+            parser = ParserFactory.create_parser(parser_type)
+            
+            if not parser:
+                return IQResult.error_result(f"No parser available for content type: {input_data.content_type}")
+            
+            # Parse content
+            parse_result = await parser.parse(input_data.source_uri, input_data.metadata or {})
+            
+            if not parse_result.success:
+                return IQResult.error_result(f"Parsing failed: {parse_result.error}")
+            
             parsed_data = {
-                "content": "Parsed content text",
-                "pages": 10,
-                "sections": ["Introduction", "Main Content", "Conclusion"],
-                "metadata": input_data.metadata or {}
+                "content": parse_result.content,
+                "pages": parse_result.pages,
+                "sections": parse_result.sections,
+                "metadata": {**(input_data.metadata or {}), **parse_result.metadata}
             }
             
             return IQResult.success_result(
@@ -142,13 +155,24 @@ class IngestIQ(BaseIQService):
         except Exception as e:
             return IQResult.error_result(f"Content parsing failed: {str(e)}")
     
+    def _get_parser_type(self, content_type: str) -> str:
+        """Determine parser type from content type."""
+        if content_type == "application/pdf":
+            return "pdf"
+        elif content_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+            return "word"
+        elif content_type in ["text/plain", "text/markdown"]:
+            return "text"
+        else:
+            return "text"  # Default fallback
+    
     async def _chunk_content(
         self, 
         parsed_data: Dict[str, Any], 
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
-        Chunk parsed content.
+        Chunk parsed content using chunking components.
         
         Args:
             parsed_data: Parsed content data
@@ -160,23 +184,34 @@ class IngestIQ(BaseIQService):
         try:
             logger.info(f"Chunking content using {self.chunking_strategy} strategy")
             
-            # TODO: Implement actual chunking logic
-            # This would integrate with chunking components
-            chunks = [
-                {"id": f"chunk_{i}", "text": f"Chunk {i} content", "page": i // 2 + 1}
-                for i in range(5)  # Mock 5 chunks
-            ]
+            # Import chunking components
+            from core_platform.services.iq_framework.components import ChunkerFactory
+            
+            # Create chunker based on strategy
+            chunker = ChunkerFactory.create_chunker(self.chunking_strategy)
+            
+            if not chunker:
+                return IQResult.error_result(f"No chunker available for strategy: {self.chunking_strategy}")
+            
+            # Chunk content
+            chunk_result = await chunker.chunk_text(
+                text=parsed_data["content"],
+                metadata=parsed_data.get("metadata", {})
+            )
+            
+            if not chunk_result.success:
+                return IQResult.error_result(f"Chunking failed: {chunk_result.error}")
             
             chunked_data = {
-                "chunks": chunks,
+                "chunks": chunk_result.chunks,
                 "chunking_strategy": self.chunking_strategy,
-                "total_chunks": len(chunks)
+                "total_chunks": len(chunk_result.chunks)
             }
             
             return IQResult.success_result(
                 chunked_data,
                 message="Content chunked successfully",
-                metadata={"chunks_created": len(chunks)}
+                metadata={"chunks_created": len(chunk_result.chunks)}
             )
             
         except Exception as e:
@@ -188,7 +223,7 @@ class IngestIQ(BaseIQService):
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
-        Generate embeddings for chunks.
+        Generate embeddings for chunks using embedding components.
         
         Args:
             chunked_data: Chunked content data
@@ -200,18 +235,38 @@ class IngestIQ(BaseIQService):
         try:
             logger.info(f"Generating embeddings using {self.embedding_model}")
             
-            # TODO: Implement actual embedding generation
-            # This would integrate with embedding components
+            # Import embedding components
+            from core_platform.services.iq_framework.components import EmbedderFactory
+            
+            # Create embedder based on model
+            embedder = EmbedderFactory.create_embedder_by_model(self.embedding_model)
+            
+            if not embedder:
+                return IQResult.error_result(f"No embedder available for model: {self.embedding_model}")
+            
+            # Generate embeddings for chunks
             chunks = chunked_data.get("chunks", [])
-            embeddings = [
-                {"chunk_id": chunk["id"], "vector": [0.1] * 1536}  # Mock 1536-dim vector
-                for chunk in chunks
-            ]
+            chunk_texts = [chunk.get("text", "") for chunk in chunks]
+            
+            embed_result = await embedder.embed_batch(chunk_texts)
+            
+            if not embed_result.success:
+                return IQResult.error_result(f"Embedding generation failed: {embed_result.error}")
+            
+            # Combine chunks with embeddings
+            embeddings = []
+            for i, (chunk, embedding) in enumerate(zip(chunks, embed_result.embeddings)):
+                embeddings.append({
+                    "chunk_id": chunk.get("id", f"chunk_{i}"),
+                    "text": chunk.get("text", ""),
+                    "vector": embedding,
+                    "metadata": chunk.get("metadata", {})
+                })
             
             embedding_data = {
                 "embeddings": embeddings,
                 "model": self.embedding_model,
-                "dimension": 1536
+                "dimension": len(embed_result.embeddings[0]) if embed_result.embeddings else 0
             }
             
             return IQResult.success_result(
@@ -228,7 +283,7 @@ class IngestIQ(BaseIQService):
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
-        Update search index with embeddings.
+        Update search index with embeddings using indexing components.
         
         Args:
             embedding_data: Embedding data
@@ -240,13 +295,42 @@ class IngestIQ(BaseIQService):
         try:
             logger.info("Updating search index")
             
-            # TODO: Implement actual index update
-            # This would integrate with indexing components
+            # Import indexing components
+            from core_platform.services.iq_framework.components import IndexerFactory
+            
+            # Create hybrid indexer for both vector and text search
+            indexer = IndexerFactory.create_indexer_by_requirements({
+                "vector_search": True,
+                "text_search": True
+            })
+            
+            if not indexer:
+                return IQResult.error_result("No suitable indexer available")
+            
+            # Convert embeddings to chunks for indexing
             embeddings = embedding_data.get("embeddings", [])
+            chunks = []
+            
+            for embedding_data_item in embeddings:
+                # Create a mock chunk object for indexing
+                chunk_data = {
+                    "id": embedding_data_item["chunk_id"],
+                    "text": embedding_data_item["text"],
+                    "embedding_vector": embedding_data_item["vector"],
+                    "metadata": embedding_data_item.get("metadata", {})
+                }
+                chunks.append(chunk_data)
+            
+            # Index chunks
+            index_result = await indexer.index_chunks(chunks)
+            
+            if not index_result.success:
+                return IQResult.error_result(f"Indexing failed: {index_result.error}")
             
             index_data = {
-                "indexed_chunks": len(embeddings),
-                "index_status": "updated"
+                "indexed_chunks": index_result.indexed_count,
+                "index_status": "updated",
+                "indexer_type": indexer.get_indexer_type()
             }
             
             return IQResult.success_result(

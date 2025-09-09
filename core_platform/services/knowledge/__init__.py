@@ -1,20 +1,12 @@
 """
 KnowledgeIQ Services
 
-Services for document management, search, and review functionality.
-Follows existing service layer patterns with BaseService and BaseAuthorizedService.
+Single composed service for all knowledge management workflows.
+Uses IQ Framework composition pattern for modularity and scalability.
 """
 
-from .document_service import DocumentService
-from .search_service import SearchService
-from .review_service import ReviewService
-from .ingestion_service import IngestionService
-from .processing_service import ProcessingService
+from .knowledge_iq import KnowledgeIQ
 
 __all__ = [
-    "DocumentService",
-    "SearchService", 
-    "ReviewService",
-    "IngestionService",
-    "ProcessingService",
+    "KnowledgeIQ",
 ]

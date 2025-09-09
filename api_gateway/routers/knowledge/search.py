@@ -8,33 +8,24 @@ Phase 1 endpoints:
 
 from typing import Optional
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
 from api_gateway.dependencies.auth import get_current_user
 from api_gateway.dependencies.workspace import get_current_workspace
 from api_gateway.contracts.knowledge.search import (
     SearchRequest, SearchResponse,
     QueryRequest, QueryResponse
 )
+from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 
-# Rate limiting
-limiter = Limiter(key_func=get_remote_address)
-
 router = APIRouter(prefix="/search", tags=["KnowledgeIQ Search"])
-
-# Add rate limit exceeded handler
-router.state.limiter = limiter
-router.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 @router.get("/", response_model=SearchResponse)
 @limiter.limit("100 per minute")  # Higher limit for search
 async def search_knowledge(
+    request: Request,
     q: str = Query(..., min_length=1, max_length=500, description="Search query"),
     filters: Optional[str] = Query(None, description="JSON filters"),
     page: int = Query(1, ge=1, description="Page number"),
@@ -130,7 +121,8 @@ async def search_knowledge(
 @router.post("/", response_model=SearchResponse)
 @limiter.limit("100 per minute")  # Higher limit for search
 async def search_knowledge_advanced(
-    request: SearchRequest,
+    request: Request,
+    request_data: SearchRequest,
     current_user: User = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace)
 ) -> SearchResponse:
@@ -154,7 +146,8 @@ async def search_knowledge_advanced(
 @router.post("/query", response_model=QueryResponse)
 @limiter.limit("50 per minute")  # Lower limit for RAG queries (more expensive)
 async def query_knowledge(
-    request: QueryRequest,
+    request: Request,
+    request_data: QueryRequest,
     current_user: User = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace)
 ) -> QueryResponse:
@@ -252,6 +245,7 @@ async def query_knowledge(
 @router.get("/suggestions")
 @limiter.limit("200 per minute")  # High limit for suggestions
 async def get_search_suggestions(
+    request: Request,
     q: str = Query(..., min_length=1, max_length=100, description="Partial query"),
     limit: int = Query(10, ge=1, le=20, description="Number of suggestions"),
     current_user: User = Depends(get_current_user),

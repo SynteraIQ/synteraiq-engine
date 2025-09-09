@@ -312,3 +312,24 @@ class TrainOutput:
     model_id: str
     accuracy: float
     training_time_ms: int
+
+
+# Specific IQ Service Protocols
+class ISearchIQ(IQServiceProtocol[SearchInput, SearchOutput]):
+    """Protocol for search IQ services."""
+    pass
+
+
+class IAskIQ(IQServiceProtocol[AskInput, AskOutput]):
+    """Protocol for question answering IQ services."""
+    pass
+
+
+class IPublishIQ(IQServiceProtocol[PublishInput, PublishOutput]):
+    """Protocol for publishing IQ services."""
+    pass
+
+
+class ITrainIQ(IQServiceProtocol[TrainInput, TrainOutput]):
+    """Protocol for training IQ services."""
+    pass

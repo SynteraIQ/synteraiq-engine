@@ -2,7 +2,7 @@
 Vector Retriever - Vector similarity-based retrieval.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 from datetime import datetime, timezone
 import logging
