@@ -32,7 +32,7 @@ class PineconeVectorService:
             api_key: Pinecone API key (defaults to env var PINECONE_API_KEY)
             environment: Pinecone environment (defaults to env var PINECONE_ENVIRONMENT)
         """
-        self.api_key = api_key or os.getenv("PINECONE_API_KEY", "pcsk_3S2STa_4btY1RKRExDu5B9gAquGrKonZX7FYeRKE647gETh3B6LQ88NDULnyPhtSgx5Ao4")
+        self.api_key = api_key or os.getenv("PINECONE_API_KEY")
         self.environment = environment or os.getenv("PINECONE_ENVIRONMENT", "us-east-1")
         
         if not self.api_key:

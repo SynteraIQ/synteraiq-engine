@@ -579,7 +579,17 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Determine file type and create appropriate parser
                 file_extension = file_path.split('.')[-1].lower()
-                parser_type = "pdf" if file_extension == "pdf" else "text"
+                
+                # Map file extensions to parser types
+                parser_type_map = {
+                    "pdf": "pdf",
+                    "docx": "docx",
+                    "doc": "doc",
+                    "txt": "text",
+                    "md": "text",
+                    "markdown": "text"
+                }
+                parser_type = parser_type_map.get(file_extension, "text")
                 
                 parser = ParserFactory.create_parser(parser_type, {})
                 if not parser:

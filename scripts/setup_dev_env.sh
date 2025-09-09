@@ -112,6 +112,11 @@ ACCESS_TOKEN_EXPIRE_MINUTES=30
 # OpenAI (for AI features)
 OPENAI_API_KEY=your-openai-api-key-here
 
+# Pinecone (for vector storage)
+PINECONE_API_KEY=pcsk_3S2STa_4btY1RKRExDu5B9gAquGrKonZX7FYeRKE647gETh3B6LQ88NDULnyPhtSgx5Ao4
+PINECONE_ENVIRONMENT=us-east-1
+PINECONE_INDEX_NAME=synteraiq-knowledge
+
 # Temporal
 TEMPORAL_HOST=localhost:7233
 
@@ -181,8 +186,10 @@ echo "4. Run tests:"
 echo "   pytest"
 echo ""
 echo -e "${YELLOW}Don't forget to:${NC}"
-echo "- Update .env with your API keys"
+echo "- Update .env with your API keys (OpenAI and Pinecone)"
 echo "- Set up your IDE with Black and isort"
 echo "- Read ONBOARDING.md for more details"
+echo "- Get Pinecone API key from https://www.pinecone.io/"
+echo "- Get OpenAI API key from https://platform.openai.com/"
 echo ""
 echo "Happy coding! 🚀"
