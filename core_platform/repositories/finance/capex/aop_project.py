@@ -116,6 +116,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         project_type: Optional[str] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
+        fiscal_year: Optional[int] = None,
         search: Optional[str] = None,
         limit: int = 100,
         offset: int = 0
@@ -172,6 +173,15 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                     AOPProject.project_no.ilike(search_term)
                 )
             )
+        
+        # Fiscal year filter - join with AOPProjectYear
+        if fiscal_year is not None:
+            stmt = stmt.join(
+                AOPProjectYear,
+                AOPProject.id == AOPProjectYear.project_id
+            ).where(
+                AOPProjectYear.fiscal_year == fiscal_year
+            ).distinct()
         
         # Budget filter requires joining with years and calculating sum
         if min_budget is not None or max_budget is not None:

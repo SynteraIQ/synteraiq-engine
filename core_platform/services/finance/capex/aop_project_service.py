@@ -377,12 +377,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 workspace_id=workspace_id,
                 dept_id=department,  # department is actually dept_id
                 status=status,
+                fiscal_year=fiscal_year,  # Now properly handled in repository
                 search=search,
                 limit=limit,
                 offset=offset
             )
             
             # Get total count with same filters
+            # Note: count_by_account also needs fiscal_year support for accurate counts
             total = await self._project_repo.count_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,
@@ -390,17 +392,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 status=status
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-            
-            # If fiscal_year filter is specified, we need to filter in memory for now
-            # TODO: Implement fiscal_year filtering in repository
-            if fiscal_year:
-                filtered_projects = []
-                for project in projects:
-                    # Load years if not already loaded
-                    if project.years:
-                        if any(year.fiscal_year == fiscal_year for year in project.years):
-                            filtered_projects.append(project)
-                projects = filtered_projects
             
             return ServiceResult.success_result(
                 message=f"Found {len(projects)} AOP projects",
