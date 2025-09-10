@@ -232,6 +232,13 @@ class AskIQ(BaseIQService):
                 similarity_threshold=0.3
             )
             
+            # Check if we have any results
+            if not pinecone_results:
+                logger.warning("No embeddings found in vector database")
+                return IQResult.error_result(
+                    "No documents have been processed yet. Please upload and ingest documents first before asking questions."
+                )
+            
             # Format chunks for RAG
             formatted_chunks = []
             for result in pinecone_results:
@@ -330,7 +337,9 @@ class AskIQ(BaseIQService):
             
             chunks = content_data.get("chunks", [])
             if not chunks:
-                return IQResult.error_result("No content retrieved for answer generation")
+                return IQResult.error_result(
+                    "No documents have been processed yet. Please upload and ingest documents first before asking questions."
+                )
             
             # Import LLM client
             from llm.providers.openai import OpenAIProvider
