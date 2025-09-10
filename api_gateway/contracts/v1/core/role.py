@@ -87,6 +87,12 @@ class AssignRoleRequest(BaseModel):
         None,
         description="Workspace ID for workspace-scoped assignments"
     )
+    
+    model_config = {
+        "json_encoders": {
+            UUID: str
+        }
+    }
 
 
 class PermissionCheckRequest(BaseModel):
