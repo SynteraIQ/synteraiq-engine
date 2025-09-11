@@ -41,10 +41,12 @@ class TestDepartmentAPI:
         return CurrentUser(
             id=uuid4(),
             email="test@example.com",
+            username="test@example.com",  # Added required field
             first_name="Test",
             last_name="User",
             account_id=uuid4(),
             workspace_id=uuid4(),
+            role="admin",  # Added required field
             roles=["admin"],
             permissions=["department.create", "department.read", "department.update", "department.delete"]
         )
