@@ -1,8 +1,8 @@
-name: Staging CI/CD Pipeline
+name: Build, Push Docker Image, and Deploy to DigitalOcean (GHCR) on Staging
 
 on:
   push:
-    branches: [ staging, develop ]
+    branches: [ staging ]
     tags: [ 'v*', '*.*.*' ]
   pull_request:
     branches: [ staging ]
@@ -16,7 +16,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  DOCKER_SSH_HOST: ${{ secrets.DOCKER_SSH_HOST }}
+  DOCKER_SSH_HOST: ${{ secrets.SSH_HOST }}
   DOCKER_SSH_USER: ${{ secrets.SSH_USERNAME }}
 
 jobs:
@@ -59,11 +59,9 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/staging' }}
+            type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
-            type=sha,prefix=sha-
-            type=raw,value={{branch}}-{{sha}},enable={{is_default_branch}}
-            type=raw,value=staging-{{sha}},enable=${{ github.ref == 'refs/heads/staging' }}
+            type=sha,prefix={{branch}}-
 
       - name: Build & push to GHCR
         uses: docker/build-push-action@v5
@@ -78,7 +76,7 @@ jobs:
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
-      - name: Choose tag to deploy (prefer branch-sha like staging-abcdef0)
+      - name: Choose tag to deploy (prefer branch-sha like staging-143c857)
         id: picktag
         shell: bash
         run: |
@@ -89,35 +87,23 @@ jobs:
           
           echo "Available tags:"
           cat tags.txt
+          echo "Looking for branch: ${REF}"
           
-          # Prefer branch-sha tag (e.g., staging-abcdef0)
-          BRANCH_SHA_TAG=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
-          if [ -n "$BRANCH_SHA_TAG" ]; then
-            TAG="${BRANCH_SHA_TAG##*:}"
-            echo "Using branch-SHA tag: $TAG"
+          # Prefer a branch-sha tag (from type=sha,prefix={{branch}}-)
+          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7}$" tags.txt | head -n1 || true)
+          if [ -n "$CANDIDATE" ]; then
+            TAG="${CANDIDATE##*:}"
+            echo "Found branch-SHA tag: $TAG"
           else
-            # Fallback to sha tag (from type=sha,prefix=sha-)
-            CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
-            if [ -n "$CANDIDATE" ]; then
-              TAG="${CANDIDATE##*:}"
-              echo "Using SHA tag: $TAG"
+            echo "No branch-SHA tag found, checking for branch name tag..."
+            # Fallback to branch name tag
+            BRANCH_TAG=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}$" tags.txt | head -n1 || true)
+            if [ -n "$BRANCH_TAG" ]; then
+              TAG="${REF}"
+              echo "Found branch name tag: $TAG"
             else
-              # Fallback to branch name tag (e.g., staging, develop)
-              BRANCH_TAG=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}$" tags.txt | head -n1 || true)
-              if [ -n "$BRANCH_TAG" ]; then
-                TAG="${BRANCH_TAG##*:}"
-                echo "Using branch tag: $TAG"
-              else
-                # Final fallback to latest if it exists
-                LATEST_TAG=$(grep -E "^ghcr\.io/${OWNER}/engine:latest$" tags.txt | head -n1 || true)
-                if [ -n "$LATEST_TAG" ]; then
-                  TAG="latest"
-                  echo "Using latest tag: $TAG"
-                else
-                  echo "ERROR: No suitable tag found in available tags"
-                  exit 1
-                fi
-              fi
+              echo "No branch tag found, using latest as fallback"
+              TAG="latest"
             fi
           fi
           echo "Deploying tag: $TAG"
@@ -137,10 +123,9 @@ jobs:
 
       # ---- Deploy directly from GHCR on the droplet ----
       - name: Deploy on droplet (pull from GHCR)
-        if: github.event_name != 'pull_request'
         uses: appleboy/ssh-action@master
         with:
-          host: ${{ secrets.DOCKER_SSH_HOST }}
+          host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
