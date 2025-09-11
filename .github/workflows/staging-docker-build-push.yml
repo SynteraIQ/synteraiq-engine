@@ -76,7 +76,7 @@ jobs:
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
-      - name: Choose tag to deploy (use staging tag for staging branch)
+      - name: Choose tag to deploy (prefer branch-sha like main-abcdef0)
         id: picktag
         shell: bash
         run: |
@@ -84,21 +84,14 @@ jobs:
           OWNER='${{ steps.lc.outputs.owner }}'
           REF="${GITHUB_REF_NAME}"
           echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
-          
-          # For staging branch, use the 'staging' tag
-          if [ "$REF" = "staging" ]; then
-            TAG="staging"
+          # Prefer a sha tag (from type=sha,prefix=sha-)
+          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
+          if [ -n "$CANDIDATE" ]; then
+            TAG="${CANDIDATE##*:}"
           else
-            # For other branches, prefer a sha tag
-            CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
-            if [ -n "$CANDIDATE" ]; then
-              TAG="${CANDIDATE##*:}"
-            else
-              # Fallback to 'latest'
-              TAG="latest"
-            fi
+            # Fallback to 'latest' (e.g., for main)
+            TAG="latest"
           fi
-          
           echo "Deploying tag: $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
