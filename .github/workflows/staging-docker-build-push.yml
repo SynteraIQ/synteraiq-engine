@@ -1,8 +1,8 @@
-name: Staging CI/CD Pipelines 
+name: Staging CI/CD Pipeline
 
 on:
   push:
-    branches: [ staging ]
+    branches: [ staging, develop ]
     tags: [ 'v*', '*.*.*' ]
   pull_request:
     branches: [ staging ]
@@ -17,7 +17,7 @@ on:
 env:
   REGISTRY: ghcr.io
   DOCKER_SSH_HOST: ${{ secrets.DOCKER_SSH_HOST }}
-  DOCKER_SSH_USER: ${{ secrets.DOCKER_SSH_USER }}
+  DOCKER_SSH_USER: ${{ secrets.SSH_USERNAME }}
 
 jobs:
   build-and-deploy:
@@ -59,7 +59,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/staging' }}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
             type=sha,prefix=sha-
 
