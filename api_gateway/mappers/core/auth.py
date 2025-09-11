@@ -122,7 +122,7 @@ class AuthMapper:
         # Get the primary account info from the accounts list
         accounts = user_info.get("accounts", [])
         account_info = accounts[0] if accounts else {}
-        
+
         return {
             "id": str(current_user.id),
             "email": current_user.email,
