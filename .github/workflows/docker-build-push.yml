@@ -61,7 +61,7 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
-            type=sha,prefix={{branch}}-
+            type=sha,prefix=sha-
 
       - name: Build & push to GHCR
         uses: docker/build-push-action@v5
@@ -84,8 +84,8 @@ jobs:
           OWNER='${{ steps.lc.outputs.owner }}'
           REF="${GITHUB_REF_NAME}"
           echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
-          # Prefer a branch-sha tag (from type=sha,prefix={{branch}}-)
-          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
+          # Prefer a sha tag (from type=sha,prefix=sha-)
+          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
           if [ -n "$CANDIDATE" ]; then
             TAG="${CANDIDATE##*:}"
           else

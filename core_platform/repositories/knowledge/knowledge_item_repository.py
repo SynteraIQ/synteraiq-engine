@@ -1,0 +1,505 @@
+"""
+KnowledgeItem Repository - Data access layer for knowledge items
+"""
+
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID
+from datetime import datetime, timezone
+
+from sqlalchemy import select, and_, or_, func, desc
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload, joinedload
+
+from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
+from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
+from core_platform.repositories.base_repository import BaseRepository
+
+class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
+    """Repository for knowledge item data operations"""
+    
+    def __init__(self, session: AsyncSession):
+        super().__init__(KnowledgeItem, session)
+    
+    async def get_by_id_with_relations(
+        self, 
+        item_id: UUID,
+        include_blobs: bool = True,
+        include_chunks: bool = False,
+        include_reviews: bool = False
+    ) -> Optional[KnowledgeItem]:
+        """
+        Get knowledge item by ID with optional relationships.
+        
+        Args:
+            item_id: Knowledge item ID
+            include_blobs: Include content blobs
+            include_chunks: Include chunks
+            include_reviews: Include reviews
+            
+        Returns:
+            Knowledge item with relationships if found
+        """
+        stmt = select(KnowledgeItem).where(KnowledgeItem.id == item_id)
+        
+        # Add relationship loading
+        if include_blobs:
+            stmt = stmt.options(selectinload(KnowledgeItem.content_blobs))
+        if include_chunks:
+            stmt = stmt.options(selectinload(KnowledgeItem.chunks))
+        if include_reviews:
+            stmt = stmt.options(selectinload(KnowledgeItem.reviews))
+        
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+    
+    async def get_by_workspace(
+        self,
+        workspace_id: UUID,
+        status_filter: Optional[KnowledgeItemStatus] = None,
+        type_filter: Optional[KnowledgeItemType] = None,
+        source_filter: Optional[KnowledgeItemSource] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[KnowledgeItem]:
+        """
+        Get knowledge items by workspace with filters.
+        
+        Args:
+            workspace_id: Workspace ID
+            status_filter: Optional status filter
+            type_filter: Optional type filter
+            source_filter: Optional source filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of knowledge items
+        """
+        stmt = select(KnowledgeItem).where(
+            and_(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.deleted_at.is_(None)
+            )
+        )
+        
+        if status_filter:
+            stmt = stmt.where(KnowledgeItem.status == status_filter)
+        if type_filter:
+            stmt = stmt.where(KnowledgeItem.type == type_filter)
+        if source_filter:
+            stmt = stmt.where(KnowledgeItem.source == source_filter)
+        
+        stmt = stmt.order_by(desc(KnowledgeItem.created_at))
+        stmt = stmt.limit(limit).offset(offset)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def search_by_content(
+        self,
+        workspace_id: UUID,
+        search_term: str,
+        status_filter: Optional[KnowledgeItemStatus] = None,
+        type_filter: Optional[KnowledgeItemType] = None,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[KnowledgeItem]:
+        """
+        Search knowledge items by title, summary, or tags.
+        
+        Args:
+            workspace_id: Workspace ID
+            search_term: Search term
+            status_filter: Optional status filter
+            type_filter: Optional type filter
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of matching knowledge items
+        """
+        search_pattern = f"%{search_term}%"
+        
+        stmt = select(KnowledgeItem).where(
+            and_(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.deleted_at.is_(None),
+                or_(
+                    KnowledgeItem.title.ilike(search_pattern),
+                    KnowledgeItem.summary.ilike(search_pattern),
+                    KnowledgeItem.tags.op('?')(search_term)  # JSONB contains
+                )
+            )
+        )
+        
+        if status_filter:
+            stmt = stmt.where(KnowledgeItem.status == status_filter)
+        if type_filter:
+            stmt = stmt.where(KnowledgeItem.type == type_filter)
+        
+        stmt = stmt.order_by(desc(KnowledgeItem.updated_at))
+        stmt = stmt.limit(limit).offset(offset)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def get_by_tags(
+        self,
+        workspace_id: UUID,
+        tags: List[str],
+        match_all: bool = False,
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[KnowledgeItem]:
+        """
+        Get knowledge items by tags.
+        
+        Args:
+            workspace_id: Workspace ID
+            tags: List of tags to search for
+            match_all: If True, item must have all tags; if False, any tag
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of matching knowledge items
+        """
+        stmt = select(KnowledgeItem).where(
+            and_(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.deleted_at.is_(None)
+            )
+        )
+        
+        if match_all:
+            # Item must contain all tags
+            for tag in tags:
+                stmt = stmt.where(KnowledgeItem.tags.op('?')(tag))
+        else:
+            # Item must contain any tag
+            tag_conditions = [KnowledgeItem.tags.op('?')(tag) for tag in tags]
+            stmt = stmt.where(or_(*tag_conditions))
+        
+        stmt = stmt.order_by(desc(KnowledgeItem.updated_at))
+        stmt = stmt.limit(limit).offset(offset)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def get_by_attributes(
+        self,
+        workspace_id: UUID,
+        attributes: Dict[str, Any],
+        limit: int = 50,
+        offset: int = 0
+    ) -> List[KnowledgeItem]:
+        """
+        Get knowledge items by JSONB attributes.
+        
+        Args:
+            workspace_id: Workspace ID
+            attributes: Dictionary of attribute filters
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of matching knowledge items
+        """
+        stmt = select(KnowledgeItem).where(
+            and_(
+                KnowledgeItem.workspace_id == workspace_id,
+                KnowledgeItem.deleted_at.is_(None)
+            )
+        )
+        
+        # Add JSONB attribute filters
+        for key, value in attributes.items():
+            stmt = stmt.where(
+                KnowledgeItem.attributes.op('->>')(key) == str(value)
+            )
+        
+        stmt = stmt.order_by(desc(KnowledgeItem.updated_at))
+        stmt = stmt.limit(limit).offset(offset)
+        
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+    
+    async def get_by_status(
+        self,
+        workspace_id: UUID,
+        status: KnowledgeItemStatus,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[KnowledgeItem]:
+        """
+        Get knowledge items by status.
+        
+        Args:
+            workspace_id: Workspace ID
+            status: Status to filter by
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of knowledge items with the specified status
+        """
+        return await self.get_by_workspace(
+            workspace_id=workspace_id,
+            status_filter=status,
+            limit=limit,
+            offset=offset
+        )
+    
+    async def get_ready_for_processing(
+        self,
+        workspace_id: UUID,
+        limit: int = 10
+    ) -> List[KnowledgeItem]:
+        """
+        Get knowledge items ready for processing (parsed status).
+        
+        Args:
+            workspace_id: Workspace ID
+            limit: Maximum results
+            
+        Returns:
+            List of knowledge items ready for processing
+        """
+        return await self.get_by_status(
+            workspace_id=workspace_id,
+            status=KnowledgeItemStatus.PARSED,
+            limit=limit
+        )
+    
+    async def get_published_items(
+        self,
+        workspace_id: UUID,
+        limit: int = 100,
+        offset: int = 0
+    ) -> List[KnowledgeItem]:
+        """
+        Get published knowledge items.
+        
+        Args:
+            workspace_id: Workspace ID
+            limit: Maximum results
+            offset: Result offset
+            
+        Returns:
+            List of published knowledge items
+        """
+        return await self.get_by_status(
+            workspace_id=workspace_id,
+            status=KnowledgeItemStatus.PUBLISHED,
+            limit=limit,
+            offset=offset
+        )
+    
+    async def update_status(
+        self,
+        item_id: UUID,
+        status: KnowledgeItemStatus,
+        updated_by: UUID
+    ) -> Optional[KnowledgeItem]:
+        """
+        Update knowledge item status.
+        
+        Args:
+            item_id: Knowledge item ID
+            status: New status
+            updated_by: User ID who made the update
+            
+        Returns:
+            Updated knowledge item if found
+        """
+        return await self.update_by_id(
+            item_id,
+            status=status,
+            updated_by=updated_by
+        )
+    
+    async def add_tags(
+        self,
+        item_id: UUID,
+        tags: List[str],
+        updated_by: UUID
+    ) -> Optional[KnowledgeItem]:
+        """
+        Add tags to a knowledge item.
+        
+        Args:
+            item_id: Knowledge item ID
+            tags: Tags to add
+            updated_by: User ID who made the update
+            
+        Returns:
+            Updated knowledge item if found
+        """
+        item = await self.get_by_id(item_id)
+        if not item:
+            return None
+        
+        # Merge with existing tags
+        existing_tags = item.tags or []
+        new_tags = list(set(existing_tags + tags))
+        
+        return await self.update_by_id(
+            item_id,
+            tags=new_tags,
+            updated_by=updated_by
+        )
+    
+    async def remove_tags(
+        self,
+        item_id: UUID,
+        tags: List[str],
+        updated_by: UUID
+    ) -> Optional[KnowledgeItem]:
+        """
+        Remove tags from a knowledge item.
+        
+        Args:
+            item_id: Knowledge item ID
+            tags: Tags to remove
+            updated_by: User ID who made the update
+            
+        Returns:
+            Updated knowledge item if found
+        """
+        item = await self.get_by_id(item_id)
+        if not item:
+            return None
+        
+        # Remove specified tags
+        existing_tags = item.tags or []
+        new_tags = [tag for tag in existing_tags if tag not in tags]
+        
+        return await self.update_by_id(
+            item_id,
+            tags=new_tags,
+            updated_by=updated_by
+        )
+    
+    async def get_lineage(
+        self,
+        item_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Get the lineage (derived_from and derived_items) of a knowledge item.
+        
+        Args:
+            item_id: Knowledge item ID
+            
+        Returns:
+            Dictionary with lineage information
+        """
+        item = await self.get_by_id(item_id)
+        if not item:
+            return {}
+        
+        # Get parent item if exists
+        parent = None
+        if item.derived_from_id:
+            parent = await self.get_by_id(item.derived_from_id)
+        
+        # Get derived items
+        derived_stmt = select(KnowledgeItem).where(
+            KnowledgeItem.derived_from_id == item_id
+        )
+        derived_result = await self.session.execute(derived_stmt)
+        derived_items = list(derived_result.scalars().all())
+        
+        return {
+            "item": item,
+            "parent": parent,
+            "derived_items": derived_items,
+            "lineage_depth": await self._calculate_lineage_depth(item_id)
+        }
+    
+    async def _calculate_lineage_depth(self, item_id: UUID) -> int:
+        """Calculate the depth of lineage for an item."""
+        depth = 0
+        current_id = item_id
+        
+        while current_id:
+            item = await self.get_by_id(current_id)
+            if not item or not item.derived_from_id:
+                break
+            current_id = item.derived_from_id
+            depth += 1
+            
+            # Prevent infinite loops
+            if depth > 100:
+                break
+        
+        return depth
+    
+    async def count_by_workspace(
+        self,
+        workspace_id: UUID,
+        status_filter: Optional[KnowledgeItemStatus] = None,
+        type_filter: Optional[KnowledgeItemType] = None
+    ) -> int:
+        """
+        Count knowledge items in a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            status_filter: Optional status filter
+            type_filter: Optional type filter
+            
+        Returns:
+            Count of knowledge items
+        """
+        filters = {
+            "workspace_id": workspace_id
+        }
+        
+        if status_filter:
+            filters["status"] = status_filter
+        if type_filter:
+            filters["type"] = type_filter
+        
+        return await self.count(**filters)
+    
+    async def get_workspace_stats(
+        self,
+        workspace_id: UUID
+    ) -> Dict[str, Any]:
+        """
+        Get statistics for knowledge items in a workspace.
+        
+        Args:
+            workspace_id: Workspace ID
+            
+        Returns:
+            Dictionary with statistics
+        """
+        # Count by status
+        status_counts = {}
+        for status in KnowledgeItemStatus:
+            count = await self.count_by_workspace(
+                workspace_id=workspace_id,
+                status_filter=status
+            )
+            status_counts[status.value] = count
+        
+        # Count by type
+        type_counts = {}
+        for item_type in KnowledgeItemType:
+            count = await self.count_by_workspace(
+                workspace_id=workspace_id,
+                type_filter=item_type
+            )
+            type_counts[item_type.value] = count
+        
+        # Total count
+        total_count = await self.count_by_workspace(workspace_id=workspace_id)
+        
+        return {
+            "workspace_id": str(workspace_id),
+            "total_items": total_count,
+            "by_status": status_counts,
+            "by_type": type_counts,
+            "generated_at": datetime.now(timezone.utc)
+        }
