@@ -781,4 +781,392 @@ class DepartmentService(BaseService):
             code = code.upper()
 
         # Limit to 10 characters
-        return code[:10] if code else 'DEPT'
+        return code[:10]
+
+    # ========================================================================
+    # Hierarchy Management Methods
+    # ========================================================================
+
+    async def get_department_tree(
+        self,
+        account_id: UUID,
+        parent_id: Optional[UUID] = None,
+        include_inactive: bool = False
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """
+        Get department hierarchy tree.
+
+        Args:
+            account_id: Account UUID
+            parent_id: Optional parent to start from (None for root departments)
+            include_inactive: Whether to include inactive departments
+
+        Returns:
+            ServiceResult with hierarchical department tree
+        """
+        logger.info(
+            "Getting department tree",
+            extra={
+                'account_id': str(account_id),
+                'parent_id': str(parent_id) if parent_id else 'root',
+                'include_inactive': include_inactive
+            }
+        )
+
+        try:
+            # Build query for root or specific parent
+            stmt = select(Department).where(
+                Department.account_id == account_id
+            )
+
+            if parent_id:
+                stmt = stmt.where(Department.parent_id == parent_id)
+            else:
+                stmt = stmt.where(Department.parent_id.is_(None))
+
+            if not include_inactive:
+                stmt = stmt.where(Department.is_active == True)
+
+            # Load children eagerly
+            stmt = stmt.options(selectinload(Department.children))
+            stmt = stmt.order_by(Department.name)
+
+            result = await self.session.execute(stmt)
+            departments = result.scalars().all()
+
+            # Build tree recursively
+            tree = []
+            for dept in departments:
+                tree.append(await self._build_department_node(dept, include_inactive))
+
+            return ServiceResult.success_result(
+                message="Department tree retrieved successfully",
+                data=tree,
+                metadata={"total_roots": len(tree)}
+            )
+
+        except Exception as e:
+            logger.error(f"Error getting department tree: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get department tree",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+
+    async def _build_department_node(
+        self,
+        department: Department,
+        include_inactive: bool = False
+    ) -> Dict[str, Any]:
+        """
+        Build a department node with its children.
+
+        Args:
+            department: Department entity
+            include_inactive: Whether to include inactive children
+
+        Returns:
+            Department node dictionary with children
+        """
+        # Filter children based on active status
+        children = []
+        for child in department.children:
+            if include_inactive or child.is_active:
+                children.append(await self._build_department_node(child, include_inactive))
+
+        return {
+            "id": str(department.id),
+            "name": department.name,
+            "code": department.code,
+            "description": department.description,
+            "parent_id": str(department.parent_id) if department.parent_id else None,
+            "manager_id": str(department.manager_id) if department.manager_id else None,
+            "cost_center": department.cost_center,
+            "level": department.level,
+            "full_path": department.full_path,
+            "is_active": department.is_active,
+            "children": children,
+            "has_children": len(children) > 0,
+            "created_at": department.created_at.isoformat() if department.created_at else None
+        }
+
+    async def get_department_children(
+        self,
+        department_id: UUID,
+        account_id: UUID,
+        include_inactive: bool = False,
+        recursive: bool = False
+    ) -> ServiceResult[List[Dict[str, Any]]]:
+        """
+        Get children of a department.
+
+        Args:
+            department_id: Department UUID
+            account_id: Account UUID
+            include_inactive: Whether to include inactive departments
+            recursive: Whether to get all descendants or just immediate children
+
+        Returns:
+            ServiceResult with list of child departments
+        """
+        logger.info(
+            "Getting department children",
+            extra={
+                'department_id': str(department_id),
+                'account_id': str(account_id),
+                'recursive': recursive
+            }
+        )
+
+        try:
+            # Verify department exists and belongs to account
+            parent_stmt = select(Department).where(
+                Department.id == department_id,
+                Department.account_id == account_id
+            )
+            parent_result = await self.session.execute(parent_stmt)
+            parent = parent_result.scalar_one_or_none()
+
+            if not parent:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["DEPARTMENT_NOT_FOUND"],
+                    metadata={"department_id": str(department_id)}
+                )
+
+            if recursive:
+                # Get all descendants
+                descendants = await self._get_all_descendants(department_id, account_id, include_inactive)
+                return ServiceResult.success_result(
+                    message="Department descendants retrieved successfully",
+                    data=descendants,
+                    metadata={"total_descendants": len(descendants)}
+                )
+            else:
+                # Get immediate children only
+                stmt = select(Department).where(
+                    Department.parent_id == department_id,
+                    Department.account_id == account_id
+                )
+
+                if not include_inactive:
+                    stmt = stmt.where(Department.is_active == True)
+
+                stmt = stmt.order_by(Department.name)
+
+                result = await self.session.execute(stmt)
+                children = result.scalars().all()
+
+                children_data = [
+                    {
+                        "id": str(child.id),
+                        "name": child.name,
+                        "code": child.code,
+                        "description": child.description,
+                        "parent_id": str(child.parent_id),
+                        "level": child.level,
+                        "full_path": child.full_path,
+                        "is_active": child.is_active,
+                        "created_at": child.created_at.isoformat() if child.created_at else None
+                    }
+                    for child in children
+                ]
+
+                return ServiceResult.success_result(
+                    message="Department children retrieved successfully",
+                    data=children_data,
+                    metadata={"total_children": len(children_data)}
+                )
+
+        except Exception as e:
+            logger.error(f"Error getting department children: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get department children",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+
+    async def _get_all_descendants(
+        self,
+        department_id: UUID,
+        account_id: UUID,
+        include_inactive: bool = False
+    ) -> List[Dict[str, Any]]:
+        """
+        Recursively get all descendants of a department.
+
+        Args:
+            department_id: Department UUID
+            account_id: Account UUID
+            include_inactive: Whether to include inactive departments
+
+        Returns:
+            List of all descendant departments
+        """
+        descendants = []
+
+        # Get immediate children
+        stmt = select(Department).where(
+            Department.parent_id == department_id,
+            Department.account_id == account_id
+        )
+
+        if not include_inactive:
+            stmt = stmt.where(Department.is_active == True)
+
+        result = await self.session.execute(stmt)
+        children = result.scalars().all()
+
+        for child in children:
+            # Add child to list
+            descendants.append({
+                "id": str(child.id),
+                "name": child.name,
+                "code": child.code,
+                "description": child.description,
+                "parent_id": str(child.parent_id),
+                "level": child.level,
+                "full_path": child.full_path,
+                "is_active": child.is_active,
+                "created_at": child.created_at.isoformat() if child.created_at else None
+            })
+
+            # Recursively get children of this child
+            child_descendants = await self._get_all_descendants(
+                child.id, account_id, include_inactive
+            )
+            descendants.extend(child_descendants)
+
+        return descendants
+
+    async def move_department(
+        self,
+        department_id: UUID,
+        new_parent_id: Optional[UUID],
+        account_id: UUID,
+        user_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Move a department to a new parent.
+
+        Args:
+            department_id: Department to move
+            new_parent_id: New parent department (None for root)
+            account_id: Account UUID
+            user_id: User performing the move
+
+        Returns:
+            ServiceResult with updated department data
+        """
+        logger.info(
+            "Moving department",
+            extra={
+                'department_id': str(department_id),
+                'new_parent_id': str(new_parent_id) if new_parent_id else 'root',
+                'account_id': str(account_id)
+            }
+        )
+
+        try:
+            # Get the department to move
+            stmt = select(Department).where(
+                Department.id == department_id,
+                Department.account_id == account_id
+            )
+            result = await self.session.execute(stmt)
+            department = result.scalar_one_or_none()
+
+            if not department:
+                return ServiceResult.error_result(
+                    message="Department not found",
+                    errors=["DEPARTMENT_NOT_FOUND"],
+                    metadata={"department_id": str(department_id)}
+                )
+
+            # Check for circular reference
+            if new_parent_id:
+                if await self._would_create_circular_reference(department_id, new_parent_id, account_id):
+                    return ServiceResult.error_result(
+                        message="Cannot move department: would create circular reference",
+                        errors=["CIRCULAR_REFERENCE"],
+                        metadata={
+                            "department_id": str(department_id),
+                            "new_parent_id": str(new_parent_id)
+                        }
+                    )
+
+                # Verify new parent exists and belongs to same account
+                parent_stmt = select(Department).where(
+                    Department.id == new_parent_id,
+                    Department.account_id == account_id
+                )
+                parent_result = await self.session.execute(parent_stmt)
+                new_parent = parent_result.scalar_one_or_none()
+
+                if not new_parent:
+                    return ServiceResult.error_result(
+                        message="New parent department not found",
+                        errors=["PARENT_NOT_FOUND"],
+                        metadata={"parent_id": str(new_parent_id)}
+                    )
+
+            # Update the department
+            old_parent_id = department.parent_id
+            department.parent_id = new_parent_id
+            department.updated_by = user_id
+            department.updated_at = datetime.now()
+
+            await self.session.flush()
+
+            logger.info(
+                f"Moved department {department_id} from parent {old_parent_id} to {new_parent_id}"
+            )
+
+            return ServiceResult.success_result(
+                message="Department moved successfully",
+                data={
+                    "id": str(department.id),
+                    "name": department.name,
+                    "code": department.code,
+                    "old_parent_id": str(old_parent_id) if old_parent_id else None,
+                    "new_parent_id": str(new_parent_id) if new_parent_id else None,
+                    "level": department.level,
+                    "full_path": department.full_path
+                },
+                metadata={"moved_by": str(user_id)}
+            )
+
+        except Exception as e:
+            logger.error(f"Error moving department: {e}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to move department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
+
+    async def _would_create_circular_reference(
+        self,
+        department_id: UUID,
+        new_parent_id: UUID,
+        account_id: UUID
+    ) -> bool:
+        """
+        Check if moving department would create a circular reference.
+
+        Args:
+            department_id: Department being moved
+            new_parent_id: Proposed new parent
+            account_id: Account UUID
+
+        Returns:
+            True if circular reference would be created
+        """
+        # Can't be your own parent
+        if department_id == new_parent_id:
+            return True
+
+        # Check if new_parent is a descendant of department
+        descendants = await self._get_all_descendants(department_id, account_id, include_inactive=True)
+        descendant_ids = {UUID(d["id"]) for d in descendants}
+
+        return new_parent_id in descendant_ids
