@@ -76,7 +76,7 @@ jobs:
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
-      - name: Choose tag to deploy (prefer branch-sha like main-abcdef0)
+      - name: Choose tag to deploy (use staging tag for staging branch)
         id: picktag
         shell: bash
         run: |
@@ -84,14 +84,21 @@ jobs:
           OWNER='${{ steps.lc.outputs.owner }}'
           REF="${GITHUB_REF_NAME}"
           echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
-          # Prefer a sha tag (from type=sha,prefix=sha-)
-          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
-          if [ -n "$CANDIDATE" ]; then
-            TAG="${CANDIDATE##*:}"
+          
+          # For staging branch, use the 'staging' tag
+          if [ "$REF" = "staging" ]; then
+            TAG="staging"
           else
-            # Fallback to 'latest' (e.g., for main)
-            TAG="latest"
+            # For other branches, prefer a sha tag
+            CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
+            if [ -n "$CANDIDATE" ]; then
+              TAG="${CANDIDATE##*:}"
+            else
+              # Fallback to 'latest'
+              TAG="latest"
+            fi
           fi
+          
           echo "Deploying tag: $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -111,8 +118,7 @@ jobs:
       - name: Deploy on droplet (pull from GHCR)
         uses: appleboy/ssh-action@master
         with:
-          host: 138.68.247.163
-          # host: ${{ secrets.DOCKER_SSH_HOST }}
+          host: ${{ secrets.DOCKER_SSH_HOST }}
           username: ${{ secrets.DOCKER_SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
