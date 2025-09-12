@@ -18,7 +18,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from api_gateway.dependencies.auth import get_current_user
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.workspace import get_current_workspace
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.knowledge.document import (
@@ -228,84 +228,84 @@ async def start_document_ingestion(
             detail=f"Ingestion failed: {str(e)}"
         )
 
-@router.get("/{doc_id}/status", response_model=DocumentStatusResponse)
-async def get_document_status(
-    doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
-) -> DocumentStatusResponse:
-    """
-    Get document processing status.
+# @router.get("/{doc_id}/status", response_model=DocumentStatusResponse)
+# async def get_document_status(
+#     doc_id: UUID,
+#     current_user: User = Depends(get_current_user),
+#     current_workspace: Workspace = Depends(get_current_workspace),
+#     session = Depends(get_async_session)
+# ) -> DocumentStatusResponse:
+#     """
+#     Get document processing status.
     
-    **Frontend Integration Guide:**
+#     **Frontend Integration Guide:**
     
-    **Purpose:** Returns current status, progress, and any error messages for document processing.
+#     **Purpose:** Returns current status, progress, and any error messages for document processing.
     
-    **Required Data:**
-    - `doc_id`: UUID of the document
+#     **Required Data:**
+#     - `doc_id`: UUID of the document
     
-    **Response Data:**
-    - `doc_id`: UUID of the document
-    - `status`: Current status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
-    - `progress_percentage`: Progress percentage (0-100)
-    - `current_step`: Current processing step description
-    - `error_message`: Error message if processing failed
-    - `chunks_count`: Number of chunks created
-    - `last_updated`: Last status update timestamp
+#     **Response Data:**
+#     - `doc_id`: UUID of the document
+#     - `status`: Current status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
+#     - `progress_percentage`: Progress percentage (0-100)
+#     - `current_step`: Current processing step description
+#     - `error_message`: Error message if processing failed
+#     - `chunks_count`: Number of chunks created
+#     - `last_updated`: Last status update timestamp
     
-    **Frontend Flow:**
-    1. Poll this endpoint every 2-3 seconds during processing
-    2. Show progress bar using `progress_percentage`
-    3. Display current step using `current_step`
-    4. Handle errors using `error_message`
-    5. Stop polling when status is "ready" or "error"
+#     **Frontend Flow:**
+#     1. Poll this endpoint every 2-3 seconds during processing
+#     2. Show progress bar using `progress_percentage`
+#     3. Display current step using `current_step`
+#     4. Handle errors using `error_message`
+#     5. Stop polling when status is "ready" or "error"
     
-    **Status Values:**
-    - `draft`: Document uploaded, not yet processed
-    - `parsing`: Extracting text from document
-    - `chunking`: Splitting text into chunks
-    - `embedding`: Generating vector embeddings
-    - `indexing`: Adding to search index
-    - `ready`: Processing complete, document searchable
-    - `error`: Processing failed
+#     **Status Values:**
+#     - `draft`: Document uploaded, not yet processed
+#     - `parsing`: Extracting text from document
+#     - `chunking`: Splitting text into chunks
+#     - `embedding`: Generating vector embeddings
+#     - `indexing`: Adding to search index
+#     - `ready`: Processing complete, document searchable
+#     - `error`: Processing failed
     
-    **Authentication:** Required (JWT token)
-    **Permissions:** User must have access to the document
-    """
-    try:
-        # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=current_user.id,
-            request_id="unknown",  # No request object available
-            workspace_id=current_workspace.id
-        )
+#     **Authentication:** Required (JWT token)
+#     **Permissions:** User must have access to the document
+#     """
+#     try:
+#         # Create KnowledgeIQ service
+#         knowledge_iq = KnowledgeIQ(
+#             session=session,
+#             current_user_id=current_user.id,
+#             request_id="unknown",  # No request object available
+#             workspace_id=current_workspace.id
+#         )
         
-        # Get document status using KnowledgeIQ
-        result = await knowledge_iq.get_document_status(doc_id=doc_id)
+#         # Get document status using KnowledgeIQ
+#         result = await knowledge_iq.get_document_status(doc_id=doc_id)
         
-        if result.success:
-            return DocumentStatusResponse(
-                doc_id=doc_id,
-                status=result.data["status"],
-                chunks_count=result.data["chunks_count"],
-                created_at=result.data["created_at"],
-                updated_at=result.data["updated_at"]
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=result.message
-            )
+#         if result.success:
+#             return DocumentStatusResponse(
+#                 doc_id=doc_id,
+#                 status=result.data["status"],
+#                 chunks_count=result.data["chunks_count"],
+#                 created_at=result.data["created_at"],
+#                 updated_at=result.data["updated_at"]
+#             )
+#         else:
+#             raise HTTPException(
+#                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
+#                 detail=result.message
+#             )
             
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get document status: {str(e)}"
-        )
+#     except HTTPException:
+#         raise
+#     except Exception as e:
+#         raise HTTPException(
+#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#             detail=f"Failed to get document status: {str(e)}"
+#         )
 
 
 @router.get("/public/{doc_id}")
@@ -346,7 +346,8 @@ async def get_document_public(
 @router.get("/{doc_id}", response_model=DocumentResponse)
 async def get_document(
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
     session = Depends(get_async_session)
 ) -> DocumentResponse:
     """
@@ -356,15 +357,22 @@ async def get_document(
     """
     logger.info(f"GET document endpoint called for doc_id: {doc_id}")
     logger.info(f"Current user: {current_user.id if current_user else 'None'}")
-    logger.info(f"User workspace: {current_user.workspace_id if current_user else 'None'}")
+    logger.info(f"User workspace: {current_workspace.id if current_workspace else 'None'}")
     
     try:
         # Create KnowledgeIQ service - use workspace_id from current_user
+        workspace_id = current_user.workspace_id or (current_workspace.id if current_workspace else None)
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No workspace found for user"
+            )
+        
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",  # No request object available
-            workspace_id=current_user.workspace_id  # Get from user instead of workspace dependency
+            workspace_id=workspace_id
         )
         
         # Get full document information
@@ -658,54 +666,6 @@ async def serve_document_file_public(
         )
 
 
-@router.post("/public/{doc_id}/ingest", response_model=DocumentIngestResponse)
-async def start_document_ingestion_public(
-    doc_id: UUID,
-    request_data: DocumentIngestRequest,
-    session = Depends(get_async_session)
-) -> DocumentIngestResponse:
-    """
-    Public endpoint to ingest document - bypasses auth for testing.
-    
-    Triggers the IngestIQ workflow: parse → chunk → embed → index.
-    This will create chunks and embeddings for Q&A functionality.
-    """
-    try:
-        # Create KnowledgeIQ service with test user/workspace
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # test user
-            request_id="unknown",
-            workspace_id=UUID("a4e992f6-6978-48f1-8b33-1edf38fbd948")  # test workspace
-        )
-        
-        # Start ingestion using KnowledgeIQ
-        result = await knowledge_iq.start_ingestion(
-            doc_id=doc_id,
-            force_reprocess=request_data.force_reprocess or False
-        )
-        
-        if result.success:
-            ingestion_data = result.data
-            return DocumentIngestResponse(
-                doc_id=ingestion_data["doc_id"],
-                status=ingestion_data["status"],
-                workflow_id=ingestion_data.get("workflow_id")
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Ingestion failed: {result.message}"
-            )
-            
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to start ingestion: {str(e)}"
-        )
-
 @router.get("/{doc_id}/file")
 async def serve_document_file(
     doc_id: UUID,
@@ -853,51 +813,4 @@ async def serve_document_file(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to serve document file: {str(e)}"
-        )
-
-
-@router.delete("/{doc_id}")
-@limiter.limit("20 per minute")  # Limit delete requests
-async def delete_document(
-    request: Request,
-    doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
-) -> dict:
-    """
-    Delete document (soft delete).
-    
-    Marks document as deleted but preserves data for audit.
-    """
-    try:
-        # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=current_user.id,
-            request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
-        )
-        
-        # Delete document using KnowledgeIQ
-        result = await knowledge_iq.delete_document(doc_id=doc_id)
-        
-        if result.success:
-            return {
-                "success": True,
-                "message": result.message,
-                "deleted_at": result.data["deleted_at"]
-            }
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=result.message
-            )
-            
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete document: {str(e)}"
         )
