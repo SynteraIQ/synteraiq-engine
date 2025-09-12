@@ -35,7 +35,7 @@ async def get_budget_summary_insights(
 ) -> Dict[str, Any]:
     """
     Get simple budget summary insights.
-    
+
     Returns basic metrics without complex calculations:
     - Total budget and utilization
     - Department distribution
@@ -44,15 +44,15 @@ async def get_budget_summary_insights(
     try:
         logger.info(f"User {current_user.email} requesting budget insights for FY {fiscal_year}")
         handler = ServiceHandler(session, current_user)
-        
+
         # Get fiscal year
         from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
         fiscal_service = FiscalYearService(session)
-        
+
         if not fiscal_year:
             fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
             logger.debug(f"Using current fiscal year: {fiscal_year}")
-        
+
         # Get budget allocations summary
         allocation_query = select(
             func.sum(BudgetAllocation.total_budget).label('total_budget'),
@@ -65,20 +65,20 @@ async def get_budget_summary_insights(
             BudgetAllocation.fiscal_year == fiscal_year,
             BudgetAllocation.is_active == True
         )
-        
+
         result = await session.execute(allocation_query)
         summary = result.one()
-        
+
         total_budget = float(summary.total_budget or 0)
         allocated = float(summary.allocated or 0)
         committed = float(summary.committed or 0)
         spent = float(summary.spent or 0)
         available = total_budget - committed
-        
+
         # Calculate utilization
         utilization_rate = (committed / total_budget * 100) if total_budget > 0 else 0
         spend_rate = (spent / total_budget * 100) if total_budget > 0 else 0
-        
+
         # Simple status determination
         if utilization_rate > 90:
             status = "critical"
@@ -92,7 +92,7 @@ async def get_budget_summary_insights(
         else:
             status = "good"
             status_message = "Budget healthy"
-        
+
         # Simple recommendations
         recommendations = []
         if utilization_rate > 80:
@@ -101,7 +101,7 @@ async def get_budget_summary_insights(
             recommendations.append("Monitor committed vs actual spending gap")
         if available < total_budget * 0.1:
             recommendations.append("Limited budget remaining - careful allocation needed")
-        
+
         insights = {
             "fiscal_year": fiscal_year,
             "summary": {
@@ -122,12 +122,12 @@ async def get_budget_summary_insights(
             },
             "recommendations": recommendations[:3]  # Top 3 recommendations
         }
-        
+
         # Format with display values using BudgetMapper
         formatted_insights = BudgetMapper.to_insights_response(insights, currency="INR")
-        
+
         return handler.success_response(data=formatted_insights)
-        
+
     except SQLAlchemyError as e:
         logger.error(f"Database error in get_budget_summary_insights: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -158,30 +158,30 @@ async def get_department_insights(
 ) -> Dict[str, Any]:
     """
     Get department-wise budget insights.
-    
+
     Returns departments ranked by utilization and spending.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
     fiscal_service = FiscalYearService(session)
-    
+
     if not fiscal_year:
         fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
-    
+
     # Get department allocations
     from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
     repo = BudgetAllocationRepository(session)
-    
+
     departments = await repo.get_department_allocations(
         account_id=current_user.account_id,
         workspace_id=workspace_id or current_user.workspace_id,
         fiscal_year=fiscal_year
     )
-    
+
     # Sort by utilization
     departments.sort(key=lambda x: x['utilization'], reverse=True)
-    
+
     # Add simple insights per department
     for dept in departments[:limit]:
         if dept['utilization'] > 90:
@@ -190,9 +190,9 @@ async def get_department_insights(
             dept['status'] = 'warning'
         else:
             dept['status'] = 'normal'
-        
+
         dept['efficiency_score'] = min(100, dept['utilization'] * 1.2) if dept['utilization'] < 80 else 100 - (dept['utilization'] - 80)
-    
+
     insights = {
         "fiscal_year": fiscal_year,
         "departments": departments[:limit],
@@ -202,7 +202,7 @@ async def get_department_insights(
             "low_utilization": len([d for d in departments if d['utilization'] < 25])
         }
     }
-    
+
     return handler.success_response(data=insights)
 
 
@@ -217,14 +217,14 @@ async def get_budget_trends(
     Get simple month-over-month budget trends.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     end_date = datetime.utcnow()
     start_date = end_date - timedelta(days=months * 30)
-    
+
     # Get monthly spending
     query = select(
         func.date_trunc('month', CapExProposal.created_at).label('month'),
-        func.sum(CapExProposal.total_amount).label('amount'),
+        func.sum(CapExProposal.amount).label('amount'),
         func.count(CapExProposal.id).label('count')
     ).where(
         CapExProposal.account_id == current_user.account_id,
@@ -235,10 +235,10 @@ async def get_budget_trends(
     ).group_by(
         func.date_trunc('month', CapExProposal.created_at)
     ).order_by('month')
-    
+
     result = await session.execute(query)
     monthly_data = result.all()
-    
+
     trends = []
     for i, row in enumerate(monthly_data):
         month_data = {
@@ -246,7 +246,7 @@ async def get_budget_trends(
             "amount": float(row.amount or 0),
             "proposal_count": row.count
         }
-        
+
         # Calculate simple change
         if i > 0:
             prev_amount = trends[i-1]['amount']
@@ -258,9 +258,9 @@ async def get_budget_trends(
                 month_data['change_percentage'] = 0
         else:
             month_data['change_percentage'] = 0
-        
+
         trends.append(month_data)
-    
+
     # Simple trend analysis
     if len(trends) >= 2:
         recent_trend = trends[-1]['change_percentage']
@@ -274,7 +274,7 @@ async def get_budget_trends(
             trend_status = "decreasing"
     else:
         trend_status = "insufficient_data"
-    
+
     insights = {
         "period": f"Last {months} months",
         "trends": trends,
@@ -284,7 +284,7 @@ async def get_budget_trends(
             "trend_direction": trend_status
         }
     }
-    
+
     return handler.success_response(data=insights)
 
 
@@ -299,7 +299,7 @@ async def get_budget_alerts(
     """
     handler = ServiceHandler(session, current_user)
     alerts = []
-    
+
     # Check overall utilization
     allocation_query = select(
         func.sum(BudgetAllocation.total_budget).label('total'),
@@ -309,13 +309,13 @@ async def get_budget_alerts(
         BudgetAllocation.workspace_id == (workspace_id or current_user.workspace_id),
         BudgetAllocation.is_active == True
     )
-    
+
     result = await session.execute(allocation_query)
     budget_data = result.one()
-    
+
     if budget_data.total and budget_data.committed:
         utilization = (float(budget_data.committed) / float(budget_data.total)) * 100
-        
+
         if utilization > 90:
             alerts.append({
                 "type": "budget_critical",
@@ -328,7 +328,7 @@ async def get_budget_alerts(
                 "severity": "medium",
                 "message": f"Budget utilization at {utilization:.1f}% - monitor closely"
             })
-    
+
     # Check for departments with high utilization
     dept_query = select(
         BudgetAllocation.department_id,
@@ -340,9 +340,9 @@ async def get_budget_alerts(
         BudgetAllocation.is_active == True,
         BudgetAllocation.department_id.isnot(None)
     )
-    
+
     dept_result = await session.execute(dept_query)
-    
+
     for dept in dept_result.all():
         if dept.total_budget and dept.committed_amount:
             dept_util = (float(dept.committed_amount) / float(dept.total_budget)) * 100
@@ -353,19 +353,19 @@ async def get_budget_alerts(
                     "message": f"Department budget nearly exhausted",
                     "department_id": str(dept.department_id)
                 })
-    
+
     # Check for rapid spending increase
     current_month_query = select(
-        func.sum(CapExProposal.total_amount)
+        func.sum(CapExProposal.amount)
     ).where(
         CapExProposal.account_id == current_user.account_id,
         CapExProposal.workspace_id == (workspace_id or current_user.workspace_id),
         CapExProposal.status == 'approved',
         CapExProposal.created_at >= datetime.utcnow() - timedelta(days=30)
     )
-    
+
     prev_month_query = select(
-        func.sum(CapExProposal.total_amount)
+        func.sum(CapExProposal.amount)
     ).where(
         CapExProposal.account_id == current_user.account_id,
         CapExProposal.workspace_id == (workspace_id or current_user.workspace_id),
@@ -373,13 +373,13 @@ async def get_budget_alerts(
         CapExProposal.created_at >= datetime.utcnow() - timedelta(days=60),
         CapExProposal.created_at < datetime.utcnow() - timedelta(days=30)
     )
-    
+
     current_result = await session.execute(current_month_query)
     prev_result = await session.execute(prev_month_query)
-    
+
     current_spending = float(current_result.scalar() or 0)
     prev_spending = float(prev_result.scalar() or 0)
-    
+
     if prev_spending > 0:
         increase = ((current_spending - prev_spending) / prev_spending) * 100
         if increase > 50:
@@ -388,7 +388,7 @@ async def get_budget_alerts(
                 "severity": "medium",
                 "message": f"Spending increased {increase:.1f}% this month"
             })
-    
+
     return handler.success_response(data={
         "alerts": alerts[:10],  # Limit to 10 most important alerts
         "total_alerts": len(alerts),
