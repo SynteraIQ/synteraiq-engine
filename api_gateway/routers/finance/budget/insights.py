@@ -6,9 +6,11 @@ Provides straightforward budget insights without complex dependencies.
 
 from typing import Optional, Dict, Any, List
 from uuid import UUID
-from fastapi import APIRouter, Depends, Query, HTTPException
+import logging
+from fastapi import APIRouter, Depends, Query, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
+from sqlalchemy.exc import SQLAlchemyError
 from datetime import datetime, timedelta
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
@@ -18,12 +20,14 @@ from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.finance.capex.proposal import CapExProposal
 from api_gateway.utils.response_handler import ServiceHandler
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 
 @router.get("/insights/summary", summary="Get budget summary insights")
 async def get_budget_summary_insights(
-    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)"),
+    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)", regex="^\d{4}-\d{4}$"),
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -36,14 +40,17 @@ async def get_budget_summary_insights(
     - Department distribution
     - Simple alerts
     """
-    handler = ServiceHandler()
-    
-    # Get fiscal year
-    from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
-    fiscal_service = FiscalYearService(session)
-    
-    if not fiscal_year:
-        fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
+    try:
+        logger.info(f"User {current_user.email} requesting budget insights for FY {fiscal_year}")
+        handler = ServiceHandler()
+        
+        # Get fiscal year
+        from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
+        fiscal_service = FiscalYearService(session)
+        
+        if not fiscal_year:
+            fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
+            logger.debug(f"Using current fiscal year: {fiscal_year}")
     
     # Get budget allocations summary
     allocation_query = select(
@@ -114,8 +121,27 @@ async def get_budget_summary_insights(
         },
         "recommendations": recommendations[:3]  # Top 3 recommendations
     }
-    
-    return handler.success_response(data=insights)
+        
+        return handler.success_response(data=insights)
+        
+    except SQLAlchemyError as e:
+        logger.error(f"Database error in get_budget_summary_insights: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Database error while retrieving budget insights",
+                "code": "DB_ERROR"
+            }
+        )
+    except Exception as e:
+        logger.error(f"Unexpected error in get_budget_summary_insights: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Failed to retrieve budget insights",
+                "code": "INTERNAL_ERROR"
+            }
+        )
 
 
 @router.get("/insights/departments", summary="Get department budget insights")

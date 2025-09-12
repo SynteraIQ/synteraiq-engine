@@ -7,47 +7,40 @@ Handles budget allocation CRUD operations and budget control.
 from typing import Optional, Dict, Any
 from uuid import UUID
 from decimal import Decimal
-from fastapi import APIRouter, Depends, Query, HTTPException, Body
+import logging
+from fastapi import APIRouter, Depends, Query, HTTPException, Body, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.database import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
 from api_gateway.utils.response_handler import ServiceHandler
+from api_gateway.contracts.finance.budget_contracts import (
+    CreateBudgetAllocationRequest,
+    UpdateBudgetAllocationRequest,
+    BudgetAllocationResponse,
+    BudgetType
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-class BudgetAllocationCreate(BaseModel):
-    """Request model for creating budget allocation."""
-    fiscal_year: str = Field(..., description="Fiscal year (e.g., 2024-2025)")
-    department_id: Optional[UUID] = Field(None, description="Department ID")
-    category: str = Field(..., description="Budget category")
-    total_budget: Decimal = Field(..., description="Total budget amount")
-    budget_type: str = Field("capex", description="Budget type: capex, opex")
-    description: Optional[str] = Field(None, description="Budget description")
-
-
-class BudgetAllocationUpdate(BaseModel):
-    """Request model for updating budget allocation."""
-    total_budget: Optional[Decimal] = Field(None, description="New total budget amount")
-    description: Optional[str] = Field(None, description="Updated description")
-    is_locked: Optional[bool] = Field(None, description="Lock/unlock budget")
-
-
+# Legacy models for backward compatibility - will be deprecated
 class BudgetAllocationRequest(BaseModel):
     """Request model for budget allocation operations."""
     department_id: UUID = Field(..., description="Department ID")
-    fiscal_year: str = Field(..., description="Fiscal year")
-    category: str = Field(..., description="Budget category")
-    amount: Decimal = Field(..., description="Amount to allocate")
-    operation: str = Field("commit", description="Operation: commit, spend, uncommit, unspend")
+    fiscal_year: str = Field(..., description="Fiscal year", regex="^\d{4}-\d{4}$")
+    category: str = Field(..., description="Budget category", max_length=100)
+    amount: Decimal = Field(..., description="Amount to allocate", ge=0)
+    operation: str = Field("commit", description="Operation: commit, spend, uncommit, unspend", regex="^(commit|spend|uncommit|unspend)$")
 
 
-@router.post("/allocations", summary="Create budget allocation")
+@router.post("/allocations", summary="Create budget allocation", response_model=BudgetAllocationResponse)
 async def create_budget_allocation(
-    request: BudgetAllocationCreate,
+    request: CreateBudgetAllocationRequest,
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)

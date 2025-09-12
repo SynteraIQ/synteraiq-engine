@@ -9,9 +9,11 @@ from typing import Dict, Any, Optional, List
 from uuid import UUID
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+import logging
 from sqlalchemy import select, func, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.exc import SQLAlchemyError
 
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.entities.finance.capex.proposal import CapExProposal
@@ -21,6 +23,8 @@ from core_platform.repositories.finance.budget_allocation_repository import Budg
 from .fiscal_year_service import FiscalYearService
 from .currency_service import CurrencyService
 from .budget_calculator import BudgetCalculator
+
+logger = logging.getLogger(__name__)
 
 
 class BudgetService:
@@ -108,10 +112,23 @@ class BudgetService:
                 data=overview
             )
             
-        except Exception as e:
+        except SQLAlchemyError as e:
+            logger.error(f"Database error in get_budget_overview: {str(e)}", exc_info=True)
             return ServiceResult.error_result(
-                message=f"Failed to get budget overview: {str(e)}",
-                errors=[str(e)]
+                message="Database error while retrieving budget overview",
+                errors=["DB_ERROR", str(e)]
+            )
+        except ValueError as e:
+            logger.warning(f"Validation error in get_budget_overview: {str(e)}")
+            return ServiceResult.error_result(
+                message="Invalid input parameters",
+                errors=["VALIDATION_ERROR", str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in get_budget_overview: {str(e)}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get budget overview",
+                errors=["UNEXPECTED_ERROR", str(e)]
             )
     
     async def get_department_budgets(
@@ -126,8 +143,11 @@ class BudgetService:
         Get budget breakdown by departments.
         """
         try:
+            logger.info(f"Getting department budgets for account {account_id}, workspace {workspace_id}")
+            
             if not fiscal_year:
                 fiscal_year = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                logger.debug(f"Using current fiscal year: {fiscal_year}")
             
             # Get all departments
             stmt = select(Department).where(
@@ -168,10 +188,17 @@ class BudgetService:
                 data=response
             )
             
-        except Exception as e:
+        except SQLAlchemyError as e:
+            logger.error(f"Database error in get_department_budgets: {str(e)}", exc_info=True)
             return ServiceResult.error_result(
-                message=f"Failed to get department budgets: {str(e)}",
-                errors=[str(e)]
+                message="Database error while retrieving department budgets",
+                errors=["DB_ERROR", str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in get_department_budgets: {str(e)}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get department budgets",
+                errors=["UNEXPECTED_ERROR", str(e)]
             )
     
     async def get_department_budget_details(
@@ -221,10 +248,17 @@ class BudgetService:
                 data=budget_details
             )
             
-        except Exception as e:
+        except SQLAlchemyError as e:
+            logger.error(f"Database error in get_department_budget_details for dept {department_id}: {str(e)}", exc_info=True)
             return ServiceResult.error_result(
-                message=f"Failed to get department budget details: {str(e)}",
-                errors=[str(e)]
+                message="Database error while retrieving department budget details",
+                errors=["DB_ERROR", str(e)]
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error in get_department_budget_details for dept {department_id}: {str(e)}", exc_info=True)
+            return ServiceResult.error_result(
+                message="Failed to get department budget details",
+                errors=["UNEXPECTED_ERROR", str(e)]
             )
     
     async def get_budget_trends(
@@ -242,6 +276,13 @@ class BudgetService:
         Get budget trends and historical data.
         """
         try:
+            logger.info(f"Getting budget trends for account {account_id}, period: {period}")
+            
+            # Validate period
+            valid_periods = ["monthly", "quarterly", "yearly"]
+            if period not in valid_periods:
+                raise ValueError(f"Invalid period: {period}. Must be one of {valid_periods}")
+            
             # Default date range if not provided
             if not end_date:
                 end_date = date.today()
@@ -252,6 +293,8 @@ class BudgetService:
                     start_date = end_date - timedelta(days=365 * 2)
                 else:  # yearly
                     start_date = end_date - timedelta(days=365 * 5)
+            
+            logger.debug(f"Trend analysis range: {start_date} to {end_date}")
             
             # Get trend data
             trends = await self._calculate_budget_trends(

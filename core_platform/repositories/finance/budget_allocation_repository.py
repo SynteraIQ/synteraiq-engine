@@ -8,13 +8,17 @@ from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 from datetime import datetime
 from decimal import Decimal
+import logging
 from sqlalchemy import select, func, and_, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
 from core_platform.repositories.base import BaseRepository
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.core.department import Department
+
+logger = logging.getLogger(__name__)
 
 
 class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
@@ -33,24 +37,36 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         budget_type: Optional[str] = None
     ) -> List[BudgetAllocation]:
         """Get budget allocations for a fiscal year."""
+        try:
+            logger.debug(f"Getting budget allocations for FY {fiscal_year}, account {account_id}")
+            
+            stmt = select(BudgetAllocation).where(
+                BudgetAllocation.account_id == account_id,
+                BudgetAllocation.workspace_id == workspace_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.is_active == True
+            )
+            
+            if department_id:
+                stmt = stmt.where(BudgetAllocation.department_id == department_id)
+                logger.debug(f"Filtering by department: {department_id}")
+            
+            if budget_type:
+                stmt = stmt.where(BudgetAllocation.budget_type == budget_type)
+                logger.debug(f"Filtering by budget type: {budget_type}")
+            
+            stmt = stmt.options(selectinload(BudgetAllocation.department))
         
-        stmt = select(BudgetAllocation).where(
-            BudgetAllocation.account_id == account_id,
-            BudgetAllocation.workspace_id == workspace_id,
-            BudgetAllocation.fiscal_year == fiscal_year,
-            BudgetAllocation.is_active == True
-        )
-        
-        if department_id:
-            stmt = stmt.where(BudgetAllocation.department_id == department_id)
-        
-        if budget_type:
-            stmt = stmt.where(BudgetAllocation.budget_type == budget_type)
-        
-        stmt = stmt.options(selectinload(BudgetAllocation.department))
-        
-        result = await self.session.execute(stmt)
-        return list(result.scalars().all())
+            result = await self.session.execute(stmt)
+            allocations = list(result.scalars().all())
+            logger.info(f"Found {len(allocations)} budget allocations for FY {fiscal_year}")
+            return allocations
+        except SQLAlchemyError as e:
+            logger.error(f"Database error in get_by_fiscal_year: {str(e)}", exc_info=True)
+            raise
+        except Exception as e:
+            logger.error(f"Unexpected error in get_by_fiscal_year: {str(e)}", exc_info=True)
+            raise
     
     async def get_department_allocations(
         self,
@@ -59,8 +75,10 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         fiscal_year: str
     ) -> List[Dict[str, Any]]:
         """Get budget allocations grouped by department."""
-        
-        stmt = select(
+        try:
+            logger.debug(f"Getting department allocations for FY {fiscal_year}")
+            
+            stmt = select(
             Department.id,
             Department.name,
             func.sum(BudgetAllocation.total_budget).label("total_budget"),
@@ -76,9 +94,9 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             BudgetAllocation.is_active == True
         ).group_by(Department.id, Department.name)
         
-        result = await self.session.execute(stmt)
-        
-        departments = []
+            result = await self.session.execute(stmt)
+            
+            departments = []
         for row in result.all():
             departments.append({
                 "id": str(row.id),
@@ -93,8 +111,15 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                     if row.total_budget and row.total_budget > 0 else 0
                 )
             })
-        
-        return departments
+            
+            logger.info(f"Retrieved budget data for {len(departments)} departments")
+            return departments
+        except SQLAlchemyError as e:
+            logger.error(f"Database error in get_department_allocations: {str(e)}", exc_info=True)
+            raise
+        except Exception as e:
+            logger.error(f"Unexpected error in get_department_allocations: {str(e)}", exc_info=True)
+            raise
     
     async def get_category_allocations(
         self,
