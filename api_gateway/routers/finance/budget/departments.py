@@ -13,6 +13,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
 from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.mappers.finance.budget_mapper import BudgetMapper
 
 router = APIRouter()
 
@@ -51,7 +52,19 @@ async def get_department_budgets(
         user_id=current_user.id
     )
     
-    return handler.handle_service_result(result)
+    if not result.success:
+        return handler.handle_service_result(result)
+    
+    # Format departments with display values
+    if result.data and 'departments' in result.data:
+        currency = result.data.get('currency', 'INR')
+        formatted_departments = []
+        for dept in result.data['departments']:
+            formatted_dept = BudgetMapper.to_department_budget_response(dept, currency)
+            formatted_departments.append(formatted_dept)
+        result.data['departments'] = formatted_departments
+    
+    return handler.success_response(data=result.data)
 
 
 @router.get("/departments/{department_id}", summary="Get specific department budget")
@@ -81,5 +94,14 @@ async def get_department_budget(
         include_cost_centers=include_cost_centers,
         user_id=current_user.id
     )
+    
+    if not result.success:
+        return handler.handle_service_result(result)
+    
+    # Format department budget with display values
+    if result.data:
+        currency = result.data.get('currency', 'INR')
+        formatted_data = BudgetMapper.to_department_budget_response(result.data, currency)
+        return handler.success_response(data=formatted_data)
     
     return handler.handle_service_result(result)

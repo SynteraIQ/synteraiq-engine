@@ -22,6 +22,7 @@ from api_gateway.contracts.finance.budget_contracts import (
     BudgetAllocationResponse,
     BudgetType
 )
+from api_gateway.mappers.finance.budget_mapper import BudgetMapper
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,12 @@ async def create_budget_allocation(
         created_by=current_user.id
     )
     
-    return handler.handle_service_result(result)
+    if not result.success:
+        return handler.handle_service_result(result)
+    
+    # Transform allocation data with display formatting
+    formatted_data = BudgetMapper.to_allocation_response(result.data)
+    return handler.success_response(data=formatted_data)
 
 
 @router.put("/allocations/{allocation_id}", summary="Update budget allocation")
@@ -102,7 +108,12 @@ async def update_budget_allocation(
         updated_by=current_user.id
     )
     
-    return handler.handle_service_result(result)
+    if not result.success:
+        return handler.handle_service_result(result)
+    
+    # Transform allocation data with display formatting
+    formatted_data = BudgetMapper.to_allocation_response(result.data)
+    return handler.success_response(data=formatted_data)
 
 
 @router.post("/check-availability", summary="Check budget availability")
@@ -220,33 +231,17 @@ async def list_budget_allocations(
         budget_type=budget_type
     )
     
-    # Convert to response format
+    # Convert to response format using BudgetMapper
     allocation_data = []
+    currency = "INR"  # Default currency, can be customized
     for allocation in allocations:
-        allocation_data.append({
-            "id": str(allocation.id),
-            "fiscal_year": allocation.fiscal_year,
-            "department_id": str(allocation.department_id) if allocation.department_id else None,
-            "department_name": allocation.department.name if allocation.department else None,
-            "category": allocation.category,
-            "budget_type": allocation.budget_type,
-            "total_budget": float(allocation.total_budget),
-            "allocated_amount": float(allocation.allocated_amount),
-            "committed_amount": float(allocation.committed_amount),
-            "spent_amount": float(allocation.spent_amount),
-            "available_budget": float(allocation.available_budget),
-            "utilization_percentage": allocation.utilization_percentage,
-            "commitment_percentage": allocation.commitment_percentage,
-            "is_active": allocation.is_active,
-            "is_locked": allocation.is_locked,
-            "description": allocation.description,
-            "created_at": allocation.created_at.isoformat(),
-            "updated_at": allocation.updated_at.isoformat()
-        })
+        formatted_allocation = BudgetMapper.to_allocation_response(allocation, currency)
+        allocation_data.append(formatted_allocation)
     
     return handler.success_response(data={
         "allocations": allocation_data,
-        "total_count": len(allocation_data)
+        "total_count": len(allocation_data),
+        "currency": currency
     })
 
 
@@ -280,36 +275,11 @@ async def get_budget_allocation(
     except:
         fy_details = None
     
-    response_data = {
-        "id": str(allocation.id),
-        "fiscal_year": allocation.fiscal_year,
-        "fiscal_year_details": fy_details,
-        "department_id": str(allocation.department_id) if allocation.department_id else None,
-        "department_name": allocation.department.name if allocation.department else None,
-        "category": allocation.category,
-        "budget_type": allocation.budget_type,
-        "cost_center": allocation.cost_center,
-        "project_id": str(allocation.project_id) if allocation.project_id else None,
-        "total_budget": float(allocation.total_budget),
-        "allocated_amount": float(allocation.allocated_amount),
-        "committed_amount": float(allocation.committed_amount),
-        "spent_amount": float(allocation.spent_amount),
-        "available_budget": float(allocation.available_budget),
-        "uncommitted_budget": float(allocation.uncommitted_budget),
-        "unspent_budget": float(allocation.unspent_budget),
-        "utilization_percentage": allocation.utilization_percentage,
-        "commitment_percentage": allocation.commitment_percentage,
-        "currency": allocation.currency,
-        "is_active": allocation.is_active,
-        "is_locked": allocation.is_locked,
-        "approval_required_above": float(allocation.approval_required_above) if allocation.approval_required_above else None,
-        "description": allocation.description,
-        "notes": allocation.notes,
-        "created_at": allocation.created_at.isoformat(),
-        "updated_at": allocation.updated_at.isoformat(),
-        "created_by": str(allocation.created_by) if allocation.created_by else None,
-        "updated_by": str(allocation.updated_by) if allocation.updated_by else None
-    }
+    # Use BudgetMapper to format the response with display values
+    response_data = BudgetMapper.to_allocation_response(allocation, allocation.currency or "INR")
+    
+    # Add fiscal year details if available
+    response_data["fiscal_year_details"] = fy_details
     
     return handler.success_response(data=response_data)
 

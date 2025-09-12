@@ -15,6 +15,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
 from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.mappers.finance.budget_mapper import BudgetMapper
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +74,12 @@ async def get_budget_overview(
         
         if not result.success:
             logger.warning(f"Failed to get budget overview: {result.message}")
+            return handler.handle_service_result(result)
             
-        return handler.handle_service_result(result)
+        # Transform data with display formatting using BudgetMapper
+        formatted_data = BudgetMapper.to_overview_response(result.data)
+        
+        return handler.success_response(data=formatted_data)
         
     except ValidationError as e:
         logger.warning(f"Validation error in get_budget_overview: {str(e)}")

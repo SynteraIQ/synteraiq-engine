@@ -19,6 +19,7 @@ from core_platform.services.finance.budget.budget_service import BudgetService
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.mappers.finance.budget_mapper import BudgetMapper
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +123,10 @@ async def get_budget_summary_insights(
             "recommendations": recommendations[:3]  # Top 3 recommendations
         }
         
-        return handler.success_response(data=insights)
+        # Format with display values using BudgetMapper
+        formatted_insights = BudgetMapper.to_insights_response(insights, currency="INR")
+        
+        return handler.success_response(data=formatted_insights)
         
     except SQLAlchemyError as e:
         logger.error(f"Database error in get_budget_summary_insights: {str(e)}", exc_info=True)
