@@ -135,7 +135,7 @@ class AuthMapper:
             } if current_user.account_id else None,
             "current_workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') and current_user.workspace_id else str(default_workspace_id) if default_workspace_id else None,
             "default_workspace_id": str(default_workspace_id) if default_workspace_id else None,
-            "roles": roles if roles is not None else getattr(current_user, 'roles', []),
+            "roles": getattr(current_user, 'roles', []) if roles is None else roles,
             "permissions": getattr(current_user, 'permissions', [])
         }
 
