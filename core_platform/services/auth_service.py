@@ -50,7 +50,7 @@ def _utcnow():
 class AuthService(BaseService):
     """
     Authentication service for user login, token management, and user info.
-    
+
     Provides:
     - User authentication with password verification
     - JWT token creation and refresh
@@ -62,12 +62,12 @@ class AuthService(BaseService):
     def __init__(self, session: Optional[AsyncSession] = None):
         """
         Initialize authentication service.
-        
+
         Args:
             session: Database session
         """
         super().__init__(session=session)
-        
+
         # Initialize repositories (private for proper encapsulation)
         if session:
             self._user_repo = UserRepository(session)
@@ -88,33 +88,33 @@ class AuthService(BaseService):
     ) -> Dict[str, Any]:
         """
         Authenticate user and return complete authentication result.
-        
+
         Args:
             email: User's email address
             password: User's password
             account_slug: Optional account slug for multi-tenant
-            
+
         Returns:
             Dictionary with success status, access_token, and user/account/workspace data
-            
+
         Raises:
             AuthenticationException: If authentication fails
         """
         logger.info(f"Authentication attempt for: {email}")
-        
+
         try:
             # Find user by email
             stmt = select(User).where(User.email == email.lower())
             result = await self.session.execute(stmt)
             user = result.scalar_one_or_none()
-            
+
             if not user:
                 logger.warning(f"Authentication failed - user not found: {email}")
                 return {
                     "success": False,
                     "message": "Invalid email or password"
                 }
-            
+
             # Check password
             if not user.check_password(password):
                 logger.warning(f"Authentication failed - invalid password for: {email}")
@@ -122,7 +122,7 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "Invalid email or password"
                 }
-            
+
             # Get user's authentication context (validates status, account, workspace)
             auth_context = await self._get_user_auth_context(user, account_slug)
             if not auth_context:
@@ -131,17 +131,28 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "Account is not active or no valid account membership"
                 }
-            
-            # Create access token with complete user context
+
+            # Get user roles and permissions for token
+            logger.info(f"Fetching roles/permissions for user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
+            roles_and_perms = await self._get_user_roles_and_permissions(
+                user_id=auth_context["user"]["id"],
+                account_id=auth_context["account"]["id"]
+            )
+
+            # Create access token with complete user context including roles/permissions
             token_data = {
                 "sub": str(auth_context["user"]["id"]),
                 "email": auth_context["user"]["email"],
                 "first_name": auth_context["user"]["first_name"],
                 "last_name": auth_context["user"]["last_name"],
                 "account_id": str(auth_context["account"]["id"]),
-                "account_slug": auth_context["account"]["slug"]
+                "account_slug": auth_context["account"]["slug"],
+                "roles": roles_and_perms["roles"],
+                "permissions": roles_and_perms["permissions"]
             }
-            
+
+            logger.info(f"Token for {auth_context['user']['email']} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Token for {auth_context['user']['email']} has NO roles")
+
             # Add workspace info to token only if workspace exists
             if auth_context["workspace"]:
                 token_data["workspace_id"] = str(auth_context["workspace"]["id"])
@@ -149,9 +160,9 @@ class AuthService(BaseService):
             else:
                 token_data["workspace_id"] = None
                 token_data["workspace_slug"] = None
-            
+
             access_token = create_access_token(token_data)
-            
+
             # Create refresh token with longer expiration (7 days)
             refresh_token = create_refresh_token(
                 user_id=str(auth_context["user"]["id"]),
@@ -159,20 +170,36 @@ class AuthService(BaseService):
                 username=auth_context["user"]["email"],  # Using email as username
                 roles=[]  # Can be populated with actual roles if needed
             )
-            
+
             # Update last login
             user.last_login_at = _utcnow()
             await self.session.commit()
-            
+
             logger.info(f"Authentication successful for: {email}")
-            
+
+            # Derive account_status for frontend UX
+            try:
+                raw_status = str(getattr(account_membership.account, "status", "")).lower()
+            except Exception:
+                raw_status = ""
+
+            suspended_like_statuses = {"suspended", "inactive", "cancelled"}
+            if raw_status in suspended_like_statuses:
+                derived_account_status = "suspended"
+            elif not roles_and_perms.get("roles"):
+                # No roles assigned → treat as setup incomplete (minimal signup flow)
+                derived_account_status = "setup_incomplete"
+            else:
+                derived_account_status = "active"
+
             return {
                 "success": True,
                 "access_token": access_token,
                 "refresh_token": refresh_token,
+                "account_status": derived_account_status,
                 **auth_context  # Include user, account, workspace dicts
             }
-            
+
         except Exception as e:
             logger.error(f"Unexpected error during authentication for {email}: {str(e)}")
             return {
@@ -187,28 +214,28 @@ class AuthService(BaseService):
     ) -> Dict[str, Any]:
         """
         Refresh user access token.
-        
+
         Args:
             user_id: User's UUID
             refresh_token: Optional refresh token (for future use)
-            
+
         Returns:
             Dictionary with success status and new access token
         """
         logger.info(f"Token refresh for user: {user_id}")
-        
+
         try:
             # Get user
             stmt = select(User).where(User.id == user_id)
             result = await self.session.execute(stmt)
             user = result.scalar_one_or_none()
-            
+
             if not user:
                 return {
                     "success": False,
                     "message": "User not found"
                 }
-            
+
             # Get user's active account membership
             account_membership = await self._get_user_account_membership(user.id)
             if not account_membership:
@@ -216,24 +243,35 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "No active account membership"
                 }
-            
+
             account = account_membership.account
-            
+
             # Get workspace (optional)
             workspace = await self._get_account_workspace(account.id)
             if not workspace:
                 logger.info(f"No workspace found for account: {account.slug} - refreshing token without workspace")
-            
-            # Create new token with same data
+
+            # Get user roles and permissions for refreshed token
+            logger.info(f"Fetching roles/permissions for user {user.email} during token refresh")
+            roles_and_perms = await self._get_user_roles_and_permissions(
+                user_id=user.id,
+                account_id=account.id
+            )
+
+            # Create new token with same data including roles/permissions
             token_data = {
                 "sub": str(user.id),
                 "email": user.email,
                 "first_name": user.first_name,
                 "last_name": user.last_name,
                 "account_id": str(account.id),
-                "account_slug": account.slug
+                "account_slug": account.slug,
+                "roles": roles_and_perms["roles"],
+                "permissions": roles_and_perms["permissions"]
             }
-            
+
+            logger.info(f"Refreshed token for {user.email} includes roles: {roles_and_perms['roles'][:3]}..." if roles_and_perms['roles'] else f"Refreshed token for {user.email} has NO roles")
+
             # Add workspace info if available
             if workspace:
                 token_data["workspace_id"] = str(workspace.id)
@@ -241,37 +279,37 @@ class AuthService(BaseService):
             else:
                 token_data["workspace_id"] = None
                 token_data["workspace_slug"] = None
-            
+
             access_token = create_access_token(token_data)
-            
+
             return {
                 "success": True,
                 "access_token": access_token,
                 "expires_in": 3600  # 1 hour default
             }
-            
+
         except Exception as e:
             logger.error(f"Error refreshing token for user {user_id}: {str(e)}")
             return {
                 "success": False,
                 "message": "Failed to refresh token"
             }
-    
+
     async def refresh_token_with_validation(self, refresh_token: str) -> Dict[str, Any]:
         """
         Refresh access token using refresh token validation.
-        
+
         This method validates the refresh token and extracts user info from it,
         then generates a new access token.
-        
+
         Args:
             refresh_token: JWT refresh token to validate
-            
+
         Returns:
             Dictionary with success status and new access token
         """
         logger.info("Validating refresh token")
-        
+
         try:
             # Verify and decode the refresh token
             payload = verify_refresh_token(refresh_token)
@@ -281,7 +319,7 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "Invalid or expired refresh token"
                 }
-            
+
             # Extract user_id from the refresh token
             user_id_str = payload.get("sub")
             if not user_id_str:
@@ -290,7 +328,7 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "Invalid refresh token format"
                 }
-            
+
             try:
                 user_id = UUID(user_id_str)
             except (ValueError, TypeError):
@@ -299,19 +337,19 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "Invalid refresh token format"
                 }
-            
+
             # Get user from database
             stmt = select(User).where(User.id == user_id)
             result = await self.session.execute(stmt)
             user = result.scalar_one_or_none()
-            
+
             if not user:
                 logger.warning(f"User not found for refresh token: {user_id}")
                 return {
                     "success": False,
                     "message": "User not found"
                 }
-            
+
             # Get user's authentication context (validates status, account, workspace)
             auth_context = await self._get_user_auth_context(user)
             if not auth_context:
@@ -320,7 +358,7 @@ class AuthService(BaseService):
                     "success": False,
                     "message": "User account is not active or no valid account membership"
                 }
-            
+
             # Create new access token with user context
             token_data = {
                 "sub": str(auth_context["user"]["id"]),
@@ -330,7 +368,7 @@ class AuthService(BaseService):
                 "account_id": str(auth_context["account"]["id"]),
                 "account_slug": auth_context["account"]["slug"]
             }
-            
+
             # Add workspace info to token only if workspace exists
             if auth_context["workspace"]:
                 token_data["workspace_id"] = str(auth_context["workspace"]["id"])
@@ -338,17 +376,17 @@ class AuthService(BaseService):
             else:
                 token_data["workspace_id"] = None
                 token_data["workspace_slug"] = None
-            
+
             access_token = create_access_token(token_data)
-            
+
             logger.info(f"Token refreshed successfully for user: {user.email}")
-            
+
             return {
                 "success": True,
                 "access_token": access_token,
                 "expires_in": 3600  # 1 hour default
             }
-            
+
         except Exception as e:
             logger.error(f"Error validating refresh token: {str(e)}", exc_info=True)
             return {
@@ -359,25 +397,25 @@ class AuthService(BaseService):
     async def get_user_info(self, user_id: UUID) -> Dict[str, Any]:
         """
         Get comprehensive user information including accounts.
-        
+
         Args:
             user_id: User's UUID
-            
+
         Returns:
             Dictionary with user information and account memberships
         """
         logger.info(f"Getting user info for: {user_id}")
-        
+
         try:
             # Get account memberships with accounts
             stmt = select(AccountMembership).where(
                 AccountMembership.user_id == user_id,
                 AccountMembership.status == "active"
             ).options(selectinload(AccountMembership.account))
-            
+
             result = await self.session.execute(stmt)
             memberships = result.scalars().all()
-            
+
             accounts = []
             for membership in memberships:
                 accounts.append({
@@ -385,11 +423,11 @@ class AuthService(BaseService):
                     "name": membership.account.name,
                     "slug": membership.account.slug
                 })
-            
+
             return {
                 "accounts": accounts
             }
-            
+
         except Exception as e:
             logger.error(f"Error getting user info for {user_id}: {str(e)}")
             return {"accounts": []}
@@ -401,38 +439,96 @@ class AuthService(BaseService):
     ) -> Dict[str, Any]:
         """
         Logout user (for future token invalidation).
-        
+
         Args:
             user_id: User's UUID
             refresh_token: Optional refresh token to invalidate
-            
+
         Returns:
             Dictionary with success status
         """
         logger.info(f"Logout for user: {user_id}")
-        
+
         # For now, logout is client-side token removal
         # In the future, we could implement server-side token blacklisting
-        
+
         return {
             "success": True,
             "message": "Logged out successfully"
         }
 
+    async def _get_user_roles_and_permissions(
+        self,
+        user_id: UUID,
+        account_id: UUID
+    ) -> Dict[str, List[str]]:
+        """
+        Get user's roles and permissions for token inclusion.
+
+        Args:
+            user_id: User's UUID
+            account_id: Account's UUID
+
+        Returns:
+            Dictionary with roles and permissions lists
+        """
+        try:
+            from core_platform.repositories.core.user_role import UserRoleRepository
+
+            # Get user roles and permissions
+            user_role_repo = UserRoleRepository(self.session)
+
+            # Get roles
+            roles = await user_role_repo.get_user_roles(
+                user_id=user_id,
+                account_id=account_id,
+                include_inherited=True
+            )
+
+            # Get permissions
+            permissions = await user_role_repo.get_user_permissions(
+                user_id=user_id,
+                account_id=account_id
+            )
+
+            role_names = [role.slug for role in roles]
+            permission_keys = [perm.key for perm in permissions]
+
+            # Log at INFO level for better visibility
+            if role_names:
+                logger.info(f"User {user_id} has roles: {role_names}")
+            else:
+                logger.warning(f"User {user_id} has NO roles assigned for account {account_id}")
+
+            logger.debug(f"User {user_id} permissions: {permission_keys}")
+
+            return {
+                "roles": role_names,
+                "permissions": permission_keys
+            }
+
+        except Exception as e:
+            logger.error(f"Error fetching user roles/permissions for {user_id}: {e}")
+            # Return empty lists if error occurs - don't break authentication
+            return {
+                "roles": [],
+                "permissions": []
+            }
+
     # Private helper methods
-    
+
     async def _get_user_auth_context(
-        self, 
+        self,
         user: User,
         account_slug: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
         """
         Get complete authentication context for a user including account and workspace.
-        
+
         Args:
             user: User entity
             account_slug: Optional account slug to filter by
-            
+
         Returns:
             Dictionary with user, account, and workspace data or None if invalid
         """
@@ -440,20 +536,20 @@ class AuthService(BaseService):
         if user.status != "active":
             logger.warning(f"Inactive user: {user.email}")
             return None
-            
+
         # Get user's account membership
         account_membership = await self._get_user_account_membership(user.id, account_slug)
         if not account_membership:
             logger.warning(f"No active account membership for user: {user.email}")
             return None
-        
+
         account = account_membership.account
-        
+
         # Get workspace for the account (optional - user can login without workspace)
         workspace = await self._get_account_workspace(account.id)
         if not workspace:
             logger.info(f"No workspace found for account: {account.slug} - user can create one after login")
-        
+
         response = {
             "user": {
                 "id": user.id,
@@ -468,7 +564,7 @@ class AuthService(BaseService):
                 "status": account.status  # Include account status for setup detection
             }
         }
-        
+
         # Add workspace info if available
         if workspace:
             response["workspace"] = {
@@ -478,9 +574,9 @@ class AuthService(BaseService):
             }
         else:
             response["workspace"] = None
-            
+
         return response
-    
+
     async def _get_user_account_membership(
         self,
         user_id: UUID,
@@ -488,11 +584,11 @@ class AuthService(BaseService):
     ) -> Optional[AccountMembership]:
         """
         Get user's account membership, optionally filtered by account slug.
-        
+
         Args:
             user_id: User's UUID
             account_slug: Optional account slug filter
-            
+
         Returns:
             AccountMembership or None
         """
@@ -500,23 +596,23 @@ class AuthService(BaseService):
             AccountMembership.user_id == user_id,
             AccountMembership.status == "active"
         ).options(selectinload(AccountMembership.account))
-        
+
         # Filter by account slug if provided
         if account_slug:
             stmt = stmt.join(Account).where(Account.slug == account_slug)
-        
+
         result = await self.session.execute(stmt)
         membership = result.scalars().first()
-        
+
         return membership
-    
+
     async def _get_account_workspace(self, account_id: UUID) -> Optional[Workspace]:
         """
         Get default or any workspace for an account.
-        
+
         Args:
             account_id: Account UUID
-            
+
         Returns:
             Workspace or None
         """
@@ -527,7 +623,7 @@ class AuthService(BaseService):
         )
         result = await self.session.execute(stmt)
         workspace = result.scalar_one_or_none()
-        
+
         # If no default workspace, get any workspace for the account
         if not workspace:
             stmt = select(Workspace).where(
@@ -535,21 +631,21 @@ class AuthService(BaseService):
             ).limit(1)
             result = await self.session.execute(stmt)
             workspace = result.scalar_one_or_none()
-        
+
         return workspace
-    
+
     # ============= Clean Architecture Methods =============
-    
+
     async def authenticate_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Authenticate user and return access token (clean architecture method).
-        
+
         Args:
             data: Request data containing email, password, optional account_slug
-            
+
         Returns:
             ServiceResult containing authentication result with token and user data
         """
@@ -557,7 +653,7 @@ class AuthService(BaseService):
             email = data.get("email", "").strip()
             password = data.get("password", "")
             account_slug = data.get("account_slug")
-            
+
             if not email or not password:
                 return ServiceResult(
                     success=False,
@@ -565,9 +661,9 @@ class AuthService(BaseService):
                     message="Email and password are required",
                     errors=["Missing required fields"]
                 )
-            
+
             auth_result = await self.authenticate(email, password, account_slug)
-            
+
             if auth_result["success"]:
                 return ServiceResult(
                     success=True,
@@ -582,7 +678,7 @@ class AuthService(BaseService):
                     message=auth_result.get("message", "Authentication failed"),
                     errors=[auth_result.get("message", "Invalid credentials")]
                 )
-                
+
         except AuthenticationException as e:
             return ServiceResult(
                 success=False,
@@ -605,24 +701,24 @@ class AuthService(BaseService):
                 message="Authentication failed. Please try again.",
                 errors=["Internal server error"]
             )
-    
+
     async def refresh_token_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Refresh user access token (clean architecture method).
-        
+
         Args:
             data: Request data containing user_id and optional refresh_token
-            
+
         Returns:
             ServiceResult containing new access token
         """
         try:
             user_id_str = data.get("user_id")
             refresh_token = data.get("refresh_token")
-            
+
             if not user_id_str:
                 return ServiceResult(
                     success=False,
@@ -630,7 +726,7 @@ class AuthService(BaseService):
                     message="User ID is required",
                     errors=["Missing user_id"]
                 )
-            
+
             try:
                 user_id = UUID(user_id_str)
             except ValueError:
@@ -640,9 +736,9 @@ class AuthService(BaseService):
                     message="Invalid user ID format",
                     errors=["Invalid UUID format"]
                 )
-            
+
             token_result = await self.refresh_token(user_id, refresh_token)
-            
+
             if token_result["success"]:
                 return ServiceResult(
                     success=True,
@@ -657,7 +753,7 @@ class AuthService(BaseService):
                     message=token_result.get("message", "Failed to refresh token"),
                     errors=[token_result.get("message", "Token refresh failed")]
                 )
-                
+
         except Exception as e:
             logger.error(f"Unexpected error in refresh_token_clean: {e}", exc_info=True)
             return ServiceResult(
@@ -666,23 +762,23 @@ class AuthService(BaseService):
                 message="Failed to refresh token",
                 errors=["Internal server error"]
             )
-    
+
     async def get_user_info_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get comprehensive user information (clean architecture method).
-        
+
         Args:
             data: Request data containing user_id
-            
+
         Returns:
             ServiceResult containing user information and account memberships
         """
         try:
             user_id_str = data.get("user_id")
-            
+
             if not user_id_str:
                 return ServiceResult(
                     success=False,
@@ -690,7 +786,7 @@ class AuthService(BaseService):
                     message="User ID is required",
                     errors=["Missing user_id"]
                 )
-            
+
             try:
                 user_id = UUID(user_id_str)
             except ValueError:
@@ -700,16 +796,16 @@ class AuthService(BaseService):
                     message="Invalid user ID format",
                     errors=["Invalid UUID format"]
                 )
-            
+
             user_info = await self.get_user_info(user_id)
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message="User information retrieved successfully",
                 data=user_info
             )
-            
+
         except ResourceNotFoundException as e:
             return ServiceResult(
                 success=False,
@@ -725,24 +821,24 @@ class AuthService(BaseService):
                 message="Failed to retrieve user information",
                 errors=["Internal server error"]
             )
-    
+
     async def logout_clean(
         self,
         data: Dict[str, Any]
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Logout user (clean architecture method).
-        
+
         Args:
             data: Request data containing user_id and optional refresh_token
-            
+
         Returns:
             ServiceResult containing logout status
         """
         try:
             user_id_str = data.get("user_id")
             refresh_token = data.get("refresh_token")
-            
+
             if not user_id_str:
                 return ServiceResult(
                     success=False,
@@ -750,7 +846,7 @@ class AuthService(BaseService):
                     message="User ID is required",
                     errors=["Missing user_id"]
                 )
-            
+
             try:
                 user_id = UUID(user_id_str)
             except ValueError:
@@ -760,16 +856,16 @@ class AuthService(BaseService):
                     message="Invalid user ID format",
                     errors=["Invalid UUID format"]
                 )
-            
+
             logout_result = await self.logout(user_id, refresh_token)
-            
+
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message=logout_result.get("message", "Logged out successfully"),
                 data=logout_result
             )
-            
+
         except Exception as e:
             logger.error(f"Unexpected error in logout_clean: {e}", exc_info=True)
             return ServiceResult(

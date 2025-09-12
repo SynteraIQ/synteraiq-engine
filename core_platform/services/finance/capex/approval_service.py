@@ -6,7 +6,7 @@ Follows layered architecture: Service orchestrates repositories.
 """
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 import logging
 
@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 AMOUNT_CONVERSION_FACTOR = 100000  # Convert Lacs to actual amount
 CEO_APPROVAL_THRESHOLD = 2000000   # Amount requiring CEO approval (20 Lacs)
 DEFAULT_APPROVAL_LIMIT = 50        # Default limit for approval queries
+DEFAULT_SLA_HOURS = 72             # Default SLA in hours (3 days)
 
 
 class ApprovalService:
@@ -227,7 +228,7 @@ class ApprovalService:
                     "step_run_id": workflow_info.get("step_run_id"),
                     "next_approver": workflow_info.get("next_approver"),
                     "proposal_entity": proposal,  # Pass the entity for mapper to use ProposalMapper
-                    "tat_metrics": None  # TODO: Calculate TAT metrics
+                    "tat_metrics": self._calculate_tat_metrics(proposal)
                 }
                 formatted_approvals.append(approval_data)
             
@@ -1678,21 +1679,76 @@ class ApprovalService:
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
             
-            # TODO: Implement actual escalation in workflow service
-            # For now, log the escalation
-            logger.info(f"Escalating approval for proposal {proposal_id} to {escalate_to_role}")
+            # Implement escalation logic through workflow service
+            # First, get the current workflow run
+            workflow_run = None
+            if proposal.workflow_run_id:
+                workflow_run = await self.workflow_query.get_workflow_run(proposal.workflow_run_id)
+            
+            if not workflow_run:
+                return ServiceResult.error_result(
+                    message="No active workflow found for this proposal",
+                    errors=["NO_ACTIVE_WORKFLOW"]
+                )
+            
+            # Create escalation notification
+            escalation_data = {
+                "proposal_id": str(proposal_id),
+                "escalated_by": str(user_id),
+                "escalated_to_role": escalate_to_role,
+                "escalated_at": datetime.now(timezone.utc),
+                "reason": reason,
+                "urgent": urgent,
+                "original_approver": workflow_run.get("current_approver"),
+                "workflow_step": workflow_run.get("current_step_name")
+            }
+            
+            # Try to reassign the workflow step to the escalated role
+            try:
+                # Get users with the escalated role
+                role_service = UserRoleService(self.session)
+                users_with_role = await role_service.get_users_by_role_name(
+                    role_name=escalate_to_role,
+                    workspace_id=proposal.workspace_id
+                )
+                
+                if users_with_role:
+                    # Assign to the first available user with the role
+                    new_approver_id = users_with_role[0].id
+                    
+                    # Update workflow step assignment
+                    if workflow_run.get("current_step_run_id"):
+                        await self.workflow_execution.reassign_step(
+                            step_run_id=workflow_run["current_step_run_id"],
+                            new_assignee_id=new_approver_id,
+                            reason=f"Escalation: {reason}"
+                        )
+                        
+                    escalation_data["new_approver_id"] = str(new_approver_id)
+                    escalation_data["status"] = "escalated_and_reassigned"
+                else:
+                    escalation_data["status"] = "escalated_pending_assignment"
+                    logger.warning(f"No users found with role {escalate_to_role} for escalation")
+                    
+            except Exception as reassign_error:
+                logger.warning(f"Could not reassign workflow step during escalation: {reassign_error}")
+                escalation_data["status"] = "escalated_notification_only"
+            
+            # Log the escalation for audit trail
+            logger.info(
+                f"Approval escalated for proposal {proposal_id}",
+                extra={
+                    "proposal_id": str(proposal_id),
+                    "escalated_by": str(user_id),
+                    "escalated_to": escalate_to_role,
+                    "urgent": urgent,
+                    "operation": "escalate_approval"
+                }
+            )
             
             return ServiceResult.success_result(
                 message="Approval escalated successfully",
-                data={
-                    "proposal_id": str(proposal_id),
-                    "escalated_by": str(user_id),
-                    "escalated_to_role": escalate_to_role,
-                    "escalated_at": datetime.now().isoformat(),
-                    "reason": reason,
-                    "urgent": urgent,
-                    "status": "escalated"
-                }
+                data=escalation_data
             )
         except Exception as e:
             logger.error(f"Error escalating approval: {e}", exc_info=True)
@@ -1700,6 +1756,74 @@ class ApprovalService:
                 message="Failed to escalate approval",
                 errors=[str(e)]
             )
+
+    def _calculate_tat_metrics(self, proposal) -> Optional[Dict[str, Any]]:
+        """
+        Calculate Turn Around Time (TAT) metrics for a proposal.
+        
+        Args:
+            proposal: CapEx proposal entity
+            
+        Returns:
+            Dictionary with TAT metrics or None
+        """
+        try:
+            if not proposal:
+                return None
+                
+            now = datetime.now(timezone.utc)
+            metrics = {}
+            
+            # Calculate time since creation
+            if hasattr(proposal, 'created_at') and proposal.created_at:
+                created_at = proposal.created_at
+                if created_at.tzinfo is None:
+                    created_at = created_at.replace(tzinfo=timezone.utc)
+                time_since_creation = now - created_at
+                metrics['days_since_creation'] = time_since_creation.days
+                metrics['hours_since_creation'] = int(time_since_creation.total_seconds() / 3600)
+            
+            # Calculate time since submission
+            if hasattr(proposal, 'submitted_at') and proposal.submitted_at:
+                submitted_at = proposal.submitted_at
+                if submitted_at.tzinfo is None:
+                    submitted_at = submitted_at.replace(tzinfo=timezone.utc)
+                time_since_submission = now - submitted_at
+                metrics['days_since_submission'] = time_since_submission.days
+                metrics['hours_since_submission'] = int(time_since_submission.total_seconds() / 3600)
+                
+                # Calculate SLA status (default 72 hours)
+                sla_hours = getattr(proposal, 'sla_hours', DEFAULT_SLA_HOURS)
+                hours_remaining = sla_hours - metrics['hours_since_submission']
+                metrics['sla_hours'] = sla_hours
+                metrics['sla_hours_remaining'] = max(0, hours_remaining)
+                metrics['sla_status'] = 'on_time' if hours_remaining > 0 else 'overdue'
+                
+                # SLA percentage
+                if sla_hours > 0:
+                    metrics['sla_percentage'] = min(100, int((metrics['hours_since_submission'] / sla_hours) * 100))
+                else:
+                    metrics['sla_percentage'] = 100
+            
+            # Add estimated completion time based on historical average (placeholder)
+            # In production, this would query historical data
+            metrics['estimated_hours_to_complete'] = 48  # Default estimate
+            
+            # Add urgency level
+            if metrics.get('sla_hours_remaining', float('inf')) <= 0:
+                metrics['urgency'] = 'critical'
+            elif metrics.get('sla_hours_remaining', float('inf')) <= 12:
+                metrics['urgency'] = 'high'
+            elif metrics.get('sla_hours_remaining', float('inf')) <= 24:
+                metrics['urgency'] = 'medium'
+            else:
+                metrics['urgency'] = 'low'
+            
+            return metrics
+            
+        except Exception as e:
+            logger.warning(f"Error calculating TAT metrics: {e}")
+            return None
 
     async def get_approval_metadata(
         self,

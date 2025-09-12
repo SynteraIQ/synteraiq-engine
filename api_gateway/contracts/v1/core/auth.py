@@ -3,7 +3,7 @@ Authentication MVP contracts - Phase 1 only.
 """
 
 from __future__ import annotations
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
@@ -15,7 +15,7 @@ from ..base import BaseRequest, BaseResponse
 class LoginRequest(BaseRequest):
     """Simple login request."""
     email: str = Field(..., description="User email address")
-    
+
     @field_validator('email')
     @classmethod
     def validate_email(cls, v: str) -> str:
@@ -28,20 +28,39 @@ class LoginRequest(BaseRequest):
     account_slug: Optional[str] = None  # For multi-tenant
 
 
-class LoginResponse(BaseResponse):
-    """Login response with tokens."""
-    access_token: str
-    token_type: str = "bearer"
-    user_id: str
+class UserInfo(BaseModel):
+    """User information in responses."""
+    id: str
     email: str
     first_name: Optional[str] = None
     last_name: Optional[str] = None
-    account_id: str
-    account_slug: str
-    account_name: Optional[str] = None
-    workspace_id: str  # Mandatory - every user must have a workspace
-    workspace_slug: str  # Mandatory - for workspace-scoped operations
-    workspace_name: Optional[str] = None
+    roles: List[str] = []
+    permissions: List[str] = []
+
+
+class AccountInfo(BaseModel):
+    """Account information in responses."""
+    id: str
+    slug: str
+    name: Optional[str] = None
+    status: Optional[str] = None
+
+
+class WorkspaceInfo(BaseModel):
+    """Workspace information in responses."""
+    id: str
+    slug: str
+    name: Optional[str] = None
+
+
+class LoginResponse(BaseResponse):
+    """Login response with tokens and structured user/account/workspace info."""
+    access_token: str
+    refresh_token: Optional[str] = None
+    token_type: str = "bearer"
+    user: UserInfo
+    account: AccountInfo
+    workspace: Optional[WorkspaceInfo] = None
 
 
 class RefreshTokenRequest(BaseRequest):
@@ -74,7 +93,7 @@ class TokenResponse(BaseResponse):
 class PasswordResetRequest(BaseRequest):
     """Request password reset with email."""
     email: str = Field(..., description="Email address to send reset link")
-    
+
     @field_validator('email')
     @classmethod
     def validate_email(cls, v: str) -> str:
@@ -95,7 +114,7 @@ class PasswordResetConfirmRequest(BaseRequest):
     """Confirm password reset with token and new password."""
     token: str = Field(..., description="Password reset token from email")
     new_password: str = Field(..., min_length=8, description="New password (minimum 8 characters)")
-    
+
     @field_validator('new_password')
     @classmethod
     def validate_password(cls, v: str) -> str:
@@ -115,7 +134,7 @@ class DirectPasswordResetRequest(BaseRequest):
     """Direct password reset with email and new password."""
     email: str = Field(..., description="Email address of account to reset")
     new_password: str = Field(..., min_length=8, description="New password (minimum 8 characters)")
-    
+
     @field_validator('email')
     @classmethod
     def validate_email(cls, v: str) -> str:
@@ -124,7 +143,7 @@ class DirectPasswordResetRequest(BaseRequest):
         if not re.match(email_regex, v):
             raise ValueError('Invalid email format')
         return v.lower()
-    
+
     @field_validator('new_password')
     @classmethod
     def validate_password(cls, v: str) -> str:
@@ -138,3 +157,16 @@ class DirectPasswordResetResponse(BaseResponse):
     """Direct password reset response."""
     message: str = "Password has been reset successfully"
     reset_successful: bool = True
+
+
+class UserInfoResponse(BaseResponse):
+    """User info response for /me endpoint."""
+    id: str
+    email: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    account: Optional[AccountInfo] = None
+    current_workspace_id: Optional[str] = None  # Current workspace in JWT context
+    default_workspace_id: Optional[str] = None  # User's default workspace
+    roles: List[str] = []
+    permissions: List[str] = []

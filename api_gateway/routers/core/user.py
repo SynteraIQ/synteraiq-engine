@@ -83,7 +83,7 @@ async def get_current_user_profile(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "USER_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
+    )
     
     return handler.success_response(
         data=UserMapper.to_profile_dict(service_result.data["user"]),
@@ -108,13 +108,13 @@ async def update_current_user_profile(
     update_data = request_data.model_dump(exclude_none=True)
     
     # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="update_user_profile",
-            user_id=current_user.id,
-            **update_data
-        )
+    # Session already manages transaction via dependency
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="update_user_profile",
+        user_id=current_user.id,
+        **update_data
+    )
     
     return handler.success_response(
         data=UserMapper.to_profile_dict(result),
@@ -169,7 +169,7 @@ async def list_users(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
             status_code=500
-        )
+    )
     
     # Transform items using mapper
     items = []
@@ -243,16 +243,16 @@ async def create_user(
     handler = ServiceHandler(session, current_user)
     
     # Convert Pydantic model to dict and add account context
-    user_data = request_data.model_dump()
+    user_data = request_data.model_dump(exclude_none=True)
     user_data["account_id"] = current_user.account_id
+    user_data["created_by"] = current_user.id
     
-    # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="create_user",
-            **user_data
-        )
+    # Execute service (session already manages transaction)
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="create_user_simple",
+        **user_data
+    )
     
     return handler.success_response(
         data=transform_user_entity_to_response(result),
@@ -278,15 +278,14 @@ async def update_user(
     # Convert Pydantic model to dict
     update_data = request_data.model_dump(exclude_none=True)
     
-    # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="update_user",
-            user_id=user_id,
-            account_id=current_user.account_id,
-            **update_data
-        )
+    # Execute service (session already manages transaction)
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="update_user",
+        user_id=user_id,
+        account_id=current_user.account_id,
+        **update_data
+    )
     
     if not result:
         handler.not_found("User", user_id)
@@ -312,13 +311,13 @@ async def delete_user(
     handler = ServiceHandler(session, current_user)
     
     # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="delete_user",
-            user_id=user_id,
-            account_id=current_user.account_id
-        )
+    # Session already manages transaction via dependency
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="delete_user",
+        user_id=user_id,
+        account_id=current_user.account_id
+    )
     
     if not result:
         handler.not_found("User", user_id)
@@ -347,14 +346,14 @@ async def change_user_password(
     password_data = request_data.model_dump()
     
     # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="change_user_password",
-            user_id=user_id,
-            account_id=current_user.account_id,
-            **password_data
-        )
+    # Session already manages transaction via dependency
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="change_user_password",
+        user_id=user_id,
+        account_id=current_user.account_id,
+        **password_data
+    )
     
     if not result:
         handler.not_found("User", user_id)
@@ -381,13 +380,13 @@ async def change_own_password(
     password_data = request_data.model_dump()
     
     # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="change_own_password",
-            user_id=current_user.id,
-            **password_data
-        )
+    # Session already manages transaction via dependency
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="change_own_password",
+        user_id=current_user.id,
+        **password_data
+    )
     
     return handler.success_response(
         message="Password changed successfully"
@@ -447,14 +446,14 @@ async def assign_user_roles(
     roles_data = request_data.model_dump()
     
     # Execute with transaction
-    async with session.begin():
-        result = await handler.execute_service(
-            service_class=UserService,
-            method_name="assign_user_roles",
-            user_id=user_id,
-            account_id=current_user.account_id,
-            **roles_data
-        )
+    # Session already manages transaction via dependency
+    result = await handler.execute_service(
+        service_class=UserService,
+        method_name="assign_user_roles",
+        user_id=user_id,
+        account_id=current_user.account_id,
+        **roles_data
+    )
     
     if not result:
         handler.not_found("User", user_id)

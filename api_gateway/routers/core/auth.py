@@ -65,13 +65,13 @@ async def login(
 ) -> Dict[str, Any]:
     """
     User login endpoint.
-    
+
     Authenticates user and returns JWT token with account/workspace info.
     """
     try:
         # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        
+
         # Validate request
         is_valid, validated_data, error_msg = AuthValidator.validate_login(request_dict)
         if not is_valid:
@@ -82,15 +82,15 @@ async def login(
                     "code": "VALIDATION_ERROR"
                 }
             )
-        
+
         logger.info(
             f"Login attempt for: {validated_data['email']}",
             extra={"request_id": request_id, "ip": client_ip}
         )
-        
+
         # Create service with session
         auth_service = AuthService(session)
-        
+
         # Authenticate through service (pass session for @transactional)
         auth_result = await auth_service.authenticate(
             session=session,
@@ -98,10 +98,10 @@ async def login(
             password=validated_data["password"],
             account_slug=validated_data.get("account_slug")
         )
-        
+
         if not auth_result["success"]:
             logger.warning(f"Login failed for: {validated_data['email']}")
-            
+
             # Audit failed login attempt
             audit_logger.log_authentication(
                 success=False,
@@ -110,7 +110,7 @@ async def login(
                 user_agent=user_agent,
                 error=auth_result.get("message", "Invalid credentials")
             )
-            
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
@@ -118,9 +118,9 @@ async def login(
                     "code": "AUTH_FAILED"
                 }
             )
-        
+
         logger.info(f"Login successful for: {validated_data['email']}")
-        
+
         # Audit successful login
         audit_logger.log(
             action=AuditAction.AUTH_LOGIN,
@@ -134,16 +134,17 @@ async def login(
                 "account_slug": auth_result["account"].get("slug")
             }
         )
-        
+
         # Transform to response using mapper
         return AuthMapper.to_login_response(
             access_token=auth_result["access_token"],
             refresh_token=auth_result.get("refresh_token", ""),
             user_data=auth_result["user"],
             account_data=auth_result["account"],
-            workspace_data=auth_result["workspace"]
+            workspace_data=auth_result["workspace"],
+            account_status=auth_result.get("account_status")
         )
-        
+
     except HTTPException:
         raise
     except AuthenticationException as e:
@@ -173,13 +174,13 @@ async def refresh_token(
 ) -> Dict[str, Any]:
     """
     Refresh access token using a refresh token.
-    
+
     Does not require authentication - only a valid refresh token.
     """
     try:
         # Convert Pydantic model to dict for validator
         request_dict = request_body.model_dump()
-        
+
         # Validate request
         is_valid, validated_data, error_msg = AuthValidator.validate_refresh_token(request_dict)
         if not is_valid:
@@ -190,7 +191,7 @@ async def refresh_token(
                     "code": "VALIDATION_ERROR"
                 }
             )
-        
+
         refresh_token_value = validated_data.get("refresh_token")
         if not refresh_token_value:
             raise HTTPException(
@@ -200,17 +201,17 @@ async def refresh_token(
                     "code": "MISSING_REFRESH_TOKEN"
                 }
             )
-        
+
         logger.info("Processing refresh token request")
-        
+
         # Create service with session
         auth_service = AuthService(session)
-        
+
         # Refresh token through service - let service validate and extract user info
         refresh_result = await auth_service.refresh_token_with_validation(
             refresh_token=refresh_token_value
         )
-        
+
         if not refresh_result["success"]:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -219,13 +220,13 @@ async def refresh_token(
                     "code": "REFRESH_FAILED"
                 }
             )
-        
+
         # Transform to response using mapper
         return AuthMapper.to_refresh_response(
             access_token=refresh_result["access_token"],
             expires_in=refresh_result.get("expires_in", 3600)
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -246,47 +247,18 @@ async def get_current_user_info(
 ) -> Dict[str, Any]:
     """
     Get current user information.
-    
+
     Returns user profile and account memberships.
     """
     handler = ServiceHandler(session, current_user)
-    
+
     # Get user info through service
     user_info = await handler.execute_service(
         service_class=AuthService,
         method_name="get_user_info",
         user_id=current_user.id
     )
-    
-    # Get account info
-    from core_platform.services.core.account_service import AccountService
-    account_service = AccountService(session)
-    account = await account_service.get_account(account_id=current_user.account_id)
-    account_info = {
-        "slug": account.slug if account else "",
-        "status": account.status if account else ""
-    }
-    
-    # Get user's default workspace
-    default_workspace_id = await get_user_default_workspace(current_user, session)
-    
-    # Get user's roles and permissions
-    from core_platform.services.core.user_role_service import UserRoleService
-    user_role_service = UserRoleService(session)
-    roles_result = await user_role_service.get_user_roles(
-        user_id=current_user.id,
-        account_id=current_user.account_id
-    )
-    
-    # Extract role names
-    roles = []
-    if roles_result.success and roles_result.data:
-        roles_list = roles_result.data.get("roles", [])
-        for role_data in roles_list:
-            role_name = role_data.get("role_name")
-            if role_name:
-                roles.append(role_name)
-    
+
     # Use mapper for transformation
     response_data = AuthMapper.to_user_info_response(
         current_user=current_user,
@@ -295,7 +267,7 @@ async def get_current_user_info(
         roles=roles,
         account_info=account_info
     )
-    
+
     return handler.success_response(
         data=response_data,
         message="User information retrieved successfully"
@@ -310,33 +282,33 @@ async def logout(
 ) -> Dict[str, Any]:
     """
     Logout endpoint.
-    
+
     Invalidates tokens and logs the logout event.
     """
     try:
         logger.info(f"Logout for user: {current_user.email}")
-        
+
         # Validate request if refresh token provided
         validated_data = {}
         if request_body:
             is_valid, validated_data, error_msg = AuthValidator.validate_logout(request_body)
             if not is_valid:
                 logger.warning(f"Logout validation error: {error_msg}")
-        
+
         # Create service with session
         auth_service = AuthService(session)
-        
+
         # Logout through service
         logout_result = await auth_service.logout(
             user_id=current_user.id,
             refresh_token=validated_data.get("refresh_token")
         )
-        
+
         # Transform to response using mapper
         return AuthMapper.to_logout_response(
             logged_out=logout_result.get("success", True)
         )
-        
+
     except Exception as e:
         logger.error(f"Error during logout: {str(e)}", exc_info=True)
         # Logout should always succeed from user perspective
@@ -363,7 +335,7 @@ async def request_password_reset(
 ) -> Dict[str, Any]:
     """
     Request password reset for a user email.
-    
+
     This endpoint:
     1. Always returns success (to prevent email enumeration)
     2. Sends reset email if user exists
@@ -373,16 +345,16 @@ async def request_password_reset(
     try:
         # Get email from validated request
         email = request_body.email
-        
+
         logger.info(
             f"Password reset requested",
             extra={"email": email, "request_id": request_id, "ip": client_ip}
         )
-        
+
         # Create UserService and process request
         user_service = UserService(session)
         result = await user_service.request_password_reset(email)
-        
+
         # Log the request for security monitoring
         audit_logger.log(
             action=AuditAction.AUTH_PASSWORD_RESET_REQUEST,
@@ -392,13 +364,13 @@ async def request_password_reset(
             request_id=request_id,
             details={"email": email}
         )
-        
+
         return {
             "success": True,
             "message": result["message"],
             "request_id": request_id
         }
-        
+
     except Exception as e:
         logger.error(f"Error processing password reset request: {str(e)}", exc_info=True)
         # Return success even on error to prevent information disclosure
@@ -427,7 +399,7 @@ async def confirm_password_reset(
 ) -> Dict[str, Any]:
     """
     Confirm password reset with token and new password.
-    
+
     This endpoint:
     1. Validates the reset token
     2. Checks token expiration
@@ -438,16 +410,16 @@ async def confirm_password_reset(
         # Get data from validated request
         token = request_body.token
         new_password = request_body.new_password
-        
+
         logger.info(
             f"Password reset confirmation attempt",
             extra={"token_prefix": token[:8], "request_id": request_id, "ip": client_ip}
         )
-        
+
         # Create UserService and process confirmation
         user_service = UserService(session)
         result = await user_service.confirm_password_reset(token, new_password)
-        
+
         if result["success"]:
             # Log successful password reset
             audit_logger.log(
@@ -458,7 +430,7 @@ async def confirm_password_reset(
                 request_id=request_id,
                 details={"token_used": True}
             )
-            
+
             return {
                 "success": True,
                 "message": result["message"],
@@ -466,10 +438,10 @@ async def confirm_password_reset(
             }
         else:
             raise ValidationException("Password reset failed")
-            
+
     except ValidationException as e:
         logger.warning(f"Password reset validation error: {str(e)}")
-        
+
         # Log failed attempt
         audit_logger.log(
             action=AuditAction.AUTH_PASSWORD_RESET_FAILURE,
@@ -479,7 +451,7 @@ async def confirm_password_reset(
             request_id=request_id,
             details={"error": str(e)}
         )
-        
+
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -489,7 +461,7 @@ async def confirm_password_reset(
         )
     except Exception as e:
         logger.error(f"Error confirming password reset: {str(e)}", exc_info=True)
-        
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
@@ -520,7 +492,7 @@ async def direct_password_reset(
 ) -> Dict[str, Any]:
     """
     Direct password reset endpoint for development/testing.
-    
+
     This endpoint:
     1. Takes email and new password directly
     2. Updates password immediately without email verification
@@ -531,16 +503,16 @@ async def direct_password_reset(
         # Get data from validated request
         email = request_body.email
         new_password = request_body.new_password
-        
+
         logger.info(
             f"Direct password reset attempt",
             extra={"email": email, "request_id": request_id, "ip": client_ip}
         )
-        
+
         # Create UserService and process reset
         user_service = UserService(session)
         result = await user_service.direct_password_reset(email, new_password)
-        
+
         if result["success"]:
             # Log successful password reset
             audit_logger.log(
@@ -551,14 +523,14 @@ async def direct_password_reset(
                 request_id=request_id,
                 details={"method": "direct_password_reset", "email": email, "success": True}
             )
-            
+
             return {
                 "success": True,
                 "message": result["message"],
                 "login_required": True
             }
         else:
-            # Log failed attempt  
+            # Log failed attempt
             audit_logger.log(
                 action=AuditAction.AUTH_FAILED,  # Use existing auth failed action
                 user_id=None,
@@ -567,7 +539,7 @@ async def direct_password_reset(
                 request_id=request_id,
                 details={"method": "direct_password_reset", "email": email, "error": result["message"]}
             )
-            
+
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -575,12 +547,12 @@ async def direct_password_reset(
                     "code": "RESET_FAILED"
                 }
             )
-            
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error in direct password reset: {str(e)}", exc_info=True)
-        
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
