@@ -31,7 +31,7 @@ async def get_department_budgets(
     Returns:
         List of departments with their budget allocations, usage, and availability.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     # Initialize budget service
     budget_service = BudgetService(session)
@@ -81,7 +81,7 @@ async def get_department_budget(
     Returns:
         Detailed department budget including cost center breakdown.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     # Initialize budget service
     budget_service = BudgetService(session)

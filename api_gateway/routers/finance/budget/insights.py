@@ -28,7 +28,7 @@ router = APIRouter()
 
 @router.get("/insights/summary", summary="Get budget summary insights")
 async def get_budget_summary_insights(
-    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)", regex="^\d{4}-\d{4}$"),
+    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)", pattern="^\d{4}-\d{4}$"),
     workspace_id: Optional[UUID] = Query(None, description="Workspace ID"),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -43,7 +43,7 @@ async def get_budget_summary_insights(
     """
     try:
         logger.info(f"User {current_user.email} requesting budget insights for FY {fiscal_year}")
-        handler = ServiceHandler()
+        handler = ServiceHandler(session, current_user)
         
         # Get fiscal year
         from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
@@ -161,7 +161,7 @@ async def get_department_insights(
     
     Returns departments ranked by utilization and spending.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
     fiscal_service = FiscalYearService(session)
@@ -216,7 +216,7 @@ async def get_budget_trends(
     """
     Get simple month-over-month budget trends.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     end_date = datetime.utcnow()
     start_date = end_date - timedelta(days=months * 30)
@@ -297,7 +297,7 @@ async def get_budget_alerts(
     """
     Get simple rule-based budget alerts.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     alerts = []
     
     # Check overall utilization

@@ -42,7 +42,6 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     
     # Fiscal Period
     fiscal_year: Mapped[str] = mapped_column(String(20), nullable=False)  # e.g., "2024-2025"
-    fiscal_quarter: Mapped[Optional[str]] = mapped_column(String(10))  # e.g., "Q1", "Q2"
     
     # Budget Classification
     budget_type: Mapped[str] = mapped_column(String(20), default="capex")  # capex, opex

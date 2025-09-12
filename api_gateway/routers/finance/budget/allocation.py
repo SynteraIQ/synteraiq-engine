@@ -52,7 +52,7 @@ async def create_budget_allocation(
     This establishes budget limits for specific departments and categories
     within a fiscal year.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     budget_service = BudgetService(session)
     
     # Ensure we have a workspace_id
@@ -96,7 +96,7 @@ async def update_budget_allocation(
     Can modify total budget, description, or lock status.
     Locked budgets cannot be modified.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     budget_service = BudgetService(session)
     
     result = await budget_service.update_budget_allocation(
@@ -131,7 +131,7 @@ async def check_budget_availability(
     
     Returns availability status and remaining budget information.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     budget_service = BudgetService(session)
     
     # Ensure we have a workspace_id
@@ -170,7 +170,7 @@ async def allocate_budget(
     - uncommit: Release previously committed budget
     - unspend: Reverse spending (for corrections)
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     budget_service = BudgetService(session)
     
     # Ensure we have a workspace_id
@@ -208,7 +208,7 @@ async def list_budget_allocations(
     
     Returns all budget allocations with current utilization status.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     budget_service = BudgetService(session)
     
     # Get allocations using the repository directly
@@ -254,7 +254,7 @@ async def get_budget_allocation(
     """
     Get detailed information about a specific budget allocation.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
     
@@ -295,7 +295,7 @@ async def delete_budget_allocation(
     
     Cannot delete allocations with committed or spent budget.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
     

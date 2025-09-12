@@ -33,7 +33,7 @@ async def get_currency_settings(
         Currency settings including default currency, supported currencies,
         and exchange rates.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     # Initialize currency service
     currency_service = CurrencyService(session)
@@ -75,7 +75,7 @@ async def get_fiscal_year_settings(
         Fiscal year settings including current fiscal year,
         configuration, and list of available fiscal years.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
     

@@ -24,9 +24,9 @@ router = APIRouter()
 
 @router.get("/overview", summary="Get budget overview")
 async def get_budget_overview(
-    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)", regex="^\d{4}-\d{4}$"),
+    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)", pattern="^\d{4}-\d{4}$"),
     department: Optional[str] = Query(None, description="Filter by department", max_length=100),
-    budget_type: Optional[str] = Query(None, description="capex | opex | all", regex="^(capex|opex|all)$"),
+    budget_type: Optional[str] = Query(None, description="capex | opex | all", pattern="^(capex|opex|all)$"),
     workspace_id: Optional[UUID] = Query(None, description="Workspace context"),
     project_id: Optional[UUID] = Query(None, description="Project-specific budget"),
     cost_center: Optional[str] = Query(None, description="Cost center code", max_length=50),
@@ -55,7 +55,7 @@ async def get_budget_overview(
                 }
             )
         
-        handler = ServiceHandler()
+        handler = ServiceHandler(session, current_user)
         
         # Initialize budget service
         budget_service = BudgetService(session)
@@ -74,7 +74,11 @@ async def get_budget_overview(
         
         if not result.success:
             logger.warning(f"Failed to get budget overview: {result.message}")
-            return handler.handle_service_result(result)
+            handler.error_response(
+                message=result.message or "Failed to retrieve budget overview",
+                code=result.status.value if result.status else "SERVICE_ERROR",
+                status_code=500
+            )
             
         # Transform data with display formatting using BudgetMapper
         formatted_data = BudgetMapper.to_overview_response(result.data)

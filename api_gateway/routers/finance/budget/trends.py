@@ -34,7 +34,7 @@ async def get_budget_trends(
         Budget trends data including utilization over time,
         spending patterns, and forecasts.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     # Initialize budget service
     budget_service = BudgetService(session)
@@ -68,7 +68,7 @@ async def get_budget_forecast(
     Returns:
         Predicted budget utilization and recommendations.
     """
-    handler = ServiceHandler()
+    handler = ServiceHandler(session, current_user)
     
     # Initialize budget service
     budget_service = BudgetService(session)
