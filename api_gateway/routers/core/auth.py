@@ -96,7 +96,7 @@ async def login(
             session=session,
             email=validated_data["email"],
             password=validated_data["password"],
-            account_slug=validated_data.get("account_slug")
+            account_slug=None  # Multi-tenant login not supported in simplified login
         )
 
         if not auth_result["success"]:
