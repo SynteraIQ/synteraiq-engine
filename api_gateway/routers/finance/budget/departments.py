@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.database import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
-from api_gateway.utils.response_handler import ServiceHandler
+from api_gateway.dependencies.service_handler import ServiceHandler
 
 router = APIRouter()
 
@@ -34,6 +34,13 @@ async def get_department_budgets(
     
     # Initialize budget service
     budget_service = BudgetService(session)
+    
+    # Ensure we have a workspace_id
+    if not current_user.workspace_id:
+        return handler.error_response(
+            message="Workspace ID is required",
+            status_code=400
+        )
     
     # Get department budgets
     result = await budget_service.get_department_budgets(

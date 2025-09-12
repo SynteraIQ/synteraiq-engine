@@ -117,7 +117,12 @@ class AuthMapper:
             current_user: CurrentUser object
             user_info: User info from service
             default_workspace_id: User's default workspace ID
+            roles: Optional list of roles
+            account_info: Optional account information dictionary
             
+        Returns:
+            Dictionary with user info response data
+        """
         return {
             "id": str(current_user.id),
             "email": current_user.email,
@@ -144,7 +149,7 @@ class AuthMapper:
 
         Args:
             access_token: JWT access token
-            token_type: Type[Any]of token (default: bearer)
+            token_type: Type of token (default: bearer)
 
         Returns:
             Dictionary with token response data

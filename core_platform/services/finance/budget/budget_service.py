@@ -16,7 +16,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import SQLAlchemyError
 
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.entities.finance.capex.proposal import CapExProposal
+from core_platform.entities.finance.capex.capex_proposal import CapExProposal
 from core_platform.entities.core.department import Department
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
@@ -555,7 +555,7 @@ class BudgetService:
             ), None)
             
             if duplicate:
-                return ServiceResult.error(
+                return ServiceResult.error_result(
                     "Budget allocation already exists for this department and category"
                 )
             
@@ -586,7 +586,7 @@ class BudgetService:
             
         except Exception as e:
             await self.session.rollback()
-            return ServiceResult.error(f"Failed to create budget allocation: {str(e)}")
+            return ServiceResult.error_result(f"Failed to create budget allocation: {str(e)}")
     
     async def update_budget_allocation(
         self,
@@ -603,15 +603,15 @@ class BudgetService:
             allocation = await self._budget_repo.get_by_id(allocation_id)
             
             if not allocation or allocation.account_id != account_id:
-                return ServiceResult.not_found("Budget allocation not found")
+                return ServiceResult.not_found_result("Budget allocation not found")
             
             if allocation.is_locked and is_locked is not False:
-                return ServiceResult.error("Cannot modify locked budget allocation")
+                return ServiceResult.error_result("Cannot modify locked budget allocation")
             
             # Update fields
             if total_budget is not None:
                 if total_budget < allocation.committed_amount:
-                    return ServiceResult.error(
+                    return ServiceResult.error_result(
                         f"Cannot set budget below committed amount: {allocation.committed_amount}"
                     )
                 allocation.total_budget = total_budget
@@ -637,7 +637,7 @@ class BudgetService:
             
         except Exception as e:
             await self.session.rollback()
-            return ServiceResult.error(f"Failed to update budget allocation: {str(e)}")
+            return ServiceResult.error_result(f"Failed to update budget allocation: {str(e)}")
     
     async def check_budget_availability(
         self,
@@ -669,10 +669,10 @@ class BudgetService:
             if available:
                 return ServiceResult.success(result)
             else:
-                return ServiceResult.error(message, data=result)
+                return ServiceResult.error_result(message, data=result)
                 
         except Exception as e:
-            return ServiceResult.error(f"Failed to check budget availability: {str(e)}")
+            return ServiceResult.error_result(f"Failed to check budget availability: {str(e)}")
     
     async def allocate_budget(
         self,
@@ -728,7 +728,7 @@ class BudgetService:
                     operation="subtract"
                 )
             else:
-                return ServiceResult.error("Invalid operation. Use: commit, spend, uncommit, unspend")
+                return ServiceResult.error_result("Invalid operation. Use: commit, spend, uncommit, unspend")
             
             if success:
                 return ServiceResult.success({
@@ -737,10 +737,10 @@ class BudgetService:
                     "message": f"Budget {operation} successful"
                 })
             else:
-                return ServiceResult.error("Budget allocation not found or locked")
+                return ServiceResult.error_result("Budget allocation not found or locked")
                 
         except Exception as e:
-            return ServiceResult.error(f"Failed to allocate budget: {str(e)}")
+            return ServiceResult.error_result(f"Failed to allocate budget: {str(e)}")
     
     async def _calculate_department_budget(
         self,

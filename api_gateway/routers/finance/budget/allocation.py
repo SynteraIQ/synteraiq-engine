@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field, ValidationError
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.database import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
-from api_gateway.utils.response_handler import ServiceHandler
+from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.contracts.finance.budget_contracts import (
     CreateBudgetAllocationRequest,
     UpdateBudgetAllocationRequest,
@@ -32,10 +32,10 @@ router = APIRouter()
 class BudgetAllocationRequest(BaseModel):
     """Request model for budget allocation operations."""
     department_id: UUID = Field(..., description="Department ID")
-    fiscal_year: str = Field(..., description="Fiscal year", regex="^\d{4}-\d{4}$")
+    fiscal_year: str = Field(..., description="Fiscal year", pattern="^\d{4}-\d{4}$")
     category: str = Field(..., description="Budget category", max_length=100)
     amount: Decimal = Field(..., description="Amount to allocate", ge=0)
-    operation: str = Field("commit", description="Operation: commit, spend, uncommit, unspend", regex="^(commit|spend|uncommit|unspend)$")
+    operation: str = Field("commit", description="Operation: commit, spend, uncommit, unspend", pattern="^(commit|spend|uncommit|unspend)$")
 
 
 @router.post("/allocations", summary="Create budget allocation", response_model=BudgetAllocationResponse)
@@ -54,15 +54,23 @@ async def create_budget_allocation(
     handler = ServiceHandler()
     budget_service = BudgetService(session)
     
+    # Ensure we have a workspace_id
+    effective_workspace_id = workspace_id or current_user.workspace_id
+    if not effective_workspace_id:
+        return handler.error_response(
+            message="Workspace ID is required",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
     result = await budget_service.create_budget_allocation(
         account_id=current_user.account_id,
-        workspace_id=workspace_id or current_user.workspace_id,
+        workspace_id=effective_workspace_id,
         fiscal_year=request.fiscal_year,
         department_id=request.department_id,
-        category=request.category,
+        category=request.category or "General",
         total_budget=request.total_budget,
-        budget_type=request.budget_type,
-        description=request.description,
+        budget_type="capex",  # Default to capex
+        description=request.notes,
         created_by=current_user.id
     )
     
@@ -72,7 +80,7 @@ async def create_budget_allocation(
 @router.put("/allocations/{allocation_id}", summary="Update budget allocation")
 async def update_budget_allocation(
     allocation_id: UUID,
-    request: BudgetAllocationUpdate,
+    request: UpdateBudgetAllocationRequest,
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -115,9 +123,17 @@ async def check_budget_availability(
     handler = ServiceHandler()
     budget_service = BudgetService(session)
     
+    # Ensure we have a workspace_id
+    effective_workspace_id = workspace_id or current_user.workspace_id
+    if not effective_workspace_id:
+        return handler.error_response(
+            message="Workspace ID is required",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
     result = await budget_service.check_budget_availability(
         account_id=current_user.account_id,
-        workspace_id=workspace_id or current_user.workspace_id,
+        workspace_id=effective_workspace_id,
         department_id=department_id,
         fiscal_year=fiscal_year,
         category=category,
@@ -146,9 +162,17 @@ async def allocate_budget(
     handler = ServiceHandler()
     budget_service = BudgetService(session)
     
+    # Ensure we have a workspace_id
+    effective_workspace_id = workspace_id or current_user.workspace_id
+    if not effective_workspace_id:
+        return handler.error_response(
+            message="Workspace ID is required",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
     result = await budget_service.allocate_budget(
         account_id=current_user.account_id,
-        workspace_id=workspace_id or current_user.workspace_id,
+        workspace_id=effective_workspace_id,
         department_id=request.department_id,
         fiscal_year=request.fiscal_year,
         category=request.category,
@@ -180,9 +204,17 @@ async def list_budget_allocations(
     from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
     
     repo = BudgetAllocationRepository(session)
+    # Ensure we have a workspace_id
+    effective_workspace_id = workspace_id or current_user.workspace_id
+    if not effective_workspace_id:
+        return handler.error_response(
+            message="Workspace ID is required",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+    
     allocations = await repo.get_by_fiscal_year(
         account_id=current_user.account_id,
-        workspace_id=workspace_id or current_user.workspace_id,
+        workspace_id=effective_workspace_id,
         fiscal_year=fiscal_year,
         department_id=department_id,
         budget_type=budget_type

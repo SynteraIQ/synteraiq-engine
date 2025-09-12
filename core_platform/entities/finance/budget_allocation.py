@@ -9,9 +9,11 @@ from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
 from sqlalchemy import String, Numeric, ForeignKey, Index, UniqueConstraint, Boolean, Text
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from core_platform.entities.base import BaseEntity, StandardEntityMixin
+from core_platform.entities.base import BaseEntity
+from core_platform.entities.mixins import StandardEntityMixin
 
 
 class BudgetAllocation(BaseEntity, StandardEntityMixin):
@@ -46,7 +48,7 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     budget_type: Mapped[str] = mapped_column(String(20), default="capex")  # capex, opex
     category: Mapped[Optional[str]] = mapped_column(String(100))  # IT, Infrastructure, etc.
     cost_center: Mapped[Optional[str]] = mapped_column(String(50))
-    project_id: Mapped[Optional[UUID]] = mapped_column(UUID)
+    project_id: Mapped[Optional[UUID]] = mapped_column(PGUUID(as_uuid=True))
     
     # Budget Amounts (in smallest currency unit to avoid float precision issues)
     total_budget: Mapped[Decimal] = mapped_column(
@@ -82,7 +84,7 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     notes: Mapped[Optional[str]] = mapped_column(Text)
     
     # Relationships
-    workspace: Mapped["Workspace"] = relationship(back_populates="budget_allocations")
+    workspace: Mapped["Workspace"] = relationship()
     department: Mapped[Optional["Department"]] = relationship()
     
     # Indexes for performance

@@ -14,11 +14,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from datetime import datetime, timedelta
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.database import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
-from core_platform.entities.finance.capex.proposal import CapExProposal
-from api_gateway.utils.response_handler import ServiceHandler
+from core_platform.entities.finance.capex.capex_proposal import CapExProposal
+from api_gateway.dependencies.service_handler import ServiceHandler
 
 logger = logging.getLogger(__name__)
 
@@ -51,76 +51,76 @@ async def get_budget_summary_insights(
         if not fiscal_year:
             fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
             logger.debug(f"Using current fiscal year: {fiscal_year}")
-    
-    # Get budget allocations summary
-    allocation_query = select(
-        func.sum(BudgetAllocation.total_budget).label('total_budget'),
-        func.sum(BudgetAllocation.allocated_amount).label('allocated'),
-        func.sum(BudgetAllocation.committed_amount).label('committed'),
-        func.sum(BudgetAllocation.spent_amount).label('spent')
-    ).where(
-        BudgetAllocation.account_id == current_user.account_id,
-        BudgetAllocation.workspace_id == (workspace_id or current_user.workspace_id),
-        BudgetAllocation.fiscal_year == fiscal_year,
-        BudgetAllocation.is_active == True
-    )
-    
-    result = await session.execute(allocation_query)
-    summary = result.one()
-    
-    total_budget = float(summary.total_budget or 0)
-    allocated = float(summary.allocated or 0)
-    committed = float(summary.committed or 0)
-    spent = float(summary.spent or 0)
-    available = total_budget - committed
-    
-    # Calculate utilization
-    utilization_rate = (committed / total_budget * 100) if total_budget > 0 else 0
-    spend_rate = (spent / total_budget * 100) if total_budget > 0 else 0
-    
-    # Simple status determination
-    if utilization_rate > 90:
-        status = "critical"
-        status_message = "Budget nearly exhausted"
-    elif utilization_rate > 75:
-        status = "warning"
-        status_message = "High budget utilization"
-    elif utilization_rate > 50:
-        status = "normal"
-        status_message = "Budget on track"
-    else:
-        status = "good"
-        status_message = "Budget healthy"
-    
-    # Simple recommendations
-    recommendations = []
-    if utilization_rate > 80:
-        recommendations.append("Review and prioritize pending proposals")
-    if spend_rate < 30 and utilization_rate > 60:
-        recommendations.append("Monitor committed vs actual spending gap")
-    if available < total_budget * 0.1:
-        recommendations.append("Limited budget remaining - careful allocation needed")
-    
-    insights = {
-        "fiscal_year": fiscal_year,
-        "summary": {
-            "total_budget": total_budget,
-            "allocated": allocated,
-            "committed": committed,
-            "spent": spent,
-            "available": available
-        },
-        "metrics": {
-            "utilization_rate": round(utilization_rate, 2),
-            "spend_rate": round(spend_rate, 2),
-            "commitment_coverage": round((committed / allocated * 100), 2) if allocated > 0 else 0
-        },
-        "status": {
-            "level": status,
-            "message": status_message
-        },
-        "recommendations": recommendations[:3]  # Top 3 recommendations
-    }
+        
+        # Get budget allocations summary
+        allocation_query = select(
+            func.sum(BudgetAllocation.total_budget).label('total_budget'),
+            func.sum(BudgetAllocation.allocated_amount).label('allocated'),
+            func.sum(BudgetAllocation.committed_amount).label('committed'),
+            func.sum(BudgetAllocation.spent_amount).label('spent')
+        ).where(
+            BudgetAllocation.account_id == current_user.account_id,
+            BudgetAllocation.workspace_id == (workspace_id or current_user.workspace_id),
+            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.is_active == True
+        )
+        
+        result = await session.execute(allocation_query)
+        summary = result.one()
+        
+        total_budget = float(summary.total_budget or 0)
+        allocated = float(summary.allocated or 0)
+        committed = float(summary.committed or 0)
+        spent = float(summary.spent or 0)
+        available = total_budget - committed
+        
+        # Calculate utilization
+        utilization_rate = (committed / total_budget * 100) if total_budget > 0 else 0
+        spend_rate = (spent / total_budget * 100) if total_budget > 0 else 0
+        
+        # Simple status determination
+        if utilization_rate > 90:
+            status = "critical"
+            status_message = "Budget nearly exhausted"
+        elif utilization_rate > 75:
+            status = "warning"
+            status_message = "High budget utilization"
+        elif utilization_rate > 50:
+            status = "normal"
+            status_message = "Budget on track"
+        else:
+            status = "good"
+            status_message = "Budget healthy"
+        
+        # Simple recommendations
+        recommendations = []
+        if utilization_rate > 80:
+            recommendations.append("Review and prioritize pending proposals")
+        if spend_rate < 30 and utilization_rate > 60:
+            recommendations.append("Monitor committed vs actual spending gap")
+        if available < total_budget * 0.1:
+            recommendations.append("Limited budget remaining - careful allocation needed")
+        
+        insights = {
+            "fiscal_year": fiscal_year,
+            "summary": {
+                "total_budget": total_budget,
+                "allocated": allocated,
+                "committed": committed,
+                "spent": spent,
+                "available": available
+            },
+            "metrics": {
+                "utilization_rate": round(utilization_rate, 2),
+                "spend_rate": round(spend_rate, 2),
+                "commitment_coverage": round((committed / allocated * 100), 2) if allocated > 0 else 0
+            },
+            "status": {
+                "level": status,
+                "message": status_message
+            },
+            "recommendations": recommendations[:3]  # Top 3 recommendations
+        }
         
         return handler.success_response(data=insights)
         

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import SQLAlchemyError, IntegrityError
 
-from core_platform.repositories.base import BaseRepository
+from core_platform.repositories.base_repository import BaseRepository
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.core.department import Department
 
@@ -97,20 +97,20 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             result = await self.session.execute(stmt)
             
             departments = []
-        for row in result.all():
-            departments.append({
-                "id": str(row.id),
-                "name": row.name,
-                "total_budget": float(row.total_budget or 0),
-                "allocated_amount": float(row.allocated or 0),
-                "committed_amount": float(row.committed or 0),
-                "spent_amount": float(row.spent or 0),
-                "available": float((row.total_budget or 0) - (row.allocated or 0)),
-                "utilization": float(
-                    ((row.spent or 0) / row.total_budget * 100) 
-                    if row.total_budget and row.total_budget > 0 else 0
-                )
-            })
+            for row in result.all():
+                departments.append({
+                    "id": str(row.id),
+                    "name": row.name,
+                    "total_budget": float(row.total_budget or 0),
+                    "allocated_amount": float(row.allocated or 0),
+                    "committed_amount": float(row.committed or 0),
+                    "spent_amount": float(row.spent or 0),
+                    "available": float((row.total_budget or 0) - (row.allocated or 0)),
+                    "utilization": float(
+                        ((row.spent or 0) / row.total_budget * 100) 
+                        if row.total_budget and row.total_budget > 0 else 0
+                    )
+                })
             
             logger.info(f"Retrieved budget data for {len(departments)} departments")
             return departments

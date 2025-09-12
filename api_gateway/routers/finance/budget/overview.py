@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import ValidationError
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.database import get_async_session
+from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
-from api_gateway.utils.response_handler import ServiceHandler
+from api_gateway.dependencies.service_handler import ServiceHandler
 
 logger = logging.getLogger(__name__)
 

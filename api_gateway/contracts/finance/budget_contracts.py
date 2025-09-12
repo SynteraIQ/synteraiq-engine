@@ -40,7 +40,7 @@ class BudgetStatus(str, Enum):
 class CreateBudgetAllocationRequest(BaseModel):
     """Request model for creating budget allocation."""
     
-    fiscal_year: constr(regex=r'^\d{4}-\d{4}$') = Field(
+    fiscal_year: constr(pattern=r'^\d{4}-\d{4}$') = Field(
         ...,
         description="Fiscal year in format YYYY-YYYY (e.g., 2024-2025)"
     )
