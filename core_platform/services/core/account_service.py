@@ -261,21 +261,10 @@ class AccountService(BaseService):
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
 
-            # Get user's roles and permissions for the token
+            # For minimal signup, we don't assign any roles yet
+            # Roles will be assigned later through proper role management
             user_roles = []
             user_permissions = []
-            
-            if role_to_assign:
-                # Get the role's slug/name for the token
-                user_roles.append(role_to_assign.slug if hasattr(role_to_assign, 'slug') else role_name)
-                
-                # Set permissions based on role
-                if role_name == "account-admin":
-                    user_permissions = ["*"]  # Admin gets all permissions
-                elif role_name == "viewer":
-                    user_permissions = ["read", "list"]  # Viewer gets read-only permissions
-                else:
-                    user_permissions = []  # Default no permissions
                     
             logger.info(f"User roles for token: {user_roles}")
             logger.info(f"User permissions for token: {user_permissions[:5]}...")  # Log first 5 for brevity
