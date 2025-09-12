@@ -560,7 +560,8 @@ class AuthService(BaseService):
             "account": {
                 "id": account.id,
                 "slug": account.slug,
-                "name": account.name
+                "name": account.name,
+                "status": account.status  # Include account status for setup detection
             }
         }
 

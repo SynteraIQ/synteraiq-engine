@@ -1,6 +1,25 @@
 version: '3.8'
 
 services:
+  nginx:
+    image: nginx:alpine
+    container_name: temporal-nginx
+    depends_on:
+      - temporal
+      - temporal-web
+      - engineapi
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf
+    networks:
+      - synteraiq
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
   # PostgreSQL Database
   postgres:
     image: postgres:15
@@ -98,6 +117,9 @@ services:
       DB_PORT: 25060
       DB_USER: doadmin
       OPENAI_API_KEY: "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"
+      PINECONE_API_KEY: "pcsk_3S2STa_4btY1RKRExDu5B9gAquGrKonZX7FYeRKE647gETh3B6LQ88NDULnyPhtSgx5Ao4"
+      PINECONE_ENVIRONMENT: "us-east-1"
+      PINECONE_INDEX_NAME: "synteraiq-knowledge"
       DB_PASSWORD: AVNS_7Y6tPnUdEVVOt2UFSFx
       DB_NAME: defaultdb
       # SSL Configuration for cloud database

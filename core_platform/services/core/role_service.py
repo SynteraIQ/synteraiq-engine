@@ -835,21 +835,34 @@ class RoleService(BaseService):
                         )
                     )
                 )
-                if existing.scalar_one_or_none():
+                existing_role = existing.scalar_one_or_none()
+                if existing_role:
                     return ServiceResult.success_result(
                         message="Role already assigned to user",
                         data={"already_assigned": True}
                     )
 
-                # Create the assignment
-                user_role = UserRole(
-                    user_id=user_id,
-                    role_id=role_id,
-                    scope=scope,
-                    workspace_id=workspace_id,
-                    assigned_by=assigned_by,
-                    assigned_at=datetime.utcnow()
-                )
+                # Create the assignment with proper scoping
+                user_role_data = {
+                    "user_id": user_id,
+                    "role_id": role_id,
+                    "scope": scope,
+                    "assigned_by": assigned_by,
+                    "assigned_at": datetime.utcnow()
+                }
+                
+                # Set scope-specific fields based on scope type
+                if scope == "account":
+                    user_role_data["account_id"] = account_id
+                    # workspace_id should be None for account scope
+                elif scope == "workspace":
+                    user_role_data["account_id"] = account_id
+                    user_role_data["workspace_id"] = workspace_id
+                elif scope == "global":
+                    # Both account_id and workspace_id should be None for global scope
+                    pass
+                
+                user_role = UserRole(**user_role_data)
 
                 ctx.session.add(user_role)
                 await ctx.commit()

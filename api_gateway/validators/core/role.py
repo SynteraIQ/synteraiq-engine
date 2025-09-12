@@ -49,7 +49,7 @@ class RoleValidator:
         """Validate assign role request"""
         try:
             contract = AssignRoleRequest(**data)
-            return True, contract.model_dump(), ""
+            return True, contract.model_dump(mode='json'), ""
         except Exception as e:
             return False, {}, str(e)
     

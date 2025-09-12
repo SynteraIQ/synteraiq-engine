@@ -106,7 +106,9 @@ class AuthMapper:
     def to_user_info_response(
         current_user: Any,
         user_info: Dict[str, Any],
-        default_workspace_id: Optional[UUID] = None
+        default_workspace_id: Optional[UUID] = None,
+        roles: Optional[list] = None,
+        account_info: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Transform user info to response dictionary
@@ -115,14 +117,7 @@ class AuthMapper:
             current_user: CurrentUser object
             user_info: User info from service
             default_workspace_id: User's default workspace ID
-
-        Returns:
-            Dictionary with user info response data
-        """
-        # Get the primary account info from the accounts list
-        accounts = user_info.get("accounts", [])
-        account_info = accounts[0] if accounts else {}
-
+            
         return {
             "id": str(current_user.id),
             "email": current_user.email,

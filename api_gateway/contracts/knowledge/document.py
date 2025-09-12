@@ -1,0 +1,121 @@
+"""
+Document management contracts for KnowledgeIQ.
+"""
+
+from typing import Optional, Dict, Any, List
+from datetime import datetime
+from uuid import UUID
+from pydantic import BaseModel, Field, validator
+
+
+class DocumentUploadInitRequest(BaseModel):
+    """Request to initialize document upload."""
+    filename: str = Field(..., description="Original filename")
+    content_type: str = Field(..., description="MIME type of the file")
+    size_bytes: int = Field(..., gt=0, description="File size in bytes")
+    title: Optional[str] = Field(None, description="Document title (optional)")
+    tags: Optional[List[str]] = Field(default_factory=list, description="Tags for categorization")
+    attributes: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Document-specific attributes")
+
+    @validator('size_bytes')
+    def validate_file_size(cls, v):
+        """Validate file size limits."""
+        MAX_SIZE = 50 * 1024 * 1024  # 50MB
+        if v > MAX_SIZE:
+            raise ValueError(f"File size exceeds maximum limit of {MAX_SIZE} bytes")
+        return v
+
+    @validator('content_type')
+    def validate_content_type(cls, v):
+        """Validate allowed content types for Phase 1."""
+        ALLOWED_TYPES = {
+            'application/pdf',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',  # .docx
+            'application/msword',  # .doc
+            'text/plain',
+            'text/csv'
+        }
+        if v not in ALLOWED_TYPES:
+            raise ValueError(f"Content type {v} not supported. Allowed: {', '.join(ALLOWED_TYPES)}")
+        return v
+
+
+class DocumentUploadInitResponse(BaseModel):
+    """Response for document upload initialization."""
+    doc_id: UUID = Field(..., description="Document ID")
+    upload_url: str = Field(..., description="Presigned URL for file upload")
+    expires_at: datetime = Field(..., description="Upload URL expiration time")
+
+
+class DocumentIngestRequest(BaseModel):
+    """Request to start document ingestion process."""
+    force_reprocess: bool = Field(False, description="Force reprocessing even if already processed")
+
+
+class DocumentIngestResponse(BaseModel):
+    """Response for document ingestion start."""
+    doc_id: UUID = Field(..., description="Document ID")
+    status: str = Field(..., description="Current processing status")
+    workflow_id: Optional[str] = Field(None, description="Temporal workflow ID for tracking")
+
+
+class DocumentProcessRequest(BaseModel):
+    """Request to process document (parse → chunk → embed)."""
+    chunking_strategy: Optional[str] = Field("semantic", description="Chunking strategy to use")
+    embedding_model: Optional[str] = Field("text-embedding-ada-002", description="Embedding model to use")
+    force_reprocess: bool = Field(False, description="Force reprocessing")
+
+
+class DocumentProcessResponse(BaseModel):
+    """Response for document processing."""
+    doc_id: UUID = Field(..., description="Document ID")
+    status: str = Field(..., description="Processing status")
+    chunks_created: Optional[int] = Field(None, description="Number of chunks created")
+    embeddings_created: Optional[int] = Field(None, description="Number of embeddings created")
+    processing_time_ms: Optional[int] = Field(None, description="Processing time in milliseconds")
+
+
+class DocumentStatusResponse(BaseModel):
+    """Document processing status."""
+    doc_id: UUID = Field(..., description="Document ID")
+    status: str = Field(..., description="Current status")
+    progress_percentage: Optional[int] = Field(None, ge=0, le=100, description="Processing progress")
+    current_step: Optional[str] = Field(None, description="Current processing step")
+    error_message: Optional[str] = Field(None, description="Error message if failed")
+    chunks_count: Optional[int] = Field(None, description="Number of chunks created")
+    last_updated: datetime = Field(..., description="Last status update")
+
+
+class DocumentResponse(BaseModel):
+    """Document information response."""
+    id: UUID = Field(..., description="Document ID")
+    workspace_id: UUID = Field(..., description="Workspace ID")
+    type: str = Field(..., description="Document type")
+    status: str = Field(..., description="Current status")
+    title: str = Field(..., description="Document title")
+    summary: Optional[str] = Field(None, description="Document summary")
+    source: str = Field(..., description="Source type")
+    source_uri: Optional[str] = Field(None, description="Source URI")
+    file_hash: Optional[str] = Field(None, description="File hash")
+    owner_id: UUID = Field(..., description="Owner ID")
+    visibility: str = Field(..., description="Visibility level")
+    version: int = Field(..., description="Version number")
+    revision_no: Optional[str] = Field(None, description="Revision number")
+    effective_date: Optional[datetime] = Field(None, description="Effective date")
+    tags: List[str] = Field(default_factory=list, description="Tags")
+    attributes: Dict[str, Any] = Field(default_factory=dict, description="Document attributes")
+    published_at: Optional[datetime] = Field(None, description="Published timestamp")
+    created_at: datetime = Field(..., description="Creation timestamp")
+    updated_at: datetime = Field(..., description="Last update timestamp")
+
+    class Config:
+        from_attributes = True
+
+
+class DocumentListResponse(BaseModel):
+    """List of documents response."""
+    documents: List[DocumentResponse] = Field(..., description="List of documents")
+    total_count: int = Field(..., description="Total number of documents")
+    page: int = Field(..., description="Current page number")
+    page_size: int = Field(..., description="Page size")
+    has_next: bool = Field(..., description="Whether there are more pages")

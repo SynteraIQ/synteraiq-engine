@@ -45,6 +45,9 @@ from api_gateway.routers.core.department import router as department_router  # D
 # Finance routers
 from api_gateway.routers.finance.capex import capex_router
 
+# KnowledgeIQ routers
+from api_gateway.routers.knowledge import knowledge_router
+
 # Workflow routers  
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
 from api_gateway.routers.workflow.definition import router as workflow_definition_router
@@ -444,6 +447,9 @@ app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
 # Finance routers
 app.include_router(capex_router,      prefix=f"{API_V1_STR}/finance", tags=["CapEx"])
+
+# KnowledgeIQ routers
+app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])
 
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])

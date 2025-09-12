@@ -259,14 +259,13 @@ async def get_current_user_info(
         user_id=current_user.id
     )
 
-    # Get user's default workspace
-    default_workspace_id = await get_user_default_workspace(current_user, session)
-
     # Use mapper for transformation
     response_data = AuthMapper.to_user_info_response(
         current_user=current_user,
         user_info=user_info,
-        default_workspace_id=default_workspace_id
+        default_workspace_id=default_workspace_id,
+        roles=roles,
+        account_info=account_info
     )
 
     return handler.success_response(

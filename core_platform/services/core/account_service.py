@@ -22,8 +22,7 @@ from core_platform.auth.core.token_helpers import create_refresh_token
 
 from core_platform.entities.core.account import Account
 from core_platform.constants import (
-    ACCOUNT_STATUS_ACTIVE,
-    MEMBERSHIP_STATUS_ACTIVE
+    ACCOUNT_STATUS_ACTIVE
 )
 
 from core_platform.exceptions.business import (
@@ -212,6 +211,7 @@ class AccountService(BaseService):
             # Import services for cross-domain operations
             from core_platform.services.core.user_service import UserService
 
+
             # Only create account if it doesn't exist
             if not existing_account and not similar_accounts:
                 final_slug = await account_repo.generate_unique_slug(base_slug)
@@ -235,7 +235,7 @@ class AccountService(BaseService):
                     settings={},
                     config={}
                 )
-                logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
+             logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
 
             # Use UserService for user creation
             logger.info(f"Creating user for email: {email}")
@@ -245,6 +245,7 @@ class AccountService(BaseService):
 
             # create_user returns a tuple of (user, temp_password)
             user, temp_password = await user_service.create_user(
+
                 self.session,
                 email=email.lower(),
                 first_name=fn,
@@ -256,125 +257,6 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
-            # Create and assign account-admin role using RBAC system
-            logger.info(f"=== STARTING ROLE ASSIGNMENT PROCESS ===")
-            from core_platform.services.core.role_service import RoleService
-            from core_platform.services.core.user_role_service import UserRoleService
-
-            role_service = RoleService(self.session)
-            user_role_service = UserRoleService(self.session)
-
-            # Create account-admin role if it doesn't exist
-            admin_role = None
-            try:
-                logger.info(f"Attempting to create account-admin role for account {account.id}")
-                admin_role = await role_service.create_role(
-                    name="Account Admin",
-                    account_id=account.id,
-                    description="Account-level administration"
-                )
-                logger.info(f"✅ Created account-admin role successfully: ID={admin_role.id}")
-            except Exception as e:
-                # Role might already exist, try to get it
-                logger.info(f"Account-admin role creation failed ({e}), attempting to retrieve existing role")
-                from core_platform.repositories.core.role import RoleRepository
-                role_repo = RoleRepository(self.session)
-                admin_role = await role_repo.get_by_slug("account_admin", account.id)
-                if admin_role:
-                    logger.info(f"✅ Found existing account-admin role: ID={admin_role.id}")
-                else:
-                    logger.error(f"❌ CRITICAL: Could not create or find account-admin role for account {account.id}")
-
-            # Assign workspace.create permission to the role
-            if admin_role:
-                from core_platform.services.core.permission_service import PermissionService
-                permission_service = PermissionService(self.session)
-
-                # Create workspace permissions
-                workspace_permissions = [
-                    {"key": "workspace.create", "description": "Create new workspaces"},
-                    {"key": "workspace.read", "description": "View workspace details"},
-                    {"key": "workspace.update", "description": "Update workspace information"},
-                    {"key": "workspace.delete", "description": "Delete workspaces"},
-                ]
-
-                for perm_data in workspace_permissions:
-                    try:
-                        permission = await permission_service.create_permission(
-                            account_id=account.id,
-                            key=perm_data["key"],
-                            description=perm_data["description"]
-                        )
-                        await role_service.assign_permission(admin_role.id, permission.id)
-                        logger.debug(f"Assigned permission {perm_data['key']} to account-admin role")
-                    except Exception as e:
-                        logger.debug(f"Could not assign permission {perm_data['key']}: {e}")
-
-            # Determine which role to assign based on is_admin and existing admins
-            # NOTE: This MUST be outside the if admin_role block to ensure role assignment always happens
-            logger.info(f"=== DETERMINING ROLE TO ASSIGN (is_admin={is_admin}) ===")
-            role_to_assign = None
-            role_name = None
-            
-            if is_admin and account:  # Only check if we have an account to check
-                logger.info(f"Checking if account {account.id} already has an account admin...")
-                # Check if there's already an account admin for this account
-                # IMPORTANT: This check must use a fresh session to see committed data
-                try:
-                    has_existing_admin = await self._has_existing_account_admin(account.id)
-                    logger.info(f"Admin check result for account {account.id}: has_existing_admin={has_existing_admin}")
-                except Exception as e:
-                    logger.error(f"Failed to check for existing admin: {e}", exc_info=True)
-                    has_existing_admin = False
-                
-                if has_existing_admin:
-                    logger.info(f"⚠️ Account {account.id} already has account admin(s). Will assign viewer role instead.")
-                    role_to_assign = None  # Will create viewer role below
-                    role_name = "viewer"
-                else:
-                    logger.info(f"✅ No existing account admin found. Will assign account-admin role.")
-                    role_to_assign = admin_role
-                    role_name = "account-admin"
-                    if not admin_role:
-                        logger.error(f"❌ CRITICAL: Cannot assign account-admin role because it doesn't exist!")
-            else:
-                logger.info(f"is_admin=False. Will assign viewer role.")
-                role_to_assign = None  # Will create viewer role below
-                role_name = "viewer"
-            
-            # If not assigning admin role, create and assign viewer role
-            if role_to_assign is None:
-                try:
-                    viewer_role = await role_service.create_role(
-                        name="Viewer",
-                        account_id=account.id,
-                        description="Read-only access"
-                    )
-                    role_to_assign = viewer_role
-                    logger.info(f"Created viewer role for account {account.id}")
-                except Exception:
-                    # Role might already exist, try to get it
-                    from core_platform.repositories.core.role import RoleRepository
-                    role_repo = RoleRepository(self.session)
-                    viewer_role = await role_repo.get_by_slug("viewer", account.id)
-                    role_to_assign = viewer_role
-                    logger.debug(f"Viewer role already exists for account {account.id}")
-            
-            # Assign the determined role to the user
-            logger.info(f"=== ASSIGNING ROLE TO USER ===")
-            if role_to_assign:
-                try:
-                    logger.info(f"Assigning {role_name} role (ID={role_to_assign.id}) to user {user.id}")
-                    await user_role_service.assign_role(
-                        user_id=user.id,
-                        role_id=role_to_assign.id,
-                        account_id=account.id
-                    )
-                    logger.info(f"✅ SUCCESS: Assigned {role_name} role to user {user.id}")
-                except Exception as e:
-                    logger.error(f"❌ FAILED to assign {role_name} role: {e}", exc_info=True)
-            else:
-                logger.error(f"❌ CRITICAL: Could not determine role to assign for user {user.id}")
 
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")

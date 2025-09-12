@@ -204,13 +204,36 @@ async def assign_role_to_user(
         # Get role name for response
         role = await service.get_role(UUID(validated_data["role_id"]))
         
-        await service.assign_role_to_user(
+        # Determine workspace_id based on scope
+        scope = validated_data.get("scope", "account")
+        workspace_id = None
+        if scope == "workspace" and validated_data.get("workspace_id"):
+            workspace_id = UUID(validated_data["workspace_id"])
+        
+        # Debug logging
+        logger.info(f"Role assignment - scope: {scope}, requested_workspace_id: {validated_data.get('workspace_id')}, final_workspace_id: {workspace_id}, account_id: {current_user.account_id}")
+        
+        
+        assignment_result = await service.assign_role_to_user(
             user_id=UUID(validated_data["user_id"]),
             role_id=UUID(validated_data["role_id"]),
-            scope=validated_data.get("scope", "account"),
-            workspace_id=UUID(validated_data["workspace_id"]) if validated_data.get("workspace_id") else None,
+            account_id=current_user.account_id,
+            scope=scope,
+            workspace_id=workspace_id,
             assigned_by=current_user.id
         )
+        
+        # Check if assignment was successful
+        if not assignment_result.success:
+            logger.error(f"Role assignment failed: {assignment_result.message}, errors: {assignment_result.errors}")
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": f"Failed to assign role: {assignment_result.message}",
+                    "errors": assignment_result.errors,
+                    "details": assignment_result.metadata
+                }
+            )
         
         # Audit log role assignment
         audit_logger.log(
@@ -218,25 +241,36 @@ async def assign_role_to_user(
             user_id=current_user.id,
             account_id=current_user.account_id,
             entity_type="user_role",
-            entity_id=UUID(validated_data["user_id"]),
+            entity_id=str(validated_data["user_id"]),
             ip_address=client_ip,
             user_agent=user_agent,
             request_id=request_id,
             details={
-                "target_user_id": validated_data["user_id"],
-                "role_id": validated_data["role_id"],
+                "target_user_id": str(validated_data["user_id"]),
+                "role_id": str(validated_data["role_id"]),
                 "role_name": role.name if role else "Unknown",
-                "scope": validated_data.get("scope", "account"),
-                "workspace_id": validated_data.get("workspace_id"),
+                "scope": scope,
+                "workspace_id": str(workspace_id) if workspace_id else None,
                 "assigned_by": current_user.email
             }
         )
         
+        # Check if role was already assigned
+        if assignment_result.data and assignment_result.data.get("already_assigned"):
+            return {
+                "success": True,
+                "message": "Role was already assigned to this user",
+                "user_id": str(validated_data["user_id"]),
+                "role_id": str(validated_data["role_id"]),
+                "role_name": role.name if role else None,
+                "already_assigned": True
+            }
+        
         return {
             "success": True,
             "message": "Role assigned successfully",
-            "user_id": validated_data["user_id"],
-            "role_id": validated_data["role_id"],
+            "user_id": str(validated_data["user_id"]),
+            "role_id": str(validated_data["role_id"]),
             "role_name": role.name if role else None
         }
         

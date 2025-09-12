@@ -38,6 +38,14 @@ from .workflow.run import WorkflowRunRepository
 from .workflow.step_run import StepRunRepository
 from .workflow.template import WorkflowTemplateRepository
 
+# KnowledgeIQ repositories
+from .knowledge.knowledge_item_repository import KnowledgeItemRepository
+from .knowledge.content_blob_repository import ContentBlobRepository
+from .knowledge.chunk_repository import ChunkRepository
+from .knowledge.citation_repository import CitationRepository
+from .knowledge.review_repository import ReviewRepository
+from .knowledge.telemetry_repository import TelemetryRepository
+
 __all__ = [
     # Base classes
     "BaseRepository",
@@ -69,4 +77,12 @@ __all__ = [
     "WorkflowRunRepository",
     "StepRunRepository",
     "WorkflowTemplateRepository",
+    
+    # KnowledgeIQ repositories
+    "KnowledgeItemRepository",
+    "ContentBlobRepository",
+    "ChunkRepository",
+    "CitationRepository",
+    "ReviewRepository",
+    "TelemetryRepository",
 ]

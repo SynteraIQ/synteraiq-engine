@@ -1,0 +1,1456 @@
+"""
+KnowledgeIQ - Composed Intelligence Service
+
+KnowledgeIQ is composed of multiple base IQ services:
+- IngestIQ: Document ingestion and processing
+- AskIQ: Question answering and RAG
+- SearchIQ: Hybrid search capabilities
+- PublishIQ: Content publishing and approval
+- TrainIQ: Model training and optimization
+
+This demonstrates the IQ Framework composition pattern.
+"""
+
+from __future__ import annotations
+from typing import Optional, Dict, Any, List, Union
+from uuid import UUID
+from datetime import datetime
+import json
+import os
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import UploadFile
+
+from core_platform.services.base_authorized_service import BaseAuthorizedService
+from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
+from core_platform.services.iq_framework.base.base_iq_service import BaseIQService
+from core_platform.services.iq_framework.base.iq_composition_mixin import IQCompositionMixin
+from core_platform.services.iq_framework.base.iq_service_protocols import IQResult, IQContext
+from core_platform.services.iq_framework.core.ingest_iq import IngestIQ
+from core_platform.services.iq_framework.core.ask_iq import AskIQ
+from core_platform.services.iq_framework.core.search_iq import SearchIQ
+from core_platform.services.iq_framework.core.publish_iq import PublishIQ
+from core_platform.services.iq_framework.core.train_iq import TrainIQ
+from core_platform.repositories.knowledge import (
+    KnowledgeItemRepository,
+    ContentBlobRepository,
+    ChunkRepository,
+    CitationRepository,
+    ReviewRepository,
+    TelemetryRepository
+)
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
+    """
+    KnowledgeIQ - Composed intelligence service for knowledge management.
+    
+    This service demonstrates how to compose multiple base IQ services
+    into a complex, domain-specific intelligence workflow.
+    
+    Composition:
+    - IngestIQ: Handles document ingestion and processing
+    - AskIQ: Provides question answering capabilities
+    - SearchIQ: Enables hybrid search functionality
+    - PublishIQ: Manages content publishing workflows
+    - TrainIQ: Handles model training and optimization
+    """
+    
+    # Service-specific permissions
+    PERMISSION_MAP = {
+        "ingest_document": ["doc:create", "doc:ingest"],
+        "start_ingestion": ["doc:create", "doc:ingest"],
+        "ask_question": ["doc:read", "chat:ask"],
+        "search_content": ["doc:read", "search:query"],
+        "publish_content": ["doc:publish", "review:approve"],
+        "train_models": ["admin:train", "model:manage"],
+        "list_documents": ["doc:read"],  # Add permission for list_documents
+        "get_document_status": ["doc:read"],
+        "delete_document": ["doc:delete"],
+        "upload_document": ["doc:create"]
+    }
+    
+    RESOURCE_TYPE = "knowledge"
+    
+    # Temporarily disable authorization until permissions are properly set up
+    ENFORCE_AUTHORIZATION = False
+    
+    def __init__(
+        self,
+        session: AsyncSession,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        workspace_id: Optional[UUID] = None
+    ):
+        super().__init__(session, current_user_id, request_id)
+        IQCompositionMixin.__init__(self)
+        
+        # Temporarily bypass authorization
+        self.bypass_authorization = True
+        
+        self.workspace_id = workspace_id
+        
+        # Initialize repositories
+        self._initialize_repositories()
+        
+        # Initialize and compose base IQ services
+        self._initialize_iq_services()
+    
+    def _initialize_repositories(self):
+        """Initialize knowledge repositories."""
+        self.knowledge_item_repo = KnowledgeItemRepository(self.session)
+        self.content_blob_repo = ContentBlobRepository(self.session)
+        self.chunk_repo = ChunkRepository(self.session)
+        self.citation_repo = CitationRepository(self.session)
+        self.review_repo = ReviewRepository(self.session)
+        self.telemetry_repo = TelemetryRepository(self.session)
+        
+        logger.info("Initialized KnowledgeIQ repositories")
+    
+    def _initialize_iq_services(self):
+        """Initialize and compose the base IQ services."""
+        # Create base IQ services
+        ingest_iq = IngestIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id
+        )
+        
+        ask_iq = AskIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id
+        )
+        
+        search_iq = SearchIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id,
+            workspace_id=self.workspace_id
+        )
+        
+        publish_iq = PublishIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id,
+            workspace_id=self.workspace_id
+        )
+        
+        train_iq = TrainIQ(
+            session=self.session,
+            current_user_id=self.current_user_id,
+            request_id=self.request_id,
+            workspace_id=self.workspace_id
+        )
+        
+        # Add services to composition
+        self.add_service(ingest_iq, position=0)   # First in pipeline
+        self.add_service(ask_iq, position=1)      # Second in pipeline
+        self.add_service(search_iq, position=2)   # Third in pipeline
+        self.add_service(publish_iq, position=3)  # Fourth in pipeline
+        self.add_service(train_iq, position=4)    # Fifth in pipeline
+        
+        logger.info(f"Initialized KnowledgeIQ with services: {self.get_pipeline()}")
+    
+    async def ask_question(
+        self,
+        query: str,
+        context: Optional[Dict[str, Any]] = None,
+        max_results: int = 5
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Ask a question using AskIQ.
+        
+        Args:
+            query: Question to ask
+            context: Optional context for the question
+            max_results: Maximum number of results to return
+            
+        Returns:
+            ServiceResult with answer and citations
+        """
+        try:
+            # # Check permissions
+            # auth_result = await self.pre_call_authorization(
+            #     "ask_question",
+            #     self._create_auth_context("ask", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to ask questions")
+            
+            # Create IQ context
+            iq_context = IQContext(
+                user_id=self.current_user_id,
+                workspace_id=self.workspace_id,
+                request_id=self.request_id,
+                session=self.session
+            )
+            
+            # Create ask input
+            from core_platform.services.iq_framework.base.iq_service_protocols import AskInput
+            ask_input = AskInput(
+                query=query,
+                context=context,
+                max_results=max_results
+            )
+            
+            # Get AskIQ service
+            ask_service = self.get_service("AskIQ")
+            if not ask_service:
+                return ServiceResult.error_result("AskIQ service not available")
+            
+            # Execute question answering
+            result = await ask_service._execute_with_monitoring(ask_input, iq_context)
+            
+            if result.success:
+                logger.info(f"Successfully answered question: {query[:50]}...")
+                
+                # Convert AskOutput to dictionary for API compatibility
+                ask_output = result.data
+                answer_data = {
+                    "answer": ask_output.answer,
+                    "citations": ask_output.citations,
+                    "confidence": ask_output.confidence,
+                    "processing_time_ms": ask_output.processing_time_ms,
+                    "context_chunks_used": len(ask_output.citations),
+                    "total_chunks_retrieved": len(ask_output.citations)
+                }
+                
+                return ServiceResult.success_result(
+                    message="Question answered successfully",
+                    data=answer_data
+                )
+            else:
+                logger.error(f"Failed to answer question: {result.message}")
+                return ServiceResult.error_result(f"Question answering failed: {result.message}")
+                
+        except Exception as e:
+            logger.error(f"Error in question answering: {e}")
+            return ServiceResult.error_result("Question answering failed", ServiceResultStatus.SERVER_ERROR)
+    
+    async def search_content(
+        self,
+        query: str,
+        filters: Optional[Dict[str, Any]] = None,
+        limit: int = 20
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Search content using SearchIQ.
+        
+        Args:
+            query: Search query
+            filters: Optional search filters
+            limit: Maximum number of results
+            
+        Returns:
+            ServiceResult with search results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "search_content",
+                self._create_auth_context("search", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to search content")
+            
+            # TODO: Implement SearchIQ when available
+            # For now, return a placeholder
+            return ServiceResult.success_result(
+                message="Search functionality coming soon",
+                data={"results": [], "total_count": 0}
+            )
+                
+        except Exception as e:
+            logger.error(f"Error in content search: {e}")
+            return ServiceResult.error_result("Content search failed", ServiceResultStatus.SERVER_ERROR)
+    
+    async def publish_content(
+        self,
+        item_id: UUID,
+        review_data: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Publish content using PublishIQ.
+        
+        Args:
+            item_id: ID of the item to publish
+            review_data: Optional review data
+            
+        Returns:
+            ServiceResult with publishing results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "publish_content",
+                self._create_auth_context("publish", resource_id=item_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to publish content")
+            
+            # TODO: Implement PublishIQ when available
+            # For now, return a placeholder
+            return ServiceResult.success_result(
+                message="Publishing functionality coming soon",
+                data={"item_id": str(item_id), "status": "published"}
+            )
+                
+        except Exception as e:
+            logger.error(f"Error in content publishing: {e}")
+            return ServiceResult.error_result("Content publishing failed", ServiceResultStatus.SERVER_ERROR)
+    
+    async def train_models(
+        self,
+        training_data: List[Dict[str, Any]],
+        model_config: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Train models using TrainIQ.
+        
+        Args:
+            training_data: Training data
+            model_config: Optional model configuration
+            
+        Returns:
+            ServiceResult with training results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "train_models",
+                self._create_auth_context("train", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to train models")
+            
+            # TODO: Implement TrainIQ when available
+            # For now, return a placeholder
+            return ServiceResult.success_result(
+                message="Training functionality coming soon",
+                data={"model_id": "placeholder", "accuracy": 0.0}
+            )
+                
+        except Exception as e:
+            logger.error(f"Error in model training: {e}")
+            return ServiceResult.error_result("Model training failed", ServiceResultStatus.SERVER_ERROR)
+    
+    def get_service_name(self) -> str:
+        """Get the service name for this IQ service."""
+        return "KnowledgeIQ"
+    
+    def get_knowledge_iq_info(self) -> Dict[str, Any]:
+        """
+        Get information about the KnowledgeIQ composition.
+        
+        Returns:
+            Dictionary with composition information
+        """
+        return {
+            "service_name": "KnowledgeIQ",
+            "service_type": "COMPOSED_IQ_SERVICE",
+            "composition_info": self.get_composition_info(),
+            "capabilities": [
+                "document_ingestion",
+                "question_answering",
+                "content_search",
+                "content_publishing",
+                "model_training"
+            ],
+            "workspace_id": str(self.workspace_id) if self.workspace_id else None
+        }
+    
+    def _create_auth_context(self, action: str, resource_id: Optional[UUID] = None, workspace_id: Optional[UUID] = None):
+        """Create authorization context for this service."""
+        from core_platform.services.base_authorized_service import AuthorizationContext
+        
+        return AuthorizationContext(
+            user_id=self.current_user_id,
+            resource_type=self.RESOURCE_TYPE,
+            resource_id=resource_id,
+            action=action,
+            workspace_id=workspace_id or self.workspace_id
+        )
+    
+    # ============================================================================
+    # COMPREHENSIVE WORKFLOW METHODS
+    # ============================================================================
+    
+    async def upload_document(
+        self,
+        file: UploadFile,
+        metadata: Dict[str, Any],
+        force_reprocess: bool = False,
+        file_content: Optional[bytes] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Complete document upload workflow.
+        
+        Handles file storage and initial document creation.
+        
+        Args:
+            file: Uploaded file
+            metadata: Document metadata
+            force_reprocess: Whether to force reprocessing
+            
+        Returns:
+            ServiceResult with upload results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "upload_document",
+                self._create_auth_context("create", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to upload document")
+            
+            # Import storage components
+            from core_platform.services.iq_framework.components import StorageFactory
+            
+            # Create storage instance
+            import tempfile
+            import os
+
+            # Create custom file path structure: /tmp/knowledgeiq/{workspace_id}/
+            now = datetime.now()
+            date_str = now.strftime("%Y%m%d")
+            storage_dir = f"./public/storage/"
+            os.makedirs(storage_dir, exist_ok=True)
+            
+            storage = StorageFactory.create_storage("filesystem", {
+                "base_path": storage_dir,
+                "max_file_size": 50 * 1024 * 1024
+            })
+            
+            if not storage:
+                return ServiceResult.error_result("Failed to create storage instance")
+            
+            # Read file content (use provided content or read from file)
+            if file_content is None:
+                file_content = await file.read()
+            
+            # Validate file is not empty
+            if not file_content or len(file_content) == 0:
+                logger.warning(f"Empty file uploaded: {file.filename}")
+                return ServiceResult.error_result(
+                    "Cannot upload empty file. Please provide a file with content.",
+                    ServiceResultStatus.BAD_REQUEST
+                )
+            
+            # Store file
+            storage_result = await storage.store_file(
+                file_content=file_content,
+                filename=file.filename,
+                workspace_id=self.workspace_id,
+                metadata=metadata,
+                service_type="knowledge"
+            )
+            
+            if not storage_result.success:
+                return ServiceResult.error_result(f"File storage failed: {storage_result.error}")
+            
+            
+            # Create KnowledgeItem using repository
+            from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
+            
+            knowledge_item_data = {
+                "workspace_id": self.workspace_id,
+                "type": KnowledgeItemType.DOCUMENT,
+                "title": metadata.get("title", file.filename),
+                "summary": metadata.get("summary", ""),
+                "status": KnowledgeItemStatus.DRAFT,
+                "source": KnowledgeItemSource.MANUAL_UPLOAD,
+                "source_uri": storage_result.file_url,  # This will be /storage/...
+                "file_hash": storage_result.file_hash,
+                "owner_id": self.current_user_id,
+                "visibility": metadata.get("visibility", "workspace"),
+                "tags": metadata.get("tags", []),
+                "attributes": metadata.get("attributes", {})
+            }
+            
+            # Create knowledge item using repository
+            knowledge_item = await self.knowledge_item_repo.create_from_dict(knowledge_item_data)
+            
+            upload_data = {
+                "doc_id": knowledge_item.id,
+                "filename": file.filename,
+                "file_url": storage_result.file_url,
+                "file_size": len(file_content),
+                "status": "uploaded",
+                "created_at": knowledge_item.created_at.isoformat()
+            }
+            
+            return ServiceResult.success_result(
+                "Document uploaded successfully",
+                data=upload_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error in document upload: {e}")
+            return ServiceResult.error_result("Document upload failed", ServiceResultStatus.SERVER_ERROR)
+    
+    async def start_ingestion(
+        self,
+        doc_id: UUID,
+        force_reprocess: bool = False
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Start document ingestion workflow.
+        
+        Args:
+            doc_id: Document ID to ingest
+            force_reprocess: Whether to force reprocessing
+            
+        Returns:
+            ServiceResult with ingestion start results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "start_ingestion",
+                self._create_auth_context("ingest", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to start ingestion")
+            
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Import necessary components
+            from core_platform.services.iq_framework.components import (
+                ParserFactory,
+                ChunkerFactory,
+                EmbedderFactory,
+                StorageFactory
+            )
+            from core_platform.entities.enums import KnowledgeItemStatus
+            
+            try:
+                # Step 1: Parse the document to extract text
+                logger.info(f"Starting ingestion for document {doc_id}")
+                
+                # Get storage to retrieve file content
+                storage_dir = "./public/storage/"
+                storage = StorageFactory.create_storage("filesystem", {
+                    "base_path": storage_dir,
+                    "max_file_size": 50 * 1024 * 1024
+                })
+                
+                # Read file content using storage system
+                file_path = knowledge_item.source_uri
+                logger.info(f"Original source_uri: {file_path}")
+                
+                # Convert file URL to relative path for storage system
+                # source_uri is stored as "/storage/knowledge/workspace_id/doc_id/filename"
+                # but retrieve_file expects "knowledge/workspace_id/doc_id/filename"
+                if file_path.startswith("/storage/"):
+                    relative_path = file_path[9:]  # Remove "/storage/" prefix
+                else:
+                    relative_path = file_path
+                
+                logger.info(f"Using relative path for storage: {relative_path}")
+                
+                # Use storage system to retrieve file content
+                storage_result = await storage.retrieve_file(relative_path, self.workspace_id)
+                
+                if not storage_result.success:
+                    logger.error(f"Failed to retrieve file from storage: {storage_result.error}")
+                    return ServiceResult.error_result(f"File retrieval failed: {storage_result.error}")
+                
+                # Get file content from storage result
+                file_content = storage_result.metadata.get("file_content")
+                if not file_content:
+                    logger.error(f"No file content in storage result for: {file_path}")
+                    return ServiceResult.error_result("File content not found in storage")
+                
+                logger.info(f"Successfully retrieved file content from storage: {len(file_content)} bytes")
+                
+                # Validate file is not empty
+                if not file_content or len(file_content) == 0:
+                    logger.error(f"File is empty: {relative_path}")
+                    # Update document status to failed using repository
+                    update_data = {
+                        "status": KnowledgeItemStatus.FAILED,
+                        "attributes": {
+                            **(knowledge_item.attributes or {}),
+                            "ingestion_error": "Cannot process empty file",
+                            "ingestion_failed_at": datetime.utcnow().isoformat()
+                        }
+                    }
+                    await self.knowledge_item_repo.update_by_id(doc_id, **update_data)
+                    await self.session.commit()
+                    return ServiceResult.error_result("Cannot process empty file", ServiceResultStatus.BAD_REQUEST)
+                
+                # Determine file type and create appropriate parser
+                file_extension = file_path.split('.')[-1].lower()
+                
+                # Map file extensions to parser types
+                parser_type_map = {
+                    "pdf": "pdf",
+                    "docx": "docx",
+                    "doc": "doc",
+                    "txt": "text",
+                    "md": "text",
+                    "markdown": "text"
+                }
+                parser_type = parser_type_map.get(file_extension, "text")
+                
+                parser = ParserFactory.create_parser(parser_type, {})
+                if not parser:
+                    return ServiceResult.error_result(f"No parser available for file type: {file_extension}")
+                
+                # Create a ContentBlob entity for parsing
+                from core_platform.entities.knowledge import ContentBlob
+                from core_platform.entities.enums import ContentBlobKind
+                
+                # Determine content type
+                content_type_map = {
+                    "pdf": "application/pdf",
+                    "txt": "text/plain",
+                    "md": "text/markdown",
+                    "doc": "application/msword",
+                    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                }
+                content_type = content_type_map.get(file_extension, "application/octet-stream")
+                
+                # Create ContentBlob entity for parsing
+                content_blob = ContentBlob(
+                    knowledge_item_id=doc_id,
+                    kind=ContentBlobKind.RAW.value,
+                    mime_type=content_type,
+                    bytes_size=len(file_content),
+                    checksum=knowledge_item.file_hash,
+                    inline_text=file_content.decode('utf-8', errors='ignore') if content_type.startswith('text/') else None
+                )
+                
+                # Add properties for parser compatibility
+                content_blob.content_data = file_content
+                content_blob.size_bytes = content_blob.bytes_size
+                content_blob.content_type = content_blob.mime_type
+                
+                # Parse document
+                parse_result = await parser.parse(content_blob, {
+                    "filename": knowledge_item.title,
+                    "doc_id": str(doc_id),
+                    "include_structure": True,
+                    "include_tables": True
+                })
+                
+                if not parse_result.success:
+                    return ServiceResult.error_result(f"Document parsing failed: {parse_result.error}")
+                
+                # Step 2: Chunk the extracted text
+                chunker_type = "semantic"  # Use semantic chunking for better results
+                chunker = ChunkerFactory.create_chunker(chunker_type, {
+                    "chunk_size": 512,
+                    "chunk_overlap": 50,
+                    "min_chunk_size": 100
+                })
+                
+                if not chunker:
+                    return ServiceResult.error_result("Failed to create chunker")
+                
+                # Extract text from ParsedContent object
+                parsed_text = parse_result.content.text if parse_result.content else ""
+                
+                # Create chunking options
+                from core_platform.services.iq_framework.components.chunking.base_chunker import ChunkingOptions
+                chunking_options = ChunkingOptions(
+                    chunk_size=512,
+                    chunk_overlap=50,
+                    min_chunk_size=100,
+                    preserve_sentences=True
+                )
+                
+                chunk_result = await chunker.chunk(
+                    knowledge_item=knowledge_item,
+                    text_content=parsed_text,
+                    options=chunking_options
+                )
+
+                if not chunk_result.success:
+                    return ServiceResult.error_result(f"Document chunking failed: {chunk_result.error}")
+                
+                # Step 3: Generate embeddings for chunks
+                embedder = EmbedderFactory.create_embedder("openai", {
+                    "model": "text-embedding-3-small",
+                    "dimensions": 1536
+                })
+                
+                if not embedder:
+                    # Fallback to local embedder if OpenAI not available
+                    embedder = EmbedderFactory.create_embedder("local", {
+                        "model": "sentence-transformers/all-MiniLM-L6-v2"
+                    })
+                
+                if not embedder:
+                    return ServiceResult.error_result("No embedder available")
+                
+                # Generate embeddings for all chunks
+                embeddings = []
+                logger.info(f"Processing {len(chunk_result.chunks)} chunks for embedding generation")
+                
+                for idx, chunk in enumerate(chunk_result.chunks):
+                    logger.info(f"Processing chunk {idx}: {chunk.text[:100]}...")
+                    
+                    embed_result = await embedder.embed_text(chunk.text, {
+                        "doc_id": str(doc_id),
+                        "chunk_id": chunk.id
+                    })
+                    
+                    if embed_result.success and embed_result.embeddings:
+                        embeddings.append({
+                            "chunk_id": chunk.id,
+                            "text": chunk.text,
+                            "embedding": embed_result.embeddings[0],  # Get first embedding
+                            "metadata": chunk.chunk_metadata
+                        })
+                    else:
+                        logger.warning(f"Failed to generate embedding for chunk {idx}: {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
+                
+                # Step 4: Store chunks and embeddings in database using repositories
+                from core_platform.entities.enums import ContentBlobKind
+                
+                # Store content blob using repository
+                logger.info(f"Storing content blob for document {doc_id}")
+                content_blob_data = {
+                    "knowledge_item_id": doc_id,
+                    "kind": ContentBlobKind.PARSED.value,
+                    "mime_type": "text/plain",
+                    "inline_text": parsed_text,
+                    "bytes_size": len(parsed_text.encode('utf-8')),
+                    "checksum": knowledge_item.file_hash
+                }
+                
+                try:
+                    content_blob = await self.content_blob_repo.create_from_dict(content_blob_data)
+                    logger.info(f"Successfully created content blob: {content_blob.id}")
+                except Exception as e:
+                    logger.error(f"Failed to create content blob: {e}")
+                    raise
+                
+                # Store chunks with embeddings using repository
+                for idx, embedding_data in enumerate(embeddings):
+                    chunk_data = {
+                        "knowledge_item_id": doc_id,
+                        "chunk_index": idx,
+                        "text": embedding_data["text"],
+                        "embedding_vector": embedding_data["embedding"],  # Store as vector
+                        "embedding_dim": len(embedding_data["embedding"]),
+                        "chunk_metadata": {
+                            "chunk_id": embedding_data["chunk_id"],
+                            **embedding_data.get("metadata", {})
+                        }
+                    }
+                    
+                    try:
+                        chunk = await self.chunk_repo.create_from_dict(chunk_data)
+                        logger.info(f"Successfully created chunk {idx}: {chunk.id}")
+                    except Exception as e:
+                        logger.error(f"Failed to create chunk {idx}: {e}")
+                        raise
+                
+                # Step 5: Store embeddings in Pinecone
+                logger.info(f"Storing embeddings in Pinecone for document {doc_id}")
+                try:
+                    from core_platform.services.vector import PineconeVectorService
+                    
+                    # Initialize Pinecone service
+                    pinecone_service = PineconeVectorService()
+                    
+                    # Prepare chunk data for Pinecone
+                    pinecone_chunks = []
+                    for idx, embedding_data in enumerate(embeddings):
+                        # Get the chunk from database to include all metadata
+                        chunk = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+                        if chunk and len(chunk) > idx:
+                            chunk_obj = chunk[idx]
+                            pinecone_chunks.append({
+                                'id': str(chunk_obj.id),
+                                'chunk_index': idx,
+                                'text': embedding_data["text"],
+                                'embedding_vector': embedding_data["embedding"],
+                                'page': chunk_obj.page,
+                                'section': chunk_obj.section,
+                                'created_at': chunk_obj.created_at.isoformat() if chunk_obj.created_at else None
+                            })
+                    
+                    # Upsert to Pinecone
+                    if pinecone_chunks:
+                        pinecone_success = await pinecone_service.upsert_chunk_vectors(
+                            chunks=pinecone_chunks,
+                            workspace_id=str(self.workspace_id),
+                            knowledge_item_id=str(doc_id)
+                        )
+                        
+                        if pinecone_success:
+                            logger.info(f"Successfully stored {len(pinecone_chunks)} embeddings in Pinecone")
+                        else:
+                            logger.warning(f"Failed to store embeddings in Pinecone for document {doc_id}")
+                    else:
+                        logger.warning(f"No chunks to store in Pinecone for document {doc_id}")
+                        
+                except Exception as e:
+                    logger.error(f"Failed to store embeddings in Pinecone: {e}")
+                    # Don't fail the entire ingestion if Pinecone fails
+                
+                # Step 6: Indexing (skipped for now)
+                logger.info(f"Document {doc_id} processed successfully - indexing skipped")
+                
+                # Update document status using repository
+                update_data = {
+                    "status": KnowledgeItemStatus.PUBLISHED,
+                    "published_at": datetime.utcnow(),
+                    "attributes": {
+                        **(knowledge_item.attributes or {}),
+                        "ingested_at": datetime.utcnow().isoformat(),
+                        "chunk_count": len(embeddings)
+                    }
+                }
+                await self.knowledge_item_repo.update_by_id(doc_id, **update_data)
+                
+                # Commit all changes
+                logger.info(f"Committing all changes for document {doc_id}")
+                try:
+                    await self.session.commit()
+                    logger.info(f"Successfully committed changes for document {doc_id}")
+                except Exception as e:
+                    logger.error(f"Failed to commit changes for document {doc_id}: {e}")
+                    await self.session.rollback()
+                    raise
+                
+                # Refresh the knowledge item to avoid lazy loading issues
+                await self.session.refresh(knowledge_item)
+                
+                ingestion_data = {
+                    "doc_id": str(doc_id),
+                    "status": "completed",
+                    "chunks_created": len(embeddings),
+                    "content_size": len(parsed_text),
+                    "workflow_id": f"workflow_{doc_id}"
+                }
+                
+                return ServiceResult.success_result(
+                    message="Document ingestion completed successfully",
+                    data=ingestion_data
+                )
+                
+            except Exception as e:
+                logger.error(f"Ingestion workflow failed: {e}")
+                await self.session.rollback()
+                return ServiceResult.error_result(f"Ingestion failed: {str(e)}")
+                
+        except Exception as e:
+            logger.error(f"Error starting ingestion: {e}")
+            return ServiceResult.error_result("Failed to start ingestion", ServiceResultStatus.SERVER_ERROR)
+    
+    async def get_document(
+        self,
+        doc_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get full document information.
+        
+        Args:
+            doc_id: Document ID
+            
+        Returns:
+            ServiceResult with complete document data
+        """
+        try:
+            logger.info(f"get_document called for doc_id: {doc_id}")
+            logger.info(f"Current user: {self.current_user_id}, Workspace: {self.workspace_id}")
+            logger.info(f"bypass_authorization: {self.bypass_authorization}, ENFORCE_AUTHORIZATION: {self.ENFORCE_AUTHORIZATION}")
+            
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "get_document",
+                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
+            
+            if not auth_result.success:
+                logger.error(f"Authorization failed: {auth_result.message}")
+                return ServiceResult.error_result("Insufficient permissions to get document")
+            
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item:
+                logger.error(f"Document not found: {doc_id}")
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            logger.info(f"Document found - workspace: {knowledge_item.workspace_id}, owner: {knowledge_item.owner_id}")
+            
+            # Skip workspace check if bypassing authorization or workspace_id is None
+            if not self.bypass_authorization and self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
+                logger.error(f"Workspace mismatch: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Handle status as either string or enum
+            status = knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status
+            
+            # Build complete document data matching DocumentResponse
+            document_data = {
+                "id": knowledge_item.id,
+                "workspace_id": knowledge_item.workspace_id,
+                "type": knowledge_item.type,
+                "status": status,
+                "title": knowledge_item.title,
+                "summary": knowledge_item.summary or "",
+                "source": knowledge_item.source,
+                "source_uri": knowledge_item.source_uri,
+                "file_hash": knowledge_item.file_hash,
+                "owner_id": knowledge_item.owner_id,
+                "visibility": knowledge_item.visibility,
+                "version": knowledge_item.version,
+                "revision_no": knowledge_item.revision_no,
+                "effective_date": knowledge_item.effective_date.isoformat() if knowledge_item.effective_date else None,
+                "tags": knowledge_item.tags or [],
+                "attributes": knowledge_item.attributes or {},
+                "published_at": knowledge_item.published_at.isoformat() if knowledge_item.published_at else None,
+                "created_at": knowledge_item.created_at.isoformat(),
+                "updated_at": knowledge_item.updated_at.isoformat()
+            }
+            
+            return ServiceResult.success_result(
+                message="Document retrieved successfully",
+                data=document_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document: {e}")
+            return ServiceResult.error_result("Failed to get document", ServiceResultStatus.SERVER_ERROR)
+    
+    async def get_document_status(
+        self,
+        doc_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get document processing status.
+        
+        Args:
+            doc_id: Document ID
+            
+        Returns:
+            ServiceResult with document status
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "get_document_status",
+                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to get document status")
+            
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Get chunk count using repository
+            chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+            
+            status_data = {
+                "doc_id": doc_id,
+                "title": knowledge_item.title,
+                "status": knowledge_item.status.value,
+                "chunks_count": len(chunks),
+                "created_at": knowledge_item.created_at.isoformat(),
+                "updated_at": knowledge_item.updated_at.isoformat(),
+                "tags": knowledge_item.tags,
+                "attributes": knowledge_item.attributes
+            }
+            
+            return ServiceResult.success_result(
+                message="Document status retrieved successfully",
+                data=status_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document status: {e}")
+            return ServiceResult.error_result("Failed to get document status", ServiceResultStatus.SERVER_ERROR)
+    
+    async def get_document_file(
+        self,
+        doc_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get document file path and metadata for serving.
+        
+        Args:
+            doc_id: Document ID
+            
+        Returns:
+            ServiceResult with file path and metadata
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "get_document_file",
+                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to access document file")
+            
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Get file path from source_uri
+            source_uri = knowledge_item.source_uri
+            if not source_uri:
+                return ServiceResult.error_result("Document has no associated file", ServiceResultStatus.NOT_FOUND)
+            
+            # Convert storage URI to file path
+            import os
+            if source_uri.startswith("/storage/"):
+                # Convert to actual file path
+                file_path = os.path.join("./public", source_uri.lstrip("/"))
+            else:
+                file_path = source_uri
+            
+            # Determine file type from attributes or filename
+            file_type = ""
+            filename = knowledge_item.title
+            
+            if knowledge_item.attributes:
+                # Check for content_type in attributes
+                content_type = knowledge_item.attributes.get("content_type", "")
+                if "pdf" in content_type:
+                    file_type = "pdf"
+                elif "word" in content_type or "docx" in content_type:
+                    file_type = "docx"
+                elif "text" in content_type:
+                    file_type = "txt"
+                
+                # Get original filename if available
+                filename = knowledge_item.attributes.get("filename", filename)
+            
+            # If file type not determined from attributes, check file extension
+            if not file_type and source_uri:
+                ext = source_uri.split(".")[-1].lower()
+                file_type = ext
+            
+            file_data = {
+                "file_path": file_path,
+                "file_type": file_type,
+                "filename": filename,
+                "title": knowledge_item.title,
+                "source_uri": source_uri
+            }
+            
+            return ServiceResult.success_result(
+                message="Document file information retrieved successfully",
+                data=file_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document file: {e}")
+            return ServiceResult.error_result("Failed to get document file", ServiceResultStatus.SERVER_ERROR)
+    
+    async def hybrid_search(
+        self,
+        query: str,
+        limit: int = 10,
+        filters: Optional[Dict[str, Any]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Perform hybrid search combining BM25 and vector similarity.
+        
+        Args:
+            query: Search query
+            limit: Maximum results to return
+            filters: Additional filters
+            
+        Returns:
+            ServiceResult with search results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "search_content",
+                self._create_auth_context("read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to search")
+            
+            from core_platform.services.iq_framework.components import (
+                EmbedderFactory
+            )
+            from sqlalchemy import select, text
+            import numpy as np
+            
+            # Step 1: Generate embedding for query
+            embedder = EmbedderFactory.create_embedder("openai", {
+                "model": "text-embedding-3-small",
+                "dimensions": 1536
+            })
+            
+            if not embedder:
+                embedder = EmbedderFactory.create_embedder("local", {
+                    "model": "sentence-transformers/all-MiniLM-L6-v2"
+                })
+            
+            if not embedder:
+                return ServiceResult.error_result("No embedder available for search")
+            
+            # Generate query embedding
+            embed_result = await embedder.embed_text(query, {
+                "type": "query"
+            })
+            
+            if not embed_result.success or not embed_result.embeddings:
+                return ServiceResult.error_result("Failed to generate query embedding")
+            
+            query_embedding = embed_result.embeddings[0]
+            
+            # Step 2: Vector similarity search using pgvector
+            from core_platform.entities.knowledge import Chunk, KnowledgeItem
+            
+            # Perform cosine similarity search with pgvector
+            vector_stmt = select(
+                Chunk,
+                text("1 - (embedding <=> :query_vec) as similarity")
+            ).join(
+                KnowledgeItem, Chunk.knowledge_item_id == KnowledgeItem.id
+            ).where(
+                KnowledgeItem.workspace_id == self.workspace_id
+            ).order_by(
+                text("similarity DESC")
+            ).limit(limit * 2)  # Get more results to merge with BM25
+            
+            # Convert embedding to pgvector format
+            query_vec_str = '[' + ','.join(map(str, query_embedding)) + ']'
+            
+            vector_results = await self.session.execute(
+                vector_stmt,
+                {"query_vec": query_vec_str}
+            )
+            vector_chunks = vector_results.all()
+            
+            # Step 3: BM25 text search (skipped for now)
+            bm25_results = []
+            
+            # Step 4: Merge and re-rank results
+            # Create a unified scoring system
+            results_map = {}
+            
+            # Add vector search results with scores
+            for chunk, similarity in vector_chunks:
+                chunk_id = str(chunk.id)
+                results_map[chunk_id] = {
+                    "chunk": chunk,
+                    "vector_score": float(similarity),
+                    "bm25_score": 0.0,
+                    "content": chunk.content,
+                    "doc_id": str(chunk.knowledge_item_id),
+                    "metadata": chunk.metadata_
+                }
+            
+            # Add BM25 scores
+            for bm25_result in bm25_results:
+                chunk_id = bm25_result.get("chunk_id")
+                if chunk_id in results_map:
+                    results_map[chunk_id]["bm25_score"] = bm25_result.get("score", 0.0)
+                else:
+                    # Fetch chunk if not in vector results
+                    chunk = await self.chunk_repo.get_by_id(UUID(chunk_id))
+                    if chunk:
+                        results_map[chunk_id] = {
+                            "chunk": chunk,
+                            "vector_score": 0.0,
+                            "bm25_score": bm25_result.get("score", 0.0),
+                            "content": chunk.content,
+                            "doc_id": str(chunk.knowledge_item_id),
+                            "metadata": chunk.metadata_
+                        }
+            
+            # Combine scores (weighted average)
+            vector_weight = 0.6
+            bm25_weight = 0.4
+            
+            for result in results_map.values():
+                # Normalize scores to 0-1 range
+                result["combined_score"] = (
+                    vector_weight * result["vector_score"] +
+                    bm25_weight * min(result["bm25_score"] / 10, 1.0)  # Normalize BM25
+                )
+            
+            # Sort by combined score
+            sorted_results = sorted(
+                results_map.values(),
+                key=lambda x: x["combined_score"],
+                reverse=True
+            )[:limit]
+            
+            # Format results
+            search_results = []
+            unique_docs = set()
+            
+            for result in sorted_results:
+                doc_id = result["doc_id"]
+                if doc_id not in unique_docs:
+                    unique_docs.add(doc_id)
+                    
+                    # Get document info
+                    knowledge_item = await self.knowledge_item_repo.get_by_id(UUID(doc_id))
+                    
+                    search_results.append({
+                        "doc_id": doc_id,
+                        "title": knowledge_item.title if knowledge_item else "Unknown",
+                        "content": result["content"][:500],  # Truncate for preview
+                        "score": result["combined_score"],
+                        "vector_score": result["vector_score"],
+                        "bm25_score": result["bm25_score"],
+                        "metadata": result["metadata"]
+                    })
+            
+            return ServiceResult.success_result(
+                message="Search completed successfully",
+                data={
+                    "query": query,
+                    "results": search_results,
+                    "total": len(search_results)
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Hybrid search failed: {e}")
+            return ServiceResult.error_result(f"Search failed: {str(e)}", ServiceResultStatus.SERVER_ERROR)
+    
+    async def list_documents(
+        self,
+        page: int = 1,
+        limit: int = 20,
+        status_filter: Optional[str] = None,
+        tags_filter: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        List documents with filtering and pagination.
+        
+        Args:
+            page: Page number
+            limit: Results per page
+            status_filter: Filter by status
+            tags_filter: Filter by tags
+            
+        Returns:
+            ServiceResult with document list
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "list_documents",
+                self._create_auth_context("read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to list documents")
+            
+            # Use repository to list documents with filters
+            from core_platform.entities.enums import KnowledgeItemStatus
+            
+            # Build filters
+            filters = {"workspace_id": self.workspace_id}
+            if status_filter:
+                # Map common status aliases to actual enum values
+                status_mapping = {
+                    "ready": KnowledgeItemStatus.PUBLISHED,  # 'ready' means published
+                    "processing": KnowledgeItemStatus.PARSED,
+                    "error": KnowledgeItemStatus.FAILED
+                }
+                
+                # Use mapping or try to parse directly
+                if status_filter in status_mapping:
+                    filters["status"] = status_mapping[status_filter]
+                else:
+                    # Try to create enum, but catch error if invalid
+                    try:
+                        filters["status"] = KnowledgeItemStatus(status_filter)
+                    except ValueError:
+                        logger.warning(f"Invalid status filter: {status_filter}, ignoring")
+                        # Don't add status filter if invalid
+            
+            # Get documents using repository
+            # Use find_with_pagination from base repository with proper parameters
+            # Get paginated results
+            knowledge_items, total_count, total_pages = await self.knowledge_item_repo.find_with_pagination(
+                page=page,
+                page_size=limit,
+                filters=filters,
+                order_by=["-created_at"]  # Order by creation date, newest first
+            )
+            
+            # Format results - include all required fields for DocumentResponse
+            documents = []
+            for item in knowledge_items:
+                # Handle status as either string or enum
+                status = item.status.value if hasattr(item.status, 'value') else item.status
+                documents.append({
+                    "id": item.id,  # Changed from doc_id to id
+                    "workspace_id": item.workspace_id,
+                    "type": item.type,
+                    "status": status,
+                    "title": item.title,
+                    "summary": item.summary or "",
+                    "source": item.source,
+                    "source_uri": item.source_uri,
+                    "file_hash": item.file_hash,
+                    "owner_id": item.owner_id,
+                    "visibility": item.visibility,
+                    "version": item.version,
+                    "revision_no": item.revision_no,
+                    "effective_date": item.effective_date.isoformat() if item.effective_date else None,
+                    "tags": item.tags or [],
+                    "attributes": item.attributes or {},
+                    "published_at": item.published_at.isoformat() if item.published_at else None,
+                    "created_at": item.created_at.isoformat(),
+                    "updated_at": item.updated_at.isoformat()
+                })
+            
+            list_data = {
+                "documents": documents,
+                "total_count": total_count,
+                "page": page,
+                "limit": limit,
+                "total_pages": total_pages  # Use the value from repository
+            }
+            
+            return ServiceResult.success_result(
+                message="Documents retrieved successfully",
+                data=list_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error listing documents: {e}", exc_info=True)
+            return ServiceResult.error_result(f"Failed to list documents: {str(e)}", ServiceResultStatus.SERVER_ERROR)
+    
+    async def delete_document(
+        self,
+        doc_id: UUID
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Delete document (soft delete).
+        
+        Args:
+            doc_id: Document ID to delete
+            
+        Returns:
+            ServiceResult with deletion results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "delete_document",
+                self._create_auth_context("delete", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to delete document")
+            
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Soft delete using repository
+            await self.knowledge_item_repo.soft_delete(doc_id)
+            
+            deletion_data = {
+                "doc_id": doc_id,
+                "deleted_at": knowledge_item.deleted_at.isoformat(),
+                "message": "Document deleted successfully"
+            }
+            
+            return ServiceResult.success_result(
+                message="Document deleted successfully",
+                data=deletion_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting document: {e}")
+            return ServiceResult.error_result("Failed to delete document", ServiceResultStatus.SERVER_ERROR)
+    
+    async def submit_review(
+        self,
+        doc_id: UUID,
+        decision: str,
+        scores: Optional[Dict[str, float]] = None,
+        comments: Optional[str] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Submit a review for a document.
+        
+        Args:
+            doc_id: Document ID to review
+            decision: Review decision (approve, reject, needs_revision)
+            scores: Optional scoring criteria
+            comments: Optional review comments
+            
+        Returns:
+            ServiceResult with review submission results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "submit_review",
+                self._create_auth_context("review", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to submit review")
+            
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Create review record using repository
+            from core_platform.entities.enums import ReviewStatus
+            
+            review_data = {
+                "knowledge_item_id": doc_id,
+                "reviewer_id": self.current_user_id,
+                "decision": decision,
+                "scores": scores or {},
+                "comments": comments,
+                "status": ReviewStatus.SUBMITTED
+            }
+            
+            review = await self.review_repo.create_from_dict(review_data)
+            
+            # Update document status based on decision
+            if decision == "approve":
+                from core_platform.entities.enums import KnowledgeItemStatus
+                await self.knowledge_item_repo.update_by_id(doc_id, status=KnowledgeItemStatus.APPROVED)
+            
+            review_data = {
+                "review_id": review.id,
+                "doc_id": doc_id,
+                "reviewer_id": self.current_user_id,
+                "decision": decision,
+                "scores": scores or {},
+                "comments": comments,
+                "status": "submitted",
+                "created_at": review.created_at.isoformat()
+            }
+            
+            return ServiceResult.success_result(
+                message="Review submitted successfully",
+                data=review_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error submitting review: {e}")
+            return ServiceResult.error_result("Failed to submit review", ServiceResultStatus.SERVER_ERROR)
