@@ -1,0 +1,78 @@
+"""
+Department Budget Router
+
+Handles department-specific budget endpoints.
+"""
+
+from typing import Optional, Dict, Any
+from uuid import UUID
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.database import get_async_session
+from core_platform.services.finance.budget.budget_service import BudgetService
+from api_gateway.utils.response_handler import ServiceHandler
+
+router = APIRouter()
+
+
+@router.get("/departments", summary="Get department budgets")
+async def get_department_budgets(
+    fiscal_year: Optional[str] = Query(None, description="Fiscal year (e.g., 2024-2025)"),
+    budget_type: Optional[str] = Query(None, description="capex | opex | all"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get budget breakdown by departments.
+    
+    Returns:
+        List of departments with their budget allocations, usage, and availability.
+    """
+    handler = ServiceHandler()
+    
+    # Initialize budget service
+    budget_service = BudgetService(session)
+    
+    # Get department budgets
+    result = await budget_service.get_department_budgets(
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        fiscal_year=fiscal_year,
+        budget_type=budget_type,
+        user_id=current_user.id
+    )
+    
+    return handler.handle_service_result(result)
+
+
+@router.get("/departments/{department_id}", summary="Get specific department budget")
+async def get_department_budget(
+    department_id: UUID,
+    fiscal_year: Optional[str] = Query(None, description="Fiscal year"),
+    include_cost_centers: bool = Query(True, description="Include cost center breakdown"),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get detailed budget information for a specific department.
+    
+    Returns:
+        Detailed department budget including cost center breakdown.
+    """
+    handler = ServiceHandler()
+    
+    # Initialize budget service
+    budget_service = BudgetService(session)
+    
+    # Get department budget details
+    result = await budget_service.get_department_budget_details(
+        department_id=department_id,
+        account_id=current_user.account_id,
+        fiscal_year=fiscal_year,
+        include_cost_centers=include_cost_centers,
+        user_id=current_user.id
+    )
+    
+    return handler.handle_service_result(result)
