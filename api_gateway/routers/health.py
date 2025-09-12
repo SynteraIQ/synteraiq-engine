@@ -5,42 +5,22 @@ Basic health monitoring for the API Gateway.
 """
 
 from datetime import datetime
-from typing import Optional
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
-from pydantic import BaseModel
 
 from core_platform.db.async_session import get_async_session
+from api_gateway.contracts.v1.health import (
+    HealthResponse,
+    ReadinessResponse,
+    LivenessResponse
+)
 
 router = APIRouter(prefix="/health", tags=["health"])
 
 # Track service start time
 SERVICE_START_TIME = datetime.now()
-
-
-# Response models for proper Swagger documentation
-class HealthResponse(BaseModel):
-    """Health check response model."""
-    status: str
-    timestamp: str
-    uptime_seconds: int
-
-
-class ReadinessResponse(BaseModel):
-    """Readiness check response model."""
-    status: str
-    timestamp: str
-    database: str
-    uptime_seconds: int
-    error: Optional[str] = None
-
-
-class LivenessResponse(BaseModel):
-    """Liveness check response model."""
-    status: str
-    timestamp: str
 
 
 @router.get("", response_model=HealthResponse)

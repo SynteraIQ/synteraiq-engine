@@ -4,27 +4,31 @@ Simple health monitoring.
 """
 
 from __future__ import annotations
-from typing import Any, Dict, List
+from typing import Optional, List
 from datetime import datetime
 from pydantic import BaseModel, Field
 
-from .base import BaseResponse
+
+class HealthResponse(BaseModel):
+    """Basic health check response."""
+    status: str = Field(..., description="Service health status")
+    timestamp: str = Field(..., description="Current timestamp in ISO format")
+    uptime_seconds: int = Field(..., description="Service uptime in seconds")
 
 
-class HealthCheckResponse(BaseResponse):
-    """Simple health check response."""
-    status: str = Field(..., description="healthy, degraded, or unhealthy")
-    version: str
-    environment: str = "development"
-    uptime_seconds: int
-    
-    # Component status
-    database: bool
-    cache: bool = True  # Optional, default to true if not using cache
-    
-    # Basic metrics
-    active_users: int = 0
-    total_requests_today: int = 0
+class ReadinessResponse(BaseModel):
+    """Readiness check response with database status."""
+    status: str = Field(..., description="Readiness status (ready/not_ready)")
+    timestamp: str = Field(..., description="Current timestamp in ISO format")
+    database: str = Field(..., description="Database connection status")
+    uptime_seconds: int = Field(..., description="Service uptime in seconds")
+    error: Optional[str] = Field(None, description="Error message if not ready")
+
+
+class LivenessResponse(BaseModel):
+    """Liveness probe response."""
+    status: str = Field(..., description="Liveness status (alive)")
+    timestamp: str = Field(..., description="Current timestamp in ISO format")
 
 
 class ComponentStatus(BaseModel):
@@ -33,19 +37,3 @@ class ComponentStatus(BaseModel):
     healthy: bool
     response_time_ms: Optional[int] = None
     message: Optional[str] = None
-
-
-class DetailedHealthResponse(BaseResponse):
-    """Detailed health check (admin only)."""
-    status: str
-    version: str
-    environment: str
-    uptime_seconds: int
-    
-    # Components
-    components: List[ComponentStatus]
-    
-    # System info
-    cpu_usage_percent: Optional[float] = None
-    memory_usage_percent: Optional[float] = None
-    disk_usage_percent: Optional[float] = None
