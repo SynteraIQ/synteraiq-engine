@@ -24,6 +24,9 @@ def upgrade() -> None:
     sa.Column('fiscal_year', sa.String(length=20), nullable=False),
     sa.Column('department_id', sa.UUID(), nullable=True),
     sa.Column('category', sa.String(length=100), nullable=True),
+    sa.Column('budget_type', sa.String(length=20), nullable=True),  # Added
+    sa.Column('cost_center', sa.String(length=50), nullable=True),  # Added
+    sa.Column('project_id', sa.UUID(), nullable=True),  # Added
     sa.Column('total_budget', sa.Numeric(precision=20, scale=2), nullable=False),
     sa.Column('allocated_amount', sa.Numeric(precision=20, scale=2), nullable=False),
     sa.Column('committed_amount', sa.Numeric(precision=20, scale=2), nullable=False),
@@ -32,6 +35,8 @@ def upgrade() -> None:
     sa.Column('is_active', sa.Boolean(), nullable=False),
     sa.Column('is_locked', sa.Boolean(), nullable=False),
     sa.Column('lock_reason', sa.Text(), nullable=True),
+    sa.Column('approval_required_above', sa.Numeric(precision=20, scale=2), nullable=True),  # Added
+    sa.Column('description', sa.Text(), nullable=True),  # Added
     sa.Column('notes', sa.Text(), nullable=True),
     sa.Column('metadata', sa.JSON(), nullable=True),
     sa.Column('workspace_id', sa.UUID(), nullable=False),
@@ -42,6 +47,8 @@ def upgrade() -> None:
     sa.Column('updated_by', sa.UUID(), nullable=True),
     sa.Column('account_id', sa.UUID(), nullable=False),
     sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('deleted_by', sa.UUID(), nullable=True),  # Added
+    sa.Column('delete_reason', sa.Text(), nullable=True),  # Added
     sa.ForeignKeyConstraint(['account_id'], ['accounts.id'], name=op.f('fk_budget_allocations_accounts'), ondelete='RESTRICT'),
     sa.ForeignKeyConstraint(['created_by'], ['users.id'], name=op.f('fk_budget_allocations_created_by')),
     sa.ForeignKeyConstraint(['department_id'], ['departments.id'], name=op.f('fk_budget_allocations_departments')),
