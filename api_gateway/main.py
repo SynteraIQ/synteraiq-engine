@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from fastapi.staticfiles import StaticFiles
 
 # Configure logging
 logging.basicConfig(
@@ -379,7 +380,7 @@ from typing import Any, Awaitable, Dict
 
 # Exception handling is now done via dependency injection
 # See: api_gateway/dependencies/exception_handler.py
-
+app.mount("/public", StaticFiles(directory="public"), name="public")
 
 # ----------------------------------------------------------------------------
 # Base endpoints
