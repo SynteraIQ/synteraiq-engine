@@ -27,8 +27,10 @@ from core_platform.utils.logging import (
     log_audit_trail
 )
 from core_platform.entities.finance import AOPProject, AOPProjectYear
+from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.repositories.finance.capex.aop_project_year import AOPProjectYearRepository
+from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
 
@@ -46,6 +48,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         # Initialize repositories
         self._project_repo = AOPProjectRepository(session)
         self._year_repo = AOPProjectYearRepository(session)
+        self._budget_repo = BudgetAllocationRepository(session)
         
         # Required for SafeUpdateMixin
         self.entity_class = AOPProject
@@ -172,6 +175,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             project = await self._project_repo.create_entity(project_entity)
 
             # Add year allocations if provided using repository
+            total_project_budget = Decimal('0')
             if 'year_allocations' in project_data:
                 for year_data in project_data['year_allocations']:
                     year_entity = AOPProjectYear(
@@ -186,6 +190,50 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         updated_by=user_id
                     )
                     await self._year_repo.create_entity(year_entity)
+                    
+                    # Accumulate total budget from planned amounts
+                    total_project_budget += year_entity.planned
+
+            # Create budget allocation for this project if there's a budget
+            if total_project_budget > 0:
+                # Get current fiscal year if not provided
+                fiscal_year = project_data.get('fiscal_year')
+                if not fiscal_year:
+                    from datetime import datetime
+                    current_year = datetime.now().year
+                    # Indian fiscal year runs April-March
+                    if datetime.now().month >= 4:
+                        fiscal_year = f"{current_year}-{current_year + 1}"
+                    else:
+                        fiscal_year = f"{current_year - 1}-{current_year}"
+                
+                budget_allocation = BudgetAllocation(
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    fiscal_year=fiscal_year,
+                    department_id=project.department_id,
+                    project_id=project.id,  # Link to the project
+                    budget_type=project.type or "capex",  # Use project type
+                    category=project.category or "General",
+                    total_budget=total_project_budget,
+                    currency="INR",  # Default currency
+                    description=f"Budget allocation for project {project.project_no}",
+                    created_by=user_id,
+                    updated_by=user_id
+                )
+                
+                try:
+                    await self._budget_repo.create_entity(budget_allocation)
+                    logger.info(
+                        f"Created budget allocation for project {project.project_no}: "
+                        f"{total_project_budget} {budget_allocation.currency}"
+                    )
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to create budget allocation for project {project.project_no}: {e}"
+                    )
+                    # Don't fail project creation if budget allocation fails
+                    pass
             
             logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
 
@@ -215,7 +263,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "project_id": str(project.id),
                     "project_no": project.project_no,
                     "name": project.name,
-                    "year_allocations_count": len(project_data.get('year_allocations', []))
+                    "year_allocations_count": len(project_data.get('year_allocations', [])),
+                    "total_budget_allocated": str(total_project_budget),
+                    "budget_allocation_created": total_project_budget > 0
                 }
             )
             

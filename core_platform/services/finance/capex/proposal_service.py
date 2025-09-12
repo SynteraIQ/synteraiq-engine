@@ -19,6 +19,7 @@ from core_platform.entities.core.workspace import Workspace
 from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
 from core_platform.repositories.finance.capex.aop_project import AOPProjectRepository
 from core_platform.repositories.workflow import WorkflowRunRepository
+from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -75,10 +76,124 @@ class CapExProposalService(BaseService):
         self._proposal_repo = CapExProposalRepository(session)
         self._aop_repo = AOPProjectRepository(session)
         self._workflow_repo = WorkflowRunRepository(session)
+        self._budget_repo = BudgetAllocationRepository(session)
     
     def get_service_name(self) -> str:
         """Get service name for logging and identification."""
         return "CapExProposalService"
+    
+    # ========================================
+    # Budget Allocation Methods
+    # ========================================
+    
+    async def _update_budget_allocation_on_proposal_creation(
+        self,
+        session: AsyncSession,
+        account_id: UUID,
+        workspace_id: UUID,
+        department_id: Optional[UUID],
+        amount: Decimal,
+        fiscal_year: str,
+        category: str,
+        aop_project_id: Optional[UUID] = None
+    ) -> None:
+        """Update budget allocation when a proposal is created - increases allocated_amount."""
+        try:
+            from sqlalchemy import select, update
+            from core_platform.entities.finance.budget_allocation import BudgetAllocation
+            
+            # Find matching budget allocation
+            query = select(BudgetAllocation).where(
+                BudgetAllocation.account_id == account_id,
+                BudgetAllocation.workspace_id == workspace_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.is_active == True
+            )
+            
+            if department_id:
+                query = query.where(BudgetAllocation.department_id == department_id)
+            if aop_project_id:
+                query = query.where(BudgetAllocation.project_id == aop_project_id)
+                
+            result = await session.execute(query)
+            budget_allocation = result.scalar_one_or_none()
+            
+            if budget_allocation:
+                # Update allocated_amount (Budget Requested)
+                budget_allocation.allocated_amount += amount
+                logger.info(
+                    f"Updated budget allocation {budget_allocation.id}: "
+                    f"allocated_amount increased by {amount} (new total: {budget_allocation.allocated_amount})"
+                )
+            else:
+                logger.warning(
+                    f"No matching budget allocation found for proposal creation - "
+                    f"account_id={account_id}, workspace_id={workspace_id}, "
+                    f"department_id={department_id}, fiscal_year={fiscal_year}"
+                )
+                
+        except Exception as e:
+            logger.warning(
+                f"Failed to update budget allocation on proposal creation: {e}",
+                exc_info=True
+            )
+            # Don't fail proposal creation if budget update fails
+    
+    async def _update_budget_allocation_on_proposal_approval(
+        self,
+        session: AsyncSession,
+        account_id: UUID,
+        workspace_id: UUID,
+        department_id: Optional[UUID],
+        amount: Decimal,
+        fiscal_year: str,
+        category: str,
+        aop_project_id: Optional[UUID] = None
+    ) -> None:
+        """Update budget allocation when a proposal is approved - moves from allocated to committed."""
+        try:
+            from sqlalchemy import select
+            from core_platform.entities.finance.budget_allocation import BudgetAllocation
+            
+            # Find matching budget allocation
+            query = select(BudgetAllocation).where(
+                BudgetAllocation.account_id == account_id,
+                BudgetAllocation.workspace_id == workspace_id,
+                BudgetAllocation.fiscal_year == fiscal_year,
+                BudgetAllocation.is_active == True
+            )
+            
+            if department_id:
+                query = query.where(BudgetAllocation.department_id == department_id)
+            if aop_project_id:
+                query = query.where(BudgetAllocation.project_id == aop_project_id)
+                
+            result = await session.execute(query)
+            budget_allocation = result.scalar_one_or_none()
+            
+            if budget_allocation:
+                # Move from allocated to committed (Proposal approved)
+                budget_allocation.allocated_amount -= amount  # Reduce allocated (no longer pending)
+                budget_allocation.committed_amount += amount  # Increase committed (approved)
+                logger.info(
+                    f"Updated budget allocation {budget_allocation.id}: "
+                    f"moved {amount} from allocated to committed "
+                    f"(allocated: {budget_allocation.allocated_amount}, "
+                    f"committed: {budget_allocation.committed_amount})"
+                )
+            else:
+                logger.warning(
+                    f"No matching budget allocation found for proposal approval - "
+                    f"account_id={account_id}, workspace_id={workspace_id}, "
+                    f"department_id={department_id}, fiscal_year={fiscal_year}"
+                )
+                
+        except Exception as e:
+            logger.warning(
+                f"Failed to update budget allocation on proposal approval: {e}",
+                exc_info=True
+            )
+            # Don't fail approval if budget update fails
     
     # ========================================
     # Validation Methods
@@ -625,6 +740,19 @@ class CapExProposalService(BaseService):
         
         session.add(proposal)
         await session.flush()  # Flush to get id and created_at
+        
+        # Update budget allocation - increase allocated_amount (Budget Requested)
+        await self._update_budget_allocation_on_proposal_creation(
+            session=session,
+            account_id=account_id,
+            workspace_id=workspace_id,
+            department_id=resolved_department_id,
+            amount=requested_amount,
+            fiscal_year=str(datetime.now().year),
+            category=category,
+            aop_project_id=aop_project_id
+        )
+        
         return proposal
     
     async def get_proposal(
@@ -1281,6 +1409,18 @@ class CapExProposalService(BaseService):
         proposal.approval_comments = comments
         proposal.approved_at = None  # Will be set by database trigger
         proposal.updated_by = approved_by
+        
+        # Update budget allocation - move from allocated to committed (Budget Approved)
+        await self._update_budget_allocation_on_proposal_approval(
+            session=session,
+            account_id=proposal.account_id,
+            workspace_id=proposal.workspace_id,
+            department_id=proposal.department_id,
+            amount=proposal.approved_amount,
+            fiscal_year=str(proposal.fiscal_year),
+            category=proposal.category,
+            aop_project_id=proposal.aop_project_id
+        )
         
         return proposal
     
