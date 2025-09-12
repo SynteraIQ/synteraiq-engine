@@ -112,12 +112,17 @@ class AuthMapper:
     ) -> Dict[str, Any]:
         """
         Transform user info to response dictionary
-
+        
         Args:
             current_user: CurrentUser object
             user_info: User info from service
             default_workspace_id: User's default workspace ID
+            roles: List of user roles
+            account_info: Account information
             
+        Returns:
+            Dictionary with user info response data
+        """
         return {
             "id": str(current_user.id),
             "email": current_user.email,
@@ -125,13 +130,13 @@ class AuthMapper:
             "last_name": current_user.last_name,
             "account": {
                 "id": str(current_user.account_id) if current_user.account_id else None,
-                "name": account_info.get("name"),
-                "slug": account_info.get("slug")
+                "name": account_info.get("name") if account_info else None,
+                "slug": account_info.get("slug") if account_info else None
             } if current_user.account_id else None,
             "current_workspace_id": str(current_user.workspace_id) if hasattr(current_user, 'workspace_id') and current_user.workspace_id else str(default_workspace_id) if default_workspace_id else None,
             "default_workspace_id": str(default_workspace_id) if default_workspace_id else None,
-            "roles": current_user.roles,
-            "permissions": current_user.permissions
+            "roles": getattr(current_user, 'roles', []) if roles is None else roles,
+            "permissions": getattr(current_user, 'permissions', [])
         }
 
     @staticmethod
@@ -144,7 +149,7 @@ class AuthMapper:
 
         Args:
             access_token: JWT access token
-            token_type: Type[Any]of token (default: bearer)
+            token_type: Type of token (default: bearer)
 
         Returns:
             Dictionary with token response data
@@ -153,3 +158,4 @@ class AuthMapper:
             "access_token": access_token,
             "token_type": token_type
         }
+

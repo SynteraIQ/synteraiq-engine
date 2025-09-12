@@ -259,6 +259,11 @@ async def get_current_user_info(
         user_id=current_user.id
     )
 
+    # Extract data from user_info for mapper
+    default_workspace_id = user_info.get("default_workspace_id")
+    roles = user_info.get("roles")  # Don't default to [], let mapper handle it
+    account_info = user_info.get("account")
+
     # Use mapper for transformation
     response_data = AuthMapper.to_user_info_response(
         current_user=current_user,
