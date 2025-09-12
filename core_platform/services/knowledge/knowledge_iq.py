@@ -229,7 +229,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in question answering: {e}")
-            return ServiceResult.error_result("Question answering failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Question answering failed")
     
     async def search_content(
         self,
@@ -266,7 +266,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in content search: {e}")
-            return ServiceResult.error_result("Content search failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Content search failed")
     
     async def publish_content(
         self,
@@ -301,7 +301,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in content publishing: {e}")
-            return ServiceResult.error_result("Content publishing failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Content publishing failed")
     
     async def train_models(
         self,
@@ -336,7 +336,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in model training: {e}")
-            return ServiceResult.error_result("Model training failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Model training failed")
     
     def get_service_name(self) -> str:
         """Get the service name for this IQ service."""
@@ -491,7 +491,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error in document upload: {e}")
-            return ServiceResult.error_result("Document upload failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Document upload failed")
     
     async def start_ingestion(
         self,
@@ -849,7 +849,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error starting ingestion: {e}")
-            return ServiceResult.error_result("Failed to start ingestion", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to start ingestion")
     
     async def get_document(
         self,
@@ -885,14 +885,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
             if not knowledge_item:
                 logger.error(f"Document not found: {doc_id}")
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return ServiceResult.error_result("Document not found")
             
             logger.info(f"Document found - workspace: {knowledge_item.workspace_id}, owner: {knowledge_item.owner_id}")
             
             # Skip workspace check if bypassing authorization or workspace_id is None
             if not self.bypass_authorization and self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
                 logger.error(f"Workspace mismatch: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return ServiceResult.error_result("Document not found")
             
             # Handle status as either string or enum
             status = knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status
@@ -927,7 +927,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error getting document: {e}")
-            return ServiceResult.error_result("Failed to get document", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document")
     
     async def get_document_status(
         self,
@@ -978,7 +978,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error getting document status: {e}")
-            return ServiceResult.error_result("Failed to get document status", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document status")
     
     async def get_document_file(
         self,
@@ -1058,7 +1058,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error getting document file: {e}")
-            return ServiceResult.error_result("Failed to get document file", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document file")
     
     async def hybrid_search(
         self,
@@ -1228,7 +1228,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Hybrid search failed: {e}")
-            return ServiceResult.error_result(f"Search failed: {str(e)}", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result(f"Search failed: {str(e)}")
     
     async def list_documents(
         self,
@@ -1334,7 +1334,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error listing documents: {e}", exc_info=True)
-            return ServiceResult.error_result(f"Failed to list documents: {str(e)}", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result(f"Failed to list documents: {str(e)}")
     
     async def delete_document(
         self,
@@ -1380,7 +1380,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error deleting document: {e}")
-            return ServiceResult.error_result("Failed to delete document", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to delete document")
     
     async def submit_review(
         self,
@@ -1453,4 +1453,4 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error submitting review: {e}")
-            return ServiceResult.error_result("Failed to submit review", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to submit review")

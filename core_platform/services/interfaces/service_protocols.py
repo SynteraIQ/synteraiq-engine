@@ -35,6 +35,10 @@ class ServiceResultStatus(str, Enum):
     SERVER_ERROR = "server_error"
     CREATED = "created"
     UNAUTHORIZED = "unauthorized"
+    NOT_FOUND = "not_found"
+    BAD_REQUEST = "bad_request"
+    ALREADY_EXISTS = "already_exists"
+    PERMISSION_ERROR = "permission_error"
 
 
 @dataclass

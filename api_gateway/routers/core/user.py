@@ -323,6 +323,7 @@ async def delete_user(
         handler.not_found("User", user_id)
     
     return handler.success_response(
+        data=result,
         message="User deleted successfully"
     )
 
@@ -359,6 +360,7 @@ async def change_user_password(
         handler.not_found("User", user_id)
     
     return handler.success_response(
+        data=result,
         message="Password changed successfully"
     )
 
@@ -389,6 +391,7 @@ async def change_own_password(
     )
     
     return handler.success_response(
+        data=result,
         message="Password changed successfully"
     )
 
