@@ -261,7 +261,7 @@ async def get_current_user_info(
 
     # Extract data from user_info for mapper
     default_workspace_id = user_info.get("default_workspace_id")
-    roles = user_info.get("roles", [])
+    roles = user_info.get("roles")  # Don't default to [], let mapper handle it
     account_info = user_info.get("account")
 
     # Use mapper for transformation
