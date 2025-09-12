@@ -635,30 +635,44 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 content_blob.size_bytes = content_blob.bytes_size
                 content_blob.content_type = content_blob.mime_type
                 
-                # Parse document
+                # Parse document with page structure
                 parse_result = await parser.parse(content_blob, {
                     "filename": knowledge_item.title,
                     "doc_id": str(doc_id),
                     "include_structure": True,
-                    "include_tables": True
+                    "include_tables": True,
+                    "preserve_page_info": True  # Enable page information preservation
                 })
                 
                 if not parse_result.success:
                     return ServiceResult.error_result(f"Document parsing failed: {parse_result.error}")
                 
-                # Step 2: Chunk the extracted text
-                chunker_type = "semantic"  # Use semantic chunking for better results
-                chunker = ChunkerFactory.create_chunker(chunker_type, {
-                    "chunk_size": 512,
-                    "chunk_overlap": 50,
-                    "min_chunk_size": 100
-                })
+                # Step 2: Chunk the extracted text with page awareness
+                # Use page-aware semantic chunking for PDF files to preserve page information
+                file_extension = file_path.split('.')[-1].lower()
+                if file_extension == "pdf":
+                    chunker_type = "page_aware_semantic"
+                    chunker_config = {
+                        "chunk_size": 512,
+                        "chunk_overlap": 50,
+                        "min_chunk_size": 100,
+                        "preserve_page_boundaries": True,
+                        "cross_page_chunking": True,
+                        "max_chunks_per_page": 3
+                    }
+                else:
+                    # Use regular semantic chunking for non-PDF files
+                    chunker_type = "semantic"
+                    chunker_config = {
+                        "chunk_size": 512,
+                        "chunk_overlap": 50,
+                        "min_chunk_size": 100
+                    }
+                
+                chunker = ChunkerFactory.create_chunker(chunker_type, chunker_config)
                 
                 if not chunker:
                     return ServiceResult.error_result("Failed to create chunker")
-                
-                # Extract text from ParsedContent object
-                parsed_text = parse_result.content.text if parse_result.content else ""
                 
                 # Create chunking options
                 from core_platform.services.iq_framework.components.chunking.base_chunker import ChunkingOptions
@@ -669,11 +683,21 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     preserve_sentences=True
                 )
                 
-                chunk_result = await chunker.chunk(
-                    knowledge_item=knowledge_item,
-                    text_content=parsed_text,
-                    options=chunking_options
-                )
+                # Use page-aware chunking if available, otherwise fall back to regular chunking
+                if hasattr(chunker, 'chunk_with_structure') and chunker_type == "page_aware_semantic":
+                    chunk_result = await chunker.chunk_with_structure(
+                        knowledge_item=knowledge_item,
+                        parsed_content=parse_result.content,
+                        options=chunking_options
+                    )
+                else:
+                    # Fall back to regular chunking
+                    parsed_text = parse_result.content.text if parse_result.content else ""
+                    chunk_result = await chunker.chunk(
+                        knowledge_item=knowledge_item,
+                        text_content=parsed_text,
+                        options=chunking_options
+                    )
 
                 if not chunk_result.success:
                     return ServiceResult.error_result(f"Document chunking failed: {chunk_result.error}")
@@ -720,6 +744,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Store content blob using repository
                 logger.info(f"Storing content blob for document {doc_id}")
+                # Use the parsed text from the parse result
+                parsed_text = parse_result.content.text if parse_result.content else ""
                 content_blob_data = {
                     "knowledge_item_id": doc_id,
                     "kind": ContentBlobKind.PARSED.value,
@@ -738,15 +764,22 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Store chunks with embeddings using repository
                 for idx, embedding_data in enumerate(embeddings):
+                    # Get the corresponding chunk from chunk_result for page information
+                    chunk_entity = chunk_result.chunks[idx] if idx < len(chunk_result.chunks) else None
+                    
                     chunk_data = {
                         "knowledge_item_id": doc_id,
                         "chunk_index": idx,
                         "text": embedding_data["text"],
                         "embedding_vector": embedding_data["embedding"],  # Store as vector
                         "embedding_dim": len(embedding_data["embedding"]),
+                        "page": chunk_entity.page if chunk_entity else None,  # Preserve page information
+                        "section": chunk_entity.section if chunk_entity else None,  # Preserve section information
                         "chunk_metadata": {
                             "chunk_id": embedding_data["chunk_id"],
-                            **embedding_data.get("metadata", {})
+                            **embedding_data.get("metadata", {}),
+                            # Preserve page information from chunk entity
+                            **({"page_info": chunk_entity.chunk_metadata.get("page_info")} if chunk_entity and chunk_entity.chunk_metadata else {})
                         }
                     }
                     
@@ -1207,6 +1240,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     # Get document info
                     knowledge_item = await self.knowledge_item_repo.get_by_id(UUID(doc_id))
                     
+                    # Extract page information from chunk
+                    chunk_obj = result.get("chunk")
+                    page_info = None
+                    section_info = None
+                    if chunk_obj:
+                        page_info = chunk_obj.page
+                        section_info = chunk_obj.section
+                    
                     search_results.append({
                         "doc_id": doc_id,
                         "title": knowledge_item.title if knowledge_item else "Unknown",
@@ -1214,7 +1255,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         "score": result["combined_score"],
                         "vector_score": result["vector_score"],
                         "bm25_score": result["bm25_score"],
-                        "metadata": result["metadata"]
+                        "page": page_info,
+                        "section": section_info,
+                        "metadata": result["metadata"],
+                        "has_page_info": page_info is not None
                     })
             
             return ServiceResult.success_result(

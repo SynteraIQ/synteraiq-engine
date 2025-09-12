@@ -198,8 +198,10 @@ class AskIQ(BaseIQService):
             chunk_repo = ChunkRepository(session)
             
             # Generate query embedding for vector search
-            embedder_factory = EmbedderFactory()
-            embedder = embedder_factory.create_embedder("openai")
+            embedder = EmbedderFactory.create_embedder("openai", {
+                "model": "text-embedding-3-small",
+                "dimensions": 1536
+            })
             
             # Embed the query
             embed_result = await embedder.embed_text(query)
@@ -217,6 +219,8 @@ class AskIQ(BaseIQService):
             # Add document-specific filter if provided
             if document_ids:
                 filters["knowledge_item_ids"] = document_ids
+
+            print(f"[FILTERS::::: ] {filters}")
             
             # Perform vector similarity search using Pinecone
             from core_platform.services.vector import PineconeVectorService
@@ -391,15 +395,35 @@ Answer:"""
             # Extract citations from the answer and create citation objects
             citations = []
             for i, chunk in enumerate(chunks[:self.max_final_results]):
+                # Get page information from chunk metadata
+                page_info = chunk["metadata"].get("page")
+                section_info = chunk["metadata"].get("section")
+                
+                # Create citation with enhanced page information
                 citation = {
                     "chunk_id": chunk["id"],
                     "text_snippet": chunk["text"][:200] + "..." if len(chunk["text"]) > 200 else chunk["text"],
-                    "page": chunk["metadata"].get("page"),
-                    "section": chunk["metadata"].get("section"),
+                    "page": page_info,
+                    "section": section_info,
                     "knowledge_item_id": chunk["metadata"].get("knowledge_item_id"),
                     "similarity_score": chunk["score"],
-                    "source_number": i + 1
+                    "source_number": i + 1,
+                    # Additional page-related information
+                    "has_page_info": page_info is not None,
+                    "page_display": f"Page {page_info}" if page_info else "Page unknown"
                 }
+                
+                # Add cross-page information if available in chunk metadata
+                chunk_metadata = chunk["metadata"].get("chunk_metadata", {})
+                if chunk_metadata:
+                    page_info_metadata = chunk_metadata.get("page_info")
+                    if page_info_metadata:
+                        citation.update({
+                            "cross_page": page_info_metadata.get("cross_page", False),
+                            "pages": page_info_metadata.get("pages", [page_info] if page_info else []),
+                            "primary_page": page_info_metadata.get("primary_page", page_info)
+                        })
+                
                 citations.append(citation)
             
             # Calculate confidence based on similarity scores and answer quality
