@@ -261,6 +261,34 @@ class AccountService(BaseService):
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
 
+            # Determine role to assign
+            from core_platform.services.core.role_service import RoleService
+            from core_platform.repositories.core.role import RoleRepository
+            
+            role_repo = RoleRepository(self.session)
+            role_service = RoleService(self.session)
+            
+            # Check if we should assign account-admin role
+            role_name = None
+            role_to_assign = None
+            
+            if is_admin and not await self._has_existing_account_admin(account.id):
+                role_name = "account_admin"  # Using snake_case to match role slugs
+                role = await role_repo.get_by_slug(role_name, account.id)
+                if role:
+                    role_to_assign = role
+            
+            # If no role assigned yet, assign default member role
+            if not role_to_assign:
+                role_name = "member"
+                role = await role_repo.get_by_slug(role_name, account.id)
+                if not role:  # Fallback to any role if member role doesn't exist
+                    all_roles = await role_repo.list_roles(account_id=account.id)
+                    if all_roles:
+                        role_to_assign = all_roles[0]
+                else:
+                    role_to_assign = role
+
             # Get user's roles and permissions for the token
             user_roles = []
             user_permissions = []
