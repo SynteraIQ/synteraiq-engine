@@ -235,7 +235,7 @@ class AccountService(BaseService):
                     settings={},
                     config={}
                 )
-             logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
+                logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")
 
             # Use UserService for user creation
             logger.info(f"Creating user for email: {email}")
