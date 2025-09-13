@@ -317,12 +317,25 @@ async def get_document_public(
     Temporary public endpoint for testing - bypasses all auth
     """
     try:
-        # Create KnowledgeIQ service with test user credentials
+        # First, get the document to find its workspace_id
+        # For public endpoints, we need to fetch the document's workspace dynamically
+        from core_platform.repositories.knowledge.knowledge_item_repository import KnowledgeItemRepository
+        
+        kb_repo = KnowledgeItemRepository(session)
+        knowledge_item = await kb_repo.get_by_id(doc_id)
+        
+        if not knowledge_item:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
+        
+        # Create KnowledgeIQ service with the document's actual workspace
         knowledge_iq = KnowledgeIQ(
             session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # test user
-            request_id="unknown",
-            workspace_id=UUID("a4e992f6-6978-48f1-8b33-1edf38fbd948")  # test workspace
+            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # public access user
+            request_id="public-access",
+            workspace_id=knowledge_item.workspace_id  # Use the document's actual workspace
         )
         
         # Get full document information
@@ -545,12 +558,25 @@ async def serve_document_file_public(
     from pathlib import Path
     
     try:
-        # Create KnowledgeIQ service with test user credentials
+        # First, get the document to find its workspace_id
+        # For public endpoints, we need to fetch the document's workspace dynamically
+        from core_platform.repositories.knowledge.knowledge_item_repository import KnowledgeItemRepository
+        
+        kb_repo = KnowledgeItemRepository(session)
+        knowledge_item = await kb_repo.get_by_id(doc_id)
+        
+        if not knowledge_item:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
+        
+        # Create KnowledgeIQ service with the document's actual workspace
         knowledge_iq = KnowledgeIQ(
             session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # test user
-            request_id="unknown",
-            workspace_id=UUID("a4e992f6-6978-48f1-8b33-1edf38fbd948")  # test workspace
+            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # public access user
+            request_id="public-access",
+            workspace_id=knowledge_item.workspace_id  # Use the document's actual workspace
         )
         
         # Get document file using KnowledgeIQ
