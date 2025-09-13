@@ -31,9 +31,21 @@ def docx_to_pdf(input_path: str, output_dir: str = None) -> Optional[str]:
         base_name = os.path.splitext(os.path.basename(input_path))[0]
         output_path = os.path.join(output_dir, f"{base_name}.pdf")
         
-        # Run LibreOffice conversion
+        # Run LibreOffice conversion - try both libreoffice and soffice commands
+        libreoffice_cmd = None
+        for cmd in ["libreoffice", "soffice"]:
+            try:
+                subprocess.run([cmd, "--version"], check=True, capture_output=True)
+                libreoffice_cmd = cmd
+                break
+            except (FileNotFoundError, subprocess.CalledProcessError):
+                continue
+        
+        if not libreoffice_cmd:
+            raise FileNotFoundError("Neither 'libreoffice' nor 'soffice' command found")
+        
         result = subprocess.run([
-            "libreoffice", "--headless", "--convert-to", "pdf",
+            libreoffice_cmd, "--headless", "--convert-to", "pdf",
             "--outdir", output_dir, input_path
         ], check=True, capture_output=True, text=True)
         
@@ -194,9 +206,11 @@ def is_libreoffice_available() -> bool:
     Returns:
         bool: True if LibreOffice is available, False otherwise
     """
-    try:
-        subprocess.run(["libreoffice", "--version"], 
-                      check=True, capture_output=True)
-        return True
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        return False
+    for cmd in ["libreoffice", "soffice"]:
+        try:
+            subprocess.run([cmd, "--version"], 
+                          check=True, capture_output=True)
+            return True
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            continue
+    return False
