@@ -23,17 +23,17 @@ logger = get_logger(__name__)
 class AskIQ(BaseIQService):
     """
     Base question answering service using RAG (Retrieval-Augmented Generation).
-    
+
     Capabilities:
     - Query understanding and processing
     - Hybrid retrieval (vector + metadata)
     - Result reranking
     - Answer generation with citations
     - Confidence scoring
-    
+
     This service is designed to be modular and composable.
     """
-    
+
     def __init__(
         self,
         session: Optional[AsyncSession] = None,
@@ -48,50 +48,50 @@ class AskIQ(BaseIQService):
         self.llm_model = llm_model
         self.max_retrieval_results = max_retrieval_results
         self.max_final_results = max_final_results
-    
+
     async def process(
-        self, 
-        input_data: AskInput, 
+        self,
+        input_data: AskInput,
         context: IQContext
     ) -> IQResult[AskOutput]:
         """
         Process question answering pipeline.
-        
+
         Args:
             input_data: AskInput with query and context
             context: IQ operation context
-            
+
         Returns:
             IQResult with AskOutput containing answer and citations
         """
         try:
             logger.info(f"Processing query: {input_data.query[:100]}...")
-            
+
             # Step 1: Understand and process query
             query_result = await self._process_query(input_data, context)
             if not query_result.success:
                 return IQResult.error_result(f"Query processing failed: {query_result.message}")
-            
+
             # Step 2: Retrieve relevant content
             retrieval_result = await self._retrieve_content(query_result.data, context)
             if not retrieval_result.success:
                 return IQResult.error_result(f"Retrieval failed: {retrieval_result.message}")
-            
+
             # Step 3: Rerank results (optional)
             rerank_result = await self._rerank_results(retrieval_result.data, context)
             if not rerank_result.success:
                 # Continue with original results if reranking fails
                 rerank_result = retrieval_result
-            
+
             # Step 4: Generate answer
             generation_result = await self._generate_answer(
-                input_data.query, 
-                rerank_result.data, 
+                input_data.query,
+                rerank_result.data,
                 context
             )
             if not generation_result.success:
                 return IQResult.error_result(f"Answer generation failed: {generation_result.message}")
-            
+
             # Create output
             output = AskOutput(
                 answer=generation_result.data["answer"],
@@ -99,7 +99,7 @@ class AskIQ(BaseIQService):
                 confidence=generation_result.data["confidence"],
                 processing_time_ms=self._calculate_processing_time()
             )
-            
+
             logger.info(f"Generated answer with {len(output.citations)} citations")
             return IQResult.success_result(
                 output,
@@ -110,36 +110,36 @@ class AskIQ(BaseIQService):
                     "llm_model": self.llm_model
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error in question answering: {e}")
             return IQResult.error_result(f"Question answering failed: {str(e)}")
-    
+
     async def _process_query(
-        self, 
-        input_data: AskInput, 
+        self,
+        input_data: AskInput,
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
         Process and understand the query.
-        
+
         Args:
             input_data: AskInput with query
             context: IQ operation context
-            
+
         Returns:
             IQResult with processed query data
         """
         try:
             logger.info("Processing query for understanding")
-            
+
             # TODO: Implement query understanding logic
             # This could include:
             # - Query expansion
             # - Intent classification
             # - Entity extraction
             # - Query rewriting
-            
+
             processed_query = {
                 "original_query": input_data.query,
                 "expanded_queries": [input_data.query],
@@ -147,86 +147,90 @@ class AskIQ(BaseIQService):
                 "entities": [],
                 "context": input_data.context or {}
             }
-            
+
             return IQResult.success_result(
                 processed_query,
                 message="Query processed successfully"
             )
-            
+
         except Exception as e:
             return IQResult.error_result(f"Query processing failed: {str(e)}")
-    
+
     async def _retrieve_content(
-        self, 
-        query_data: Dict[str, Any], 
+        self,
+        query_data: Dict[str, Any],
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
         Retrieve relevant content using hybrid search.
-        
+
         Args:
             query_data: Processed query data
             context: IQ operation context
-            
+
         Returns:
             IQResult with retrieved content
         """
         try:
             logger.info("Retrieving relevant content")
-            
+
             # Get the query and context
             query = query_data.get("original_query", "")
             query_context = query_data.get("context", {})
-            
+
             # Check if we're searching specific documents or all documents
             document_ids = query_context.get("document_ids", [])
             workspace_id = context.workspace_id
-            
+
             if not workspace_id:
                 return IQResult.error_result("Workspace ID is required for content retrieval")
-            
+
             # Import here to avoid circular imports
             from core_platform.repositories.knowledge.chunk_repository import ChunkRepository
             from core_platform.services.iq_framework.components.embedding.embedder_factory import EmbedderFactory
-            
+
             # Get database session from context
             session = context.session
             if not session:
                 return IQResult.error_result("Database session is required for content retrieval")
-            
+
             # Create repositories
             chunk_repo = ChunkRepository(session)
-            
+
             # Generate query embedding for vector search
             embedder = EmbedderFactory.create_embedder("openai", {
                 "model": "text-embedding-3-small",
                 "dimensions": 1536
             })
-            
+
             # Embed the query
             embed_result = await embedder.embed_text(query)
             if not embed_result.success or not embed_result.embeddings:
                 return IQResult.error_result("Failed to generate query embedding")
-            
+
             query_embedding = embed_result.embeddings[0]
-            
+
             # Build search filters
             filters = {
                 "workspace_id": workspace_id,
                 "limit": self.max_retrieval_results
             }
-            
+
             # Add document-specific filter if provided
             if document_ids:
                 filters["knowledge_item_ids"] = document_ids
 
-            print(f"[FILTERS::::: ] {filters}")
-            
+            logger.info(
+                f"Vector search filters set: workspace={workspace_id}, "
+                f"limit={self.max_retrieval_results}, "
+                f"document_ids={'provided' if document_ids else 'none'}"
+            )
+
             # Perform vector similarity search using Pinecone
             from core_platform.services.vector import PineconeVectorService
-            
+
             pinecone_service = PineconeVectorService()
-            
+
             # Search Pinecone for similar vectors
             pinecone_results = await pinecone_service.search_chunks(
                 query_vector=query_embedding,
@@ -235,14 +239,14 @@ class AskIQ(BaseIQService):
                 top_k=self.max_retrieval_results,
                 similarity_threshold=0.3
             )
-            
+
             # Check if we have any results
             if not pinecone_results:
                 logger.warning("No embeddings found in vector database")
                 return IQResult.error_result(
                     "No documents have been processed yet. Please upload and ingest documents first before asking questions."
                 )
-            
+
             # Format chunks for RAG
             formatted_chunks = []
             for result in pinecone_results:
@@ -259,107 +263,107 @@ class AskIQ(BaseIQService):
                     }
                 }
                 formatted_chunks.append(formatted_chunk)
-            
+
             retrieval_data = {
                 "chunks": formatted_chunks,
                 "total_found": len(formatted_chunks),
                 "retrieval_method": "vector_similarity",
                 "query_embedding_dim": len(query_embedding)
             }
-            
+
             logger.info(f"Retrieved {len(formatted_chunks)} chunks for query")
             return IQResult.success_result(
                 retrieval_data,
                 message="Content retrieved successfully"
             )
-            
+
         except Exception as e:
             logger.error(f"Content retrieval failed: {e}")
             return IQResult.error_result(f"Content retrieval failed: {str(e)}")
-    
+
     async def _rerank_results(
-        self, 
-        retrieval_data: Dict[str, Any], 
+        self,
+        retrieval_data: Dict[str, Any],
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
         Rerank retrieved results for better relevance.
-        
+
         Args:
             retrieval_data: Retrieved content data
             context: IQ operation context
-            
+
         Returns:
             IQResult with reranked content
         """
         try:
             logger.info("Reranking results")
-            
+
             # TODO: Implement reranking logic
             # This could use:
             # - Cross-encoder models
             # - Learning-to-rank
             # - Custom scoring functions
-            
+
             chunks = retrieval_data.get("chunks", [])
             # Mock reranking - just take top results
             reranked_chunks = chunks[:self.max_final_results]
-            
+
             reranked_data = {
                 "chunks": reranked_chunks,
                 "total_found": len(reranked_chunks),
                 "reranking_method": "cross_encoder"
             }
-            
+
             return IQResult.success_result(
                 reranked_data,
                 message="Results reranked successfully"
             )
-            
+
         except Exception as e:
             return IQResult.error_result(f"Result reranking failed: {str(e)}")
-    
+
     async def _generate_answer(
-        self, 
-        query: str, 
-        content_data: Dict[str, Any], 
+        self,
+        query: str,
+        content_data: Dict[str, Any],
         context: IQContext
     ) -> IQResult[Dict[str, Any]]:
         """
         Generate answer using retrieved content.
-        
+
         Args:
             query: Original query
             content_data: Retrieved and reranked content
             context: IQ operation context
-            
+
         Returns:
             IQResult with generated answer and citations
         """
         try:
             logger.info("Generating answer with LLM")
-            
+
             chunks = content_data.get("chunks", [])
             if not chunks:
                 return IQResult.error_result(
                     "No documents have been processed yet. Please upload and ingest documents first before asking questions."
                 )
-            
+
             # Import LLM client
             from llm.providers.openai import OpenAIProvider
             from llm.base import LLMRequest, LLMMessage
-            
+
             # Create OpenAI provider
             llm_provider = OpenAIProvider(api_key=os.getenv("OPENAI_API_KEY", ""))
-            
+
             # Prepare context from retrieved chunks
             context_text = "\n\n".join([
                 f"Source {i+1} (Page {chunk['metadata'].get('page', 'N/A')}):\n{chunk['text']}"
                 for i, chunk in enumerate(chunks[:self.max_final_results])
             ])
-            
+
             # Create RAG prompt
-            prompt = f"""You are a helpful AI assistant that answers questions based on the provided context from documents. 
+            prompt = f"""You are a helpful AI assistant that answers questions based on the provided context from documents.
 
 Context from documents:
 {context_text}
@@ -374,7 +378,7 @@ Instructions:
 5. If you quote directly from the context, use quotation marks
 
 Answer:"""
-            
+
             # Create LLM request
             llm_request = LLMRequest(
                 messages=[
@@ -384,21 +388,21 @@ Answer:"""
                 max_tokens=1000,
                 temperature=0.1
             )
-            
+
             # Generate answer using LLM
             try:
                 llm_response = await llm_provider.complete(llm_request)
                 answer = llm_response.content
             except Exception as e:
                 return IQResult.error_result(f"LLM generation failed: {str(e)}")
-            
+
             # Extract citations from the answer and create citation objects
             citations = []
             for i, chunk in enumerate(chunks[:self.max_final_results]):
                 # Get page information from chunk metadata
                 page_info = chunk["metadata"].get("page")
                 section_info = chunk["metadata"].get("section")
-                
+
                 # Create citation with enhanced page information
                 citation = {
                     "chunk_id": chunk["id"],
@@ -412,7 +416,7 @@ Answer:"""
                     "has_page_info": page_info is not None,
                     "page_display": f"Page {page_info}" if page_info else "Page unknown"
                 }
-                
+
                 # Add cross-page information if available in chunk metadata
                 chunk_metadata = chunk["metadata"].get("chunk_metadata", {})
                 if chunk_metadata:
@@ -423,13 +427,13 @@ Answer:"""
                             "pages": page_info_metadata.get("pages", [page_info] if page_info else []),
                             "primary_page": page_info_metadata.get("primary_page", page_info)
                         })
-                
+
                 citations.append(citation)
-            
+
             # Calculate confidence based on similarity scores and answer quality
             avg_similarity = sum(chunk["score"] for chunk in chunks[:self.max_final_results]) / len(chunks[:self.max_final_results])
             confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))  # Scale and bound confidence
-            
+
             generation_data = {
                 "answer": answer,
                 "citations": citations,
@@ -437,21 +441,21 @@ Answer:"""
                 "context_chunks_used": len(chunks[:self.max_final_results]),
                 "total_chunks_retrieved": len(chunks)
             }
-            
+
             logger.info(f"Generated answer with {len(citations)} citations, confidence: {confidence:.2f}")
             return IQResult.success_result(
                 generation_data,
                 message="Answer generated successfully"
             )
-            
+
         except Exception as e:
             logger.error(f"Answer generation failed: {e}")
             return IQResult.error_result(f"Answer generation failed: {str(e)}")
-    
+
     def get_service_name(self) -> str:
         """Get the service name for this IQ service."""
         return "AskIQ"
-    
+
     def _get_capabilities(self) -> List[str]:
         """Get list of service capabilities."""
         return [
@@ -461,7 +465,7 @@ Answer:"""
             "answer_generation",
             "citation_extraction"
         ]
-    
+
     def _get_dependencies(self) -> List[str]:
         """Get list of service dependencies."""
         return [
