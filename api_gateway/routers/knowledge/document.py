@@ -18,6 +18,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.workspace import get_current_workspace
 from core_platform.db.async_session import get_async_session
@@ -308,54 +309,6 @@ async def start_document_ingestion(
 #         )
 
 
-@router.get("/public/{doc_id}")
-async def get_document_public(
-    doc_id: UUID,
-    session = Depends(get_async_session)
-):
-    """
-    Temporary public endpoint for testing - bypasses all auth
-    """
-    try:
-        # First, get the document to find its workspace_id
-        # For public endpoints, we need to fetch the document's workspace dynamically
-        from core_platform.repositories.knowledge.knowledge_item_repository import KnowledgeItemRepository
-        
-        kb_repo = KnowledgeItemRepository(session)
-        knowledge_item = await kb_repo.get_by_id(doc_id)
-        
-        if not knowledge_item:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Document not found"
-            )
-        
-        # Create KnowledgeIQ service with the document's actual workspace
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # public access user
-            request_id="public-access",
-            workspace_id=knowledge_item.workspace_id  # Use the document's actual workspace
-        )
-        
-        # Get full document information
-        result = await knowledge_iq.get_document(doc_id=doc_id)
-        
-        if result.success:
-            return result.data
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=result.message
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get document: {str(e)}"
-        )
-
 @router.get("/{doc_id}", response_model=DocumentResponse)
 async def get_document(
     doc_id: UUID,
@@ -529,175 +482,12 @@ async def list_documents(
         )
 
 
-@router.get("/public/{doc_id}/file")
-@router.head("/public/{doc_id}/file")
-async def serve_document_file_public(
-    doc_id: UUID,
-    format: Optional[str] = None,  # Add format parameter (pdf, original)
-    session = Depends(get_async_session)
-):
-    """
-    Temporary public endpoint for serving files - bypasses all auth.
-    
-    Args:
-        doc_id: Document ID
-        format: Optional format conversion ('pdf' to convert to PDF, None for original)
-        
-    Features:
-        - format=pdf: Converts Word docs to PDF with caching
-        - Caches converted PDFs to avoid repeated conversion
-        - Falls back to original file if conversion fails
-        
-    Examples:
-        - /api/v1/knowledge/documents/public/{doc_id}/file - Original file
-        - /api/v1/knowledge/documents/public/{doc_id}/file?format=pdf - PDF conversion
-    """
-    from fastapi.responses import FileResponse
-    import subprocess
-    import tempfile
-    from pathlib import Path
-    
-    try:
-        # First, get the document to find its workspace_id
-        # For public endpoints, we need to fetch the document's workspace dynamically
-        from core_platform.repositories.knowledge.knowledge_item_repository import KnowledgeItemRepository
-        
-        kb_repo = KnowledgeItemRepository(session)
-        knowledge_item = await kb_repo.get_by_id(doc_id)
-        
-        if not knowledge_item:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Document not found"
-            )
-        
-        # Create KnowledgeIQ service with the document's actual workspace
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # public access user
-            request_id="public-access",
-            workspace_id=knowledge_item.workspace_id  # Use the document's actual workspace
-        )
-        
-        # Get document file using KnowledgeIQ
-        result = await knowledge_iq.get_document_file(doc_id=doc_id)
-        
-        if not result.success:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=result.message
-            )
-        
-        file_path = result.data.get("file_path")
-        file_type = result.data.get("file_type", "").lower()
-        original_filename = result.data.get("filename", f"document_{doc_id}")
-        
-        if not file_path or not Path(file_path).exists():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Document file not found"
-            )
-        
-        # Handle format parameter
-        if format == "pdf":
-            # Check if original is already PDF
-            if file_type == "pdf" or file_path.endswith(".pdf"):
-                return FileResponse(
-                    path=file_path,
-                    media_type="application/pdf",
-                    filename=f"{Path(original_filename).stem}.pdf"
-                )
-            
-            # Check cache for converted PDF
-            import os
-            import hashlib
-            cache_dir = "./cache/pdf_conversions"
-            os.makedirs(cache_dir, exist_ok=True)
-            
-            # Create cache key from file path and modification time
-            file_stat = os.stat(file_path)
-            cache_key = f"{doc_id}_{file_stat.st_mtime}".encode()
-            cache_hash = hashlib.md5(cache_key).hexdigest()
-            cached_pdf_path = os.path.join(cache_dir, f"{cache_hash}.pdf")
-            
-            # Return cached PDF if it exists
-            if os.path.exists(cached_pdf_path):
-                return FileResponse(
-                    path=cached_pdf_path,
-                    media_type="application/pdf",
-                    filename=f"{Path(original_filename).stem}.pdf"
-                )
-            
-            # Convert document to PDF
-            if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
-                # Convert Word document to PDF using LibreOffice
-                import subprocess
-                import tempfile
-                
-                try:
-                    # Create temporary directory for conversion
-                    with tempfile.TemporaryDirectory() as temp_dir:
-                        temp_output = os.path.join(temp_dir, "output.pdf")
-                        
-                        # Use LibreOffice to convert
-                        cmd = [
-                            "soffice", 
-                            "--headless", 
-                            "--convert-to", "pdf", 
-                            "--outdir", temp_dir,
-                            file_path
-                        ]
-                        
-                        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-                        
-                        if result.returncode == 0:
-                            # Find the converted PDF (LibreOffice names it based on input file)
-                            input_stem = Path(file_path).stem
-                            converted_pdf = os.path.join(temp_dir, f"{input_stem}.pdf")
-                            
-                            if os.path.exists(converted_pdf):
-                                # Copy to cache
-                                import shutil
-                                shutil.copy2(converted_pdf, cached_pdf_path)
-                                
-                                return FileResponse(
-                                    path=cached_pdf_path,
-                                    media_type="application/pdf",
-                                    filename=f"{Path(original_filename).stem}.pdf"
-                                )
-                        
-                        # If conversion failed, fall back to original file
-                        logger.warning(f"PDF conversion failed for {file_path}: {result.stderr}")
-                        
-                except subprocess.TimeoutExpired:
-                    logger.error(f"PDF conversion timeout for {file_path}")
-                except Exception as e:
-                    logger.error(f"PDF conversion error for {file_path}: {e}")
-        
-        # Serve original file
-        import mimetypes
-        content_type, _ = mimetypes.guess_type(file_path)
-        return FileResponse(
-            path=file_path,
-            media_type=content_type or "application/octet-stream",
-            filename=original_filename
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to serve document file: {str(e)}"
-        )
-
-
 @router.get("/{doc_id}/file")
 async def serve_document_file(
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session)
 ):
     """
     Serve document file as PDF.
@@ -732,6 +522,10 @@ async def serve_document_file(
         import subprocess
         import tempfile
         from pathlib import Path
+        import logging
+        
+        logger = logging.getLogger(__name__)
+        logger.info(f"serve_document_file called: doc_id={doc_id}, user={current_user.id}, workspace={current_workspace.id}")
         
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
@@ -741,10 +535,18 @@ async def serve_document_file(
             workspace_id=current_workspace.id
         )
         
+        logger.info(f"Calling knowledge_iq.get_document_file for doc_id={doc_id}")
         # Get document file using KnowledgeIQ
         result = await knowledge_iq.get_document_file(doc_id=doc_id)
+        logger.info(f"Service result: success={result.success}, message={result.message if not result.success else 'OK'}")
         
         if not result.success:
+            # Check for permission/access errors
+            if "permission" in result.message.lower() or "forbidden" in result.message.lower() or "not accessible" in result.message.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=result.message
+                )
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message

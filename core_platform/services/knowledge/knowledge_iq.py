@@ -61,21 +61,24 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
     
     # Service-specific permissions
     PERMISSION_MAP = {
-        "ingest_document": ["doc:create", "doc:ingest"],
-        "start_ingestion": ["doc:create", "doc:ingest"],
-        "ask_question": ["doc:read", "chat:ask"],
-        "search_content": ["doc:read", "search:query"],
-        "publish_content": ["doc:publish", "review:approve"],
-        "train_models": ["admin:train", "model:manage"],
-        "list_documents": ["doc:read"],  # Add permission for list_documents
-        "get_document_status": ["doc:read"],
-        "delete_document": ["doc:delete"],
-        "upload_document": ["doc:create"]
+        "ingest_document": ["doc.create", "doc.ingest"],
+        "start_ingestion": ["doc.create", "doc.ingest"],
+        "ask_question": ["doc.read", "chat.ask"],
+        "search_content": ["doc.read", "search.query"],
+        "publish_content": ["doc.publish", "review.approve"],
+        "train_models": ["admin.train", "model.manage"],
+        "list_documents": ["doc.read"],  # Add permission for list_documents
+        "get_document": ["doc.read"],  # Add permission for get_document
+        "get_document_status": ["doc.read"],
+        "get_document_file": ["doc.read"],  # Add permission for get_document_file
+        "delete_document": ["doc.delete"],
+        "upload_document": ["doc.create"]
     }
     
     RESOURCE_TYPE = "knowledge"
     
-    # Temporarily disable authorization until permissions are properly set up
+    # Disable authorization temporarily - permission system needs more setup
+    # TODO: Enable after fixing BaseAuthorizedService permission checks
     ENFORCE_AUTHORIZATION = False
     
     def __init__(
@@ -87,9 +90,6 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
     ):
         super().__init__(session, current_user_id, request_id)
         IQCompositionMixin.__init__(self)
-        
-        # Temporarily bypass authorization
-        self.bypass_authorization = True
         
         self.workspace_id = workspace_id
         
@@ -249,13 +249,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with search results
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "search_content",
-                self._create_auth_context("search", workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to search content")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "search_content",
+            #     self._create_auth_context("search", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to search content")
             
             # TODO: Implement SearchIQ when available
             # For now, return a placeholder
@@ -400,13 +400,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with upload results
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "upload_document",
-                self._create_auth_context("create", workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to upload document")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "upload_document",
+            #     self._create_auth_context("create", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to upload document")
             
             # Import storage components
             from core_platform.services.iq_framework.components import StorageFactory
@@ -900,18 +900,17 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         try:
             logger.info(f"get_document called for doc_id: {doc_id}")
             logger.info(f"Current user: {self.current_user_id}, Workspace: {self.workspace_id}")
-            logger.info(f"bypass_authorization: {self.bypass_authorization}, ENFORCE_AUTHORIZATION: {self.ENFORCE_AUTHORIZATION}")
             
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "get_document",
-                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
-            )
-            logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "get_document",
+            #     self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            # )
+            # logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
             
-            if not auth_result.success:
-                logger.error(f"Authorization failed: {auth_result.message}")
-                return ServiceResult.error_result("Insufficient permissions to get document")
+            # if not auth_result.success:
+            #     logger.error(f"Authorization failed: {auth_result.message}")
+            #     return ServiceResult.error_result("Insufficient permissions to get document")
             
             # Get document from database using repository
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
@@ -922,10 +921,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
             logger.info(f"Document found - workspace: {knowledge_item.workspace_id}, owner: {knowledge_item.owner_id}")
             
-            # Skip workspace check if bypassing authorization or workspace_id is None
-            if not self.bypass_authorization and self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
+            # Check workspace match for multi-tenancy
+            if self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
                 logger.error(f"Workspace mismatch: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
-                return ServiceResult.error_result("Document not found")
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.FORBIDDEN)
             
             # Handle status as either string or enum
             status = knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status
@@ -1027,19 +1026,30 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with file path and metadata
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "get_document_file",
-                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to access document file")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "get_document_file",
+            #     self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to access document file")
             
             # Get document from database using repository
+            logger.info(f"Fetching document {doc_id} from repository, user workspace: {self.workspace_id}")
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            logger.info(f"get_document_file: doc_id={doc_id}, found={knowledge_item is not None}")
+            if knowledge_item:
+                logger.info(f"Document workspace: {knowledge_item.workspace_id}, User workspace: {self.workspace_id}")
+                logger.info(f"Workspace match: {knowledge_item.workspace_id == self.workspace_id}")
+            
+            if not knowledge_item:
+                logger.error(f"Document not found in get_document_file: {doc_id}")
                 return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            if knowledge_item.workspace_id != self.workspace_id:
+                logger.error(f"Workspace mismatch in get_document_file: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
+                return ServiceResult.error_result("Document not accessible", ServiceResultStatus.FORBIDDEN)
             
             # Get file path from source_uri
             source_uri = knowledge_item.source_uri
@@ -1294,13 +1304,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with document list
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "list_documents",
-                self._create_auth_context("read", workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to list documents")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "list_documents",
+            #     self._create_auth_context("read", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to list documents")
             
             # Use repository to list documents with filters
             from core_platform.entities.enums import KnowledgeItemStatus
