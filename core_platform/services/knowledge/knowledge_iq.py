@@ -635,22 +635,49 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 content_blob.size_bytes = content_blob.bytes_size
                 content_blob.content_type = content_blob.mime_type
                 
-                # Parse document with page structure
-                parse_result = await parser.parse(content_blob, {
-                    "filename": knowledge_item.title,
-                    "doc_id": str(doc_id),
-                    "include_structure": True,
-                    "include_tables": True,
-                    "preserve_page_info": True  # Enable page information preservation
-                })
+                # Step 1: Convert DOCX/DOC to PDF if needed for consistent page-aware processing
+                from core_platform.services.iq_framework.utils.document_converter import (
+                    convert_contentblob_doc_to_pdf, cleanup_temp_directory
+                )
                 
-                if not parse_result.success:
-                    return ServiceResult.error_result(f"Document parsing failed: {parse_result.error}")
+                original_file_extension = file_path.split('.')[-1].lower()
+                temp_dir = None
                 
-                # Step 2: Chunk the extracted text with page awareness
-                # Use page-aware semantic chunking for PDF files to preserve page information
-                file_extension = file_path.split('.')[-1].lower()
-                if file_extension == "pdf":
+                # Convert DOCX/DOC to PDF for processing using ContentBlob
+                if original_file_extension in ['doc', 'docx']:
+                    logger.info(f"Converting {original_file_extension} file to PDF for processing...")
+                    pdf_content, temp_dir = convert_contentblob_doc_to_pdf(content_blob, knowledge_item.title)
+                    
+                    if pdf_content:
+                        # Update content blob with converted PDF content
+                        content_blob.content_data = pdf_content
+                        content_blob.size_bytes = len(pdf_content)
+                        content_blob.mime_type = "application/pdf"
+                        content_blob.content_type = "application/pdf"
+                        logger.info(f"Successfully converted DOCX to PDF ({len(pdf_content)} bytes)")
+                        
+                        # Create PDF parser for the converted content
+                        parser = ParserFactory.create_parser("pdf", {})
+                        if not parser:
+                            return ServiceResult.error_result("Failed to create PDF parser for converted content")
+                        logger.info("Created PDF parser for converted DOCX content")
+                    else:
+                        logger.warning(f"Failed to convert DOCX to PDF, falling back to original file")
+                
+                try:
+                    # Parse document with page structure (now always PDF for DOCX files)
+                    parse_result = await parser.parse(content_blob, {
+                        "filename": knowledge_item.title,
+                        "doc_id": str(doc_id),
+                        "include_structure": True,
+                        "include_tables": True,
+                        "preserve_page_info": True  # Enable page information preservation
+                    })
+                    
+                    if not parse_result.success:
+                        return ServiceResult.error_result(f"Document parsing failed: {parse_result.error}")
+                    
+                    # Step 2: Always use page-aware semantic chunking (since we converted to PDF)
                     chunker_type = "page_aware_semantic"
                     chunker_config = {
                         "chunk_size": 512,
@@ -660,14 +687,15 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         "cross_page_chunking": True,
                         "max_chunks_per_page": 3
                     }
-                else:
-                    # Use regular semantic chunking for non-PDF files
-                    chunker_type = "semantic"
-                    chunker_config = {
-                        "chunk_size": 512,
-                        "chunk_overlap": 50,
-                        "min_chunk_size": 100
-                    }
+                    
+                    # Add document type info to chunk metadata
+                    chunker_config["original_file_type"] = original_file_extension
+                    chunker_config["was_converted"] = temp_dir is not None
+                    
+                finally:
+                    # Clean up temporary directory if created
+                    if temp_dir:
+                        cleanup_temp_directory(temp_dir)
                 
                 chunker = ChunkerFactory.create_chunker(chunker_type, chunker_config)
                 
