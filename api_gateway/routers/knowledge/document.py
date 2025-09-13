@@ -485,33 +485,43 @@ async def list_documents(
 @router.get("/{doc_id}/file")
 async def serve_document_file(
     doc_id: UUID,
+    format: Optional[str] = None,  # Add format parameter
     current_user: CurrentUser = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
-    Serve document file as PDF.
+    Serve document file with optional format conversion.
     
     **Frontend Integration Guide:**
     
-    **Purpose:** Returns the document file as a PDF for viewing/downloading.
+    **Purpose:** Returns the document file in the requested format for viewing/downloading.
     
-    **Required Data:**
+    **Parameters:**
     - `doc_id`: UUID of the document
+    - `format`: Optional format parameter ('pdf' to convert to PDF, None for original)
     
     **Response:**
-    - Binary PDF file stream
-    - Content-Type: application/pdf
-    - For non-PDF files: Automatically converts to PDF before serving
+    - Binary file stream in requested format
+    - Content-Type varies based on format
+    - For DOCX files with format=pdf: Converts to PDF using LibreOffice
+    
+    **Format Options:**
+    - `format=pdf`: Converts DOCX/DOC to PDF, serves PDF files directly
+    - `format=None`: Returns original file format
     
     **Frontend Flow:**
     1. Use this endpoint URL directly in iframe or embed tags
-    2. Or fetch and display in PDF viewer component
+    2. Or fetch and display in appropriate viewer component
     3. Can be used for download links
     
     **Example Usage:**
     ```html
-    <iframe src="/api/v1/knowledge/documents/{doc_id}/file" />
+    <!-- PDF view -->
+    <iframe src="/api/v1/knowledge/documents/{doc_id}/file?format=pdf" />
+    
+    <!-- Original file download -->
+    <a href="/api/v1/knowledge/documents/{doc_id}/file">Download Original</a>
     ```
     
     **Authentication:** Required (JWT token)
@@ -562,6 +572,123 @@ async def serve_document_file(
                 detail="Document file not found"
             )
         
+        # Handle format parameter
+        if format == "pdf":
+            # If it's already a PDF, serve directly
+            if file_type == "pdf" or file_path.endswith(".pdf"):
+                return FileResponse(
+                    path=file_path,
+                    media_type="application/pdf",
+                    filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
+                )
+            
+            # For Word documents, convert to PDF using our document converter utility
+            if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
+                try:
+                    # Import our document converter utility
+                    from core_platform.services.iq_framework.utils.document_converter import (
+                        docx_to_pdf, is_libreoffice_available
+                    )
+                    
+                    # Check if LibreOffice is available
+                    if not is_libreoffice_available():
+                        logger.warning("LibreOffice not available for PDF conversion")
+                        # Fall back to original file
+                        return FileResponse(
+                            path=file_path,
+                            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            filename=original_filename
+                        )
+                    
+                    # Create temporary directory for conversion
+                    temp_dir = tempfile.mkdtemp()
+                    logger.info(f"Converting {file_path} to PDF in temp directory: {temp_dir}")
+                    
+                    try:
+                        # Convert Word document to PDF using our utility
+                        converted_pdf_path = docx_to_pdf(file_path, temp_dir)
+                        
+                        logger.info(f"Conversion result - PDF path: {converted_pdf_path}")
+                        
+                        if converted_pdf_path and Path(converted_pdf_path).exists():
+                            pdf_size = Path(converted_pdf_path).stat().st_size
+                            logger.info(f"Successfully converted {file_path} to PDF ({pdf_size} bytes)")
+                            
+                            # Create a custom FileResponse subclass that handles cleanup
+                            from fastapi.responses import FileResponse
+                            import asyncio
+                            import shutil
+                            
+                            class TempFileResponse(FileResponse):
+                                def __init__(self, *args, **kwargs):
+                                    self._temp_dir = kwargs.pop('temp_dir', None)
+                                    super().__init__(*args, **kwargs)
+                                
+                                async def __call__(self, scope, receive, send):
+                                    try:
+                                        await super().__call__(scope, receive, send)
+                                    finally:
+                                        # Clean up after response is sent
+                                        if self._temp_dir:
+                                            try:
+                                                shutil.rmtree(self._temp_dir)
+                                                logger.info(f"Cleaned up temporary directory: {self._temp_dir}")
+                                            except Exception as e:
+                                                logger.warning(f"Failed to clean up temp directory {self._temp_dir}: {e}")
+                            
+                            # Return the converted PDF file using custom FileResponse
+                            return TempFileResponse(
+                                path=converted_pdf_path,
+                                media_type="application/pdf",
+                                filename=f"{Path(original_filename).stem}.pdf",
+                                temp_dir=temp_dir
+                            )
+                        else:
+                            logger.warning(f"PDF conversion failed for {file_path}")
+                            logger.warning(f"Expected PDF path: {converted_pdf_path}")
+                            if converted_pdf_path:
+                                logger.warning(f"File exists: {Path(converted_pdf_path).exists()}")
+                            
+                            # Clean up temp directory since conversion failed
+                            import shutil
+                            try:
+                                shutil.rmtree(temp_dir)
+                                logger.info(f"Cleaned up temporary directory after failed conversion: {temp_dir}")
+                            except Exception as e:
+                                logger.warning(f"Failed to clean up temp directory {temp_dir}: {e}")
+                            
+                            # Fall back to original file
+                            return FileResponse(
+                                path=file_path,
+                                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                filename=original_filename
+                            )
+                    except Exception as e:
+                        # Clean up temp directory on any exception
+                        import shutil
+                        try:
+                            shutil.rmtree(temp_dir)
+                            logger.info(f"Cleaned up temporary directory after exception: {temp_dir}")
+                        except Exception as cleanup_e:
+                            logger.warning(f"Failed to clean up temp directory {temp_dir}: {cleanup_e}")
+                        raise e
+                            
+                except Exception as e:
+                    logger.error(f"PDF conversion error for {file_path}: {e}")
+                    # Fall back to original file
+                    return FileResponse(
+                        path=file_path,
+                        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        filename=original_filename
+                    )
+            else:
+                # Cannot convert other file types to PDF
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Cannot convert {file_type} files to PDF"
+                )
+        
+        # For original format requests (format=None or no format specified)
         # If it's already a PDF, serve directly
         if file_type == "pdf" or file_path.endswith(".pdf"):
             return FileResponse(
@@ -570,52 +697,13 @@ async def serve_document_file(
                 filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
             )
         
-        # For Word documents, convert to PDF
+        # For Word documents, serve as original format
         if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
-            # Create temp directory for conversion
-            with tempfile.TemporaryDirectory() as temp_dir:
-                output_pdf = Path(temp_dir) / f"{doc_id}.pdf"
-                
-                # Try using LibreOffice for conversion
-                try:
-                    subprocess.run(
-                        [
-                            "soffice", "--headless", "--invisible", "--nodefault", "--nolockcheck",
-                            "--nologo", "--norestore", "--convert-to", "pdf",
-                            "--outdir", temp_dir, file_path
-                        ],
-                        check=True,
-                        capture_output=True,
-                        timeout=30
-                    )
-                    
-                    # Find the generated PDF file
-                    pdf_files = list(Path(temp_dir).glob("*.pdf"))
-                    if pdf_files:
-                        output_pdf = pdf_files[0]
-                    
-                    if output_pdf.exists():
-                        # Read the PDF content
-                        with open(output_pdf, "rb") as f:
-                            pdf_content = f.read()
-                        
-                        # Return as response with proper headers
-                        from fastapi.responses import Response
-                        return Response(
-                            content=pdf_content,
-                            media_type="application/pdf",
-                            headers={
-                                "Content-Disposition": f'inline; filename="{original_filename}.pdf"'
-                            }
-                        )
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-                    logger.warning(f"LibreOffice conversion failed: {e}, serving original file")
-                    # Fall back to serving the original file
-                    return FileResponse(
-                        path=file_path,
-                        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        filename=original_filename
-                    )
+            return FileResponse(
+                path=file_path,
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                filename=original_filename
+            )
         
         # For text files, serve as-is
         if file_type in ["txt", "text", "md", "markdown"] or file_path.endswith((".txt", ".md")):
