@@ -393,16 +393,18 @@ class AccountService(BaseService):
             created_permissions = []
             for perm_data in permissions_data:
                 try:
-                    permission = await permission_service.create_permission(
-                        account_id=account_id,
+                    result = await permission_service.create_permission(
                         key=perm_data["key"],
                         description=perm_data["description"]
                     )
-                    created_permissions.append(permission)
-                    logger.debug(f"Created permission: {perm_data['key']}")
-                except Exception:
-                    # Permission already exists, continue
-                    logger.debug(f"Permission already exists: {perm_data['key']}")
+                    if result.success and result.data:
+                        created_permissions.append(result.data)
+                        logger.info(f"Created permission: {perm_data['key']}")
+                    else:
+                        logger.warning(f"Failed to create permission {perm_data['key']}: {result.message}")
+                except Exception as e:
+                    # Permission already exists or error, continue
+                    logger.warning(f"Could not create permission {perm_data['key']}: {e}")
                     continue
 
             # Create Admin role using RoleService
@@ -457,14 +459,51 @@ class AccountService(BaseService):
 
             rbac_summary = {
                 "permissions_created": len(created_permissions),
+                "permissions": [p.key for p in created_permissions] if created_permissions else [],
                 "roles_created": 2 if admin_role else 0,
-                "admin_role_assigned": is_admin
+                "admin_role_assigned": is_admin,
+                "admin_role_id": str(admin_role.id) if admin_role else None
             }
 
+            # Capture account_id before commit to avoid lazy loading issues
+            setup_account_id = account.id
             await self.session.commit()
-            logger.info(f"Account setup completed: {account.id}")
+            logger.info(f"Account setup completed: {setup_account_id}")
 
-            # Create new token with updated account info
+            # Fetch user's roles and permissions after assignment
+            user_roles = []
+            user_permissions = []
+            if is_admin:
+                try:
+                    # Get user's roles after assignment
+                    user_role_result = await user_role_service.get_user_roles(user_id, account_id)
+                    if hasattr(user_role_result, 'data'):
+                        user_role_entries = user_role_result.data
+                    else:
+                        user_role_entries = user_role_result
+                    
+                    if user_role_entries:
+                        user_roles = [role.role.name for role in user_role_entries if role.role]
+                        
+                        # Get all permissions for the user's roles
+                        for role_entry in user_role_entries:
+                            if role_entry.role:
+                                role_permissions_result = await role_service.get_role_permissions(role_entry.role.id)
+                                if hasattr(role_permissions_result, 'data'):
+                                    role_permissions = role_permissions_result.data
+                                else:
+                                    role_permissions = role_permissions_result
+                                    
+                                if role_permissions:
+                                    user_permissions.extend([perm.key for perm in role_permissions])
+                        
+                        # Remove duplicates
+                        user_permissions = list(set(user_permissions))
+                        logger.info(f"User {user_id} has roles: {user_roles} and {len(user_permissions)} permissions")
+                except Exception as e:
+                    logger.warning(f"Could not fetch user roles/permissions: {e}")
+
+            # Create new token with updated account info and permissions
             token_service = TokenService()
             access_token = token_service.create_token(
                 user_id=str(user_id),
@@ -473,6 +512,8 @@ class AccountService(BaseService):
                     "account_id": str(account.id),
                     "account_slug": account.slug,
                     "account_status": account.status,
+                    "roles": user_roles,
+                    "permissions": user_permissions[:20] if user_permissions else []  # Limit to first 20 for token size
                 },
             )
 
@@ -480,7 +521,9 @@ class AccountService(BaseService):
                 "account": account,
                 "tokens": {"access_token": access_token},
                 "admin_info": admin_info,
-                "rbac_summary": rbac_summary
+                "rbac_summary": rbac_summary,
+                "user_roles": user_roles,
+                "user_permissions": user_permissions
             }
 
         except Exception as e:

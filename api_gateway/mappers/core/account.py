@@ -359,6 +359,12 @@ class AccountMapper:
         if rbac_summary:
             out["rbac_summary"] = rbac_summary
             
+        # Add user roles and permissions
+        if "user_roles" in result:
+            out["user_roles"] = result["user_roles"]
+        if "user_permissions" in result:
+            out["user_permissions"] = result["user_permissions"]
+            
         if "progress" in result:
             out["progress"] = result["progress"]
         return out

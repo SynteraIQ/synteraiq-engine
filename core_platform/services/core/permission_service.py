@@ -487,12 +487,10 @@ class PermissionService(BaseService):
             if existing:
                 raise DuplicateResourceException(f"Permission '{key}' already exists")
             
-            # Create permission
+            # Create permission (only with fields that exist in the entity)
             permission = Permission(
                 key=key,
                 description=description,
-                category=category,
-                is_system_permission=is_system,
                 created_by=created_by
             )
             
