@@ -177,7 +177,45 @@ class PermissionRegistry(BaseService):
                 description="Full account administration",
                 level=PermissionLevel.PLATFORM,
                 category="account",
-                implies=["account.read", "account.update", "workspace.*", "user.*", "role.*"]
+                implies=["account.read", "account.update", "workspace.*", "user.*", "role.*", "department.*"]
+            ),
+            
+            # Department management
+            PermissionDefinition(
+                key="department.create",
+                name="Create Department",
+                description="Create new departments",
+                level=PermissionLevel.PLATFORM,
+                category="department"
+            ),
+            PermissionDefinition(
+                key="department.read",
+                name="View Departments",
+                description="View department information",
+                level=PermissionLevel.PLATFORM,
+                category="department"
+            ),
+            PermissionDefinition(
+                key="department.update",
+                name="Update Department",
+                description="Update department information",
+                level=PermissionLevel.PLATFORM,
+                category="department"
+            ),
+            PermissionDefinition(
+                key="department.delete",
+                name="Delete Department",
+                description="Delete departments",
+                level=PermissionLevel.PLATFORM,
+                category="department"
+            ),
+            PermissionDefinition(
+                key="department.admin",
+                name="Department Administrator",
+                description="Full department management",
+                level=PermissionLevel.PLATFORM,
+                category="department",
+                implies=["department.read", "department.create", "department.update", "department.delete"]
             ),
             
             # User management
@@ -216,7 +254,44 @@ class PermissionRegistry(BaseService):
                 description="Full user management",
                 level=PermissionLevel.PLATFORM,
                 category="user",
-                implies=["user.read", "user.create", "user.update", "user.delete", "role.assign"]
+                implies=["user.read", "user.create", "user.update", "user.delete", "user.roles.*", "user.activity.read", "role.assign"]
+            ),
+            
+            # User nested permissions
+            PermissionDefinition(
+                key="user.roles.create",
+                name="Assign User Roles",
+                description="Assign roles to users",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.roles.read",
+                name="View User Roles",
+                description="View user roles",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.roles.update",
+                name="Update User Roles",
+                description="Update user role assignments",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.roles.delete",
+                name="Remove User Roles",
+                description="Remove roles from users",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.activity.read",
+                name="View User Activity",
+                description="View user activity logs",
+                level=PermissionLevel.PLATFORM,
+                category="user"
             ),
             
             # Role management
@@ -255,6 +330,14 @@ class PermissionRegistry(BaseService):
                 level=PermissionLevel.PLATFORM,
                 category="role"
             ),
+            PermissionDefinition(
+                key="role.admin",
+                name="Role Administrator",
+                description="Full role management",
+                level=PermissionLevel.PLATFORM,
+                category="role",
+                implies=["role.create", "role.read", "role.update", "role.delete", "role.assign"]
+            ),
             
             # Workspace management
             PermissionDefinition(
@@ -292,7 +375,7 @@ class PermissionRegistry(BaseService):
                 description="Full workspace administration",
                 level=PermissionLevel.PLATFORM,
                 category="workspace",
-                implies=["workspace.read", "workspace.update", "workspace.invite"],
+                implies=["workspace.read", "workspace.update", "workspace.invite", "workspace.members.*", "workspace.settings.*"],
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
@@ -303,6 +386,80 @@ class PermissionRegistry(BaseService):
                 category="workspace",
                 requires_context=["workspace"]
             ),
+            
+            # Workspace nested permissions
+            PermissionDefinition(
+                key="workspace.members.create",
+                name="Add Workspace Members",
+                description="Add members to workspace",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.members.read",
+                name="View Workspace Members",
+                description="View workspace members",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.members.update",
+                name="Update Workspace Members",
+                description="Update member roles in workspace",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.members.delete",
+                name="Remove Workspace Members",
+                description="Remove members from workspace",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.settings.read",
+                name="View Workspace Settings",
+                description="View workspace settings",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.settings.update",
+                name="Update Workspace Settings",
+                description="Update workspace settings",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="workspace.activity.read",
+                name="View Workspace Activity",
+                description="View workspace activity logs",
+                level=PermissionLevel.PLATFORM,
+                category="workspace",
+                requires_context=["workspace"]
+            ),
+            
+            # User role management (nested permissions)
+            PermissionDefinition(
+                key="user.roles.create",
+                name="Assign User Roles",
+                description="Assign roles to users",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
+            PermissionDefinition(
+                key="user.roles.delete",
+                name="Remove User Roles",
+                description="Remove roles from users",
+                level=PermissionLevel.PLATFORM,
+                category="user"
+            ),
         ]
         
         for perm in platform_perms:
@@ -311,7 +468,7 @@ class PermissionRegistry(BaseService):
     def _register_finance_permissions(self):
         """Register finance domain permissions."""
         finance_perms = [
-            # Capital Expenditure
+            # Capital Expenditure - Proposals
             PermissionDefinition(
                 key="proposal.create",
                 name="Create Proposal",
@@ -329,9 +486,33 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
+                key="proposal.read_assigned",
+                name="View Assigned Proposals",
+                description="View proposals assigned to user",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
                 key="proposal.update",
                 name="Update Proposal",
                 description="Edit CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="proposal.update_own",
+                name="Update Own Proposals",
+                description="Edit own CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="proposal.submit",
+                name="Submit Proposal",
+                description="Submit CapEx proposals for approval",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
                 requires_context=["workspace", "resource"]
@@ -366,7 +547,51 @@ class PermissionRegistry(BaseService):
                 description="Full proposal management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
-                implies=["proposal.create", "proposal.read", "proposal.update", "proposal.delete", "proposal.approve", "proposal.reject"]
+                implies=["proposal.create", "proposal.read", "proposal.update", "proposal.delete", "proposal.approve", "proposal.reject", "proposal.submit"]
+            ),
+            
+            # Capital Expenditure - General
+            PermissionDefinition(
+                key="capex.read",
+                name="View CAPEX Data",
+                description="View CAPEX data and reports",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="capex.admin",
+                name="CAPEX Administrator",
+                description="Full CAPEX administration",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                implies=["capex.read", "capex.project.*", "proposal.*"]
+            ),
+            
+            # Capital Expenditure - Projects
+            PermissionDefinition(
+                key="capex.project.create",
+                name="Create CAPEX Project",
+                description="Create CAPEX projects",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="capex.project.read",
+                name="View CAPEX Projects",
+                description="View CAPEX project details",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="capex.project.update",
+                name="Update CAPEX Project",
+                description="Update CAPEX project details",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
             ),
             
             # Annual Operating Plan
