@@ -370,33 +370,59 @@ class AccountService(BaseService):
             role_service = RoleService(self.session)
             user_role_service = UserRoleService(self.session)
 
-            # Define core permissions
+            # Define core permissions (standardized to use .read instead of .view)
             permissions_data = [
-                {"key": "account.view", "description": "View account details"},
+                # Account permissions
+                {"key": "account.read", "description": "View account details"},
                 {"key": "account.update", "description": "Update account information"},
                 {"key": "account.delete", "description": "Delete account"},
                 {"key": "account.admin", "description": "Full account administration"},
+                
+                # Workspace permissions
                 {"key": "workspace.create", "description": "Create new workspaces"},
-                {"key": "workspace.view", "description": "View workspace details"},
+                {"key": "workspace.read", "description": "View workspace details"},
                 {"key": "workspace.update", "description": "Update workspace information"},
                 {"key": "workspace.delete", "description": "Delete workspaces"},
                 {"key": "workspace.admin", "description": "Full workspace administration"},
+                
+                # Workspace nested permissions
+                {"key": "workspace.members.create", "description": "Add workspace members"},
+                {"key": "workspace.members.read", "description": "View workspace members"},
+                {"key": "workspace.members.update", "description": "Update workspace member roles"},
+                {"key": "workspace.members.delete", "description": "Remove workspace members"},
+                {"key": "workspace.settings.read", "description": "View workspace settings"},
+                {"key": "workspace.settings.update", "description": "Update workspace settings"},
+                {"key": "workspace.activity.read", "description": "View workspace activity logs"},
+                
+                # User permissions
                 {"key": "user.create", "description": "Create new users"},
-                {"key": "user.view", "description": "View user details"},
+                {"key": "user.read", "description": "View user details"},
                 {"key": "user.update", "description": "Update user information"},
                 {"key": "user.delete", "description": "Delete users"},
                 {"key": "user.admin", "description": "Full user administration"},
+                
+                # User nested permissions
+                {"key": "user.roles.read", "description": "View user roles"},
+                {"key": "user.roles.update", "description": "Update user roles"},
+                {"key": "user.activity.read", "description": "View user activity logs"},
+                
+                # Role permissions
                 {"key": "role.create", "description": "Create new roles"},
-                {"key": "role.view", "description": "View role details"},
+                {"key": "role.read", "description": "View role details"},
                 {"key": "role.update", "description": "Update role information"},
                 {"key": "role.delete", "description": "Delete roles"},
                 {"key": "role.assign", "description": "Assign roles to users"},
                 {"key": "role.admin", "description": "Full role administration"},
+                
+                # Department permissions
                 {"key": "department.create", "description": "Create new departments"},
-                {"key": "department.view", "description": "View department details"},
+                {"key": "department.read", "description": "View department details"},
                 {"key": "department.update", "description": "Update department information"},
                 {"key": "department.delete", "description": "Delete departments"},
                 {"key": "department.admin", "description": "Full department administration"},
+                
+                # System permissions
+                {"key": "system.admin", "description": "System administration access"},
             ]
 
             # Create permissions using PermissionService
