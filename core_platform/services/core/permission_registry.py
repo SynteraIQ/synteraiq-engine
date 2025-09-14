@@ -104,6 +104,8 @@ class PermissionRegistry(BaseService):
         # Domain-specific permissions
         self._register_finance_permissions()
         self._register_workflow_permissions()
+        self._register_knowledge_permissions()
+        self._register_additional_permissions()
         
         logger.info(f"Permission registry initialized with {len(self._permissions)} permissions")
     
@@ -684,6 +686,289 @@ class PermissionRegistry(BaseService):
         ]
         
         for perm in workflow_perms:
+            self.register(perm)
+    
+    def _register_knowledge_permissions(self):
+        """Register knowledge management permissions."""
+        knowledge_perms = [
+            PermissionDefinition(
+                key="knowledge.create",
+                name="Create Knowledge Items",
+                description="Create knowledge base articles",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="knowledge.read",
+                name="View Knowledge Base",
+                description="View knowledge articles",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="knowledge.update",
+                name="Update Knowledge Items",
+                description="Edit knowledge articles",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="knowledge.delete",
+                name="Delete Knowledge Items",
+                description="Remove knowledge articles",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="knowledge.publish",
+                name="Publish Knowledge",
+                description="Publish articles to knowledge base",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="knowledge.review",
+                name="Review Knowledge",
+                description="Review and approve knowledge content",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="knowledge.admin",
+                name="Knowledge Administrator",
+                description="Full knowledge management",
+                level=PermissionLevel.DOMAIN,
+                category="knowledge",
+                implies=["knowledge.create", "knowledge.read", "knowledge.update", "knowledge.delete", "knowledge.publish", "knowledge.review"]
+            ),
+        ]
+        
+        for perm in knowledge_perms:
+            self.register(perm)
+    
+    def _register_additional_permissions(self):
+        """Register additional entity-specific permissions."""
+        additional_perms = [
+            # Membership permissions
+            PermissionDefinition(
+                key="membership.create",
+                name="Add Members",
+                description="Add users to account or workspace",
+                level=PermissionLevel.PLATFORM,
+                category="membership"
+            ),
+            PermissionDefinition(
+                key="membership.read",
+                name="View Memberships",
+                description="View membership information",
+                level=PermissionLevel.PLATFORM,
+                category="membership"
+            ),
+            PermissionDefinition(
+                key="membership.update",
+                name="Update Memberships",
+                description="Modify membership roles",
+                level=PermissionLevel.PLATFORM,
+                category="membership"
+            ),
+            PermissionDefinition(
+                key="membership.delete",
+                name="Remove Members",
+                description="Remove users from account or workspace",
+                level=PermissionLevel.PLATFORM,
+                category="membership"
+            ),
+            PermissionDefinition(
+                key="membership.admin",
+                name="Membership Administrator",
+                description="Full membership management",
+                level=PermissionLevel.PLATFORM,
+                category="membership",
+                implies=["membership.create", "membership.read", "membership.update", "membership.delete"]
+            ),
+            
+            # Budget permissions
+            PermissionDefinition(
+                key="budget.create",
+                name="Create Budgets",
+                description="Create budget allocations",
+                level=PermissionLevel.DOMAIN,
+                category="finance.budget",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="budget.read",
+                name="View Budgets",
+                description="View budget information",
+                level=PermissionLevel.DOMAIN,
+                category="finance.budget",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="budget.update",
+                name="Update Budgets",
+                description="Modify budget allocations",
+                level=PermissionLevel.DOMAIN,
+                category="finance.budget",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="budget.delete",
+                name="Delete Budgets",
+                description="Remove budget allocations",
+                level=PermissionLevel.DOMAIN,
+                category="finance.budget",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="budget.approve",
+                name="Approve Budgets",
+                description="Approve budget changes",
+                level=PermissionLevel.DOMAIN,
+                category="finance.budget",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="budget.admin",
+                name="Budget Administrator",
+                description="Full budget management",
+                level=PermissionLevel.DOMAIN,
+                category="finance.budget",
+                implies=["budget.create", "budget.read", "budget.update", "budget.delete", "budget.approve"]
+            ),
+            
+            # Attachment permissions
+            PermissionDefinition(
+                key="attachment.upload",
+                name="Upload Attachments",
+                description="Upload files and documents",
+                level=PermissionLevel.PLATFORM,
+                category="attachment",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="attachment.read",
+                name="View Attachments",
+                description="View attached files",
+                level=PermissionLevel.PLATFORM,
+                category="attachment",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="attachment.delete",
+                name="Delete Attachments",
+                description="Remove attached files",
+                level=PermissionLevel.PLATFORM,
+                category="attachment",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="attachment.admin",
+                name="Attachment Administrator",
+                description="Full attachment management",
+                level=PermissionLevel.PLATFORM,
+                category="attachment",
+                implies=["attachment.upload", "attachment.read", "attachment.delete"]
+            ),
+            
+            # Audit permissions
+            PermissionDefinition(
+                key="audit.read",
+                name="View Audit Logs",
+                description="View audit trail and logs",
+                level=PermissionLevel.PLATFORM,
+                category="audit"
+            ),
+            PermissionDefinition(
+                key="audit.export",
+                name="Export Audit Data",
+                description="Export audit logs and reports",
+                level=PermissionLevel.PLATFORM,
+                category="audit"
+            ),
+            PermissionDefinition(
+                key="audit.admin",
+                name="Audit Administrator",
+                description="Full audit management",
+                level=PermissionLevel.PLATFORM,
+                category="audit",
+                implies=["audit.read", "audit.export"]
+            ),
+            
+            # Threshold permissions
+            PermissionDefinition(
+                key="threshold.create",
+                name="Create Thresholds",
+                description="Create approval thresholds",
+                level=PermissionLevel.DOMAIN,
+                category="finance.threshold",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="threshold.read",
+                name="View Thresholds",
+                description="View approval thresholds",
+                level=PermissionLevel.DOMAIN,
+                category="finance.threshold",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="threshold.update",
+                name="Update Thresholds",
+                description="Modify approval thresholds",
+                level=PermissionLevel.DOMAIN,
+                category="finance.threshold",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="threshold.delete",
+                name="Delete Thresholds",
+                description="Remove approval thresholds",
+                level=PermissionLevel.DOMAIN,
+                category="finance.threshold",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="threshold.admin",
+                name="Threshold Administrator",
+                description="Full threshold management",
+                level=PermissionLevel.DOMAIN,
+                category="finance.threshold",
+                implies=["threshold.create", "threshold.read", "threshold.update", "threshold.delete"]
+            ),
+            
+            # Telemetry permissions
+            PermissionDefinition(
+                key="telemetry.read",
+                name="View Telemetry",
+                description="View usage data and metrics",
+                level=PermissionLevel.PLATFORM,
+                category="telemetry"
+            ),
+            PermissionDefinition(
+                key="telemetry.export",
+                name="Export Telemetry",
+                description="Export usage metrics",
+                level=PermissionLevel.PLATFORM,
+                category="telemetry"
+            ),
+            PermissionDefinition(
+                key="telemetry.admin",
+                name="Telemetry Administrator",
+                description="Full telemetry access",
+                level=PermissionLevel.PLATFORM,
+                category="telemetry",
+                implies=["telemetry.read", "telemetry.export"]
+            ),
+        ]
+        
+        for perm in additional_perms:
             self.register(perm)
     
     # ---------- Registration Methods ----------
