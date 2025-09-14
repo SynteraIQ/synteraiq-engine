@@ -418,7 +418,7 @@ class AccountService(BaseService):
                     logger.warning(f"Could not create permission {perm_data['key']}: {e}")
                     continue
 
-            # Create Admin role using RoleService
+            # Create or get Admin role using RoleService
             admin_role = None
             try:
                 admin_role = await role_service.create_role(
@@ -426,14 +426,33 @@ class AccountService(BaseService):
                     account_id=account_id,
                     description="Full administrative access to the account"
                 )
-
-                # Assign all permissions to Admin role
-                for permission in created_permissions:
-                    await role_service.assign_permission(admin_role.id, permission.id)
-
-                logger.info(f"Created Admin role with {len(created_permissions)} permissions")
+                logger.info(f"Created new Admin role")
             except Exception:
-                logger.debug("Admin role already exists")
+                logger.debug("Admin role already exists, retrieving it")
+                # Try to get existing Admin role
+                try:
+                    roles_result = await role_service.list_roles(account_id)
+                    if roles_result.success and roles_result.data:
+                        for role in roles_result.data.get('roles', []):
+                            if role.get('name') == 'Admin':
+                                admin_role = type('Role', (), {'id': role.get('id')})()
+                                logger.info(f"Retrieved existing Admin role: {role.get('id')}")
+                                break
+                except Exception as e:
+                    logger.warning(f"Could not retrieve Admin role: {e}")
+
+            # Assign all permissions to Admin role (for both new and existing roles)
+            if admin_role and created_permissions:
+                permissions_assigned = 0
+                for permission in created_permissions:
+                    try:
+                        await role_service.assign_permission(admin_role.id, permission.id)
+                        permissions_assigned += 1
+                    except Exception as e:
+                        # Permission might already be assigned, continue
+                        logger.debug(f"Could not assign permission {permission.key} to Admin role: {e}")
+                
+                logger.info(f"Assigned {permissions_assigned} permissions to Admin role")
 
             # Create Member role using RoleService
             member_role = None
