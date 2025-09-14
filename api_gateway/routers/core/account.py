@@ -49,16 +49,26 @@ async def public_signup(
     service = AccountService(session)
 
     try:
-        result = await service.create_account_minimal(
-            email=payload.email,
-            password=payload.password,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-            country=payload.country,
-            currency=payload.currency,
-            timezone=payload.timezone,
-            language=payload.language,
-        )
+        # Build kwargs, only including non-None regional settings to allow auto-detection
+        kwargs = {
+            'email': payload.email,
+            'password': payload.password,
+            'first_name': payload.first_name,
+            'last_name': payload.last_name,
+        }
+        
+        # Only pass regional settings if explicitly provided (not None)
+        # This allows auto-detection to work for None values
+        if payload.country is not None:
+            kwargs['country'] = payload.country
+        if payload.currency is not None:
+            kwargs['currency'] = payload.currency
+        if payload.timezone is not None:
+            kwargs['timezone'] = payload.timezone
+        if payload.language is not None:
+            kwargs['language'] = payload.language
+            
+        result = await service.create_account_minimal(**kwargs)
         data = AccountMapper.to_signup_min_response(result)
 
         # Return success response directly

@@ -294,7 +294,6 @@ class AccountService(BaseService):
             logger.info(f"=== SIGNUP COMPLETED SUCCESSFULLY ===")
             logger.info(f"Account: {account.slug} (ID: {account.id})")
             logger.info(f"User: {user.email} (ID: {user.id})")
-            logger.info(f"Role assigned: {role_name}")
             
             return {
                 "account": account,
