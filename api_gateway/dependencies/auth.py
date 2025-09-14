@@ -158,40 +158,64 @@ async def get_current_user_with_db(
                 detail="User not found"
             )
         
-        # Get user's primary account through membership
+        # Get account_id from JWT payload first, fallback to membership lookup
         account_id = None
-        membership_stmt = select(AccountMembership).where(
-            AccountMembership.user_id == user.id,
-            AccountMembership.status == 'active'  # Note: lowercase 'active'
-        ).limit(1)
-        membership_result = await session.execute(membership_stmt)
-        membership = membership_result.scalar_one_or_none()
-        
-        if membership:
-            account_id = membership.account_id
-            # Verify account exists
+
+        # Try to get account_id from the JWT payload
+        account_id_str = payload.get("account_id")
+        if account_id_str:
+            try:
+                account_id = UUID(account_id_str)
+            except (ValueError, TypeError):
+                account_id = None
+
+        # If not in JWT, get user's primary account through membership
+        if not account_id:
+            membership_stmt = select(AccountMembership).where(
+                AccountMembership.user_id == user.id,
+                AccountMembership.status == 'active'  # Note: lowercase 'active'
+            ).limit(1)
+            membership_result = await session.execute(membership_stmt)
+            membership = membership_result.scalar_one_or_none()
+
+            if membership:
+                account_id = membership.account_id
+
+        # Verify account exists
+        if account_id:
             stmt = select(Account).where(Account.id == account_id)
             result = await session.execute(stmt)
             account = result.scalar_one_or_none()
-            
+
             if not account:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Account not found"
                 )
         
-        # Get user's default workspace ID
+        # Get workspace_id from JWT payload first, fallback to membership lookup
         workspace_id = None
-        try:
-            workspace_stmt = select(WorkspaceMembership.workspace_id).where(
-                WorkspaceMembership.user_id == user.id
-            ).limit(1)
-            workspace_result = await session.execute(workspace_stmt)
-            workspace_first_result = workspace_result.first()
-            workspace_id = workspace_first_result[0] if workspace_first_result else None
-        except Exception:
-            # If workspace lookup fails, continue without workspace_id
-            workspace_id = None
+
+        # Try to get workspace_id from the JWT payload
+        workspace_id_str = payload.get("workspace_id")
+        if workspace_id_str:
+            try:
+                workspace_id = UUID(workspace_id_str)
+            except (ValueError, TypeError):
+                workspace_id = None
+
+        # If not in JWT, get user's default workspace ID
+        if not workspace_id:
+            try:
+                workspace_stmt = select(WorkspaceMembership.workspace_id).where(
+                    WorkspaceMembership.user_id == user.id
+                ).limit(1)
+                workspace_result = await session.execute(workspace_stmt)
+                workspace_first_result = workspace_result.first()
+                workspace_id = workspace_first_result[0] if workspace_first_result else None
+            except Exception:
+                # If workspace lookup fails, continue without workspace_id
+                workspace_id = None
         
         return CurrentUser(
             id=user.id,
