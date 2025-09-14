@@ -436,6 +436,7 @@ class AccountService(BaseService):
                 logger.debug("Admin role already exists")
 
             # Create Member role using RoleService
+            member_role = None
             try:
                 member_role = await role_service.create_role(
                     name="Member",
@@ -445,6 +446,17 @@ class AccountService(BaseService):
                 logger.info(f"Created Member role for account {account_id}")
             except Exception:
                 logger.debug("Member role already exists")
+                # Try to get existing Member role using role service
+                try:
+                    # Get existing Member role through the role service
+                    roles_result = await role_service.list_roles(account_id)
+                    if roles_result.success and roles_result.data:
+                        for role in roles_result.data.get('roles', []):
+                            if role.get('name') == 'Member':
+                                member_role = type('Role', (), {'id': role.get('id')})()
+                                break
+                except Exception as e:
+                    logger.warning(f"Could not retrieve Member role: {e}")
 
             # Handle admin assignment
             admin_info = {}
@@ -463,6 +475,18 @@ class AccountService(BaseService):
                     logger.debug(f"User {user_id} already has Admin role")
                     admin_info["admin_user_id"] = str(user_id)
                     admin_info["admin_assigned"] = True
+                
+                # Also assign Member role to admin users (admins are also members)
+                if member_role:
+                    try:
+                        await user_role_service.assign_role(
+                            user_id=user_id,
+                            role_id=member_role.id,
+                            account_id=account_id
+                        )
+                        logger.info(f"Assigned Member role to admin user {user_id}")
+                    except Exception as e:
+                        logger.debug(f"Could not assign Member role: {e}")
             elif admin_invite_email:
                 admin_info["admin_invite_email"] = admin_invite_email
                 admin_info["admin_invitation_sent"] = False
