@@ -387,6 +387,11 @@ class AccountService(BaseService):
                 {"key": "role.delete", "description": "Delete roles"},
                 {"key": "role.assign", "description": "Assign roles to users"},
                 {"key": "role.admin", "description": "Full role administration"},
+                {"key": "department.create", "description": "Create new departments"},
+                {"key": "department.view", "description": "View department details"},
+                {"key": "department.update", "description": "Update department information"},
+                {"key": "department.delete", "description": "Delete departments"},
+                {"key": "department.admin", "description": "Full department administration"},
             ]
 
             # Create permissions using PermissionService
