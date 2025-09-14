@@ -458,6 +458,7 @@ class PermissionService(BaseService):
         description: str,
         category: str = "custom",
         is_system: bool = False,
+        account_id: Optional[UUID] = None,
         created_by: Optional[UUID] = None
     ) -> ServiceResult[Permission]:
         """
@@ -491,6 +492,7 @@ class PermissionService(BaseService):
             permission = Permission(
                 key=key,
                 description=description,
+                account_id=account_id,
                 created_by=created_by
             )
             
