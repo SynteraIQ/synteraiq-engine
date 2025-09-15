@@ -8,7 +8,7 @@ from typing import Optional
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
-from sqlalchemy import String, Numeric, ForeignKey, Index, UniqueConstraint, Boolean, Text
+from sqlalchemy import String, Numeric, ForeignKey, Index, UniqueConstraint, Boolean, Text, Integer
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -41,7 +41,7 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
     )
     
     # Fiscal Period
-    fiscal_year: Mapped[str] = mapped_column(String(20), nullable=False)  # e.g., "2024-2025"
+    fiscal_year: Mapped[int] = mapped_column(Integer, nullable=False)  # e.g., 2024, 2025
     
     # Budget Classification
     budget_type: Mapped[str] = mapped_column(String(20), default="capex")  # capex, opex

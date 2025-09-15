@@ -32,7 +32,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         department_id: Optional[UUID] = None,
         budget_type: Optional[str] = None
     ) -> List[BudgetAllocation]:
@@ -72,7 +72,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str
+        fiscal_year: int
     ) -> List[Dict[str, Any]]:
         """Get budget allocations grouped by department."""
         try:
@@ -125,7 +125,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str
+        fiscal_year: int
     ) -> List[Dict[str, Any]]:
         """Get budget allocations grouped by category."""
         
@@ -162,7 +162,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         budget_type: Optional[str] = None
     ) -> Dict[str, float]:
         """Get total budget summary."""
@@ -198,7 +198,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         account_id: UUID,
         workspace_id: UUID,
         department_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         category: str,
         amount: Decimal,
         operation: str = "add"  # add or subtract
@@ -237,7 +237,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         account_id: UUID,
         workspace_id: UUID,
         department_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         category: str,
         amount: Decimal,
         operation: str = "add"
@@ -278,7 +278,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         total_budget: Decimal = Decimal("50000000"),
         created_by: UUID = None
     ) -> List[BudgetAllocation]:
@@ -351,7 +351,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         account_id: UUID,
         workspace_id: UUID,
         department_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         category: str,
         amount: Decimal
     ) -> Tuple[bool, Optional[str]]:

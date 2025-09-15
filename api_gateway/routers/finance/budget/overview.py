@@ -59,12 +59,28 @@ async def get_budget_overview(
         
         # Initialize budget service
         budget_service = BudgetService(session)
-        
+
+        # Convert fiscal_year string to integer if provided
+        fiscal_year_int = None
+        if fiscal_year:
+            # Extract the starting year from format "2025-2026"
+            try:
+                fiscal_year_int = int(fiscal_year.split('-')[0])
+            except (ValueError, IndexError):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "message": "Invalid fiscal year format",
+                        "code": "INVALID_FISCAL_YEAR",
+                        "field": "fiscal_year"
+                    }
+                )
+
         # Get budget overview
         result = await budget_service.get_budget_overview(
             account_id=current_user.account_id,
             workspace_id=workspace_id or current_user.workspace_id,
-            fiscal_year=fiscal_year,
+            fiscal_year=fiscal_year_int,
             department=department,
             budget_type=budget_type,
             project_id=project_id,

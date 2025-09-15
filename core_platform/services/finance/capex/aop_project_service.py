@@ -194,46 +194,75 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     # Accumulate total budget from planned amounts
                     total_project_budget += year_entity.planned
 
-            # Create budget allocation for this project if there's a budget
+            # Commit the project first to ensure it's saved
+            await self.session.flush()  # Flush to get the project ID but stay in transaction
+
+            # Create or update budget allocation for this project if there's a budget
+            # This is done after project creation to ensure project succeeds even if budget fails
             if total_project_budget > 0:
                 # Get current fiscal year if not provided
                 fiscal_year = project_data.get('fiscal_year')
                 if not fiscal_year:
                     from datetime import datetime
                     current_year = datetime.now().year
-                    # Indian fiscal year runs April-March
-                    if datetime.now().month >= 4:
-                        fiscal_year = f"{current_year}-{current_year + 1}"
-                    else:
-                        fiscal_year = f"{current_year - 1}-{current_year}"
-                
-                budget_allocation = BudgetAllocation(
-                    account_id=account_id,
-                    workspace_id=workspace_id,
-                    fiscal_year=fiscal_year,
-                    department_id=project.department_id,
-                    project_id=project.id,  # Link to the project
-                    budget_type=project.type or "capex",  # Use project type
-                    category=project.category or "General",
-                    total_budget=total_project_budget,
-                    currency="INR",  # Default currency
-                    description=f"Budget allocation for project {project.project_no}",
-                    created_by=user_id,
-                    updated_by=user_id
-                )
-                
+                    # Default to current year
+                    fiscal_year = current_year
+
+                # Try to create budget allocation in a separate operation that won't affect project
                 try:
-                    await self._budget_repo.create_entity(budget_allocation)
-                    logger.info(
-                        f"Created budget allocation for project {project.project_no}: "
-                        f"{total_project_budget} {budget_allocation.currency}"
-                    )
+                    # Use a savepoint to isolate budget allocation from project creation
+                    async with self.session.begin_nested():
+                        # Check if allocation already exists for this combination
+                        from sqlalchemy import select, and_
+                        stmt = select(BudgetAllocation).where(
+                            and_(
+                                BudgetAllocation.account_id == account_id,
+                                BudgetAllocation.workspace_id == workspace_id,
+                                BudgetAllocation.fiscal_year == fiscal_year,
+                                BudgetAllocation.department_id == project.department_id,
+                                BudgetAllocation.category == (project.category or "General"),
+                                BudgetAllocation.budget_type == (project.type or "capex")
+                            )
+                        )
+                        result = await self.session.execute(stmt)
+                        existing_allocation = result.scalar_one_or_none()
+
+                        if existing_allocation:
+                            # Update existing allocation
+                            existing_allocation.total_budget += total_project_budget
+                            existing_allocation.updated_by = user_id
+                            existing_allocation.description = f"Budget allocation for multiple projects including {project.project_no}"
+                            logger.info(
+                                f"Updated existing budget allocation for project {project.project_no}: "
+                                f"Added {total_project_budget} INR to existing budget"
+                            )
+                        else:
+                            # Create new allocation
+                            budget_allocation = BudgetAllocation(
+                                account_id=account_id,
+                                workspace_id=workspace_id,
+                                fiscal_year=fiscal_year,
+                                department_id=project.department_id,
+                                project_id=project.id,  # Link to the project
+                                budget_type=project.type or "capex",  # Use project type
+                                category=project.category or "General",
+                                total_budget=total_project_budget,
+                                currency="INR",  # Default currency
+                                description=f"Budget allocation for project {project.project_no}",
+                                created_by=user_id,
+                                updated_by=user_id
+                            )
+                            self.session.add(budget_allocation)
+                            logger.info(
+                                f"Created budget allocation for project {project.project_no}: "
+                                f"{total_project_budget} INR"
+                            )
                 except Exception as e:
                     logger.warning(
-                        f"Failed to create budget allocation for project {project.project_no}: {e}"
+                        f"Budget allocation skipped for project {project.project_no}: {str(e)}"
                     )
-                    # Don't fail project creation if budget allocation fails
-                    pass
+                    # The savepoint will be rolled back automatically, but project remains saved
+                    # This is intentional - we want the project to succeed even if budget allocation fails
             
             logger.info(f"Created AOP project {project.project_no} with ID {project.id}")
 

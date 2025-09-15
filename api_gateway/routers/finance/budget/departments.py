@@ -35,19 +35,30 @@ async def get_department_budgets(
     
     # Initialize budget service
     budget_service = BudgetService(session)
-    
+
     # Ensure we have a workspace_id
     if not current_user.workspace_id:
         return handler.error_response(
             message="Workspace ID is required",
             status_code=400
         )
-    
+
+    # Convert fiscal_year string to integer if provided
+    fiscal_year_int = None
+    if fiscal_year:
+        try:
+            fiscal_year_int = int(fiscal_year.split('-')[0])
+        except (ValueError, IndexError):
+            return handler.error_response(
+                message="Invalid fiscal year format",
+                status_code=400
+            )
+
     # Get department budgets
     result = await budget_service.get_department_budgets(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
-        fiscal_year=fiscal_year,
+        fiscal_year=fiscal_year_int,
         budget_type=budget_type,
         user_id=current_user.id
     )
