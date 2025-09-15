@@ -413,7 +413,11 @@ class AccountService(BaseService):
                 raise ResourceNotFoundException("Account not found")
 
             # Update account info
-            final_slug = await account_repo.generate_unique_slug(slug)
+            # Only generate new slug if it's different from current slug
+            if account.slug == slug:
+                final_slug = slug  # Keep existing slug if it matches
+            else:
+                final_slug = await account_repo.generate_unique_slug(slug)
             account = await account_repo.update_by_id(account_id, **{
                 "name": company_name,
                 "display_name": company_name,
