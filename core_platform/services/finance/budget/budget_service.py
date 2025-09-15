@@ -57,7 +57,9 @@ class BudgetService:
         try:
             # Get fiscal year details
             if not fiscal_year:
-                fiscal_year = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                fiscal_year_str = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                # Convert string format "2025-2026" to integer 2025
+                fiscal_year = int(fiscal_year_str.split('-')[0]) if fiscal_year_str else None
 
             fy_details = await self.fiscal_year_service.get_fiscal_year_details(
                 account_id, fiscal_year
@@ -146,7 +148,9 @@ class BudgetService:
             logger.info(f"Getting department budgets for account {account_id}, workspace {workspace_id}")
 
             if not fiscal_year:
-                fiscal_year = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                fiscal_year_str = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                # Convert string format "2025-2026" to integer 2025
+                fiscal_year = int(fiscal_year_str.split('-')[0]) if fiscal_year_str else None
                 logger.debug(f"Using current fiscal year: {fiscal_year}")
 
             # Get all departments
@@ -227,7 +231,9 @@ class BudgetService:
                 )
 
             if not fiscal_year:
-                fiscal_year = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                fiscal_year_str = await self.fiscal_year_service.get_current_fiscal_year(account_id)
+                # Convert string format "2025-2026" to integer 2025
+                fiscal_year = int(fiscal_year_str.split('-')[0]) if fiscal_year_str else None
 
             # Calculate detailed budget
             budget_details = await self._calculate_department_budget(

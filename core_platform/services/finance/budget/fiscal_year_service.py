@@ -4,7 +4,7 @@ Fiscal Year Service
 Manages fiscal year configuration and calculations for budget operations.
 """
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Union
 from uuid import UUID
 from datetime import date, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -59,15 +59,19 @@ class FiscalYearService:
     async def get_fiscal_year_details(
         self,
         account_id: UUID,
-        fiscal_year: str
+        fiscal_year: Union[str, int]
     ) -> Dict[str, Any]:
         """
         Get detailed information about a fiscal year.
         """
         config = await self._get_fiscal_config(account_id)
-        
-        # Parse fiscal year string
-        start_year = self._parse_fiscal_year(fiscal_year, config)
+
+        # Handle both string and integer fiscal year
+        if isinstance(fiscal_year, int):
+            start_year = fiscal_year
+        else:
+            # Parse fiscal year string
+            start_year = self._parse_fiscal_year(fiscal_year, config)
         
         # Calculate start and end dates
         start_date = date(start_year, config["start_month"], config["start_day"])
