@@ -307,29 +307,6 @@ class SetupRequest(BaseRequest):
     """Complete account setup - only account-specific information, no workspace creation"""
     company_name: str = Field(..., min_length=2, max_length=100, description="Company name", example="Acme Corp")
     slug: str = Field(..., min_length=2, max_length=100, pattern="^[a-z0-9-]+$", description="URL slug (lowercase letters, numbers, hyphens only)", example="acme-corp")
-    is_admin: bool = Field(..., description="Whether the current user is the admin")
-    admin_invite_email: Optional[str] = Field(None, description="Email to invite admin (required if is_admin is false)", example="admin@company.com")
-    
-    @field_validator('admin_invite_email')
-    @classmethod
-    def validate_email_format(cls, v: Optional[str]) -> Optional[str]:
-        """Validate email format if provided"""
-        if v:
-            email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-            if not re.match(email_regex, v):
-                raise ValueError('Invalid email format')
-            return v.lower()
-        return v
-    
-    @model_validator(mode='after')
-    def validate_admin_email_requirement(self):
-        """Validate that admin_invite_email is provided when is_admin is False"""
-        if not self.is_admin and not self.admin_invite_email:
-            raise ValueError('admin_invite_email is required when is_admin is false')
-        # Clear admin_invite_email if is_admin is true (optional cleanup)
-        if self.is_admin and self.admin_invite_email:
-            self.admin_invite_email = None
-        return self
 
 
 class SetupResponse(BaseResponse):

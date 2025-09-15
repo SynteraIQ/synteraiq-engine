@@ -130,14 +130,12 @@ class AccountService(BaseService):
         currency: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
-        is_admin: bool = True,
     ) -> Dict[str, Any]:
         """
         Minimal signup: create account (status=trial) and user.
-        
-        Args:
-            is_admin: If True and no existing account admin, assign account-admin role.
-                     If False or existing admin exists, assign member role instead.
+
+        Note: Admin role is automatically assigned to the first user in an account,
+              subsequent users get member role.
                      
         Returns account, user and an access token with basic claims.
         """
@@ -155,7 +153,7 @@ class AccountService(BaseService):
             language = "en-IN" if is_indian_email else "en-US"
 
         logger.info(f"=== STARTING MINIMAL SIGNUP for {email} ===")
-        logger.info(f"Signup parameters: is_admin={is_admin}, country={country}, timezone={timezone}")
+        logger.info(f"Signup parameters: country={country}, timezone={timezone}")
 
         domain = email.split("@")[-1].lower() if "@" in email else ""
         generic_domains = {
@@ -301,15 +299,23 @@ class AccountService(BaseService):
             is_member = await membership_repo.exists(default_workspace.id, user.id)
 
             if not is_member:
+                # Determine role: First user in account gets admin, others get member
+                # Check if there are existing members in this workspace BEFORE adding this user
+                existing_members_count = await membership_repo.count_users(default_workspace.id, active_only=False)
+
+                # If no existing members, this is the first user - make them admin
+                # Otherwise, make them a regular member
+                user_role = "admin" if existing_members_count == 0 else "member"
+
                 # Add user to the default workspace (using repository)
                 await membership_repo.add(
                     workspace_id=default_workspace.id,
                     user_id=user.id,
                     status="active",
-                    meta={"role": "admin" if is_admin else "member"},
+                    meta={"role": user_role},
                     created_by=user.id
                 )
-                logger.info(f"✅ User added to default workspace with role: {'admin' if is_admin else 'member'}")
+                logger.info(f"✅ User added to default workspace with role: {user_role} (existing members before: {existing_members_count})")
             else:
                 logger.info(f"User already a member of default workspace")
 
@@ -386,9 +392,7 @@ class AccountService(BaseService):
         account_id: UUID,
         user_id: UUID,
         company_name: str,
-        slug: str,
-        is_admin: bool = True,
-        admin_invite_email: Optional[str] = None,
+        slug: str
     ) -> Dict[str, Any]:
         """
         Complete account setup - updates account info and seeds RBAC.
@@ -562,45 +566,28 @@ class AccountService(BaseService):
                 except Exception as e:
                     logger.warning(f"Could not retrieve Member role: {e}")
 
-            # Handle admin assignment
+            # User already has their role assigned during signup
+            # Just fetch their current role information
             admin_info = {}
-            if is_admin and admin_role:
-                try:
-                    await user_role_service.assign_role(
-                        user_id=user_id,
-                        role_id=admin_role.id,
-                        account_id=account_id
-                    )
+            user_role_result = await user_role_service.get_user_roles(user_id, account_id)
+            if user_role_result.success and user_role_result.data:
+                roles_data = user_role_result.data.get('roles', [])
+                # Check if user has admin role
+                has_admin_role = any(role.get('name') == 'Admin' for role in roles_data)
+                if has_admin_role:
                     admin_info["admin_user_id"] = str(user_id)
                     admin_info["admin_assigned"] = True
-                    admin_info["admin_role_id"] = str(admin_role.id)
-                    logger.info(f"Assigned Admin role to user {user_id}")
-                except Exception:
-                    logger.debug(f"User {user_id} already has Admin role")
-                    admin_info["admin_user_id"] = str(user_id)
-                    admin_info["admin_assigned"] = True
-                
-                # Also assign Member role to admin users (admins are also members)
-                if member_role:
-                    try:
-                        await user_role_service.assign_role(
-                            user_id=user_id,
-                            role_id=member_role.id,
-                            account_id=account_id
-                        )
-                        logger.info(f"Assigned Member role to admin user {user_id}")
-                    except Exception as e:
-                        logger.debug(f"Could not assign Member role: {e}")
-            elif admin_invite_email:
-                admin_info["admin_invite_email"] = admin_invite_email
-                admin_info["admin_invitation_sent"] = False
-                admin_info["message"] = "Admin invitation feature pending implementation"
+                    admin_info["admin_role_id"] = str(admin_role.id) if admin_role else None
+                    logger.info(f"User {user_id} has Admin role")
+
+            # Check if user has admin role
+            has_admin_role = admin_info.get("admin_assigned", False)
 
             rbac_summary = {
                 "permissions_created": len(created_permissions),
                 "permissions": [p.key for p in created_permissions] if created_permissions else [],
                 "roles_created": 2 if admin_role else 0,
-                "admin_role_assigned": is_admin,
+                "admin_role_assigned": has_admin_role,
                 "admin_role_id": str(admin_role.id) if admin_role else None
             }
 
@@ -608,24 +595,22 @@ class AccountService(BaseService):
             await self.session.commit()
             logger.info(f"Account setup completed: {setup_account_id}")
 
-            # Fetch user's roles and permissions after assignment
+            # Fetch user's roles and permissions
             user_roles = []
             user_permissions = []
-            if is_admin:
-                try:
-                    # Get user's roles after assignment
-                    user_role_result = await user_role_service.get_user_roles(user_id, account_id)
-                    if user_role_result.success and user_role_result.data:
-                        roles_data = user_role_result.data.get('roles', [])
+            try:
+                # Get user's roles (already fetched above)
+                if user_role_result.success and user_role_result.data:
+                    roles_data = user_role_result.data.get('roles', [])
 
-                        # Extract role names
-                        user_roles = [role_data['role_name'] for role_data in roles_data]
+                    # Extract role names
+                    user_roles = [role_data['role_name'] for role_data in roles_data]
 
-                        # For now, we'll skip fetching permissions to avoid the error
-                        # Permissions can be fetched separately if needed
-                        logger.info(f"User {user_id} has roles: {user_roles}")
-                except Exception as e:
-                    logger.warning(f"Could not fetch user roles/permissions: {e}")
+                    # For now, we'll skip fetching permissions to avoid the error
+                    # Permissions can be fetched separately if needed
+                    logger.info(f"User {user_id} has roles: {user_roles}")
+            except Exception as e:
+                logger.warning(f"Could not fetch user roles/permissions: {e}")
 
             # Get user email for token
             from core_platform.services.core.user_service import UserService

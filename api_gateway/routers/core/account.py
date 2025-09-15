@@ -103,9 +103,7 @@ async def complete_setup(
         account_id=current_user.account_id,
         user_id=current_user.id,
         company_name=payload.company_name,
-        slug=payload.slug,
-        is_admin=payload.is_admin,
-        admin_invite_email=payload.admin_invite_email,
+        slug=payload.slug
     )
     data = AccountMapper.to_setup_response(result)
 
