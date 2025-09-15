@@ -524,12 +524,12 @@ class AccountService(BaseService):
                 logger.debug("Admin role already exists, retrieving it")
                 # Try to get existing Admin role
                 try:
-                    roles_result = await role_service.list_roles(account_id)
-                    if roles_result.success and roles_result.data:
-                        for role in roles_result.data.get('roles', []):
-                            if role.get('name') == 'Admin':
-                                admin_role = type('Role', (), {'id': role.get('id')})()
-                                logger.info(f"Retrieved existing Admin role: {role.get('id')}")
+                    roles_list = await role_service.list_roles(account_id)
+                    if roles_list:
+                        for role in roles_list:
+                            if role.name == 'Admin':
+                                admin_role = role
+                                logger.info(f"Retrieved existing Admin role: {role.id}")
                                 break
                 except Exception as e:
                     logger.warning(f"Could not retrieve Admin role: {e}")
@@ -570,22 +570,34 @@ class AccountService(BaseService):
                 except Exception as e:
                     logger.warning(f"Could not retrieve Member role: {e}")
 
-            # User already has their role assigned during signup
-            # Just fetch their current role information
+            # Assign Admin role to the user
             admin_info = {}
-            user_role_result = await user_role_service.get_user_roles(user_id, account_id)
-            if user_role_result.success and user_role_result.data:
-                roles_data = user_role_result.data.get('roles', [])
-                # Check if user has admin role
-                has_admin_role = any(role.get('name') == 'Admin' for role in roles_data)
-                if has_admin_role:
-                    admin_info["admin_user_id"] = str(user_id)
-                    admin_info["admin_assigned"] = True
-                    admin_info["admin_role_id"] = str(admin_role.id) if admin_role else None
-                    logger.info(f"User {user_id} has Admin role")
+            has_admin_role = False
 
-            # Check if user has admin role
-            has_admin_role = admin_info.get("admin_assigned", False)
+            if admin_role:
+                try:
+                    # Assign the Admin role to the user
+                    assign_result = await user_role_service.assign_role(
+                        user_id=user_id,
+                        role_id=admin_role.id,
+                        account_id=account_id,
+                        assigned_by=user_id  # Self-assigned during setup
+                    )
+
+                    if assign_result.success:
+                        admin_info["admin_user_id"] = str(user_id)
+                        admin_info["admin_assigned"] = True
+                        admin_info["admin_role_id"] = str(admin_role.id)
+                        has_admin_role = True
+                        logger.info(f"Successfully assigned Admin role to user {user_id}")
+                    else:
+                        logger.warning(f"Failed to assign Admin role to user {user_id}: {assign_result.message}")
+
+                except Exception as e:
+                    logger.error(f"Error assigning Admin role to user {user_id}: {e}")
+
+            if not has_admin_role:
+                logger.warning(f"User {user_id} was not assigned Admin role - they will have limited permissions")
 
             rbac_summary = {
                 "permissions_created": len(created_permissions),
@@ -599,19 +611,29 @@ class AccountService(BaseService):
             await self.session.commit()
             logger.info(f"Account setup completed: {setup_account_id}")
 
-            # Fetch user's roles and permissions
+            # Fetch user's roles and permissions AFTER role assignment
             user_roles = []
             user_permissions = []
             try:
-                # Get user's roles (already fetched above)
+                # Get user's roles after admin role assignment
+                user_role_result = await user_role_service.get_user_roles(user_id)
                 if user_role_result.success and user_role_result.data:
                     roles_data = user_role_result.data.get('roles', [])
 
                     # Extract role names
                     user_roles = [role_data['role_name'] for role_data in roles_data]
 
-                    # For now, we'll skip fetching permissions to avoid the error
-                    # Permissions can be fetched separately if needed
+                    # Get permissions for the admin role if assigned
+                    if has_admin_role and admin_role:
+                        try:
+                            # Get all permissions assigned to the admin role
+                            admin_perms = await role_service.get_role_permissions(admin_role.id)
+                            if admin_perms:
+                                user_permissions = [perm.key for perm in admin_perms if hasattr(perm, 'key')]
+                                logger.info(f"User {user_id} has {len(user_permissions)} permissions from Admin role")
+                        except Exception as perm_error:
+                            logger.warning(f"Could not fetch admin permissions: {perm_error}")
+
                     logger.info(f"User {user_id} has roles: {user_roles}")
             except Exception as e:
                 logger.warning(f"Could not fetch user roles/permissions: {e}")

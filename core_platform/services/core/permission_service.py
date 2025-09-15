@@ -398,13 +398,15 @@ class PermissionService(BaseService):
 
     async def validate_permission_key(
         self,
-        permission_key: str
+        permission_key: str,
+        account_id: Optional[UUID] = None
     ) -> ServiceResult[bool]:
         """
         Validate if permission key exists and is valid.
 
         Args:
             permission_key: Permission key to validate
+            account_id: Account ID to scope permission lookup
 
         Returns:
             ServiceResult with validation status
@@ -428,7 +430,7 @@ class PermissionService(BaseService):
             # Check if exists in database (excluding wildcards)
             if '*' not in permission_key:
                 perm_repo = PermissionRepository(self.session)
-                exists = await perm_repo.get_by_key(permission_key)
+                exists = await perm_repo.get_by_key(permission_key, account_id)
 
                 if not exists:
                     return ServiceResult.warning_result(
@@ -476,7 +478,7 @@ class PermissionService(BaseService):
         """
         try:
             # Validate permission key format
-            validation_result = await self.validate_permission_key(key)
+            validation_result = await self.validate_permission_key(key, account_id)
             if not validation_result.success and key != '*':
                 # Only fail if it's an invalid format, not just missing
                 if validation_result.errors:
