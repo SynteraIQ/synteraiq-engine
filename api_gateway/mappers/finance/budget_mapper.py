@@ -30,7 +30,12 @@ class BudgetMapper(BaseDisplayMapper):
         Returns:
             Response dict with display-formatted values
         """
-        currency = data.get("currency", "INR")
+        # Extract currency code from currency object or use as-is if it's a string
+        currency_data = data.get("currency", "INR")
+        if isinstance(currency_data, dict):
+            currency = currency_data.get("code", "INR")
+        else:
+            currency = currency_data
         budget = data.get("budget", {})
         
         # Format all currency values for display
