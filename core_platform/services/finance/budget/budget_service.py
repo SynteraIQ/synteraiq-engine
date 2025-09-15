@@ -41,7 +41,7 @@ class BudgetService:
     async def get_budget_overview(
         self,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
         fiscal_year: Optional[str] = None,
         department: Optional[str] = None,
         budget_type: Optional[str] = None,
@@ -55,6 +55,25 @@ class BudgetService:
         Returns budget summary with breakdown by status and categories.
         """
         try:
+            # If no workspace_id provided, get the default workspace for the account
+            if not workspace_id:
+                from core_platform.entities.core.workspace import Workspace
+                stmt = select(Workspace).where(
+                    Workspace.account_id == account_id,
+                    Workspace.is_active == True
+                ).order_by(Workspace.created_at)
+                result = await self.session.execute(stmt)
+                workspace = result.scalar()
+                if workspace:
+                    workspace_id = workspace.id
+                    logger.info(f"Using default workspace {workspace_id} for account {account_id}")
+                else:
+                    logger.warning(f"No workspace found for account {account_id}")
+                    return ServiceResult.error_result(
+                        message="No workspace found for account",
+                        errors=["NO_WORKSPACE"]
+                    )
+
             # Get fiscal year details
             if not fiscal_year:
                 fiscal_year_str = await self.fiscal_year_service.get_current_fiscal_year(account_id)
@@ -136,7 +155,7 @@ class BudgetService:
     async def get_department_budgets(
         self,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
         fiscal_year: Optional[str] = None,
         budget_type: Optional[str] = None,
         user_id: Optional[UUID] = None
@@ -145,6 +164,25 @@ class BudgetService:
         Get budget breakdown by departments.
         """
         try:
+            # If no workspace_id provided, get the default workspace for the account
+            if not workspace_id:
+                from core_platform.entities.core.workspace import Workspace
+                stmt = select(Workspace).where(
+                    Workspace.account_id == account_id,
+                    Workspace.is_active == True
+                ).order_by(Workspace.created_at)
+                result = await self.session.execute(stmt)
+                workspace = result.scalar()
+                if workspace:
+                    workspace_id = workspace.id
+                    logger.info(f"Using default workspace {workspace_id} for account {account_id}")
+                else:
+                    logger.warning(f"No workspace found for account {account_id}")
+                    return ServiceResult.error_result(
+                        message="No workspace found for account",
+                        errors=["NO_WORKSPACE"]
+                    )
+
             logger.info(f"Getting department budgets for account {account_id}, workspace {workspace_id}")
 
             if not fiscal_year:
@@ -270,7 +308,7 @@ class BudgetService:
     async def get_budget_trends(
         self,
         account_id: UUID,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
         period: str = "monthly",
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
@@ -282,6 +320,25 @@ class BudgetService:
         Get budget trends and historical data.
         """
         try:
+            # If no workspace_id provided, get the default workspace for the account
+            if not workspace_id:
+                from core_platform.entities.core.workspace import Workspace
+                stmt = select(Workspace).where(
+                    Workspace.account_id == account_id,
+                    Workspace.is_active == True
+                ).order_by(Workspace.created_at)
+                result = await self.session.execute(stmt)
+                workspace = result.scalar()
+                if workspace:
+                    workspace_id = workspace.id
+                    logger.info(f"Using default workspace {workspace_id} for account {account_id}")
+                else:
+                    logger.warning(f"No workspace found for account {account_id}")
+                    return ServiceResult.error_result(
+                        message="No workspace found for account",
+                        errors=["NO_WORKSPACE"]
+                    )
+
             logger.info(f"Getting budget trends for account {account_id}, period: {period}")
 
             # Validate period
