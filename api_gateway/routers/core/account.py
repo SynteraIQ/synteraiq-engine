@@ -118,34 +118,6 @@ async def public_signup(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ============================================================================
-# SETUP ENDPOINT (Authenticated) - DEPRECATED
-# ============================================================================
-@router.post(
-    "/setup",
-    summary="Complete account setup (DEPRECATED)",
-    description="⚠️ DEPRECATED: Use /public/signup with company details instead. This endpoint is kept for backward compatibility.",
-    deprecated=True
-)
-async def complete_setup(
-    payload: SetupRequest = Body(...),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    handler = ServiceHandler(session, current_user)
-    result = await handler.execute_service(
-        AccountService,
-        "complete_account_setup",
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        company_name=payload.company_name,
-        slug=payload.slug
-    )
-    data = AccountMapper.to_setup_response(result)
-
-    # Return complete response data including RBAC summary
-    return data
-
 
 # ============================================================================
 # DOMAIN ENABLE (Authenticated)
