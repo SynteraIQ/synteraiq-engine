@@ -519,41 +519,65 @@ class AccountService(BaseService):
                     account_id=account_id,
                     description="Full administrative access to the account"
                 )
-                logger.info(f"Created new Admin role")
-            except Exception:
-                logger.debug("Admin role already exists, retrieving it")
+                logger.info(f"✅ Created new Admin role with ID: {admin_role.id} for account: {account_id}")
+            except Exception as create_error:
+                logger.debug(f"Admin role creation failed (likely already exists): {create_error}")
                 # Try to get existing Admin role
                 try:
+                    logger.info(f"🔍 Searching for existing Admin role in account: {account_id}")
                     roles_list = await role_service.list_roles(account_id)
+                    logger.info(f"📋 Found {len(roles_list) if roles_list else 0} roles in account")
+
                     if roles_list:
                         for role in roles_list:
+                            logger.debug(f"  - Role: {role.name} (ID: {role.id})")
                             if role.name == 'Admin':
                                 admin_role = role
-                                logger.info(f"Retrieved existing Admin role: {role.id}")
+                                logger.info(f"✅ Retrieved existing Admin role: {role.id}")
+                                # Log current permissions on the role
+                                if hasattr(role, 'role_permissions'):
+                                    perm_count = len(role.role_permissions) if role.role_permissions else 0
+                                    logger.info(f"📊 Admin role currently has {perm_count} permissions assigned")
                                 break
+
+                    if not admin_role:
+                        logger.error(f"❌ Admin role not found among {len(roles_list)} roles")
                 except Exception as e:
-                    logger.warning(f"Could not retrieve Admin role: {e}")
+                    logger.error(f"❌ Failed to retrieve Admin role: {e}", exc_info=True)
 
             # Ensure Admin role has all necessary permissions
             if admin_role:
+                logger.info(f"🔐 Starting permission assignment for Admin role: {admin_role.id}")
+
                 # If we didn't create new permissions, fetch existing ones
                 all_permissions = created_permissions if created_permissions else []
+                logger.info(f"📝 Newly created permissions: {len(all_permissions)}")
 
                 # If no permissions were created (existing account), get them from the database
                 if not all_permissions:
                     try:
+                        logger.info(f"🔍 No new permissions created, fetching existing permissions for account: {account_id}")
                         # Use the repository directly to get permissions for the account
                         from core_platform.repositories.core.permission import PermissionRepository
                         perm_repo = PermissionRepository(self.session)
                         all_permissions = await perm_repo.find_by_account(account_id)
                         if all_permissions:
-                            logger.info(f"Found {len(all_permissions)} existing permissions for account")
+                            logger.info(f"✅ Found {len(all_permissions)} existing permissions for account")
+                            # Log first few permission keys for debugging
+                            sample_perms = [p.key for p in all_permissions[:5] if hasattr(p, 'key')]
+                            logger.debug(f"  Sample permissions: {sample_perms}")
+                        else:
+                            logger.warning(f"⚠️ No permissions found for account: {account_id}")
                     except Exception as e:
-                        logger.warning(f"Could not fetch existing permissions: {e}")
+                        logger.error(f"❌ Failed to fetch existing permissions: {e}", exc_info=True)
 
                 # Assign permissions to Admin role if it doesn't have them
                 if all_permissions:
+                    logger.info(f"🔧 Assigning {len(all_permissions)} permissions to Admin role")
                     permissions_assigned = 0
+                    permissions_failed = 0
+                    permissions_skipped = 0
+
                     for permission in all_permissions:
                         try:
                             # Use the correct method: add_permission_to_role with permission key
@@ -562,11 +586,25 @@ class AccountService(BaseService):
                                 success = await role_service.add_permission_to_role(admin_role.id, perm_key)
                                 if success:
                                     permissions_assigned += 1
+                                    logger.debug(f"  ✅ Assigned: {perm_key}")
+                                else:
+                                    permissions_skipped += 1
+                                    logger.debug(f"  ⏭️ Skipped (already assigned): {perm_key}")
+                            else:
+                                logger.warning(f"  ⚠️ Permission object missing 'key' attribute")
                         except Exception as e:
-                            # Permission might already be assigned, continue
-                            logger.debug(f"Could not assign permission to Admin role: {e}")
+                            permissions_failed += 1
+                            logger.debug(f"  ❌ Failed to assign permission: {e}")
 
-                    logger.info(f"Ensured Admin role has {permissions_assigned} permissions")
+                    logger.info(f"📊 Permission assignment complete:")
+                    logger.info(f"  - ✅ Newly assigned: {permissions_assigned}")
+                    logger.info(f"  - ⏭️ Already assigned: {permissions_skipped}")
+                    logger.info(f"  - ❌ Failed: {permissions_failed}")
+                    logger.info(f"  - 📊 Total on role: {permissions_assigned + permissions_skipped}")
+                else:
+                    logger.warning(f"⚠️ No permissions available to assign to Admin role")
+            else:
+                logger.error(f"❌ Admin role is None, cannot assign permissions")
 
             # Create Member role using RoleService
             member_role = None
@@ -595,8 +633,14 @@ class AccountService(BaseService):
             admin_info = {}
             has_admin_role = False
 
+            logger.info(f"👤 Assigning Admin role to user: {user_id}")
             if admin_role:
                 try:
+                    logger.info(f"🔄 Calling user_role_service.assign_role()")
+                    logger.debug(f"  - user_id: {user_id}")
+                    logger.debug(f"  - role_id: {admin_role.id}")
+                    logger.debug(f"  - account_id: {account_id}")
+
                     # Assign the Admin role to the user
                     assign_result = await user_role_service.assign_role(
                         user_id=user_id,
@@ -610,15 +654,21 @@ class AccountService(BaseService):
                         admin_info["admin_assigned"] = True
                         admin_info["admin_role_id"] = str(admin_role.id)
                         has_admin_role = True
-                        logger.info(f"Successfully assigned Admin role to user {user_id}")
+                        logger.info(f"✅ Successfully assigned Admin role to user {user_id}")
+                        logger.info(f"  - User now has Admin role: {admin_role.name}")
+                        logger.info(f"  - Role ID: {admin_role.id}")
                     else:
-                        logger.warning(f"Failed to assign Admin role to user {user_id}: {assign_result.message}")
+                        logger.error(f"❌ Failed to assign Admin role to user {user_id}")
+                        logger.error(f"  - Reason: {assign_result.message}")
+                        logger.error(f"  - Error details: {assign_result.error if hasattr(assign_result, 'error') else 'N/A'}")
 
                 except Exception as e:
-                    logger.error(f"Error assigning Admin role to user {user_id}: {e}")
+                    logger.error(f"❌ Exception while assigning Admin role to user {user_id}: {e}", exc_info=True)
+            else:
+                logger.error(f"❌ Cannot assign role - Admin role is None")
 
             if not has_admin_role:
-                logger.warning(f"User {user_id} was not assigned Admin role - they will have limited permissions")
+                logger.warning(f"⚠️ User {user_id} was not assigned Admin role - they will have limited permissions")
 
             rbac_summary = {
                 "permissions_created": len(created_permissions),
@@ -635,20 +685,28 @@ class AccountService(BaseService):
             # Fetch user's roles and permissions AFTER role assignment
             user_roles = []
             user_permissions = []
+            logger.info(f"🎭 Fetching user roles and permissions for token generation")
+
             try:
                 # Get user's roles after admin role assignment
+                logger.info(f"📋 Getting user roles for user: {user_id}")
                 user_role_result = await user_role_service.get_user_roles(user_id)
+
                 if user_role_result.success and user_role_result.data:
                     roles_data = user_role_result.data.get('roles', [])
+                    logger.info(f"✅ Found {len(roles_data)} roles for user")
 
                     # Extract role names
                     user_roles = [role_data['role_name'] for role_data in roles_data]
+                    logger.info(f"  - Roles: {user_roles}")
 
                     # Get permissions for the admin role if assigned
                     if has_admin_role and admin_role:
                         try:
+                            logger.info(f"🔐 Fetching permissions for Admin role: {admin_role.id}")
                             # Fetch the role with its permissions using get_role
                             admin_role_full = await role_service.get_role(admin_role.id)
+
                             if admin_role_full and hasattr(admin_role_full, 'role_permissions'):
                                 # Extract permission keys from role_permissions relationship
                                 user_permissions = [
@@ -656,15 +714,31 @@ class AccountService(BaseService):
                                     for rp in (admin_role_full.role_permissions or [])
                                     if rp.permission and hasattr(rp.permission, 'key')
                                 ]
-                                logger.info(f"User {user_id} has Admin role with {len(user_permissions)} permissions")
+                                logger.info(f"✅ User {user_id} has Admin role with {len(user_permissions)} permissions")
+                                if user_permissions:
+                                    logger.debug(f"  Sample permissions: {user_permissions[:5]}")
+                                else:
+                                    logger.warning(f"⚠️ Admin role has NO permissions!")
                             else:
-                                logger.warning(f"Could not fetch permissions for Admin role {admin_role.id}")
+                                logger.error(f"❌ Could not fetch permissions for Admin role {admin_role.id}")
+                                logger.error(f"  - admin_role_full: {admin_role_full}")
+                                logger.error(f"  - has role_permissions: {hasattr(admin_role_full, 'role_permissions') if admin_role_full else False}")
                         except Exception as perm_error:
-                            logger.warning(f"Error fetching admin permissions: {perm_error}")
+                            logger.error(f"❌ Error fetching admin permissions: {perm_error}", exc_info=True)
+                    else:
+                        logger.warning(f"⚠️ User does not have admin role, skipping permission fetch")
+                        logger.debug(f"  - has_admin_role: {has_admin_role}")
+                        logger.debug(f"  - admin_role: {admin_role}")
 
-                    logger.info(f"User {user_id} has roles: {user_roles}")
+                    logger.info(f"📊 Final token data:")
+                    logger.info(f"  - User roles: {user_roles}")
+                    logger.info(f"  - User permissions count: {len(user_permissions)}")
+                else:
+                    logger.error(f"❌ Failed to get user roles")
+                    logger.error(f"  - Success: {user_role_result.success if user_role_result else 'N/A'}")
+                    logger.error(f"  - Data: {user_role_result.data if user_role_result else 'N/A'}")
             except Exception as e:
-                logger.warning(f"Could not fetch user roles/permissions: {e}")
+                logger.error(f"❌ Exception while fetching user roles/permissions: {e}", exc_info=True)
 
             # Get user email for token
             from core_platform.services.core.user_service import UserService
@@ -707,6 +781,7 @@ class AccountService(BaseService):
                 logger.warning(f"Could not get workspace for token: {e}")
 
             # Create new token with updated account info and permissions
+            logger.info(f"🎫 Creating JWT token for user: {user_id}")
             token_service = TokenService()
             token_claims = {
                 "email": user_email,
@@ -717,15 +792,25 @@ class AccountService(BaseService):
                 "permissions": user_permissions[:20] if user_permissions else []  # Limit to first 20 for token size
             }
 
+            logger.info(f"📋 Token claims prepared:")
+            logger.info(f"  - Email: {user_email}")
+            logger.info(f"  - Account: {setup_account_slug} ({setup_account_id})")
+            logger.info(f"  - Roles in token: {token_claims['roles']}")
+            logger.info(f"  - Permissions in token: {len(token_claims['permissions'])}")
+            if not token_claims['permissions']:
+                logger.warning(f"⚠️ TOKEN HAS NO PERMISSIONS - User will not be able to access protected endpoints!")
+
             # Include workspace info if available
             if workspace_id:
                 token_claims["workspace_id"] = str(workspace_id)
                 token_claims["workspace_slug"] = workspace_slug
+                logger.info(f"  - Workspace: {workspace_slug} ({workspace_id})")
 
             access_token = token_service.create_token(
                 user_id=str(user_id),
                 claims=token_claims,
             )
+            logger.info(f"✅ JWT token created successfully")
 
             # Re-fetch account after commit to avoid lazy loading issues
             account_fresh = await account_repo.get_by_id(setup_account_id)
