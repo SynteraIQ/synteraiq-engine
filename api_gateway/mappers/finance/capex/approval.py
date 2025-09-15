@@ -516,6 +516,43 @@ class ApprovalMapper(BaseDisplayMapper):
         return None
     
     @staticmethod
+    def get_status_label(status: Optional[str]) -> str:
+        """
+        Get user-friendly label for status.
+
+        Args:
+            status: Status code (e.g., 'pending', 'approved', etc.)
+
+        Returns:
+            User-friendly status label
+        """
+        if not status:
+            return "Unknown"
+
+        status_labels = {
+            'pending': 'Not Started',  # Changed from 'Pending' to be clearer
+            'pending_approval': 'Awaiting Approval',
+            'in_progress': 'In Progress',
+            'approved': 'Approved',
+            'rejected': 'Rejected',
+            'on_hold': 'On Hold',
+            'returned': 'Returned for Revision',
+            'delegated': 'Delegated',
+            'escalated': 'Escalated',
+            'expired': 'Expired',
+            'cancelled': 'Cancelled',
+            'completed': 'Completed',
+            'failed': 'Failed',
+            'draft': 'Draft',
+            'submitted': 'Submitted',
+            'running': 'Processing',
+            'paused': 'Paused'
+        }
+
+        # Return the mapped label or title case the status if not found
+        return status_labels.get(status.lower(), status.replace('_', ' ').title())
+
+    @staticmethod
     def _format_datetime(dt: Any) -> Optional[str]:
         """Format datetime to ISO string"""
         if dt is None:

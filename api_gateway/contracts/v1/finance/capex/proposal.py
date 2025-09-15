@@ -557,9 +557,9 @@ class ProposalDetailResponse(BaseResponse):
     # ========== Status & Priority ==========
     status: str
     status_semantic: str
-    status_label: str
+    status_display: str
     priority: str
-    priority_label: str
+    priority_display: str
     priority_semantic: str
     
     # ========== Category & Budget ==========
@@ -996,12 +996,12 @@ class ProposalListItemResponse(BaseResponse):
         ...,
         description="Semantic status for UI styling (success, warning, error, info)"
     )
-    status_label: str = Field(
+    status_display: str = Field(
         ...,
-        description="Human-readable status label"
+        description="Human-readable status display"
     )
     priority: str
-    priority_label: str = Field(
+    priority_display: str = Field(
         ...,
         description="Human-readable priority label"
     )
