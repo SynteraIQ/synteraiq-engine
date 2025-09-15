@@ -63,19 +63,36 @@ async def get_current_user(
             )
         
         user_id = UUID(payload.get("sub") or payload.get("user_id"))
-        
-        # Get user's default workspace ID
+        account_id = UUID(payload["account_id"])
+
+        # Get workspace_id - prefer from JWT payload, fallback to database lookup
         workspace_id = None
-        try:
-            stmt = select(WorkspaceMembership.workspace_id).where(
-                WorkspaceMembership.user_id == user_id
-            ).limit(1)
-            result = await session.execute(stmt)
-            first_result = result.first()
-            workspace_id = first_result[0] if first_result else None
-        except Exception:
-            # If workspace lookup fails, continue without workspace_id
-            workspace_id = None
+
+        # First, check if workspace_id is in the JWT payload
+        workspace_id_str = payload.get("workspace_id")
+        if workspace_id_str:
+            try:
+                workspace_id = UUID(workspace_id_str)
+            except (ValueError, TypeError):
+                workspace_id = None
+
+        # If not in JWT, get user's default workspace from database
+        if not workspace_id:
+            try:
+                # Join with Workspace to ensure it belongs to the user's account
+                stmt = select(WorkspaceMembership.workspace_id).join(
+                    Workspace, WorkspaceMembership.workspace_id == Workspace.id
+                ).where(
+                    WorkspaceMembership.user_id == user_id,
+                    Workspace.account_id == account_id
+                ).order_by(WorkspaceMembership.created_at).limit(1)
+
+                result = await session.execute(stmt)
+                first_result = result.first()
+                workspace_id = first_result[0] if first_result else None
+            except Exception:
+                # If workspace lookup fails, continue without workspace_id
+                workspace_id = None
         
         # Convert payload dict to CurrentUser object
         return CurrentUser(
@@ -84,7 +101,7 @@ async def get_current_user(
             username=payload.get("username"),
             first_name=payload.get("first_name", ""),
             last_name=payload.get("last_name", ""),
-            account_id=UUID(payload["account_id"]),
+            account_id=account_id,
             workspace_id=workspace_id,
             role=payload.get("role"),
             roles=payload.get("roles", []),
