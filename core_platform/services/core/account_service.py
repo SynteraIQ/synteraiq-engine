@@ -534,18 +534,39 @@ class AccountService(BaseService):
                 except Exception as e:
                     logger.warning(f"Could not retrieve Admin role: {e}")
 
-            # Assign all permissions to Admin role (for both new and existing roles)
-            if admin_role and created_permissions:
-                permissions_assigned = 0
-                for permission in created_permissions:
+            # Ensure Admin role has all necessary permissions
+            if admin_role:
+                # If we didn't create new permissions, fetch existing ones
+                all_permissions = created_permissions if created_permissions else []
+
+                # If no permissions were created (existing account), get them from the database
+                if not all_permissions:
                     try:
-                        await role_service.assign_permission(admin_role.id, permission.id)
-                        permissions_assigned += 1
+                        # Use the repository directly to get permissions for the account
+                        from core_platform.repositories.core.permission import PermissionRepository
+                        perm_repo = PermissionRepository(self.session)
+                        all_permissions = await perm_repo.find_by_account(account_id)
+                        if all_permissions:
+                            logger.info(f"Found {len(all_permissions)} existing permissions for account")
                     except Exception as e:
-                        # Permission might already be assigned, continue
-                        logger.debug(f"Could not assign permission {permission.key} to Admin role: {e}")
-                
-                logger.info(f"Assigned {permissions_assigned} permissions to Admin role")
+                        logger.warning(f"Could not fetch existing permissions: {e}")
+
+                # Assign permissions to Admin role if it doesn't have them
+                if all_permissions:
+                    permissions_assigned = 0
+                    for permission in all_permissions:
+                        try:
+                            # Use the correct method: add_permission_to_role with permission key
+                            perm_key = permission.key if hasattr(permission, 'key') else permission.get('key')
+                            if perm_key:
+                                success = await role_service.add_permission_to_role(admin_role.id, perm_key)
+                                if success:
+                                    permissions_assigned += 1
+                        except Exception as e:
+                            # Permission might already be assigned, continue
+                            logger.debug(f"Could not assign permission to Admin role: {e}")
+
+                    logger.info(f"Ensured Admin role has {permissions_assigned} permissions")
 
             # Create Member role using RoleService
             member_role = None
@@ -626,13 +647,20 @@ class AccountService(BaseService):
                     # Get permissions for the admin role if assigned
                     if has_admin_role and admin_role:
                         try:
-                            # Get all permissions assigned to the admin role
-                            admin_perms = await role_service.get_role_permissions(admin_role.id)
-                            if admin_perms:
-                                user_permissions = [perm.key for perm in admin_perms if hasattr(perm, 'key')]
-                                logger.info(f"User {user_id} has {len(user_permissions)} permissions from Admin role")
+                            # Fetch the role with its permissions using get_role
+                            admin_role_full = await role_service.get_role(admin_role.id)
+                            if admin_role_full and hasattr(admin_role_full, 'role_permissions'):
+                                # Extract permission keys from role_permissions relationship
+                                user_permissions = [
+                                    rp.permission.key
+                                    for rp in (admin_role_full.role_permissions or [])
+                                    if rp.permission and hasattr(rp.permission, 'key')
+                                ]
+                                logger.info(f"User {user_id} has Admin role with {len(user_permissions)} permissions")
+                            else:
+                                logger.warning(f"Could not fetch permissions for Admin role {admin_role.id}")
                         except Exception as perm_error:
-                            logger.warning(f"Could not fetch admin permissions: {perm_error}")
+                            logger.warning(f"Error fetching admin permissions: {perm_error}")
 
                     logger.info(f"User {user_id} has roles: {user_roles}")
             except Exception as e:
