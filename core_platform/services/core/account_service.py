@@ -265,7 +265,10 @@ class AccountService(BaseService):
             workspace_service = WorkspaceService(self.session)
 
             # Generate a unique workspace slug - use account slug prefix or "default"
-            workspace_slug = f"{account.slug}-workspace" if account.slug != "account" else "default"
+            # Generate unique workspace slug with random suffix to avoid conflicts
+            import uuid
+            random_suffix = str(uuid.uuid4())[:8]
+            workspace_slug = f"{account.slug}-ws-{random_suffix}"
 
             default_workspace = await workspace_service.create_workspace(
                 account_id=account.id,
@@ -293,7 +296,8 @@ class AccountService(BaseService):
             workspace_membership = WorkspaceMembership(
                 workspace_id=default_workspace.id,
                 user_id=user.id,
-                role="admin" if is_admin else "member",
+                status="active",
+                attributes={"role": "admin" if is_admin else "member"},
                 created_by=user.id,
                 updated_by=user.id
             )

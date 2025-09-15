@@ -319,12 +319,28 @@ class AccountMapper:
             "access_token": access_token,
             "refresh_token": refresh_token
         }
-        
-        return {
+
+        response_data = {
             "account": account_response.model_dump(),
             "user": user_response,
             "tokens": tokens_response
         }
+
+        # Include workspace if it was created
+        workspace = result.get("workspace")
+        if workspace:
+            workspace_data = {
+                "id": str(workspace.id),
+                "name": workspace.name,
+                "slug": workspace.slug,
+                "description": workspace.description,
+                "is_default": workspace.is_default,
+                "created_at": workspace.created_at.isoformat() if workspace.created_at else None,
+                "updated_at": workspace.updated_at.isoformat() if workspace.updated_at else None
+            }
+            response_data["workspace"] = workspace_data
+
+        return response_data
 
     @staticmethod
     def to_setup_response(result: Dict[str, Any]) -> Dict[str, Any]:
