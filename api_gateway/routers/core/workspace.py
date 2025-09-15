@@ -40,7 +40,9 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 # ============================================================================
 def transform_workspace_entity_to_response(workspace: Any) -> Dict[str, Any]:
     """Transform workspace entity to response with consistent enrichment."""
-    return WorkspaceMapper.to_response_dict(workspace)
+    # Use new Pydantic model method and convert to dict for API response
+    response_model = WorkspaceMapper.to_response(workspace)
+    return response_model.model_dump()
 
 
 def transform_workspace_entities_to_response(workspaces: List[Any]) -> List[Dict[str, Any]]:
@@ -51,18 +53,33 @@ def transform_workspace_entities_to_response(workspaces: List[Any]) -> List[Dict
 def transform_workspace_detail_to_response(workspace_data: Any) -> Dict[str, Any]:
     """Transform workspace detail data to response."""
     if isinstance(workspace_data, dict):
-        return WorkspaceMapper.to_detail_dict(workspace_data)
+        # If it's a dict with workspace key, extract the entity
+        if "workspace" in workspace_data:
+            workspace = workspace_data["workspace"]
+            members = workspace_data.get("members")
+            owner = workspace_data.get("owner")
+            stats = workspace_data.get("stats")
+            detail_response = WorkspaceMapper.to_detail_response(
+                workspace, members=members, owner=owner, stats=stats
+            )
+            return detail_response.model_dump()
+        else:
+            # Assume it's just workspace data
+            response_model = WorkspaceMapper.to_response(workspace_data)
+            return response_model.model_dump()
     else:
-        return WorkspaceMapper.to_response_dict(workspace_data)
+        # It's an entity
+        response_model = WorkspaceMapper.to_response(workspace_data)
+        return response_model.model_dump()
 
 
 def transform_member_to_response(member: Any) -> Dict[str, Any]:
     """Transform workspace member to response."""
     if isinstance(member, dict):
-        return WorkspaceMapper.to_member_dict(member)
+        return member
     else:
         # Convert entity to dict
-        member_dict = {
+        return {
             "user_id": str(member.user_id) if hasattr(member, 'user_id') else None,
             "workspace_id": str(member.workspace_id) if hasattr(member, 'workspace_id') else None,
             "email": member.email if hasattr(member, 'email') else None,
@@ -71,9 +88,9 @@ def transform_member_to_response(member: Any) -> Dict[str, Any]:
             "role": member.role if hasattr(member, 'role') else None,
             "permissions": member.permissions if hasattr(member, 'permissions') else [],
             "is_active": member.is_active if hasattr(member, 'is_active') else True,
-            "joined_at": member.joined_at if hasattr(member, 'joined_at') else None
+            "joined_at": member.joined_at.isoformat() if hasattr(member, 'joined_at') and member.joined_at else None,
+            "invited_by": str(member.invited_by) if hasattr(member, 'invited_by') and member.invited_by else None
         }
-        return WorkspaceMapper.to_member_dict(member_dict)
 
 
 def transform_settings_to_response(settings_data: Any) -> Dict[str, Any]:

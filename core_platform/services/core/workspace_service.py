@@ -246,30 +246,15 @@ class WorkspaceService(BaseService):
             workspaces = result[0]  # items
             total = result[1]       # total count
 
-            # Convert SQLAlchemy entities to dicts to avoid serialization issues
-            # This is necessary because ServiceResult will be serialized by FastAPI
-            serializable_workspaces = []
-            for workspace in workspaces:
-                workspace_dict = {
-                    "id": workspace.id,
-                    "approval_title": workspace.name,
-                    "slug": workspace.slug,
-                    "description": workspace.description,
-                    "account_id": workspace.account_id,
-                    "is_default": workspace.is_default,
-                    "created_at": workspace.created_at,
-                    "updated_at": workspace.updated_at
-                }
-                serializable_workspaces.append(workspace_dict)
-
             logger.info(f"Found {len(workspaces)} workspaces (total: {total}) for account {account_id}")
 
+            # Return entities directly - mapper will handle transformation
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message=f"Found {total} workspaces",
                 data={
-                    "items": serializable_workspaces,
+                    "items": workspaces,  # Return entities, not dicts
                     "total": total
                 }
             )
@@ -326,24 +311,13 @@ class WorkspaceService(BaseService):
                     errors=["NOT_FOUND"]
                 )
 
-            # Convert SQLAlchemy entity to dict to avoid serialization issues
-            workspace_dict = {
-                "id": workspace.id,
-                "approval_title": workspace.name,
-                "slug": workspace.slug,
-                "description": workspace.description,
-                "account_id": workspace.account_id,
-                "is_default": workspace.is_default,
-                "created_at": workspace.created_at,
-                "updated_at": workspace.updated_at
-            }
-
             logger.debug(f"Workspace found: {workspace.name}")
+            # Return entity directly - mapper will handle transformation
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message="Workspace details retrieved successfully",
-                data=workspace_dict
+                data=workspace
             )
 
         except Exception as e:
