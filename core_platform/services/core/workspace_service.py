@@ -730,11 +730,11 @@ class WorkspaceService(BaseService):
 
             # Add membership
             membership_repo = WorkspaceMembershipRepository(self.session)
-            membership = await membership_repo.create(
+            membership = await membership_repo.add(  # Fixed: use 'add' not 'create'
                 workspace_id=workspace_id,
                 user_id=user_id,
                 status="active",
-                attributes={
+                meta={  # Fixed: use 'meta' parameter name
                     "role": role,
                     "added_by": str(added_by) if added_by else None
                 }
@@ -742,7 +742,7 @@ class WorkspaceService(BaseService):
 
             await self.session.commit()
 
-            logger.info(f"User added to workspace successfully: {membership.id}")
+            logger.info(f"User {user_id} added to workspace {workspace_id} successfully")
             return membership
 
         except IntegrityError as e:
