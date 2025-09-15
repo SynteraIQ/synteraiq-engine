@@ -257,6 +257,50 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
+            # Create default workspace for the account
+            logger.info(f"Creating default workspace for account {account.slug}")
+            from core_platform.services.core.workspace_service import WorkspaceService
+            from core_platform.entities.core.memberships import WorkspaceMembership
+
+            workspace_service = WorkspaceService(self.session)
+
+            # Generate a unique workspace slug - use account slug prefix or "default"
+            workspace_slug = f"{account.slug}-workspace" if account.slug != "account" else "default"
+
+            default_workspace = await workspace_service.create_workspace(
+                account_id=account.id,
+                name="Main Workspace",
+                slug=workspace_slug,
+                description="Primary workspace for your organization",
+                is_default=True,
+                settings={
+                    "features": {
+                        "capex": True,
+                        "budget": True,
+                        "workflow": True
+                    },
+                    "iq_modules": {
+                        "InsightsIQ": True,
+                        "AssistIQ": True,
+                        "PredictIQ": False,
+                        "AutomateIQ": False
+                    }
+                }
+            )
+            logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
+
+            # Add user to the default workspace
+            workspace_membership = WorkspaceMembership(
+                workspace_id=default_workspace.id,
+                user_id=user.id,
+                role="admin" if is_admin else "member",
+                created_by=user.id,
+                updated_by=user.id
+            )
+            self.session.add(workspace_membership)
+            await self.session.flush()
+            logger.info(f"✅ User added to default workspace with role: {'admin' if is_admin else 'member'}")
+
 
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
@@ -277,6 +321,8 @@ class AccountService(BaseService):
                     "account_id": str(account.id),
                     "account_slug": account.slug,
                     "account_status": account.status,
+                    "workspace_id": str(default_workspace.id),  # Include default workspace
+                    "workspace_slug": default_workspace.slug,
                     "roles": user_roles,
                     "permissions": user_permissions,
                 },
@@ -298,6 +344,7 @@ class AccountService(BaseService):
             return {
                 "account": account,
                 "user": user,
+                "workspace": default_workspace,  # Include the created workspace
                 "access_token": access_token,
                 "refresh_token": refresh_token,
                 "roles": user_roles,

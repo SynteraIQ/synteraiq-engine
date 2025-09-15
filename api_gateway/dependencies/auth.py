@@ -26,10 +26,10 @@ class CurrentUser(BaseModel):
     first_name: str
     last_name: str
     account_id: UUID  # Required - every user must belong to an account
-    workspace_id: Optional[UUID] = None  # Default workspace for the user
+    workspace_id: Optional[UUID] = None  # Optional - account admins may not have workspace membership
     role: Optional[str]  # Primary role
-    roles: List[str] = []
-    permissions: List[str] = []
+    roles: List[str] = []  # All roles assigned to the user
+    permissions: List[str] = []  # Aggregated permissions from all roles
 
 security = HTTPBearer()
 
@@ -79,7 +79,7 @@ async def get_current_user(
         # If not in JWT, get user's default workspace from database
         if not workspace_id:
             try:
-                # Join with Workspace to ensure it belongs to the user's account
+                # First, try to get workspace through membership
                 stmt = select(WorkspaceMembership.workspace_id).join(
                     Workspace, WorkspaceMembership.workspace_id == Workspace.id
                 ).where(
@@ -90,8 +90,34 @@ async def get_current_user(
                 result = await session.execute(stmt)
                 first_result = result.first()
                 workspace_id = first_result[0] if first_result else None
-            except Exception:
+
+                # If no membership, check if user is account admin and get default workspace
+                if not workspace_id:
+                    roles = payload.get("roles", [])
+                    is_account_admin = any(role in ['account-admin', 'super-admin'] for role in roles)
+
+                    if is_account_admin:
+                        # Get the default workspace for the account (usually the first/oldest)
+                        stmt = select(Workspace.id).where(
+                            Workspace.account_id == account_id
+                        ).order_by(Workspace.created_at).limit(1)
+
+                        result = await session.execute(stmt)
+                        first_result = result.first()
+                        workspace_id = first_result[0] if first_result else None
+
+                        # Log warning if account has no workspaces
+                        if not workspace_id:
+                            from core_platform.utils.logging import get_logger
+                            logger = get_logger(__name__)
+                            logger.warning(f"Account {account_id} has no workspaces. Consider creating a default workspace during account setup.")
+
+            except Exception as e:
                 # If workspace lookup fails, continue without workspace_id
+                # This should be rare and might indicate a data integrity issue
+                from core_platform.utils.logging import get_logger
+                logger = get_logger(__name__)
+                logger.error(f"Failed to get workspace for user {user_id}: {str(e)}")
                 workspace_id = None
         
         # Convert payload dict to CurrentUser object
