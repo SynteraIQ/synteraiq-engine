@@ -8,6 +8,7 @@ import logging
 from .base_chunker import BaseChunker
 from .semantic_chunker import SemanticChunker
 from .layout_chunker import LayoutChunker
+from .page_aware_semantic_chunker import PageAwareSemanticChunker
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,7 @@ class ChunkerFactory:
     _chunkers: Dict[str, Type[BaseChunker]] = {
         "semantic": SemanticChunker,
         "layout": LayoutChunker,
+        "page_aware_semantic": PageAwareSemanticChunker,
         "fixed": LayoutChunker,  # Use layout chunker as fallback for fixed chunking
         "default": SemanticChunker
     }

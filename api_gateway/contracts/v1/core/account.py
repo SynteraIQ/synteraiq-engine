@@ -12,7 +12,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
 import re
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 
 from ..base import BaseRequest, BaseResponse
 from api_gateway.contracts.v1.common.settings import AccountSettings
@@ -271,17 +271,73 @@ class AccountSignupResponse(BaseModel):
 # ==================== Signup Contracts ====================
 
 class SignupRequest(BaseRequest):
-    email: str = Field(..., description="Admin email")
-    password: str = Field(..., min_length=8)
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    
+    # User details (required)
+    email: str = Field(..., description="Admin email", examples=["user@company.com"])
+    password: str = Field(..., min_length=8, description="Password (minimum 8 characters)", examples=["MyPassword123"])
+    first_name: Optional[str] = Field(None, description="First name", examples=["John"])
+    last_name: Optional[str] = Field(None, description="Last name", examples=["Doe"])
+
+    # Company details (optional - auto-generated if not provided)
+    company_name: Optional[str] = Field(
+        None,
+        min_length=2,
+        max_length=100,
+        description="Company name (auto-generated from email if not provided)",
+        examples=["Acme Corp"]
+    )
+    slug: Optional[str] = Field(
+        None,
+        min_length=2,
+        max_length=100,
+        pattern="^[a-z0-9-]+$",
+        description="URL slug (auto-generated from company name if not provided)",
+        examples=["acme-corp"]
+    )
+
     # Regional settings (optional - auto-detected from email domain)
-    # .in domains -> India defaults, others -> USA defaults
-    country: Optional[str] = Field(None, description="Country code (ISO 3166-1 alpha-3). Auto-detected: .in->IND, others->USA", example="USA")
-    currency: Optional[str] = Field(None, description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD", example="USD") 
-    timezone: Optional[str] = Field(None, description="Timezone. Auto-detected: .in->Asia/Kolkata, others->America/New_York", example="America/New_York")
-    language: Optional[str] = Field(None, description="Language code. Auto-detected: .in->en-IN, others->en-US", example="en-US")
+    country: Optional[str] = Field(
+        None,
+        description="Country code (ISO 3166-1 alpha-3). Auto-detected: .in->IND, others->USA",
+        examples=["USA"]
+    )
+    currency: Optional[str] = Field(
+        None,
+        description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD",
+        examples=["USD"]
+    )
+    timezone: Optional[str] = Field(
+        None,
+        description="Timezone. Auto-detected: .in->Asia/Kolkata, others->America/New_York",
+        examples=["America/New_York"]
+    )
+    language: Optional[str] = Field(
+        None,
+        description="Language code. Auto-detected: .in->en-IN, others->en-US",
+        examples=["en-US"]
+    )
+
+    # Override BaseRequest fields to hide them from primary examples
+    idempotency_key: Optional[str] = Field(
+        None,
+        min_length=8,
+        max_length=128,
+        description="Optional idempotency key for safe retries"
+    )
+    client_version: Optional[str] = Field(
+        None,
+        description="Optional client version for analytics"
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "email": "user@company.com",
+                "password": "MyPassword123",
+                "first_name": "John",
+                "last_name": "Doe"
+            }
+        }
+    )
 
 
 class UserResponse(BaseModel):
@@ -307,29 +363,6 @@ class SetupRequest(BaseRequest):
     """Complete account setup - only account-specific information, no workspace creation"""
     company_name: str = Field(..., min_length=2, max_length=100, description="Company name", example="Acme Corp")
     slug: str = Field(..., min_length=2, max_length=100, pattern="^[a-z0-9-]+$", description="URL slug (lowercase letters, numbers, hyphens only)", example="acme-corp")
-    is_admin: bool = Field(..., description="Whether the current user is the admin")
-    admin_invite_email: Optional[str] = Field(None, description="Email to invite admin (required if is_admin is false)", example="admin@company.com")
-    
-    @field_validator('admin_invite_email')
-    @classmethod
-    def validate_email_format(cls, v: Optional[str]) -> Optional[str]:
-        """Validate email format if provided"""
-        if v:
-            email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-            if not re.match(email_regex, v):
-                raise ValueError('Invalid email format')
-            return v.lower()
-        return v
-    
-    @model_validator(mode='after')
-    def validate_admin_email_requirement(self):
-        """Validate that admin_invite_email is provided when is_admin is False"""
-        if not self.is_admin and not self.admin_invite_email:
-            raise ValueError('admin_invite_email is required when is_admin is false')
-        # Clear admin_invite_email if is_admin is true (optional cleanup)
-        if self.is_admin and self.admin_invite_email:
-            self.admin_invite_email = None
-        return self
 
 
 class SetupResponse(BaseResponse):

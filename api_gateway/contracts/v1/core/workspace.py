@@ -117,6 +117,36 @@ class IQModuleMetadata(BaseModel):
     status: str = Field(default="available", description="Module availability status")
 
 
+class WorkspaceResponse(BaseModel):
+    """Response model for workspace"""
+    id: UUID = Field(..., description="Workspace unique identifier")
+    name: str = Field(..., description="Workspace name")
+    slug: str = Field(..., description="URL-friendly identifier")
+    description: Optional[str] = Field(None, description="Workspace description")
+    account_id: UUID = Field(..., description="Account ID")
+    is_default: bool = Field(default=False, description="Whether this is the default workspace")
+    is_active: bool = Field(default=True, description="Whether workspace is active")
+    settings: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Workspace settings")
+    member_count: int = Field(default=0, description="Number of members in workspace")
+    created_at: str = Field(..., description="ISO format creation timestamp")
+    updated_at: str = Field(..., description="ISO format last update timestamp")
+    created_by: Optional[UUID] = Field(None, description="User who created the workspace")
+
+
+class WorkspaceDetailResponse(WorkspaceResponse):
+    """Detailed response model for workspace including additional data"""
+    members: Optional[List[Dict[str, Any]]] = Field(default=None, description="Workspace members")
+    owner: Optional[Dict[str, Any]] = Field(default=None, description="Workspace owner details")
+    stats: Optional[Dict[str, Any]] = Field(default=None, description="Workspace statistics")
+
+
+class WorkspaceListResponse(BaseModel):
+    """Response model for workspace list"""
+    items: List[WorkspaceResponse] = Field(..., description="List of workspaces")
+    total: int = Field(..., description="Total number of workspaces")
+    count: int = Field(..., description="Number of workspaces in this response")
+
+
 class WorkspaceMetadataResponse(BaseModel):
     """Response model for workspace metadata"""
     available_iq_modules: List[IQModuleMetadata] = Field(..., description="Available IQ modules")

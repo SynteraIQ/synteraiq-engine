@@ -33,12 +33,12 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 
 # ============================================================================
-# PUBLIC SIGNUP (email + password, no workspace)
+# PUBLIC COMPLETE SIGNUP (email + password + company)
 # ============================================================================
 @router.post(
     "/public/signup",
-    summary="Signup (email + password)",
-    description="Create account (SETUP_REQUIRED) and admin user. No workspace yet. Returns access token."
+    summary="Complete Signup (email + password + company)",
+    description="Create account, admin user, and complete setup in one step. Returns access token for fully activated account."
 )
 async def public_signup(
     payload: SignupRequest = Body(...),
@@ -49,58 +49,74 @@ async def public_signup(
     service = AccountService(session)
 
     try:
-        result = await service.create_account_minimal(
-            email=payload.email,
-            password=payload.password,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-            country=payload.country,
-            currency=payload.currency,
-            timezone=payload.timezone,
-            language=payload.language,
-        )
-        data = AccountMapper.to_signup_min_response(result)
+        # Generate default company name and slug if not provided
+        def _generate_company_name_from_email(email: str) -> str:
+            """Generate company name from email domain."""
+            domain = email.split("@")[-1].lower() if "@" in email else ""
+            generic_domains = {
+                "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com",
+                "proton.me", "protonmail.com", "aol.com", "gmx.com", "live.com"
+            }
+
+            if domain and domain not in generic_domains:
+                # Corporate email - use domain as company name
+                company = domain.split(".")[0].replace("-", " ").title()
+            else:
+                # Personal email - use first + last name or email prefix
+                if payload.first_name and payload.last_name:
+                    company = f"{payload.first_name} {payload.last_name} Company"
+                else:
+                    company = f"{payload.email.split('@')[0].title()} Company"
+
+            return company
+
+        def _generate_slug_from_company(company_name: str) -> str:
+            """Generate URL-friendly slug from company name."""
+            import re
+            slug = re.sub(r"[^a-z0-9-]", "-", company_name.lower()).strip("-")
+            # Remove consecutive dashes and ensure valid slug
+            slug = re.sub(r"-+", "-", slug)
+            return slug or "company"
+
+        # Use provided values or generate defaults
+        company_name = payload.company_name or _generate_company_name_from_email(payload.email)
+        slug = payload.slug or _generate_slug_from_company(company_name)
+
+        # Build kwargs, only including non-None regional settings to allow auto-detection
+        kwargs = {
+            'email': payload.email,
+            'password': payload.password,
+            'first_name': payload.first_name,
+            'last_name': payload.last_name,
+            'company_name': company_name,
+            'slug': slug,
+        }
+
+        # Only pass regional settings if explicitly provided (not None)
+        # This allows auto-detection to work for None values
+        if payload.country is not None:
+            kwargs['country'] = payload.country
+        if payload.currency is not None:
+            kwargs['currency'] = payload.currency
+        if payload.timezone is not None:
+            kwargs['timezone'] = payload.timezone
+        if payload.language is not None:
+            kwargs['language'] = payload.language
+
+        result = await service.create_account_complete(**kwargs)
+        data = AccountMapper.to_setup_response(result)
 
         # Return success response directly
         return {
             "success": True,
             "data": data,
-            "message": "Signup successful. Setup required."
+            "message": "Signup completed successfully. Account is ready to use."
         }
     except Exception as e:
         # Handle errors
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail=str(e))
 
-
-# ============================================================================
-# SETUP ENDPOINT (Authenticated)
-# ============================================================================
-@router.post(
-    "/setup",
-    summary="Complete account setup",
-    description="Update account information and activate account"
-)
-async def complete_setup(
-    payload: SetupRequest = Body(...),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    handler = ServiceHandler(session, current_user)
-    result = await handler.execute_service(
-        AccountService,
-        "complete_account_setup",
-        account_id=current_user.account_id,
-        user_id=current_user.id,
-        company_name=payload.company_name,
-        slug=payload.slug,
-        is_admin=payload.is_admin,
-        admin_invite_email=payload.admin_invite_email,
-    )
-    data = AccountMapper.to_setup_response(result)
-
-    # Return complete response data including RBAC summary
-    return data
 
 
 # ============================================================================

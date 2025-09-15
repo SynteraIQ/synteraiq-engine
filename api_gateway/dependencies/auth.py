@@ -26,10 +26,10 @@ class CurrentUser(BaseModel):
     first_name: str
     last_name: str
     account_id: UUID  # Required - every user must belong to an account
-    workspace_id: Optional[UUID] = None  # Default workspace for the user
+    workspace_id: Optional[UUID] = None  # Optional - account admins may not have workspace membership
     role: Optional[str]  # Primary role
-    roles: List[str] = []
-    permissions: List[str] = []
+    roles: List[str] = []  # All roles assigned to the user
+    permissions: List[str] = []  # Aggregated permissions from all roles
 
 security = HTTPBearer()
 
@@ -63,19 +63,62 @@ async def get_current_user(
             )
         
         user_id = UUID(payload.get("sub") or payload.get("user_id"))
-        
-        # Get user's default workspace ID
+        account_id = UUID(payload["account_id"])
+
+        # Get workspace_id - prefer from JWT payload, fallback to database lookup
         workspace_id = None
-        try:
-            stmt = select(WorkspaceMembership.workspace_id).where(
-                WorkspaceMembership.user_id == user_id
-            ).limit(1)
-            result = await session.execute(stmt)
-            first_result = result.first()
-            workspace_id = first_result[0] if first_result else None
-        except Exception:
-            # If workspace lookup fails, continue without workspace_id
-            workspace_id = None
+
+        # First, check if workspace_id is in the JWT payload
+        workspace_id_str = payload.get("workspace_id")
+        if workspace_id_str:
+            try:
+                workspace_id = UUID(workspace_id_str)
+            except (ValueError, TypeError):
+                workspace_id = None
+
+        # If not in JWT, get user's default workspace from database
+        if not workspace_id:
+            try:
+                # First, try to get workspace through membership
+                stmt = select(WorkspaceMembership.workspace_id).join(
+                    Workspace, WorkspaceMembership.workspace_id == Workspace.id
+                ).where(
+                    WorkspaceMembership.user_id == user_id,
+                    Workspace.account_id == account_id
+                ).order_by(WorkspaceMembership.created_at).limit(1)
+
+                result = await session.execute(stmt)
+                first_result = result.first()
+                workspace_id = first_result[0] if first_result else None
+
+                # If no membership, check if user is account admin and get default workspace
+                if not workspace_id:
+                    roles = payload.get("roles", [])
+                    is_account_admin = any(role in ['account-admin', 'super-admin'] for role in roles)
+
+                    if is_account_admin:
+                        # Get the default workspace for the account (usually the first/oldest)
+                        stmt = select(Workspace.id).where(
+                            Workspace.account_id == account_id
+                        ).order_by(Workspace.created_at).limit(1)
+
+                        result = await session.execute(stmt)
+                        first_result = result.first()
+                        workspace_id = first_result[0] if first_result else None
+
+                        # Log warning if account has no workspaces
+                        if not workspace_id:
+                            from core_platform.utils.logging import get_logger
+                            logger = get_logger(__name__)
+                            logger.warning(f"Account {account_id} has no workspaces. Consider creating a default workspace during account setup.")
+
+            except Exception as e:
+                # If workspace lookup fails, continue without workspace_id
+                # This should be rare and might indicate a data integrity issue
+                from core_platform.utils.logging import get_logger
+                logger = get_logger(__name__)
+                logger.error(f"Failed to get workspace for user {user_id}: {str(e)}")
+                workspace_id = None
         
         # Convert payload dict to CurrentUser object
         return CurrentUser(
@@ -84,7 +127,7 @@ async def get_current_user(
             username=payload.get("username"),
             first_name=payload.get("first_name", ""),
             last_name=payload.get("last_name", ""),
-            account_id=UUID(payload["account_id"]),
+            account_id=account_id,
             workspace_id=workspace_id,
             role=payload.get("role"),
             roles=payload.get("roles", []),
@@ -158,40 +201,64 @@ async def get_current_user_with_db(
                 detail="User not found"
             )
         
-        # Get user's primary account through membership
+        # Get account_id from JWT payload first, fallback to membership lookup
         account_id = None
-        membership_stmt = select(AccountMembership).where(
-            AccountMembership.user_id == user.id,
-            AccountMembership.status == 'active'  # Note: lowercase 'active'
-        ).limit(1)
-        membership_result = await session.execute(membership_stmt)
-        membership = membership_result.scalar_one_or_none()
-        
-        if membership:
-            account_id = membership.account_id
-            # Verify account exists
+
+        # Try to get account_id from the JWT payload
+        account_id_str = payload.get("account_id")
+        if account_id_str:
+            try:
+                account_id = UUID(account_id_str)
+            except (ValueError, TypeError):
+                account_id = None
+
+        # If not in JWT, get user's primary account through membership
+        if not account_id:
+            membership_stmt = select(AccountMembership).where(
+                AccountMembership.user_id == user.id,
+                AccountMembership.status == 'active'  # Note: lowercase 'active'
+            ).limit(1)
+            membership_result = await session.execute(membership_stmt)
+            membership = membership_result.scalar_one_or_none()
+
+            if membership:
+                account_id = membership.account_id
+
+        # Verify account exists
+        if account_id:
             stmt = select(Account).where(Account.id == account_id)
             result = await session.execute(stmt)
             account = result.scalar_one_or_none()
-            
+
             if not account:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Account not found"
                 )
         
-        # Get user's default workspace ID
+        # Get workspace_id from JWT payload first, fallback to membership lookup
         workspace_id = None
-        try:
-            workspace_stmt = select(WorkspaceMembership.workspace_id).where(
-                WorkspaceMembership.user_id == user.id
-            ).limit(1)
-            workspace_result = await session.execute(workspace_stmt)
-            workspace_first_result = workspace_result.first()
-            workspace_id = workspace_first_result[0] if workspace_first_result else None
-        except Exception:
-            # If workspace lookup fails, continue without workspace_id
-            workspace_id = None
+
+        # Try to get workspace_id from the JWT payload
+        workspace_id_str = payload.get("workspace_id")
+        if workspace_id_str:
+            try:
+                workspace_id = UUID(workspace_id_str)
+            except (ValueError, TypeError):
+                workspace_id = None
+
+        # If not in JWT, get user's default workspace ID
+        if not workspace_id:
+            try:
+                workspace_stmt = select(WorkspaceMembership.workspace_id).where(
+                    WorkspaceMembership.user_id == user.id
+                ).limit(1)
+                workspace_result = await session.execute(workspace_stmt)
+                workspace_first_result = workspace_result.first()
+                workspace_id = workspace_first_result[0] if workspace_first_result else None
+            except Exception:
+                # If workspace lookup fails, continue without workspace_id
+                workspace_id = None
         
         return CurrentUser(
             id=user.id,

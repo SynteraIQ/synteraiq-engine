@@ -184,9 +184,9 @@ class CapExProposalMapper(BaseDisplayMapper):
             # Status & Priority with semantics
             status=proposal.status,
             status_semantic=status_semantic,
-            status_label=CapExProposalMapper.get_status_label(proposal.status),
+            status_display=CapExProposalMapper.get_status_label(proposal.status),
             priority=proposal.priority,
-            priority_label=CapExProposalMapper.get_status_label(proposal.priority),
+            priority_display=CapExProposalMapper.get_status_label(proposal.priority),
             priority_semantic=priority_semantic,
             category=proposal.category if hasattr(proposal, 'category') else 'budgeted',
             

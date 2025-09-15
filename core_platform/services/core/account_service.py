@@ -130,14 +130,12 @@ class AccountService(BaseService):
         currency: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
-        is_admin: bool = True,
     ) -> Dict[str, Any]:
         """
         Minimal signup: create account (status=trial) and user.
-        
-        Args:
-            is_admin: If True and no existing account admin, assign account-admin role.
-                     If False or existing admin exists, assign member role instead.
+
+        Note: Admin role is automatically assigned to the first user in an account,
+              subsequent users get member role.
                      
         Returns account, user and an access token with basic claims.
         """
@@ -155,7 +153,7 @@ class AccountService(BaseService):
             language = "en-IN" if is_indian_email else "en-US"
 
         logger.info(f"=== STARTING MINIMAL SIGNUP for {email} ===")
-        logger.info(f"Signup parameters: is_admin={is_admin}, country={country}, timezone={timezone}")
+        logger.info(f"Signup parameters: country={country}, timezone={timezone}")
 
         domain = email.split("@")[-1].lower() if "@" in email else ""
         generic_domains = {
@@ -176,7 +174,7 @@ class AccountService(BaseService):
         else:
             import secrets
             base_slug = f"personal-{secrets.token_hex(3)}"
-            account_type = "INDIVIDUAL"
+            account_type = "individual"  # Fixed: lowercase for enum
             account_name = "Personal"
 
         try:
@@ -257,6 +255,70 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
+            # Get or create default workspace for the account
+            from core_platform.services.core.workspace_service import WorkspaceService
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+
+            workspace_service = WorkspaceService(self.session)
+            workspace_repo = WorkspaceRepository(self.session)
+            membership_repo = WorkspaceMembershipRepository(self.session)
+
+            workspace_slug = "default"
+
+            # Check if default workspace already exists for this account (using repository)
+            default_workspace = await workspace_repo.get_by_slug(workspace_slug, account.id)
+
+            if default_workspace:
+                logger.info(f"Default workspace already exists for account {account.slug}: ID={default_workspace.id}")
+            else:
+                logger.info(f"Creating default workspace for account {account.slug}")
+                default_workspace = await workspace_service.create_workspace(
+                    account_id=account.id,
+                    name="Main Workspace",
+                    slug=workspace_slug,
+                    description="Primary workspace for your organization",
+                    is_default=True,
+                    settings={
+                        "features": {
+                            "capex": True,
+                            "budget": True,
+                            "workflow": True
+                        },
+                        "iq_modules": {
+                            "InsightsIQ": True,
+                            "AssistIQ": True,
+                            "PredictIQ": False,
+                            "AutomateIQ": False
+                        }
+                    }
+                )
+                logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
+
+            # Check if user is already a member of the workspace (using repository)
+            is_member = await membership_repo.exists(default_workspace.id, user.id)
+
+            if not is_member:
+                # Determine role: First user in account gets admin, others get member
+                # Check if there are existing members in this workspace BEFORE adding this user
+                existing_members_count = await membership_repo.count_users(default_workspace.id, active_only=False)
+
+                # If no existing members, this is the first user - make them admin
+                # Otherwise, make them a regular member
+                user_role = "admin" if existing_members_count == 0 else "member"
+
+                # Add user to the default workspace (using repository)
+                await membership_repo.add(
+                    workspace_id=default_workspace.id,
+                    user_id=user.id,
+                    status="active",
+                    meta={"role": user_role},
+                    created_by=user.id
+                )
+                logger.info(f"✅ User added to default workspace with role: {user_role} (existing members before: {existing_members_count})")
+            else:
+                logger.info(f"User already a member of default workspace")
+
 
             await self.session.commit()
             logger.info(f"✅ Database transaction committed successfully")
@@ -277,6 +339,8 @@ class AccountService(BaseService):
                     "account_id": str(account.id),
                     "account_slug": account.slug,
                     "account_status": account.status,
+                    "workspace_id": str(default_workspace.id),  # Include default workspace
+                    "workspace_slug": default_workspace.slug,
                     "roles": user_roles,
                     "permissions": user_permissions,
                 },
@@ -298,6 +362,7 @@ class AccountService(BaseService):
             return {
                 "account": account,
                 "user": user,
+                "workspace": default_workspace,  # Include the created workspace
                 "access_token": access_token,
                 "refresh_token": refresh_token,
                 "roles": user_roles,
@@ -327,9 +392,7 @@ class AccountService(BaseService):
         account_id: UUID,
         user_id: UUID,
         company_name: str,
-        slug: str,
-        is_admin: bool = True,
-        admin_invite_email: Optional[str] = None,
+        slug: str
     ) -> Dict[str, Any]:
         """
         Complete account setup - updates account info and seeds RBAC.
@@ -350,13 +413,22 @@ class AccountService(BaseService):
                 raise ResourceNotFoundException("Account not found")
 
             # Update account info
-            final_slug = await account_repo.generate_unique_slug(slug)
+            # Only generate new slug if it's different from current slug
+            if account.slug == slug:
+                final_slug = slug  # Keep existing slug if it matches
+            else:
+                final_slug = await account_repo.generate_unique_slug(slug)
             account = await account_repo.update_by_id(account_id, **{
                 "name": company_name,
                 "display_name": company_name,
                 "slug": final_slug,
                 "status": ACCOUNT_STATUS_ACTIVE
             })
+
+            # Capture account details immediately after update to avoid lazy loading issues
+            setup_account_id = account.id
+            setup_account_slug = account.slug
+            setup_account_status = account.status
 
             # Seed RBAC using services
             logger.info(f"Seeding RBAC for account {account_id}")
@@ -365,47 +437,81 @@ class AccountService(BaseService):
             role_service = RoleService(self.session)
             user_role_service = UserRoleService(self.session)
 
-            # Define core permissions
+            # Define core permissions (standardized to use .read instead of .view)
             permissions_data = [
-                {"key": "account.view", "description": "View account details"},
+                # Account permissions
+                {"key": "account.read", "description": "View account details"},
                 {"key": "account.update", "description": "Update account information"},
                 {"key": "account.delete", "description": "Delete account"},
                 {"key": "account.admin", "description": "Full account administration"},
+                
+                # Workspace permissions
                 {"key": "workspace.create", "description": "Create new workspaces"},
-                {"key": "workspace.view", "description": "View workspace details"},
+                {"key": "workspace.read", "description": "View workspace details"},
                 {"key": "workspace.update", "description": "Update workspace information"},
                 {"key": "workspace.delete", "description": "Delete workspaces"},
                 {"key": "workspace.admin", "description": "Full workspace administration"},
+                
+                # Workspace nested permissions
+                {"key": "workspace.members.create", "description": "Add workspace members"},
+                {"key": "workspace.members.read", "description": "View workspace members"},
+                {"key": "workspace.members.update", "description": "Update workspace member roles"},
+                {"key": "workspace.members.delete", "description": "Remove workspace members"},
+                {"key": "workspace.settings.read", "description": "View workspace settings"},
+                {"key": "workspace.settings.update", "description": "Update workspace settings"},
+                {"key": "workspace.activity.read", "description": "View workspace activity logs"},
+                
+                # User permissions
                 {"key": "user.create", "description": "Create new users"},
-                {"key": "user.view", "description": "View user details"},
+                {"key": "user.read", "description": "View user details"},
                 {"key": "user.update", "description": "Update user information"},
                 {"key": "user.delete", "description": "Delete users"},
                 {"key": "user.admin", "description": "Full user administration"},
+                
+                # User nested permissions
+                {"key": "user.roles.read", "description": "View user roles"},
+                {"key": "user.roles.update", "description": "Update user roles"},
+                {"key": "user.activity.read", "description": "View user activity logs"},
+                
+                # Role permissions
                 {"key": "role.create", "description": "Create new roles"},
-                {"key": "role.view", "description": "View role details"},
+                {"key": "role.read", "description": "View role details"},
                 {"key": "role.update", "description": "Update role information"},
                 {"key": "role.delete", "description": "Delete roles"},
                 {"key": "role.assign", "description": "Assign roles to users"},
                 {"key": "role.admin", "description": "Full role administration"},
+                
+                # Department permissions
+                {"key": "department.create", "description": "Create new departments"},
+                {"key": "department.read", "description": "View department details"},
+                {"key": "department.update", "description": "Update department information"},
+                {"key": "department.delete", "description": "Delete departments"},
+                {"key": "department.admin", "description": "Full department administration"},
+                
+                # System permissions
+                {"key": "system.admin", "description": "System administration access"},
             ]
 
             # Create permissions using PermissionService
             created_permissions = []
             for perm_data in permissions_data:
                 try:
-                    permission = await permission_service.create_permission(
-                        account_id=account_id,
+                    result = await permission_service.create_permission(
                         key=perm_data["key"],
-                        description=perm_data["description"]
+                        description=perm_data["description"],
+                        account_id=account_id
                     )
-                    created_permissions.append(permission)
-                    logger.debug(f"Created permission: {perm_data['key']}")
-                except Exception:
-                    # Permission already exists, continue
-                    logger.debug(f"Permission already exists: {perm_data['key']}")
+                    if result.success and result.data:
+                        created_permissions.append(result.data)
+                        logger.info(f"Created permission: {perm_data['key']}")
+                    else:
+                        logger.warning(f"Failed to create permission {perm_data['key']}: {result.message}")
+                except Exception as e:
+                    # Permission already exists or error, continue
+                    logger.warning(f"Could not create permission {perm_data['key']}: {e}")
                     continue
 
-            # Create Admin role using RoleService
+            # Create or get Admin role using RoleService
             admin_role = None
             try:
                 admin_role = await role_service.create_role(
@@ -413,16 +519,95 @@ class AccountService(BaseService):
                     account_id=account_id,
                     description="Full administrative access to the account"
                 )
+                logger.info(f"✅ Created new Admin role with ID: {admin_role.id} for account: {account_id}")
+            except Exception as create_error:
+                logger.debug(f"Admin role creation failed (likely already exists): {create_error}")
+                # Try to get existing Admin role
+                try:
+                    logger.info(f"🔍 Searching for existing Admin role in account: {account_id}")
+                    roles_list = await role_service.list_roles(account_id)
+                    logger.info(f"📋 Found {len(roles_list) if roles_list else 0} roles in account")
 
-                # Assign all permissions to Admin role
-                for permission in created_permissions:
-                    await role_service.assign_permission(admin_role.id, permission.id)
+                    if roles_list:
+                        for role in roles_list:
+                            logger.debug(f"  - Role: {role.name} (ID: {role.id})")
+                            if role.name == 'Admin':
+                                admin_role = role
+                                logger.info(f"✅ Retrieved existing Admin role: {role.id}")
+                                # Log current permissions on the role
+                                if hasattr(role, 'role_permissions'):
+                                    perm_count = len(role.role_permissions) if role.role_permissions else 0
+                                    logger.info(f"📊 Admin role currently has {perm_count} permissions assigned")
+                                break
 
-                logger.info(f"Created Admin role with {len(created_permissions)} permissions")
-            except Exception:
-                logger.debug("Admin role already exists")
+                    if not admin_role:
+                        logger.error(f"❌ Admin role not found among {len(roles_list)} roles")
+                except Exception as e:
+                    logger.error(f"❌ Failed to retrieve Admin role: {e}", exc_info=True)
+
+            # Ensure Admin role has all necessary permissions
+            if admin_role:
+                logger.info(f"🔐 Starting permission assignment for Admin role: {admin_role.id}")
+
+                # If we didn't create new permissions, fetch existing ones
+                all_permissions = created_permissions if created_permissions else []
+                logger.info(f"📝 Newly created permissions: {len(all_permissions)}")
+
+                # If no permissions were created (existing account), get them from the database
+                if not all_permissions:
+                    try:
+                        logger.info(f"🔍 No new permissions created, fetching existing permissions for account: {account_id}")
+                        # Use the repository directly to get permissions for the account
+                        from core_platform.repositories.core.permission import PermissionRepository
+                        perm_repo = PermissionRepository(self.session)
+                        all_permissions = await perm_repo.find_by_account(account_id)
+                        if all_permissions:
+                            logger.info(f"✅ Found {len(all_permissions)} existing permissions for account")
+                            # Log first few permission keys for debugging
+                            sample_perms = [p.key for p in all_permissions[:5] if hasattr(p, 'key')]
+                            logger.debug(f"  Sample permissions: {sample_perms}")
+                        else:
+                            logger.warning(f"⚠️ No permissions found for account: {account_id}")
+                    except Exception as e:
+                        logger.error(f"❌ Failed to fetch existing permissions: {e}", exc_info=True)
+
+                # Assign permissions to Admin role if it doesn't have them
+                if all_permissions:
+                    logger.info(f"🔧 Assigning {len(all_permissions)} permissions to Admin role")
+                    permissions_assigned = 0
+                    permissions_failed = 0
+                    permissions_skipped = 0
+
+                    for permission in all_permissions:
+                        try:
+                            # Use the correct method: add_permission_to_role with permission key
+                            perm_key = permission.key if hasattr(permission, 'key') else permission.get('key')
+                            if perm_key:
+                                success = await role_service.add_permission_to_role(admin_role.id, perm_key)
+                                if success:
+                                    permissions_assigned += 1
+                                    logger.debug(f"  ✅ Assigned: {perm_key}")
+                                else:
+                                    permissions_skipped += 1
+                                    logger.debug(f"  ⏭️ Skipped (already assigned): {perm_key}")
+                            else:
+                                logger.warning(f"  ⚠️ Permission object missing 'key' attribute")
+                        except Exception as e:
+                            permissions_failed += 1
+                            logger.debug(f"  ❌ Failed to assign permission: {e}")
+
+                    logger.info(f"📊 Permission assignment complete:")
+                    logger.info(f"  - ✅ Newly assigned: {permissions_assigned}")
+                    logger.info(f"  - ⏭️ Already assigned: {permissions_skipped}")
+                    logger.info(f"  - ❌ Failed: {permissions_failed}")
+                    logger.info(f"  - 📊 Total on role: {permissions_assigned + permissions_skipped}")
+                else:
+                    logger.warning(f"⚠️ No permissions available to assign to Admin role")
+            else:
+                logger.error(f"❌ Admin role is None, cannot assign permissions")
 
             # Create Member role using RoleService
+            member_role = None
             try:
                 member_role = await role_service.create_role(
                     name="Member",
@@ -432,55 +617,211 @@ class AccountService(BaseService):
                 logger.info(f"Created Member role for account {account_id}")
             except Exception:
                 logger.debug("Member role already exists")
-
-            # Handle admin assignment
-            admin_info = {}
-            if is_admin and admin_role:
+                # Try to get existing Member role using role service
                 try:
-                    await user_role_service.assign_role(
+                    # Get existing Member role through the role service
+                    roles_result = await role_service.list_roles(account_id)
+                    if roles_result.success and roles_result.data:
+                        for role in roles_result.data.get('roles', []):
+                            if role.get('name') == 'Member':
+                                member_role = type('Role', (), {'id': role.get('id')})()
+                                break
+                except Exception as e:
+                    logger.warning(f"Could not retrieve Member role: {e}")
+
+            # Assign Admin role to the user
+            admin_info = {}
+            has_admin_role = False
+
+            logger.info(f"👤 Assigning Admin role to user: {user_id}")
+            if admin_role:
+                try:
+                    logger.info(f"🔄 Calling user_role_service.assign_role()")
+                    logger.debug(f"  - user_id: {user_id}")
+                    logger.debug(f"  - role_id: {admin_role.id}")
+                    logger.debug(f"  - account_id: {account_id}")
+
+                    # Assign the Admin role to the user
+                    assign_result = await user_role_service.assign_role(
                         user_id=user_id,
                         role_id=admin_role.id,
-                        account_id=account_id
+                        account_id=account_id,
+                        assigned_by=user_id  # Self-assigned during setup
                     )
-                    admin_info["admin_user_id"] = str(user_id)
-                    admin_info["admin_assigned"] = True
-                    admin_info["admin_role_id"] = str(admin_role.id)
-                    logger.info(f"Assigned Admin role to user {user_id}")
-                except Exception:
-                    logger.debug(f"User {user_id} already has Admin role")
-                    admin_info["admin_user_id"] = str(user_id)
-                    admin_info["admin_assigned"] = True
-            elif admin_invite_email:
-                admin_info["admin_invite_email"] = admin_invite_email
-                admin_info["admin_invitation_sent"] = False
-                admin_info["message"] = "Admin invitation feature pending implementation"
+
+                    if assign_result.success:
+                        admin_info["admin_user_id"] = str(user_id)
+                        admin_info["admin_assigned"] = True
+                        admin_info["admin_role_id"] = str(admin_role.id)
+                        has_admin_role = True
+                        logger.info(f"✅ Successfully assigned Admin role to user {user_id}")
+                        logger.info(f"  - User now has Admin role: {admin_role.name}")
+                        logger.info(f"  - Role ID: {admin_role.id}")
+                    else:
+                        logger.error(f"❌ Failed to assign Admin role to user {user_id}")
+                        logger.error(f"  - Reason: {assign_result.message}")
+                        logger.error(f"  - Error details: {assign_result.error if hasattr(assign_result, 'error') else 'N/A'}")
+
+                except Exception as e:
+                    logger.error(f"❌ Exception while assigning Admin role to user {user_id}: {e}", exc_info=True)
+            else:
+                logger.error(f"❌ Cannot assign role - Admin role is None")
+
+            if not has_admin_role:
+                logger.warning(f"⚠️ User {user_id} was not assigned Admin role - they will have limited permissions")
 
             rbac_summary = {
                 "permissions_created": len(created_permissions),
+                "permissions": [p.key for p in created_permissions] if created_permissions else [],
                 "roles_created": 2 if admin_role else 0,
-                "admin_role_assigned": is_admin
+                "admin_role_assigned": has_admin_role,
+                "admin_role_id": str(admin_role.id) if admin_role else None
             }
 
+            # Commit the transaction
             await self.session.commit()
-            logger.info(f"Account setup completed: {account.id}")
+            logger.info(f"Account setup completed: {setup_account_id}")
 
-            # Create new token with updated account info
+            # Fetch user's roles and permissions AFTER role assignment
+            user_roles = []
+            user_permissions = []
+            logger.info(f"🎭 Fetching user roles and permissions for token generation")
+
+            try:
+                # Get user's roles after admin role assignment
+                logger.info(f"📋 Getting user roles for user: {user_id}")
+                user_role_result = await user_role_service.get_user_roles(user_id)
+
+                if user_role_result.success and user_role_result.data:
+                    roles_data = user_role_result.data.get('roles', [])
+                    logger.info(f"✅ Found {len(roles_data)} roles for user")
+
+                    # Extract role names
+                    user_roles = [role_data['role_name'] for role_data in roles_data]
+                    logger.info(f"  - Roles: {user_roles}")
+
+                    # Get permissions for the admin role if assigned
+                    if has_admin_role and admin_role:
+                        try:
+                            logger.info(f"🔐 Fetching permissions for Admin role: {admin_role.id}")
+                            # Fetch the role with its permissions using get_role
+                            admin_role_full = await role_service.get_role(admin_role.id)
+
+                            if admin_role_full and hasattr(admin_role_full, 'role_permissions'):
+                                # Extract permission keys from role_permissions relationship
+                                user_permissions = [
+                                    rp.permission.key
+                                    for rp in (admin_role_full.role_permissions or [])
+                                    if rp.permission and hasattr(rp.permission, 'key')
+                                ]
+                                logger.info(f"✅ User {user_id} has Admin role with {len(user_permissions)} permissions")
+                                if user_permissions:
+                                    logger.debug(f"  Sample permissions: {user_permissions[:5]}")
+                                else:
+                                    logger.warning(f"⚠️ Admin role has NO permissions!")
+                            else:
+                                logger.error(f"❌ Could not fetch permissions for Admin role {admin_role.id}")
+                                logger.error(f"  - admin_role_full: {admin_role_full}")
+                                logger.error(f"  - has role_permissions: {hasattr(admin_role_full, 'role_permissions') if admin_role_full else False}")
+                        except Exception as perm_error:
+                            logger.error(f"❌ Error fetching admin permissions: {perm_error}", exc_info=True)
+                    else:
+                        logger.warning(f"⚠️ User does not have admin role, skipping permission fetch")
+                        logger.debug(f"  - has_admin_role: {has_admin_role}")
+                        logger.debug(f"  - admin_role: {admin_role}")
+
+                    logger.info(f"📊 Final token data:")
+                    logger.info(f"  - User roles: {user_roles}")
+                    logger.info(f"  - User permissions count: {len(user_permissions)}")
+                else:
+                    logger.error(f"❌ Failed to get user roles")
+                    logger.error(f"  - Success: {user_role_result.success if user_role_result else 'N/A'}")
+                    logger.error(f"  - Data: {user_role_result.data if user_role_result else 'N/A'}")
+            except Exception as e:
+                logger.error(f"❌ Exception while fetching user roles/permissions: {e}", exc_info=True)
+
+            # Get user email for token
+            from core_platform.services.core.user_service import UserService
+            user_service = UserService(self.session)
+            user = await user_service.get_user_by_id(user_id)
+            user_email = user.email if user else ""
+
+            # Get user's workspace for token (if they have one)
+            workspace_id = None
+            workspace_slug = None
+            try:
+                from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+                from core_platform.repositories.core.workspace import WorkspaceRepository
+
+                membership_repo = WorkspaceMembershipRepository(self.session)
+                workspace_repo = WorkspaceRepository(self.session)
+
+                # Get user's workspace memberships
+                memberships = await membership_repo.list_workspaces_for_user(user_id)
+
+                # Find the first workspace that belongs to this account
+                for membership in memberships:
+                    workspace = await workspace_repo.get_by_id(membership.workspace_id)
+                    if workspace and workspace.account_id == setup_account_id:
+                        workspace_id = workspace.id
+                        workspace_slug = workspace.slug
+                        logger.info(f"Found workspace for setup token: {workspace_id} ({workspace_slug})")
+                        break
+
+                if not workspace_id:
+                    # If no workspace found, try to get the default workspace for the account
+                    default_workspace = await workspace_repo.get_by_slug("default", setup_account_id)
+                    if default_workspace:
+                        workspace_id = default_workspace.id
+                        workspace_slug = default_workspace.slug
+                        logger.info(f"Using default workspace for setup token: {workspace_id} ({workspace_slug})")
+                    else:
+                        logger.info(f"No workspace found for user {user_id} in account {setup_account_id}")
+            except Exception as e:
+                logger.warning(f"Could not get workspace for token: {e}")
+
+            # Create new token with updated account info and permissions
+            logger.info(f"🎫 Creating JWT token for user: {user_id}")
             token_service = TokenService()
+            token_claims = {
+                "email": user_email,
+                "account_id": str(setup_account_id),
+                "account_slug": setup_account_slug,
+                "account_status": setup_account_status,
+                "roles": user_roles,
+                "permissions": user_permissions[:20] if user_permissions else []  # Limit to first 20 for token size
+            }
+
+            logger.info(f"📋 Token claims prepared:")
+            logger.info(f"  - Email: {user_email}")
+            logger.info(f"  - Account: {setup_account_slug} ({setup_account_id})")
+            logger.info(f"  - Roles in token: {token_claims['roles']}")
+            logger.info(f"  - Permissions in token: {len(token_claims['permissions'])}")
+            if not token_claims['permissions']:
+                logger.warning(f"⚠️ TOKEN HAS NO PERMISSIONS - User will not be able to access protected endpoints!")
+
+            # Include workspace info if available
+            if workspace_id:
+                token_claims["workspace_id"] = str(workspace_id)
+                token_claims["workspace_slug"] = workspace_slug
+                logger.info(f"  - Workspace: {workspace_slug} ({workspace_id})")
+
             access_token = token_service.create_token(
                 user_id=str(user_id),
-                claims={
-                    "email": account.primary_email,
-                    "account_id": str(account.id),
-                    "account_slug": account.slug,
-                    "account_status": account.status,
-                },
+                claims=token_claims,
             )
+            logger.info(f"✅ JWT token created successfully")
+
+            # Re-fetch account after commit to avoid lazy loading issues
+            account_fresh = await account_repo.get_by_id(setup_account_id)
 
             return {
-                "account": account,
+                "account": account_fresh,
                 "tokens": {"access_token": access_token},
                 "admin_info": admin_info,
-                "rbac_summary": rbac_summary
+                "rbac_summary": rbac_summary,
+                "user_roles": user_roles,
+                "user_permissions": user_permissions
             }
 
         except Exception as e:
@@ -732,3 +1073,61 @@ class AccountService(BaseService):
             logger.error(f"Error updating account {account_id}: {e}", exc_info=True)
             await self.session.rollback()
             return None
+
+    # ========================================================================
+    # COMPLETE SIGNUP - Combined signup and setup in one operation
+    # ========================================================================
+    async def create_account_complete(
+        self,
+        *,
+        email: str,
+        password: str,
+        company_name: str,
+        slug: str,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        country: Optional[str] = None,
+        currency: Optional[str] = None,
+        timezone: Optional[str] = None,
+        language: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Complete signup and setup in one operation.
+        Creates account, user, workspace, assigns roles, and activates account.
+
+        Returns fully activated account with access token.
+        """
+        logger.info(f"=== STARTING COMPLETE SIGNUP for {email} ===")
+        logger.info(f"Company: {company_name}, Slug: {slug}")
+
+        try:
+            # Step 1: Create minimal account first (status=SETUP_REQUIRED)
+            minimal_result = await self.create_account_minimal(
+                email=email,
+                password=password,
+                first_name=first_name,
+                last_name=last_name,
+                country=country,
+                currency=currency,
+                timezone=timezone,
+                language=language
+            )
+
+            # Step 2: Complete the setup using the created account
+            account_id = minimal_result["account"].id
+            user_id = minimal_result["user"].id
+
+            setup_result = await self.complete_account_setup(
+                account_id=account_id,
+                user_id=user_id,
+                company_name=company_name,
+                slug=slug
+            )
+
+            # Return the setup result which includes the fully activated account
+            return setup_result
+
+        except Exception as e:
+            logger.error(f"Complete signup failed for {email}: {e}", exc_info=True)
+            await self.session.rollback()
+            raise

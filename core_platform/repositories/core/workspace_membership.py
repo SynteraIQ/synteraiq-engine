@@ -80,7 +80,7 @@ class WorkspaceMembershipRepository:
             # revive/update
             values = {"status": status_val}
             if meta is not None:
-                values["meta"] = meta
+                values["attributes"] = meta  # Fixed: use 'attributes' not 'meta'
             await self.session.execute(
                 update(WorkspaceMembership)
                 .where(
@@ -96,7 +96,7 @@ class WorkspaceMembershipRepository:
             workspace_id=workspace_id,
             user_id=user_id,
             status=status_val,
-            meta=meta or {},
+            attributes=meta or {},  # Fixed: use 'attributes' not 'meta'
             created_by=created_by,
         )
         self.session.add(row)

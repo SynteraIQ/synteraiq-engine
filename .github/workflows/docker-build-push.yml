@@ -1,8 +1,8 @@
-name: Build, Push Docker Image, and Deploy to DigitalOcean (GHCR)
+name: Production - Build, Push Docker Image, and Deploy to DigitalOcean
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]
     tags: [ 'v*', '*.*.*' ]
   pull_request:
     branches: [ main ]

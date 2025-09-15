@@ -875,12 +875,14 @@ class UserService(BaseService):
                 if role_slug:
                     from core_platform.services.core.role_service import RoleService
                     role_service = RoleService(session)
-                    
+
                     try:
                         result = await role_service.assign_role_to_user(
                             user_id=user.id,
                             role_slug=role_slug,
-                            account_id=account_id
+                            account_id=account_id,
+                            workspace_id=workspace_id,
+                            assigned_by=created_by
                         )
                         if result.success:
                             logger.debug(f"Assigned role {role_slug} to user")

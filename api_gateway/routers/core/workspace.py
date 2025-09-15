@@ -40,7 +40,9 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 # ============================================================================
 def transform_workspace_entity_to_response(workspace: Any) -> Dict[str, Any]:
     """Transform workspace entity to response with consistent enrichment."""
-    return WorkspaceMapper.to_response_dict(workspace)
+    # Use new Pydantic model method and convert to dict for API response
+    response_model = WorkspaceMapper.to_response(workspace)
+    return response_model.model_dump()
 
 
 def transform_workspace_entities_to_response(workspaces: List[Any]) -> List[Dict[str, Any]]:
@@ -51,18 +53,33 @@ def transform_workspace_entities_to_response(workspaces: List[Any]) -> List[Dict
 def transform_workspace_detail_to_response(workspace_data: Any) -> Dict[str, Any]:
     """Transform workspace detail data to response."""
     if isinstance(workspace_data, dict):
-        return WorkspaceMapper.to_detail_dict(workspace_data)
+        # If it's a dict with workspace key, extract the entity
+        if "workspace" in workspace_data:
+            workspace = workspace_data["workspace"]
+            members = workspace_data.get("members")
+            owner = workspace_data.get("owner")
+            stats = workspace_data.get("stats")
+            detail_response = WorkspaceMapper.to_detail_response(
+                workspace, members=members, owner=owner, stats=stats
+            )
+            return detail_response.model_dump()
+        else:
+            # Assume it's just workspace data
+            response_model = WorkspaceMapper.to_response(workspace_data)
+            return response_model.model_dump()
     else:
-        return WorkspaceMapper.to_response_dict(workspace_data)
+        # It's an entity
+        response_model = WorkspaceMapper.to_response(workspace_data)
+        return response_model.model_dump()
 
 
 def transform_member_to_response(member: Any) -> Dict[str, Any]:
     """Transform workspace member to response."""
     if isinstance(member, dict):
-        return WorkspaceMapper.to_member_dict(member)
+        return member
     else:
         # Convert entity to dict
-        member_dict = {
+        return {
             "user_id": str(member.user_id) if hasattr(member, 'user_id') else None,
             "workspace_id": str(member.workspace_id) if hasattr(member, 'workspace_id') else None,
             "email": member.email if hasattr(member, 'email') else None,
@@ -71,9 +88,9 @@ def transform_member_to_response(member: Any) -> Dict[str, Any]:
             "role": member.role if hasattr(member, 'role') else None,
             "permissions": member.permissions if hasattr(member, 'permissions') else [],
             "is_active": member.is_active if hasattr(member, 'is_active') else True,
-            "joined_at": member.joined_at if hasattr(member, 'joined_at') else None
+            "joined_at": member.joined_at.isoformat() if hasattr(member, 'joined_at') and member.joined_at else None,
+            "invited_by": str(member.invited_by) if hasattr(member, 'invited_by') and member.invited_by else None
         }
-        return WorkspaceMapper.to_member_dict(member_dict)
 
 
 def transform_settings_to_response(settings_data: Any) -> Dict[str, Any]:
@@ -101,18 +118,18 @@ async def list_workspaces(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """List workspaces with pagination and filtering."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     filters = {}
     if search:
         filters["search"] = search
     if status:
         filters["status"] = status
-    
+
     # Calculate offset for pagination
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="list_workspaces_paginated",
@@ -122,7 +139,7 @@ async def list_workspaces(
         search=search,
         status=status
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         return handler.error_response(
@@ -130,18 +147,18 @@ async def list_workspaces(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR",
             status_code=500
         )
-    
+
     # Transform items using mapper
     items = []
     for workspace_data in service_result.data["items"]:
         items.append(transform_workspace_entity_to_response(workspace_data))
-    
+
     # Calculate pagination metadata
     total = service_result.data["total"]
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     has_next = page < total_pages
     has_prev = page > 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} workspaces",
@@ -159,45 +176,6 @@ async def list_workspaces(
 
 
 # ============================================================================
-# Get Current Workspace
-# ============================================================================
-@router.get("/current")
-async def get_current_workspace(
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get current workspace information."""
-    
-    handler = ServiceHandler(session, current_user)
-    
-    if not current_user.workspace_id:
-        return handler.error_response("No current workspace", "NO_WORKSPACE", 400)
-    
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_details",
-        workspace_id=current_user.workspace_id,
-        account_id=current_user.account_id
-    )
-    
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        return handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "WORKSPACE_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
-        )
-    
-    if not service_result.data:
-        return handler.not_found("Workspace", current_user.workspace_id)
-    
-    return handler.success_response(
-        data=transform_workspace_detail_to_response(service_result.data),
-        message="Current workspace retrieved successfully"
-    )
-
-
-# ============================================================================
 # Get Workspace Details
 # ============================================================================
 @router.get("/{workspace_id}")
@@ -208,16 +186,16 @@ async def get_workspace(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get workspace details."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="get_workspace_details",
         workspace_id=workspace_id,
         account_id=current_user.account_id
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         return handler.error_response(
@@ -225,10 +203,10 @@ async def get_workspace(
             code=service_result.errors[0] if service_result.errors else "WORKSPACE_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         return handler.not_found("Workspace", workspace_id)
-    
+
     return handler.success_response(
         data=transform_workspace_detail_to_response(service_result.data),
         message="Workspace details retrieved successfully"
@@ -246,9 +224,9 @@ async def create_workspace(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Create a new workspace."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     try:
         # Prepare workspace data with clean structure
         workspace_data = {
@@ -259,23 +237,23 @@ async def create_workspace(
             "is_default": request_data.is_default,
             "settings": request_data.settings.model_dump() if request_data.settings else None
         }
-        
+
         # Execute service (services manage their own transactions)
         workspace = await handler.execute_service(
             service_class=WorkspaceService,
             method_name="create_workspace",
             **workspace_data
         )
-        
+
         return handler.success_response(
             data=transform_workspace_detail_to_response(workspace),
             message="Workspace created successfully"
         )
-        
+
     except ValidationException as e:
         logger.warning(f"Validation error creating workspace: {e}")
         return handler.validation_error(str(e))
-        
+
     except DuplicateResourceException as e:
         logger.warning(f"Duplicate workspace: {e}")
         return handler.error_response(
@@ -283,7 +261,7 @@ async def create_workspace(
             code="DUPLICATE_WORKSPACE",
             status_code=409
         )
-        
+
     except Exception as e:
         logger.error(f"Unexpected error creating workspace: {e}", exc_info=True)
         return handler.error_response(
@@ -293,51 +271,7 @@ async def create_workspace(
         )
 
 
-# ============================================================================
-# Setup Workspace (Domain & Templates)
-# ============================================================================
-@router.post("/{workspace_id}/setup")
-async def setup_workspace(
-    workspace_id: UUID,
-    request_data: WorkspaceSetupRequest,
-    _: bool = Depends(PermissionChecker("workspace.admin")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Setup workspace with domain-specific configuration and templates.
-    
-    This endpoint:
-    1. Enables a specific domain (finance, hr, etc.)
-    2. Creates domain-specific workflow templates
-    3. Sets up domain-specific roles if needed
-    """
-    
-    handler = ServiceHandler(session, current_user)
-    
-    # Execute workspace setup with domain templates
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="setup_workspace_domain",
-            workspace_id=workspace_id,
-            domain=request_data.domain,
-            settings=request_data.settings,
-            user_id=current_user.id
-        )
-    
-    # Handle ServiceResult
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "SETUP_ERROR",
-            status_code=422
-        )
-    
-    return handler.success_response(
-        data=service_result.data,
-        message=f"Workspace setup completed for {request_data.domain} domain"
-    )
+
 
 
 # ============================================================================
@@ -352,12 +286,12 @@ async def update_workspace(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update workspace information."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     update_data = request_data.model_dump(exclude_none=True)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -367,7 +301,7 @@ async def update_workspace(
             account_id=current_user.account_id,
             **update_data
         )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -375,10 +309,10 @@ async def update_workspace(
             code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR",
             status_code=422 if "VALIDATION" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         return handler.not_found("Workspace", workspace_id)
-    
+
     return handler.success_response(
         data=transform_workspace_detail_to_response(service_result.data),
         message="Workspace updated successfully"
@@ -396,9 +330,9 @@ async def delete_workspace(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Soft delete a workspace."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -407,7 +341,7 @@ async def delete_workspace(
             workspace_id=workspace_id,
             account_id=current_user.account_id
         )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -415,10 +349,10 @@ async def delete_workspace(
             code=service_result.errors[0] if service_result.errors else "DELETE_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         return handler.not_found("Workspace", workspace_id)
-    
+
     return handler.success_response(
         message="Workspace deleted successfully"
     )
@@ -439,18 +373,18 @@ async def get_workspace_members(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get workspace members."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     filters = {}
     if role:
         filters["role"] = role
     if status:
         filters["status"] = status
-    
+
     # Calculate offset for pagination
     offset = (page - 1) * page_size
-    
+
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="get_workspace_members",
@@ -460,7 +394,7 @@ async def get_workspace_members(
         offset=offset,
         **filters
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -468,18 +402,18 @@ async def get_workspace_members(
             code=service_result.errors[0] if service_result.errors else "MEMBERS_ERROR",
             status_code=500
         )
-    
+
     # Transform items using mapper
     items = []
     for member_data in service_result.data["items"]:
         items.append(transform_member_to_response(member_data))
-    
+
     # Calculate pagination metadata
     total = service_result.data["total"]
     total_pages = (total + page_size - 1) // page_size if total > 0 else 1
     has_next = page < total_pages
     has_prev = page > 1
-    
+
     return handler.success_response(
         data=items,
         message=f"Found {len(items)} members",
@@ -508,12 +442,12 @@ async def add_workspace_member(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Add member to workspace."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     member_data = request_data.model_dump()
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -523,7 +457,7 @@ async def add_workspace_member(
             account_id=current_user.account_id,
             **member_data
         )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -531,7 +465,7 @@ async def add_workspace_member(
             code=service_result.errors[0] if service_result.errors else "ADD_MEMBER_ERROR",
             status_code=422 if "VALIDATION" in str(service_result.errors) else 500
         )
-    
+
     return handler.success_response(
         data=transform_member_to_response(service_result.data),
         message="Member added to workspace successfully"
@@ -551,12 +485,12 @@ async def update_workspace_member(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update workspace member role or status."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     update_data = request_data.model_dump(exclude_none=True)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -567,7 +501,7 @@ async def update_workspace_member(
             account_id=current_user.account_id,
             **update_data
         )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -575,10 +509,10 @@ async def update_workspace_member(
             code=service_result.errors[0] if service_result.errors else "UPDATE_MEMBER_ERROR",
             status_code=422 if "VALIDATION" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         handler.not_found("Workspace member", user_id)
-    
+
     return handler.success_response(
         data=transform_member_to_response(service_result.data),
         message="Member updated successfully"
@@ -597,9 +531,9 @@ async def remove_workspace_member(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Remove member from workspace."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -609,7 +543,7 @@ async def remove_workspace_member(
             user_id=user_id,
             account_id=current_user.account_id
         )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -617,10 +551,10 @@ async def remove_workspace_member(
             code=service_result.errors[0] if service_result.errors else "REMOVE_MEMBER_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         handler.not_found("Workspace member", user_id)
-    
+
     return handler.success_response(
         message="Member removed from workspace successfully"
     )
@@ -637,16 +571,16 @@ async def get_workspace_settings(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get workspace settings."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="get_workspace_settings",
         workspace_id=workspace_id,
         account_id=current_user.account_id
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -654,10 +588,10 @@ async def get_workspace_settings(
             code=service_result.errors[0] if service_result.errors else "SETTINGS_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         return handler.not_found("Workspace", workspace_id)
-    
+
     return handler.success_response(
         data=transform_settings_to_response(service_result.data),
         message="Settings retrieved successfully"
@@ -676,12 +610,12 @@ async def update_workspace_settings(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Update workspace settings."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Convert Pydantic model to dict
     settings_data = request_data.model_dump()
-    
+
     # Execute with transaction
     async with session.begin():
         service_result = await handler.execute_service(
@@ -691,7 +625,7 @@ async def update_workspace_settings(
             account_id=current_user.account_id,
             **settings_data
         )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -699,10 +633,10 @@ async def update_workspace_settings(
             code=service_result.errors[0] if service_result.errors else "UPDATE_SETTINGS_ERROR",
             status_code=422 if "VALIDATION" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         return handler.not_found("Workspace", workspace_id)
-    
+
     return handler.success_response(
         data=transform_settings_to_response(service_result.data),
         message="Settings updated successfully"
@@ -723,9 +657,9 @@ async def get_workspace_activity(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get workspace activity history."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     return await handler.paginated_response(
         service_class=WorkspaceService,
         method_name="get_workspace_activity",
@@ -748,16 +682,16 @@ async def get_workspace_statistics(
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Get workspace statistics and metrics."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="get_workspace_statistics",
         workspace_id=workspace_id,
         account_id=current_user.account_id
     )
-    
+
     # Handle ServiceResult - check if it was successful
     if not service_result.success:
         handler.error_response(
@@ -765,10 +699,10 @@ async def get_workspace_statistics(
             code=service_result.errors[0] if service_result.errors else "STATISTICS_ERROR",
             status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
         )
-    
+
     if not service_result.data:
         return handler.not_found("Workspace", workspace_id)
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Statistics retrieved successfully"
@@ -791,7 +725,7 @@ async def get_workspace_metadata(
 ) -> WorkspaceMetadataResponse:
     """
     Get comprehensive metadata for workspace configuration.
-    
+
     Returns:
     - Available IQ modules with descriptions and pricing
     - Workspace types and templates
@@ -799,26 +733,26 @@ async def get_workspace_metadata(
     - Limits and quotas based on account plan
     - Statistics about current workspace usage
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get metadata from service
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="get_workspace_metadata",
         account_id=current_user.account_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code="METADATA_ERROR",
             status_code=500
         )
-    
+
     # Transform to response model
     metadata = service_result.data
-    
+
     # Define IQ modules metadata (this could be moved to a configuration file)
     iq_modules = [
         IQModuleMetadata(
@@ -967,7 +901,7 @@ async def get_workspace_metadata(
             status="coming_soon"
         )
     ]
-    
+
     # Build response
     response = WorkspaceMetadataResponse(
         available_iq_modules=iq_modules,
@@ -1006,5 +940,5 @@ async def get_workspace_metadata(
             "storage_used_gb": 0
         })
     )
-    
+
     return response

@@ -317,30 +317,56 @@ class BaseDisplayMapper:
     def get_status_label(status: Optional[str]) -> str:
         """
         Get user-friendly status label.
-        
+
         Args:
             status: Raw status
-            
+
         Returns:
             User-friendly label
         """
         if not status:
             return "Unknown"
-            
+
+        # Common status mappings for better clarity
+        status_labels = {
+            'pending': 'Not Started',  # Changed from 'Pending' to be clearer
+            'pending_approval': 'Awaiting Approval',
+            'in_progress': 'In Progress',
+            'approved': 'Approved',
+            'rejected': 'Rejected',
+            'on_hold': 'On Hold',
+            'returned': 'Returned for Revision',
+            'running': 'Processing',
+            'completed': 'Completed',
+            'failed': 'Failed',
+            'cancelled': 'Cancelled',
+            'draft': 'Draft',
+            'submitted': 'Submitted',
+            'paused': 'Paused',
+            'expired': 'Expired',
+            'delegated': 'Delegated',
+            'escalated': 'Escalated'
+        }
+
+        # Check if we have a specific mapping
+        status_lower = status.lower()
+        if status_lower in status_labels:
+            return status_labels[status_lower]
+
         # Convert snake_case to Title Case
         if "_" in status:
             return " ".join(word.capitalize() for word in status.split("_"))
-        
+
         # Convert UPPER to Title Case
         if status.isupper():
             return status.title()
-            
+
         # Convert camelCase to Title Case
         if re.match(r'^[a-z]+([A-Z][a-z]*)*$', status):
             # Insert space before uppercase letters
             formatted = re.sub(r'([a-z])([A-Z])', r'\1 \2', status)
             return formatted.title()
-            
+
         # Default: just capitalize first letter
         return status.capitalize()
     

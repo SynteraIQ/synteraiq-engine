@@ -117,6 +117,9 @@ class PDFParser(BaseParser):
             tables = []
             images = []
             
+            # Track text position for page mapping
+            current_text_position = 0
+            
             # Process each page
             for page_num in range(min(pdf_document.page_count, self.max_pages)):
                 page = pdf_document[page_num]
@@ -125,14 +128,23 @@ class PDFParser(BaseParser):
                 page_text = page.get_text()
                 text_content.append(page_text)
                 
-                # Create page structure
+                # Calculate text positions for this page
+                text_start_pos = current_text_position
+                text_end_pos = current_text_position + len(page_text)
+                
+                # Create page structure with position mapping
                 page_info = {
                     "page_number": page_num + 1,
                     "text": page_text,
                     "text_length": len(page_text),
+                    "text_start_pos": text_start_pos,
+                    "text_end_pos": text_end_pos,
                     "width": page.rect.width,
                     "height": page.rect.height
                 }
+                
+                # Update current position for next page
+                current_text_position = text_end_pos + 2  # +2 for "\n\n" separator
                 
                 # Extract text blocks for structure analysis
                 if options.get("include_structure", True):
@@ -198,20 +210,32 @@ class PDFParser(BaseParser):
             sections = []
             tables = []
             
+            # Track text position for page mapping
+            current_text_position = 0
+            
             with pdfplumber.open(pdf_file) as pdf:
                 for page_num, page in enumerate(pdf.pages[:self.max_pages]):
                     # Extract text
                     page_text = page.extract_text() or ""
                     text_content.append(page_text)
                     
-                    # Create page structure
+                    # Calculate text positions for this page
+                    text_start_pos = current_text_position
+                    text_end_pos = current_text_position + len(page_text)
+                    
+                    # Create page structure with position mapping
                     page_info = {
                         "page_number": page_num + 1,
                         "text": page_text,
                         "text_length": len(page_text),
+                        "text_start_pos": text_start_pos,
+                        "text_end_pos": text_end_pos,
                         "width": page.width,
                         "height": page.height
                     }
+                    
+                    # Update current position for next page
+                    current_text_position = text_end_pos + 2  # +2 for "\n\n" separator
                     
                     # Extract tables
                     if options.get("include_tables", self.extract_tables):
