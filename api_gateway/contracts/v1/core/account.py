@@ -277,9 +277,9 @@ class SignupRequest(BaseRequest):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
 
-    # Company details (required for complete signup)
-    company_name: str = Field(..., min_length=2, max_length=100, description="Company name", example="Acme Corp")
-    slug: str = Field(..., min_length=2, max_length=100, pattern="^[a-z0-9-]+$", description="URL slug (lowercase letters, numbers, hyphens only)", example="acme-corp")
+    # Company details (optional - auto-generated if not provided)
+    company_name: Optional[str] = Field(None, min_length=2, max_length=100, description="Company name (auto-generated from email if not provided)", example="Acme Corp")
+    slug: Optional[str] = Field(None, min_length=2, max_length=100, pattern="^[a-z0-9-]+$", description="URL slug (auto-generated from company name if not provided)", example="acme-corp")
 
     # Regional settings (optional - auto-detected from email domain)
     # .in domains -> India defaults, others -> USA defaults

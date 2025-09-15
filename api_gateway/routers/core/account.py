@@ -49,14 +49,47 @@ async def public_signup(
     service = AccountService(session)
 
     try:
+        # Generate default company name and slug if not provided
+        def _generate_company_name_from_email(email: str) -> str:
+            """Generate company name from email domain."""
+            domain = email.split("@")[-1].lower() if "@" in email else ""
+            generic_domains = {
+                "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com",
+                "proton.me", "protonmail.com", "aol.com", "gmx.com", "live.com"
+            }
+
+            if domain and domain not in generic_domains:
+                # Corporate email - use domain as company name
+                company = domain.split(".")[0].replace("-", " ").title()
+            else:
+                # Personal email - use first + last name or email prefix
+                if payload.first_name and payload.last_name:
+                    company = f"{payload.first_name} {payload.last_name} Company"
+                else:
+                    company = f"{payload.email.split('@')[0].title()} Company"
+
+            return company
+
+        def _generate_slug_from_company(company_name: str) -> str:
+            """Generate URL-friendly slug from company name."""
+            import re
+            slug = re.sub(r"[^a-z0-9-]", "-", company_name.lower()).strip("-")
+            # Remove consecutive dashes and ensure valid slug
+            slug = re.sub(r"-+", "-", slug)
+            return slug or "company"
+
+        # Use provided values or generate defaults
+        company_name = payload.company_name or _generate_company_name_from_email(payload.email)
+        slug = payload.slug or _generate_slug_from_company(company_name)
+
         # Build kwargs, only including non-None regional settings to allow auto-detection
         kwargs = {
             'email': payload.email,
             'password': payload.password,
             'first_name': payload.first_name,
             'last_name': payload.last_name,
-            'company_name': payload.company_name,
-            'slug': payload.slug,
+            'company_name': company_name,
+            'slug': slug,
         }
 
         # Only pass regional settings if explicitly provided (not None)
