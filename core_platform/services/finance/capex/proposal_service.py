@@ -99,45 +99,61 @@ class CapExProposalService(BaseService):
     ) -> None:
         """Update budget allocation when a proposal is created - increases allocated_amount."""
         try:
-            from sqlalchemy import select, update
-            from core_platform.entities.finance.budget_allocation import BudgetAllocation
-            
-            # Find matching budget allocation
-            query = select(BudgetAllocation).where(
-                BudgetAllocation.account_id == account_id,
-                BudgetAllocation.workspace_id == workspace_id,
-                BudgetAllocation.fiscal_year == fiscal_year,
-                BudgetAllocation.is_active == True
-            )
-            
-            if department_id:
-                query = query.where(BudgetAllocation.department_id == department_id)
-            if aop_project_id:
-                query = query.where(BudgetAllocation.project_id == aop_project_id)
-                
-            result = await session.execute(query)
-            budget_allocation = result.scalar_one_or_none()
-            
-            if budget_allocation:
-                # Update allocated_amount (Budget Requested)
-                budget_allocation.allocated_amount += amount
-                logger.info(
-                    f"Updated budget allocation {budget_allocation.id}: "
-                    f"allocated_amount increased by {amount} (new total: {budget_allocation.allocated_amount})"
+            # Use a savepoint to isolate budget allocation from proposal creation
+            async with session.begin_nested():
+                from sqlalchemy import select, update
+                from core_platform.entities.finance.budget_allocation import BudgetAllocation
+
+                # Convert fiscal_year string to integer if needed
+                fiscal_year_int = None
+                if fiscal_year:
+                    try:
+                        # Handle both "2025" and "2025-2026" formats
+                        fiscal_year_int = int(fiscal_year.split('-')[0])
+                    except (ValueError, IndexError):
+                        fiscal_year_int = int(fiscal_year) if fiscal_year.isdigit() else None
+
+                if not fiscal_year_int:
+                    logger.warning(f"Invalid fiscal year format: {fiscal_year}")
+                    return
+
+                # Find matching budget allocation
+                query = select(BudgetAllocation).where(
+                    BudgetAllocation.account_id == account_id,
+                    BudgetAllocation.workspace_id == workspace_id,
+                    BudgetAllocation.fiscal_year == fiscal_year_int,
+                    BudgetAllocation.is_active == True
                 )
-            else:
-                logger.warning(
-                    f"No matching budget allocation found for proposal creation - "
-                    f"account_id={account_id}, workspace_id={workspace_id}, "
-                    f"department_id={department_id}, fiscal_year={fiscal_year}"
-                )
-                
+
+                if department_id:
+                    query = query.where(BudgetAllocation.department_id == department_id)
+                if aop_project_id:
+                    query = query.where(BudgetAllocation.project_id == aop_project_id)
+
+                result = await session.execute(query)
+                budget_allocation = result.scalar_one_or_none()
+
+                if budget_allocation:
+                    # Update allocated_amount (Budget Requested)
+                    budget_allocation.allocated_amount += amount
+                    logger.info(
+                        f"Updated budget allocation {budget_allocation.id}: "
+                        f"allocated_amount increased by {amount} (new total: {budget_allocation.allocated_amount})"
+                    )
+                else:
+                    logger.debug(
+                        f"No matching budget allocation found for proposal creation - "
+                        f"account_id={account_id}, workspace_id={workspace_id}, "
+                        f"department_id={department_id}, fiscal_year={fiscal_year_int}"
+                    )
+                    # This is not an error - budget allocation might not exist yet
+
         except Exception as e:
             logger.warning(
-                f"Failed to update budget allocation on proposal creation: {e}",
-                exc_info=True
+                f"Budget allocation update skipped for proposal creation: {str(e)}"
             )
-            # Don't fail proposal creation if budget update fails
+            # The savepoint will be rolled back automatically, but proposal creation continues
+            # This is intentional - we want the proposal to succeed even if budget update fails
     
     async def _update_budget_allocation_on_proposal_approval(
         self,
@@ -152,48 +168,64 @@ class CapExProposalService(BaseService):
     ) -> None:
         """Update budget allocation when a proposal is approved - moves from allocated to committed."""
         try:
-            from sqlalchemy import select
-            from core_platform.entities.finance.budget_allocation import BudgetAllocation
-            
-            # Find matching budget allocation
-            query = select(BudgetAllocation).where(
-                BudgetAllocation.account_id == account_id,
-                BudgetAllocation.workspace_id == workspace_id,
-                BudgetAllocation.fiscal_year == fiscal_year,
-                BudgetAllocation.is_active == True
-            )
-            
-            if department_id:
-                query = query.where(BudgetAllocation.department_id == department_id)
-            if aop_project_id:
-                query = query.where(BudgetAllocation.project_id == aop_project_id)
-                
-            result = await session.execute(query)
-            budget_allocation = result.scalar_one_or_none()
-            
-            if budget_allocation:
-                # Move from allocated to committed (Proposal approved)
-                budget_allocation.allocated_amount -= amount  # Reduce allocated (no longer pending)
-                budget_allocation.committed_amount += amount  # Increase committed (approved)
-                logger.info(
-                    f"Updated budget allocation {budget_allocation.id}: "
-                    f"moved {amount} from allocated to committed "
-                    f"(allocated: {budget_allocation.allocated_amount}, "
-                    f"committed: {budget_allocation.committed_amount})"
+            # Use a savepoint to isolate budget allocation from proposal approval
+            async with session.begin_nested():
+                from sqlalchemy import select
+                from core_platform.entities.finance.budget_allocation import BudgetAllocation
+
+                # Convert fiscal_year string to integer if needed
+                fiscal_year_int = None
+                if fiscal_year:
+                    try:
+                        # Handle both "2025" and "2025-2026" formats
+                        fiscal_year_int = int(fiscal_year.split('-')[0])
+                    except (ValueError, IndexError):
+                        fiscal_year_int = int(fiscal_year) if fiscal_year.isdigit() else None
+
+                if not fiscal_year_int:
+                    logger.warning(f"Invalid fiscal year format: {fiscal_year}")
+                    return
+
+                # Find matching budget allocation
+                query = select(BudgetAllocation).where(
+                    BudgetAllocation.account_id == account_id,
+                    BudgetAllocation.workspace_id == workspace_id,
+                    BudgetAllocation.fiscal_year == fiscal_year_int,
+                    BudgetAllocation.is_active == True
                 )
-            else:
-                logger.warning(
-                    f"No matching budget allocation found for proposal approval - "
-                    f"account_id={account_id}, workspace_id={workspace_id}, "
-                    f"department_id={department_id}, fiscal_year={fiscal_year}"
-                )
-                
+
+                if department_id:
+                    query = query.where(BudgetAllocation.department_id == department_id)
+                if aop_project_id:
+                    query = query.where(BudgetAllocation.project_id == aop_project_id)
+
+                result = await session.execute(query)
+                budget_allocation = result.scalar_one_or_none()
+
+                if budget_allocation:
+                    # Move from allocated to committed (Proposal approved)
+                    budget_allocation.allocated_amount -= amount  # Reduce allocated (no longer pending)
+                    budget_allocation.committed_amount += amount  # Increase committed (approved)
+                    logger.info(
+                        f"Updated budget allocation {budget_allocation.id}: "
+                        f"moved {amount} from allocated to committed "
+                        f"(allocated: {budget_allocation.allocated_amount}, "
+                        f"committed: {budget_allocation.committed_amount})"
+                    )
+                else:
+                    logger.debug(
+                        f"No matching budget allocation found for proposal approval - "
+                        f"account_id={account_id}, workspace_id={workspace_id}, "
+                        f"department_id={department_id}, fiscal_year={fiscal_year_int}"
+                    )
+                    # This is not an error - budget allocation might not exist yet
+
         except Exception as e:
             logger.warning(
-                f"Failed to update budget allocation on proposal approval: {e}",
-                exc_info=True
+                f"Budget allocation update skipped for proposal approval: {str(e)}"
             )
-            # Don't fail approval if budget update fails
+            # The savepoint will be rolled back automatically, but proposal approval continues
+            # This is intentional - we want the approval to succeed even if budget update fails
     
     # ========================================
     # Validation Methods
