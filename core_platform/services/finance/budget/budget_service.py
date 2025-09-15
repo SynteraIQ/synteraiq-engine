@@ -376,7 +376,7 @@ class BudgetService:
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         fy_details: Dict,
         department: Optional[str] = None,
         budget_type: Optional[str] = None,
@@ -510,7 +510,7 @@ class BudgetService:
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         budget_type: Optional[str] = None
     ) -> List[Dict[str, Any]]:
         """Get budget breakdown by departments using real budget allocation data."""
@@ -528,7 +528,7 @@ class BudgetService:
         self,
         account_id: UUID,
         workspace_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         department_id: Optional[UUID],
         category: str,
         total_budget: Decimal,
@@ -644,7 +644,7 @@ class BudgetService:
         account_id: UUID,
         workspace_id: UUID,
         department_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         category: str,
         amount: Decimal
     ) -> ServiceResult[Dict[str, Any]]:
@@ -679,7 +679,7 @@ class BudgetService:
         account_id: UUID,
         workspace_id: UUID,
         department_id: UUID,
-        fiscal_year: str,
+        fiscal_year: int,
         category: str,
         amount: Decimal,
         operation: str = "commit"  # commit, spend, uncommit, unspend
@@ -745,7 +745,7 @@ class BudgetService:
     async def _calculate_department_budget(
         self,
         department: Department,
-        fiscal_year: str,
+        fiscal_year: int,
         budget_type: Optional[str] = None,
         include_details: bool = False
     ) -> Dict[str, Any]:
@@ -789,7 +789,7 @@ class BudgetService:
     async def _get_cost_center_breakdown(
         self,
         department_id: UUID,
-        fiscal_year: str
+        fiscal_year: int
     ) -> List[Dict[str, Any]]:
         """Get cost center breakdown for a department."""
 
