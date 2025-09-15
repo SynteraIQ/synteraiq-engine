@@ -30,7 +30,12 @@ class BudgetMapper(BaseDisplayMapper):
         Returns:
             Response dict with display-formatted values
         """
-        currency = data.get("currency", "INR")
+        # Extract currency code from currency object or use as-is if it's a string
+        currency_data = data.get("currency", "INR")
+        if isinstance(currency_data, dict):
+            currency = currency_data.get("code", "INR")
+        else:
+            currency = currency_data
         budget = data.get("budget", {})
         
         # Format all currency values for display
@@ -85,21 +90,41 @@ class BudgetMapper(BaseDisplayMapper):
             data["departments"] = formatted_departments
         
         # Format categories if present
-        categories = data.get("categories", [])
+        categories = data.get("categories", {})
         if categories:
-            formatted_categories = []
-            for cat in categories:
-                formatted_cat = {
-                    **cat,
-                    "budget_display": cls.format_currency(
-                        cat.get("budget", 0), currency
-                    ),
-                    "spent_display": cls.format_currency(
-                        cat.get("spent", 0), currency
-                    )
-                }
-                formatted_categories.append(formatted_cat)
-            data["categories"] = formatted_categories
+            # Check if categories is a dictionary (new format) or list (old format)
+            if isinstance(categories, dict):
+                # New format: categories is a dict with "allocated" and "available" keys
+                formatted_categories = {}
+                for key, cat_data in categories.items():
+                    if isinstance(cat_data, dict):
+                        formatted_categories[key] = {
+                            **cat_data,
+                            "amount_display": cls.format_currency(
+                                cat_data.get("amount", 0), currency
+                            )
+                        }
+                    else:
+                        formatted_categories[key] = cat_data
+                data["categories"] = formatted_categories
+            elif isinstance(categories, list):
+                # Old format: categories is a list
+                formatted_categories = []
+                for cat in categories:
+                    if isinstance(cat, dict):
+                        formatted_cat = {
+                            **cat,
+                            "budget_display": cls.format_currency(
+                                cat.get("budget", 0), currency
+                            ),
+                            "spent_display": cls.format_currency(
+                                cat.get("spent", 0), currency
+                            )
+                        }
+                        formatted_categories.append(formatted_cat)
+                    else:
+                        formatted_categories.append(cat)
+                data["categories"] = formatted_categories
         
         return {
             **data,

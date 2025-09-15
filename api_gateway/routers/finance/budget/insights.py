@@ -49,9 +49,21 @@ async def get_budget_summary_insights(
         from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
         fiscal_service = FiscalYearService(session)
 
-        if not fiscal_year:
-            fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
-            logger.debug(f"Using current fiscal year: {fiscal_year}")
+        # Convert fiscal_year string to integer
+        fiscal_year_int = None
+        if fiscal_year:
+            try:
+                fiscal_year_int = int(fiscal_year.split('-')[0])
+            except (ValueError, IndexError):
+                return handler.error_response(
+                    message="Invalid fiscal year format",
+                    status_code=400
+                )
+        else:
+            # Get current fiscal year as integer
+            fiscal_year_str = await fiscal_service.get_current_fiscal_year(current_user.account_id)
+            fiscal_year_int = int(fiscal_year_str.split('-')[0]) if fiscal_year_str else None
+            logger.debug(f"Using current fiscal year: {fiscal_year_int}")
 
         # Get budget allocations summary
         allocation_query = select(
@@ -62,7 +74,7 @@ async def get_budget_summary_insights(
         ).where(
             BudgetAllocation.account_id == current_user.account_id,
             BudgetAllocation.workspace_id == (workspace_id or current_user.workspace_id),
-            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.fiscal_year == fiscal_year_int,
             BudgetAllocation.is_active == True
         )
 

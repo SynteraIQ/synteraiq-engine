@@ -210,10 +210,20 @@ async def list_budget_allocations(
     """
     handler = ServiceHandler(session, current_user)
     budget_service = BudgetService(session)
-    
+
+    # Convert fiscal_year string to integer
+    fiscal_year_int = None
+    try:
+        fiscal_year_int = int(fiscal_year.split('-')[0])
+    except (ValueError, IndexError):
+        return handler.error_response(
+            message="Invalid fiscal year format",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+
     # Get allocations using the repository directly
     from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-    
+
     repo = BudgetAllocationRepository(session)
     # Ensure we have a workspace_id
     effective_workspace_id = workspace_id or current_user.workspace_id
@@ -222,11 +232,11 @@ async def list_budget_allocations(
             message="Workspace ID is required",
             status_code=status.HTTP_400_BAD_REQUEST
         )
-    
+
     allocations = await repo.get_by_fiscal_year(
         account_id=current_user.account_id,
         workspace_id=effective_workspace_id,
-        fiscal_year=fiscal_year,
+        fiscal_year=fiscal_year_int,
         department_id=department_id,
         budget_type=budget_type
     )
