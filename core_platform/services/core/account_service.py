@@ -176,7 +176,7 @@ class AccountService(BaseService):
         else:
             import secrets
             base_slug = f"personal-{secrets.token_hex(3)}"
-            account_type = "INDIVIDUAL"
+            account_type = "individual"  # Fixed: lowercase for enum
             account_name = "Personal"
 
         try:
@@ -257,53 +257,61 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
-            # Create default workspace for the account
-            logger.info(f"Creating default workspace for account {account.slug}")
+            # Get or create default workspace for the account
             from core_platform.services.core.workspace_service import WorkspaceService
-            from core_platform.entities.core.memberships import WorkspaceMembership
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
 
             workspace_service = WorkspaceService(self.session)
+            workspace_repo = WorkspaceRepository(self.session)
+            membership_repo = WorkspaceMembershipRepository(self.session)
 
-            # Generate a unique workspace slug - use account slug prefix or "default"
-            # Generate unique workspace slug with random suffix to avoid conflicts
-            import uuid
-            random_suffix = str(uuid.uuid4())[:8]
-            workspace_slug = f"{account.slug}-ws-{random_suffix}"
+            workspace_slug = "default"
 
-            default_workspace = await workspace_service.create_workspace(
-                account_id=account.id,
-                name="Main Workspace",
-                slug=workspace_slug,
-                description="Primary workspace for your organization",
-                is_default=True,
-                settings={
-                    "features": {
-                        "capex": True,
-                        "budget": True,
-                        "workflow": True
-                    },
-                    "iq_modules": {
-                        "InsightsIQ": True,
-                        "AssistIQ": True,
-                        "PredictIQ": False,
-                        "AutomateIQ": False
+            # Check if default workspace already exists for this account (using repository)
+            default_workspace = await workspace_repo.get_by_slug(workspace_slug, account.id)
+
+            if default_workspace:
+                logger.info(f"Default workspace already exists for account {account.slug}: ID={default_workspace.id}")
+            else:
+                logger.info(f"Creating default workspace for account {account.slug}")
+                default_workspace = await workspace_service.create_workspace(
+                    account_id=account.id,
+                    name="Main Workspace",
+                    slug=workspace_slug,
+                    description="Primary workspace for your organization",
+                    is_default=True,
+                    settings={
+                        "features": {
+                            "capex": True,
+                            "budget": True,
+                            "workflow": True
+                        },
+                        "iq_modules": {
+                            "InsightsIQ": True,
+                            "AssistIQ": True,
+                            "PredictIQ": False,
+                            "AutomateIQ": False
+                        }
                     }
-                }
-            )
-            logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
+                )
+                logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
 
-            # Add user to the default workspace
-            workspace_membership = WorkspaceMembership(
-                workspace_id=default_workspace.id,
-                user_id=user.id,
-                status="active",
-                attributes={"role": "admin" if is_admin else "member"},
-                created_by=user.id,
-                updated_by=user.id
-            )
-            self.session.add(workspace_membership)
-            await self.session.flush()
-            logger.info(f"✅ User added to default workspace with role: {'admin' if is_admin else 'member'}")
+            # Check if user is already a member of the workspace (using repository)
+            is_member = await membership_repo.exists(default_workspace.id, user.id)
+
+            if not is_member:
+                # Add user to the default workspace (using repository)
+                await membership_repo.add(
+                    workspace_id=default_workspace.id,
+                    user_id=user.id,
+                    status="active",
+                    meta={"role": "admin" if is_admin else "member"},
+                    created_by=user.id
+                )
+                logger.info(f"✅ User added to default workspace with role: {'admin' if is_admin else 'member'}")
+            else:
+                logger.info(f"User already a member of default workspace")
 
 
             await self.session.commit()
@@ -625,18 +633,59 @@ class AccountService(BaseService):
             user = await user_service.get_user_by_id(user_id)
             user_email = user.email if user else ""
 
+            # Get user's workspace for token (if they have one)
+            workspace_id = None
+            workspace_slug = None
+            try:
+                from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+                from core_platform.repositories.core.workspace import WorkspaceRepository
+
+                membership_repo = WorkspaceMembershipRepository(self.session)
+                workspace_repo = WorkspaceRepository(self.session)
+
+                # Get user's workspace memberships
+                memberships = await membership_repo.list_workspaces_for_user(user_id)
+
+                # Find the first workspace that belongs to this account
+                for membership in memberships:
+                    workspace = await workspace_repo.get_by_id(membership.workspace_id)
+                    if workspace and workspace.account_id == setup_account_id:
+                        workspace_id = workspace.id
+                        workspace_slug = workspace.slug
+                        logger.info(f"Found workspace for setup token: {workspace_id} ({workspace_slug})")
+                        break
+
+                if not workspace_id:
+                    # If no workspace found, try to get the default workspace for the account
+                    default_workspace = await workspace_repo.get_by_slug("default", setup_account_id)
+                    if default_workspace:
+                        workspace_id = default_workspace.id
+                        workspace_slug = default_workspace.slug
+                        logger.info(f"Using default workspace for setup token: {workspace_id} ({workspace_slug})")
+                    else:
+                        logger.info(f"No workspace found for user {user_id} in account {setup_account_id}")
+            except Exception as e:
+                logger.warning(f"Could not get workspace for token: {e}")
+
             # Create new token with updated account info and permissions
             token_service = TokenService()
+            token_claims = {
+                "email": user_email,
+                "account_id": str(setup_account_id),
+                "account_slug": setup_account_slug,
+                "account_status": setup_account_status,
+                "roles": user_roles,
+                "permissions": user_permissions[:20] if user_permissions else []  # Limit to first 20 for token size
+            }
+
+            # Include workspace info if available
+            if workspace_id:
+                token_claims["workspace_id"] = str(workspace_id)
+                token_claims["workspace_slug"] = workspace_slug
+
             access_token = token_service.create_token(
                 user_id=str(user_id),
-                claims={
-                    "email": user_email,
-                    "account_id": str(setup_account_id),
-                    "account_slug": setup_account_slug,
-                    "account_status": setup_account_status,
-                    "roles": user_roles,
-                    "permissions": user_permissions[:20] if user_permissions else []  # Limit to first 20 for token size
-                },
+                claims=token_claims,
             )
 
             # Re-fetch account after commit to avoid lazy loading issues

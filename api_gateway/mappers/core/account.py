@@ -363,7 +363,7 @@ class AccountMapper:
         
         # Add tokens if provided
         if tokens and tokens.get("access_token"):
-            out["tokens"] = {"access": tokens["access_token"]}
+            out["tokens"] = {"access_token": tokens["access_token"]}
         elif tokens:
             out["tokens"] = tokens
             
