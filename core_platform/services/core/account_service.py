@@ -934,3 +934,61 @@ class AccountService(BaseService):
             logger.error(f"Error updating account {account_id}: {e}", exc_info=True)
             await self.session.rollback()
             return None
+
+    # ========================================================================
+    # COMPLETE SIGNUP - Combined signup and setup in one operation
+    # ========================================================================
+    async def create_account_complete(
+        self,
+        *,
+        email: str,
+        password: str,
+        company_name: str,
+        slug: str,
+        first_name: Optional[str] = None,
+        last_name: Optional[str] = None,
+        country: Optional[str] = None,
+        currency: Optional[str] = None,
+        timezone: Optional[str] = None,
+        language: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Complete signup and setup in one operation.
+        Creates account, user, workspace, assigns roles, and activates account.
+
+        Returns fully activated account with access token.
+        """
+        logger.info(f"=== STARTING COMPLETE SIGNUP for {email} ===")
+        logger.info(f"Company: {company_name}, Slug: {slug}")
+
+        try:
+            # Step 1: Create minimal account first (status=SETUP_REQUIRED)
+            minimal_result = await self.create_account_minimal(
+                email=email,
+                password=password,
+                first_name=first_name,
+                last_name=last_name,
+                country=country,
+                currency=currency,
+                timezone=timezone,
+                language=language
+            )
+
+            # Step 2: Complete the setup using the created account
+            account_id = minimal_result["account"].id
+            user_id = minimal_result["user"].id
+
+            setup_result = await self.complete_account_setup(
+                account_id=account_id,
+                user_id=user_id,
+                company_name=company_name,
+                slug=slug
+            )
+
+            # Return the setup result which includes the fully activated account
+            return setup_result
+
+        except Exception as e:
+            logger.error(f"Complete signup failed for {email}: {e}", exc_info=True)
+            await self.session.rollback()
+            raise

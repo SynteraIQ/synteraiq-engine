@@ -271,15 +271,20 @@ class AccountSignupResponse(BaseModel):
 # ==================== Signup Contracts ====================
 
 class SignupRequest(BaseRequest):
+    # User details
     email: str = Field(..., description="Admin email")
     password: str = Field(..., min_length=8)
     first_name: Optional[str] = None
     last_name: Optional[str] = None
-    
+
+    # Company details (required for complete signup)
+    company_name: str = Field(..., min_length=2, max_length=100, description="Company name", example="Acme Corp")
+    slug: str = Field(..., min_length=2, max_length=100, pattern="^[a-z0-9-]+$", description="URL slug (lowercase letters, numbers, hyphens only)", example="acme-corp")
+
     # Regional settings (optional - auto-detected from email domain)
     # .in domains -> India defaults, others -> USA defaults
     country: Optional[str] = Field(None, description="Country code (ISO 3166-1 alpha-3). Auto-detected: .in->IND, others->USA", example="USA")
-    currency: Optional[str] = Field(None, description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD", example="USD") 
+    currency: Optional[str] = Field(None, description="Currency code (ISO 4217). Auto-detected: .in->INR, others->USD", example="USD")
     timezone: Optional[str] = Field(None, description="Timezone. Auto-detected: .in->Asia/Kolkata, others->America/New_York", example="America/New_York")
     language: Optional[str] = Field(None, description="Language code. Auto-detected: .in->en-IN, others->en-US", example="en-US")
 

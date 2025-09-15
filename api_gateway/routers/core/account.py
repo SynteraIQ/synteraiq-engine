@@ -33,12 +33,12 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 
 # ============================================================================
-# PUBLIC SIGNUP (email + password, no workspace)
+# PUBLIC COMPLETE SIGNUP (email + password + company)
 # ============================================================================
 @router.post(
     "/public/signup",
-    summary="Signup (email + password)",
-    description="Create account (SETUP_REQUIRED) and admin user. No workspace yet. Returns access token."
+    summary="Complete Signup (email + password + company)",
+    description="Create account, admin user, and complete setup in one step. Returns access token for fully activated account."
 )
 async def public_signup(
     payload: SignupRequest = Body(...),
@@ -55,8 +55,10 @@ async def public_signup(
             'password': payload.password,
             'first_name': payload.first_name,
             'last_name': payload.last_name,
+            'company_name': payload.company_name,
+            'slug': payload.slug,
         }
-        
+
         # Only pass regional settings if explicitly provided (not None)
         # This allows auto-detection to work for None values
         if payload.country is not None:
@@ -67,15 +69,15 @@ async def public_signup(
             kwargs['timezone'] = payload.timezone
         if payload.language is not None:
             kwargs['language'] = payload.language
-            
-        result = await service.create_account_minimal(**kwargs)
-        data = AccountMapper.to_signup_min_response(result)
+
+        result = await service.create_account_complete(**kwargs)
+        data = AccountMapper.to_setup_response(result)
 
         # Return success response directly
         return {
             "success": True,
             "data": data,
-            "message": "Signup successful. Setup required."
+            "message": "Signup completed successfully. Account is ready to use."
         }
     except Exception as e:
         # Handle errors
@@ -84,12 +86,13 @@ async def public_signup(
 
 
 # ============================================================================
-# SETUP ENDPOINT (Authenticated)
+# SETUP ENDPOINT (Authenticated) - DEPRECATED
 # ============================================================================
 @router.post(
     "/setup",
-    summary="Complete account setup",
-    description="Update account information and activate account"
+    summary="Complete account setup (DEPRECATED)",
+    description="⚠️ DEPRECATED: Use /public/signup with company details instead. This endpoint is kept for backward compatibility.",
+    deprecated=True
 )
 async def complete_setup(
     payload: SetupRequest = Body(...),
