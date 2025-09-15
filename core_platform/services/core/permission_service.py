@@ -26,17 +26,17 @@ logger = get_logger(__name__)
 class PermissionService(BaseService):
     """
     Service for permission checking and resolution.
-    
+
     Responsibilities:
     - Check if user has specific permissions
     - Resolve permission wildcards
     - Cache permission checks
     - Get user's effective permissions
     """
-    
+
     # Cache TTL in seconds
     CACHE_TTL = 300  # 5 minutes
-    
+
     # Critical permissions that require extra validation
     CRITICAL_PERMISSIONS = [
         "system.*",
@@ -46,18 +46,18 @@ class PermissionService(BaseService):
         "user.delete",
         "role.delete"
     ]
-    
+
     def __init__(self, session: AsyncSession):
         """Initialize permission service."""
         super().__init__(session)
         self._cache: Dict[str, tuple[bool, datetime]] = {}
-    
+
     def get_service_name(self) -> str:
         """Get service name for logging."""
         return "PermissionService"
-    
+
     # ---------- Core Permission Checking ----------
-    
+
     # Removed log_timing decorator
     async def check_permission(
         self,
@@ -69,14 +69,14 @@ class PermissionService(BaseService):
     ) -> ServiceResult[bool]:
         """
         Check if user has a specific permission.
-        
+
         Args:
             user_id: User to check
             permission_key: Permission key to check
             account_id: Account context
             workspace_id: Workspace context
             use_cache: Whether to use cache
-            
+
         Returns:
             ServiceResult with boolean indicating if user has permission
         """
@@ -91,19 +91,19 @@ class PermissionService(BaseService):
                         data=cached,
                         metadata={"cached": True, "permission": permission_key}
                     )
-            
+
             # Get user's permissions
             user_permissions = await self._get_user_permission_keys(
                 user_id, account_id, workspace_id
             )
-            
+
             # Check for exact match or wildcard match
             has_permission = self._match_permission(permission_key, user_permissions)
-            
+
             # Cache the result
             if use_cache:
                 self._cache_result(cache_key, has_permission)
-            
+
             # Log critical permission checks
             if self._is_critical_permission(permission_key):
                 logger.warning(
@@ -115,7 +115,7 @@ class PermissionService(BaseService):
                         "context": f"account:{account_id}, workspace:{workspace_id}"
                     }
                 )
-            
+
             return ServiceResult.success_result(
                 message=f"Permission {'granted' if has_permission else 'denied'}",
                 data=has_permission,
@@ -125,7 +125,7 @@ class PermissionService(BaseService):
                     "granted": has_permission
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error checking permission: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -133,7 +133,7 @@ class PermissionService(BaseService):
                 errors=[str(e)],
                 metadata={"permission": permission_key}
             )
-    
+
     async def check_permissions_batch(
         self,
         user_id: UUID,
@@ -143,13 +143,13 @@ class PermissionService(BaseService):
     ) -> ServiceResult[Dict[str, bool]]:
         """
         Check multiple permissions in batch.
-        
+
         Args:
             user_id: User to check
             permission_keys: List of permissions to check
             account_id: Account context
             workspace_id: Workspace context
-            
+
         Returns:
             ServiceResult with dict of permission -> has_permission
         """
@@ -158,14 +158,14 @@ class PermissionService(BaseService):
             user_permissions = await self._get_user_permission_keys(
                 user_id, account_id, workspace_id
             )
-            
+
             # Check each permission
             results = {}
             for permission_key in permission_keys:
                 results[permission_key] = self._match_permission(
                     permission_key, user_permissions
                 )
-            
+
             return ServiceResult.success_result(
                 message=f"Checked {len(permission_keys)} permissions",
                 data=results,
@@ -175,14 +175,14 @@ class PermissionService(BaseService):
                     "granted_count": sum(1 for v in results.values() if v)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error checking permissions batch: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to check permissions",
                 errors=[str(e)]
             )
-    
+
     async def get_user_permissions(
         self,
         user_id: UUID,
@@ -191,12 +191,12 @@ class PermissionService(BaseService):
     ) -> ServiceResult[List[str]]:
         """
         Get all effective permissions for a user.
-        
+
         Args:
             user_id: User ID
             account_id: Account context
             workspace_id: Workspace context
-            
+
         Returns:
             ServiceResult with list of permission keys
         """
@@ -204,7 +204,7 @@ class PermissionService(BaseService):
             permissions = await self._get_user_permission_keys(
                 user_id, account_id, workspace_id
             )
-            
+
             return ServiceResult.success_result(
                 message=f"Retrieved {len(permissions)} permissions",
                 data=list(permissions),
@@ -213,16 +213,16 @@ class PermissionService(BaseService):
                     "permission_count": len(permissions)
                 }
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting user permissions: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to get user permissions",
                 errors=[str(e)]
             )
-    
+
     # ---------- Permission Resolution ----------
-    
+
     async def _get_user_permission_keys(
         self,
         user_id: UUID,
@@ -231,27 +231,27 @@ class PermissionService(BaseService):
     ) -> Set[str]:
         """
         Get all permission keys for a user.
-        
+
         Args:
             user_id: User ID
             account_id: Account context
             workspace_id: Workspace context
-            
+
         Returns:
             Set of permission keys
         """
         user_role_repo = UserRoleRepository(self.session)
-        
+
         # Get permissions from user's roles
         permissions = await user_role_repo.get_user_permissions(
             user_id=user_id,
             account_id=account_id,
             workspace_id=workspace_id
         )
-        
+
         # Extract permission keys
         permission_keys = {p.key for p in permissions}
-        
+
         # Add wildcard expansions
         expanded_keys = set()
         for key in permission_keys:
@@ -262,9 +262,9 @@ class PermissionService(BaseService):
                 wildcard = '.'.join(parts[:i]) + '.*' if i > 0 else '*'
                 if wildcard in permission_keys:
                     expanded_keys.add(key)
-        
+
         return permission_keys
-    
+
     def _match_permission(
         self,
         requested: str,
@@ -272,55 +272,55 @@ class PermissionService(BaseService):
     ) -> bool:
         """
         Check if requested permission matches available permissions.
-        
+
         Handles wildcards:
         - "*" matches everything
         - "resource.*" matches "resource.read", "resource.write", etc.
-        
+
         Args:
             requested: Requested permission
             available: Available permissions
-            
+
         Returns:
             True if permission matches
         """
         # Direct match
         if requested in available:
             return True
-        
+
         # Check wildcards in available permissions
         for perm in available:
             if '*' in perm:
                 # Use fnmatch for wildcard matching
                 if fnmatch.fnmatch(requested, perm):
                     return True
-                
+
                 # Also check hierarchical wildcards
                 if perm.endswith('.*'):
                     prefix = perm[:-2]
                     if requested.startswith(prefix + '.'):
                         return True
-            
+
             # Check if available permission is more specific than requested
             # e.g., has "proposal.admin" when checking "proposal.read"
             if perm.endswith('.admin'):
                 resource = perm[:-6]  # Remove ".admin"
                 if requested.startswith(resource + '.'):
                     return True
-        
+
         # Global admin check
         if 'system.admin' in available or '*.admin' in available:
             return True
-        
+
         return False
-    
+
     def _is_critical_permission(self, permission_key: str) -> bool:
         """
         Check if permission is critical and needs extra logging.
-        
+
         Args:
             permission_key: Permission to check
-            
+
         Returns:
             True if critical permission
         """
@@ -328,16 +328,16 @@ class PermissionService(BaseService):
             if fnmatch.fnmatch(permission_key, critical):
                 return True
         return False
-    
+
     # ---------- Caching ----------
-    
+
     def _get_cached_result(self, cache_key: str) -> Optional[bool]:
         """
         Get cached permission result.
-        
+
         Args:
             cache_key: Cache key
-            
+
         Returns:
             Cached result or None
         """
@@ -349,21 +349,21 @@ class PermissionService(BaseService):
                 # Remove expired entry
                 del self._cache[cache_key]
         return None
-    
+
     def _cache_result(self, cache_key: str, result: bool):
         """
         Cache permission result.
-        
+
         Args:
             cache_key: Cache key
             result: Result to cache
         """
         self._cache[cache_key] = (result, datetime.utcnow())
-        
+
         # Clean old entries if cache is too large
         if len(self._cache) > 1000:
             self._clean_cache()
-    
+
     def _clean_cache(self):
         """Remove expired cache entries."""
         now = datetime.utcnow()
@@ -373,11 +373,11 @@ class PermissionService(BaseService):
         ]
         for key in expired:
             del self._cache[key]
-    
+
     def clear_cache(self, user_id: Optional[UUID] = None):
         """
         Clear permission cache.
-        
+
         Args:
             user_id: Clear only for specific user, or all if None
         """
@@ -393,19 +393,19 @@ class PermissionService(BaseService):
         else:
             # Clear all
             self._cache.clear()
-    
+
     # ---------- Validation ----------
-    
+
     async def validate_permission_key(
         self,
         permission_key: str
     ) -> ServiceResult[bool]:
         """
         Validate if permission key exists and is valid.
-        
+
         Args:
             permission_key: Permission key to validate
-            
+
         Returns:
             ServiceResult with validation status
         """
@@ -416,7 +416,7 @@ class PermissionService(BaseService):
                     message="Invalid permission key format",
                     errors=["Permission key must be a non-empty string"]
                 )
-            
+
             # Check structure (resource.action)
             parts = permission_key.split('.')
             if len(parts) < 2 and permission_key != '*':
@@ -424,25 +424,25 @@ class PermissionService(BaseService):
                     message="Invalid permission key structure",
                     errors=["Permission key should be in format: resource.action"]
                 )
-            
+
             # Check if exists in database (excluding wildcards)
             if '*' not in permission_key:
                 perm_repo = PermissionRepository(self.session)
                 exists = await perm_repo.get_by_key(permission_key)
-                
+
                 if not exists:
                     return ServiceResult.warning_result(
                         message="Permission key not found in system",
                         data=False,
                         warnings=[f"Permission '{permission_key}' is not defined"]
                     )
-            
+
             return ServiceResult.success_result(
                 message="Permission key is valid",
                 data=True,
                 metadata={"permission_key": permission_key}
             )
-            
+
         except Exception as e:
             logger.error(f"Error validating permission key: {e}", exc_info=True)
             return ServiceResult.error_result(
@@ -451,7 +451,7 @@ class PermissionService(BaseService):
             )
 
     # ---------- CRUD Operations ----------
-    
+
     async def create_permission(
         self,
         key: str,
@@ -463,14 +463,14 @@ class PermissionService(BaseService):
     ) -> ServiceResult[Permission]:
         """
         Create a new permission.
-        
+
         Args:
             key: Permission key (e.g., "proposal.approve")
             description: Human-readable description
             category: Permission category (system/platform/domain/custom)
             is_system: Whether this is a system permission
             created_by: User creating the permission
-            
+
         Returns:
             ServiceResult with created permission
         """
@@ -481,13 +481,13 @@ class PermissionService(BaseService):
                 # Only fail if it's an invalid format, not just missing
                 if validation_result.errors:
                     return validation_result
-            
+
             # Check for duplicates
             perm_repo = PermissionRepository(self.session)
-            existing = await perm_repo.get_by_key(key)
+            existing = await perm_repo.get_by_key(key, account_id)
             if existing:
-                raise DuplicateResourceException(f"Permission '{key}' already exists")
-            
+                raise DuplicateResourceException(f"Permission '{key}' in account {account_id} already exists")
+
             # Create permission (only with fields that exist in the entity)
             permission = Permission(
                 key=key,
@@ -495,22 +495,22 @@ class PermissionService(BaseService):
                 account_id=account_id,
                 created_by=created_by
             )
-            
+
             self.session.add(permission)
             await self.session.commit()
             await self.session.refresh(permission)
-            
+
             # Clear cache for all users
             self.clear_cache()
-            
+
             logger.info(f"Created permission: {key}")
-            
+
             return ServiceResult.success_result(
                 message=f"Permission '{key}' created successfully",
                 data=permission,
                 metadata={"permission_id": str(permission.id)}
             )
-            
+
         except DuplicateResourceException as e:
             return ServiceResult.error_result(
                 message=str(e),
@@ -524,7 +524,7 @@ class PermissionService(BaseService):
                 message="Failed to create permission",
                 errors=[str(e)]
             )
-    
+
     async def update_permission(
         self,
         permission_id: UUID,
@@ -533,22 +533,22 @@ class PermissionService(BaseService):
     ) -> ServiceResult[Permission]:
         """
         Update an existing permission.
-        
+
         Args:
             permission_id: Permission ID to update
             data: Fields to update
             updated_by: User updating the permission
-            
+
         Returns:
             ServiceResult with updated permission
         """
         try:
             perm_repo = PermissionRepository(self.session)
             permission = await perm_repo.get_by_id(permission_id)
-            
+
             if not permission:
                 raise ResourceNotFoundException(f"Permission {permission_id} not found")
-            
+
             # Don't allow updating system permissions
             if permission.is_system_permission:
                 return ServiceResult.error_result(
@@ -556,30 +556,30 @@ class PermissionService(BaseService):
                     errors=["PERMISSION_IMMUTABLE"],
                     metadata={"permission_id": str(permission_id)}
                 )
-            
+
             # Update allowed fields
             allowed_fields = ['description', 'category']
             for field in allowed_fields:
                 if field in data:
                     setattr(permission, field, data[field])
-            
+
             if updated_by:
                 permission.updated_by = updated_by
-            
+
             await self.session.commit()
             await self.session.refresh(permission)
-            
+
             # Clear cache for all users
             self.clear_cache()
-            
+
             logger.info(f"Updated permission: {permission.key}")
-            
+
             return ServiceResult.success_result(
                 message=f"Permission updated successfully",
                 data=permission,
                 metadata={"permission_id": str(permission_id)}
             )
-            
+
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
                 message=str(e),
@@ -593,27 +593,27 @@ class PermissionService(BaseService):
                 message="Failed to update permission",
                 errors=[str(e)]
             )
-    
+
     async def delete_permission(
         self,
         permission_id: UUID
     ) -> ServiceResult[bool]:
         """
         Delete a permission.
-        
+
         Args:
             permission_id: Permission ID to delete
-            
+
         Returns:
             ServiceResult with success status
         """
         try:
             perm_repo = PermissionRepository(self.session)
             permission = await perm_repo.get_by_id(permission_id)
-            
+
             if not permission:
                 raise ResourceNotFoundException(f"Permission {permission_id} not found")
-            
+
             # Don't allow deleting system permissions
             if permission.is_system_permission:
                 return ServiceResult.error_result(
@@ -621,25 +621,25 @@ class PermissionService(BaseService):
                     errors=["PERMISSION_IMMUTABLE"],
                     metadata={"permission_id": str(permission_id)}
                 )
-            
+
             # Check if permission is in use by any roles
             # This would require checking role_permissions table
             # For now, we'll proceed with deletion
-            
+
             await self.session.delete(permission)
             await self.session.commit()
-            
+
             # Clear cache for all users
             self.clear_cache()
-            
+
             logger.info(f"Deleted permission: {permission.key}")
-            
+
             return ServiceResult.success_result(
                 message=f"Permission deleted successfully",
                 data=True,
                 metadata={"permission_id": str(permission_id)}
             )
-            
+
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
                 message=str(e),
@@ -653,7 +653,7 @@ class PermissionService(BaseService):
                 message="Failed to delete permission",
                 errors=[str(e)]
             )
-    
+
     async def list_permissions(
         self,
         filters: Optional[Dict[str, Any]] = None,
@@ -662,53 +662,53 @@ class PermissionService(BaseService):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List permissions with optional filtering.
-        
+
         Args:
             filters: Optional filters (category, is_system, search)
             page: Page number
             page_size: Items per page
-            
+
         Returns:
             ServiceResult with paginated permissions
         """
         try:
             perm_repo = PermissionRepository(self.session)
             filters = filters or {}
-            
+
             # Build query
             stmt = select(Permission)
-            
+
             # Apply filters
             if 'category' in filters:
                 stmt = stmt.where(Permission.category == filters['category'])
-            
+
             if 'is_system' in filters:
                 stmt = stmt.where(Permission.is_system_permission == filters['is_system'])
-            
+
             if 'search' in filters and filters['search']:
                 search_term = f"%{filters['search']}%"
                 stmt = stmt.where(
                     (Permission.key.ilike(search_term)) |
                     (Permission.description.ilike(search_term))
                 )
-            
+
             # Order by category and key
             stmt = stmt.order_by(Permission.category, Permission.key)
-            
+
             # Execute count query
             count_result = await self.session.execute(
                 select(func.count()).select_from(stmt.subquery())
             )
             total = count_result.scalar()
-            
+
             # Apply pagination
             offset = (page - 1) * page_size
             stmt = stmt.offset(offset).limit(page_size)
-            
+
             # Execute query
             result = await self.session.execute(stmt)
             permissions = result.scalars().all()
-            
+
             # Format response
             permissions_data = []
             for perm in permissions:
@@ -720,7 +720,7 @@ class PermissionService(BaseService):
                     "is_system": perm.is_system_permission,
                     "created_at": perm.created_at.isoformat() if perm.created_at else None
                 })
-            
+
             return ServiceResult.success_result(
                 message=f"Retrieved {len(permissions_data)} permissions",
                 data={
@@ -732,59 +732,59 @@ class PermissionService(BaseService):
                 },
                 metadata={"filters": filters}
             )
-            
+
         except Exception as e:
             logger.error(f"Error listing permissions: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to list permissions",
                 errors=[str(e)]
             )
-    
+
     async def get_permission_by_key(
         self,
         key: str
     ) -> ServiceResult[Optional[Permission]]:
         """
         Get permission by key.
-        
+
         Args:
             key: Permission key
-            
+
         Returns:
             ServiceResult with permission or None
         """
         try:
             perm_repo = PermissionRepository(self.session)
             permission = await perm_repo.get_by_key(key)
-            
+
             if not permission:
                 return ServiceResult.warning_result(
                     message=f"Permission '{key}' not found",
                     data=None,
                     warnings=[f"Permission key '{key}' does not exist"]
                 )
-            
+
             return ServiceResult.success_result(
                 message="Permission retrieved successfully",
                 data=permission,
                 metadata={"key": key}
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting permission by key: {e}", exc_info=True)
             return ServiceResult.error_result(
                 message="Failed to get permission",
                 errors=[str(e)]
             )
-    
+
     async def get_user_permissions_data(self, user_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
         """
         Get user permissions using clean architecture patterns.
-        
+
         Args:
             user_id: User UUID
             filters: Optional filters (account_id, workspace_id, include_inherited)
-            
+
         Returns:
             ServiceResult with user permissions data
         """
@@ -796,7 +796,7 @@ class PermissionService(BaseService):
                 'operation': 'get_user_permissions'
             }
         )
-        
+
         try:
             filters = filters or {}
             permissions = await self.get_user_permissions(
@@ -805,7 +805,7 @@ class PermissionService(BaseService):
                 workspace_id=filters.get('workspace_id'),
                 include_inherited=filters.get('include_inherited', True)
             )
-            
+
             permissions_data = []
             for perm in permissions:
                 permissions_data.append({
@@ -813,7 +813,7 @@ class PermissionService(BaseService):
                     "key": perm.key,
                     "description": perm.description
                 })
-            
+
             return ServiceResult.success_result(
                 message="User permissions retrieved successfully",
                 data={
@@ -822,7 +822,7 @@ class PermissionService(BaseService):
                 },
                 metadata={"user_id": str(user_id)}
             )
-            
+
         except Exception as e:
             logger.error(f"Error getting user permissions: {e}", exc_info=True)
             return ServiceResult.error_result(
