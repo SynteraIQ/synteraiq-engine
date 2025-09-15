@@ -61,7 +61,8 @@ class WorkspaceService(BaseService):
         slug: Optional[str] = None,
         description: Optional[str] = None,
         is_default: bool = False,
-        settings: Optional[Dict[str, Any]] = None
+        settings: Optional[Dict[str, Any]] = None,
+        created_by: Optional[UUID] = None
     ) -> Workspace:
         """
         Create a new workspace with settings and IQ modules.
@@ -129,7 +130,8 @@ class WorkspaceService(BaseService):
                 slug=slug,
                 description=description,
                 is_default=is_default,
-                metadata=metadata
+                metadata=metadata,
+                created_by=created_by  # Set the creator
             )
             
             workspace = await workspace_repo.create_entity(workspace)
