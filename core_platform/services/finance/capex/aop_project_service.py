@@ -221,7 +221,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                                 BudgetAllocation.fiscal_year == fiscal_year,
                                 BudgetAllocation.department_id == project.department_id,
                                 BudgetAllocation.category == (project.category or "General"),
-                                BudgetAllocation.budget_type == (project.type or "capex")
+                                BudgetAllocation.budget_type == ("capex" if not project.type or project.type.upper() in ["CAPEX", "GROWTH"] else project.type.lower())
                             )
                         )
                         result = await self.session.execute(stmt)
@@ -244,7 +244,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                                 fiscal_year=fiscal_year,
                                 department_id=project.department_id,
                                 project_id=project.id,  # Link to the project
-                                budget_type=project.type or "capex",  # Use project type
+                                budget_type="capex" if not project.type or project.type.upper() in ["CAPEX", "GROWTH"] else project.type.lower(),  # Normalize to capex/opex
                                 category=project.category or "General",
                                 total_budget=total_project_budget,
                                 currency="INR",  # Default currency
