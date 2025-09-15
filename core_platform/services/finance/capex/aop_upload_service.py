@@ -1067,7 +1067,7 @@ class ImprovedAOPUploadService(BaseService):
         final_data['name'] = extracted_data.get('project_name', '')
         final_data['department'] = extracted_data.get('department', '')
         final_data['total_budget'] = extracted_data.get('cost', Decimal('0'))
-        final_data['type'] = extracted_data.get('type', 'GROWTH')
+        final_data['type'] = extracted_data.get('type', 'capex')
         final_data['nature'] = extracted_data.get('nature', 'NEW')
         final_data['priority'] = extracted_data.get('priority', 'MEDIUM')
         final_data['description'] = extracted_data.get('description')
