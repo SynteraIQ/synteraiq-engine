@@ -362,7 +362,7 @@ async def search_approvals(
 async def approve_workflow_step(
     workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -424,7 +424,7 @@ async def approve_workflow_step(
 async def reject_workflow_step(
     workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -488,7 +488,7 @@ async def reject_workflow_step(
 async def bulk_approve_proposals(
     proposal_ids: List[UUID] = Body(..., description="List of proposal IDs"),
     reason: str = Body("Bulk approved"),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -536,7 +536,7 @@ async def bulk_approve_proposals(
 async def hold_workflow(
     workflow_run_id: UUID,
     request: Optional[Dict[str, Any]] = Body(None),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -589,7 +589,7 @@ async def hold_workflow(
 async def release_workflow(
     workflow_run_id: UUID,
     request: Optional[Dict[str, Any]] = Body(None),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -694,7 +694,7 @@ async def delegate_approval(
     proposal_id: UUID,
     delegate_to: UUID = Body(..., description="User ID to delegate to"),
     note: str = Body(None, description="Delegation note"),
-    _: bool = Depends(PermissionChecker("proposal.delegate")),
+    _: bool = Depends(PermissionChecker("capex.proposal.delegate")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

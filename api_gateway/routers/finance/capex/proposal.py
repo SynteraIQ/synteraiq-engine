@@ -136,7 +136,7 @@ async def list_proposals(
     status_filter: Optional[str] = Query(None, description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
     priority: Optional[str] = Query(None, description="Filter by priority"),
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -226,7 +226,7 @@ async def search_proposals_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -290,7 +290,7 @@ async def search_proposals_get(
 @router.post("/search")
 async def search_proposals(
     search_request: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -358,7 +358,7 @@ async def search_proposals(
 # ============================================================================
 @router.get("/search/metadata")
 async def get_proposal_search_metadata(
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -400,7 +400,7 @@ async def get_proposal_search_metadata(
 @router.get("/{proposal_id}")
 async def get_proposal(
     proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -447,7 +447,7 @@ async def create_proposal(
     # File uploads - frontend sends as 'files'
     files: List[UploadFile] = File(default=[]),
     # Authorization and dependencies
-    _: bool = Depends(PermissionChecker("proposal.create")),
+    _: bool = Depends(PermissionChecker("capex.proposal.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -619,7 +619,7 @@ async def create_proposal(
 async def update_proposal(
     proposal_id: UUID,
     request_body: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("proposal.update")),
+    _: bool = Depends(PermissionChecker("capex.proposal.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -667,7 +667,7 @@ async def update_proposal(
 @router.delete("/{proposal_id}")
 async def delete_proposal(
     proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("proposal.delete")),
+    _: bool = Depends(PermissionChecker("capex.proposal.delete")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -708,7 +708,7 @@ async def delete_proposal(
 async def submit_proposal(
     proposal_id: UUID,
     submission_data: Dict[str, Any] = Body({}),
-    _: bool = Depends(PermissionChecker("proposal.submit")),
+    _: bool = Depends(PermissionChecker("capex.proposal.submit")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -765,7 +765,7 @@ async def upload_attachment(
     proposal_id: UUID,
     file: UploadFile = File(...),
     description: Optional[str] = Query(None),
-    _: bool = Depends(PermissionChecker("proposal.update")),
+    _: bool = Depends(PermissionChecker("capex.proposal.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -1045,7 +1045,7 @@ async def download_proposal_attachments(
 @router.get("/{proposal_id}/attachments")
 async def get_proposal_attachments(
     proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -1082,7 +1082,7 @@ async def get_proposal_attachments(
 @router.get("/{proposal_id}/workflow-status")
 async def get_workflow_status(
     proposal_id: UUID,
-    _: bool = Depends(PermissionChecker("proposal.read")),
+    _: bool = Depends(PermissionChecker("capex.proposal.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
