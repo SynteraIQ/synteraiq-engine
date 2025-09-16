@@ -407,6 +407,8 @@ Thumbs.db
 *.old
 *.orig
 
+*.pdf
+
 # Compressed
 *.zip
 *.tar.gz

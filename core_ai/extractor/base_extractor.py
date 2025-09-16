@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
-from typing import Union, Path, List, Set, Dict, Any
+from typing import Union, List, Set, Dict, Any
 import json
-from pathlib import Path as PathLib
+from pathlib import Path
 
 
 class BaseExtractor(ABC):
@@ -38,7 +38,7 @@ class BaseExtractor(ABC):
             KeyError: If the extractor_name is not found in the configuration
         """
         # Get the path to the supported_extensions.json file
-        current_dir = PathLib(__file__).parent
+        current_dir = Path(__file__).parent
         json_file_path = current_dir / "supported_extensions.json"
         
         if not json_file_path.exists():
@@ -68,7 +68,7 @@ class BaseExtractor(ABC):
             List of all unique supported file extensions
         """
         try:
-            current_dir = PathLib(__file__).parent
+            current_dir = Path(__file__).parent
             with open(current_dir / "supported_extensions.json", 'r', encoding='utf-8') as f:
                 extensions_config = json.load(f)
             
@@ -90,7 +90,7 @@ class BaseExtractor(ABC):
             Dictionary with extractor names as keys and their supported extensions as values
         """
         try:
-            current_dir = PathLib(__file__).parent
+            current_dir = Path(__file__).parent
             with open(current_dir / "supported_extensions.json", 'r', encoding='utf-8') as f:
                 return json.load(f)
         except Exception as e:

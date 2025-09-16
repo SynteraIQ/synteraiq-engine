@@ -21,6 +21,9 @@ class MetadataExtractor(BaseExtractor):
         supported_extensions = BaseExtractor.load_supported_extensions("all")
         super().__init__(supported_extensions)
     
+    def extract_text(self, document: Union[str, Path]) -> str:
+        pass
+
     def extract_metadata(self, document: Union[str, Path]) -> Dict[str, Any]:
         """
         Extract comprehensive metadata from a document.
