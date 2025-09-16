@@ -1,4 +1,5 @@
 from .metadata import *
+from .embedding import *
 
 __all__ = [
     'BaseFileMetadata',
@@ -7,5 +8,10 @@ __all__ = [
     'DocumentMetadata',
     'MetadataExtractionResult',
     'create_base_file_metadata',
-    'create_content_analysis'
+    'create_content_analysis',
+    'EmbeddingResult',
+    'BaseEmbeddingConfig',
+    'OpenAIEmbeddingConfig',
+    'SentenceTransformersConfig',
+    'BedrockEmbeddingConfig'
 ]
