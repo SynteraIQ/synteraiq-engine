@@ -71,7 +71,7 @@ RUN mkdir -p /app/logs /app/tmp && \
 # Debug: List contents after copying
 RUN ls -la /app/ && echo "=== Scripts directory ===" && ls -la /app/scripts/ || echo "Scripts directory not found"
 
-# Remove unnecessary files for production (keep scripts/init-test-data.sh for entrypoint)
+# Remove unnecessary files for production (keep scripts/init-test-data.sh for entrypoint and preserve public directory)
 RUN rm -rf \
     tests/ \
     test_* \

@@ -1,4 +1,4 @@
-name: Production - Build, Push Docker Image, and Deploy to DigitalOcean
+name: Build, Push Docker Image, and Deploy to DigitalOcean (GHCR)
 
 on:
   push:
@@ -61,7 +61,7 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
-            type=sha,prefix=sha-
+            type=sha,prefix=${{ github.ref_name }}-
 
       - name: Build & push to GHCR
         uses: docker/build-push-action@v5
@@ -84,13 +84,21 @@ jobs:
           OWNER='${{ steps.lc.outputs.owner }}'
           REF="${GITHUB_REF_NAME}"
           echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
-          # Prefer a sha tag (from type=sha,prefix=sha-)
-          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:sha-[0-9a-f]{7,}$" tags.txt | head -n1 || true)
+          # Prefer a branch-sha tag (from type=sha,prefix=${{ github.ref_name }}-)
+          CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7}$" tags.txt | head -n1 || true)
           if [ -n "$CANDIDATE" ]; then
             TAG="${CANDIDATE##*:}"
           else
-            # Fallback to 'latest' (e.g., for main)
-            TAG="latest"
+            echo "No branch-SHA tag found, checking for branch name tag..."
+            # Fallback to branch name tag
+            BRANCH_TAG=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}$" tags.txt | head -n1 || true)
+            if [ -n "$BRANCH_TAG" ]; then
+              TAG="${REF}"
+              echo "Found branch name tag: $TAG"
+            else
+              echo "No branch tag found, using latest as fallback"
+              TAG="latest"
+            fi
           fi
           echo "Deploying tag: $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -113,7 +121,7 @@ jobs:
         with:
           host: ${{ secrets.DOCKER_SSH_HOST_PRO }}
           username: ${{ secrets.DOCKER_SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          key: ${{ secrets.SSH_PRIVATE_KEY_PRO }}
           port: 22
           script: |
             set -euo pipefail
