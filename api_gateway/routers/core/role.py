@@ -177,23 +177,27 @@ async def create_role(
             created_by=current_user.id
         )
         
-        # Audit log role creation
-        audit_logger.log(
-            action=AuditAction.ROLE_CREATE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="role",
-            entity_id=role.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "role_name": validated_data["name"],
-                "permissions_count": len(validated_data.get("permissions", [])),
-                "description": validated_data.get("description"),
-                "created_by": current_user.email
-            }
-        )
+        # Audit log role creation (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_CREATE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="role",
+                entity_id=role.id,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "role_name": validated_data["name"],
+                    "permissions_count": len(validated_data.get("permissions", [])),
+                    "description": validated_data.get("description"),
+                    "created_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role creation: {e}")
+            # Continue without failing the operation
         
         # Transform to response format
         return RoleMapper.to_response_dict(role)
@@ -268,25 +272,29 @@ async def assign_role_to_user(
                 }
             )
         
-        # Audit log role assignment
-        audit_logger.log(
-            action=AuditAction.ROLE_ASSIGN,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user_role",
-            entity_id=str(validated_data["user_id"]),
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "target_user_id": str(validated_data["user_id"]),
-                "role_id": str(validated_data["role_id"]),
-                "role_name": role.name if role else "Unknown",
-                "scope": scope,
-                "workspace_id": str(workspace_id) if workspace_id else None,
-                "assigned_by": current_user.email
-            }
-        )
+        # Audit log role assignment (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_ASSIGN,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="user_role",
+                entity_id=str(validated_data["user_id"]),
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "target_user_id": str(validated_data["user_id"]),
+                    "role_id": str(validated_data["role_id"]),
+                    "role_name": role.name if role else "Unknown",
+                    "scope": scope,
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "assigned_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role assignment: {e}")
+            # Continue without failing the operation
         
         # Check if role was already assigned
         if assignment_result.data and assignment_result.data.get("already_assigned"):
@@ -339,24 +347,28 @@ async def remove_role_from_user(
             role_id=role_id
         )
         
-        # Audit log role removal
-        audit_logger.log(
-            action=AuditAction.ROLE_REMOVE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user_role",
-            entity_id=user_id,
-            success=success,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "target_user_id": str(user_id),
-                "role_id": str(role_id),
-                "role_name": role.name if role else "Unknown",
-                "removed_by": current_user.email
-            }
-        )
+        # Audit log role removal (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_REMOVE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="user_role",
+                entity_id=user_id,
+                success=success,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "target_user_id": str(user_id),
+                    "role_id": str(role_id),
+                    "role_name": role.name if role else "Unknown",
+                    "removed_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role removal: {e}")
+            # Continue without failing the operation
         
         return {
             "success": success,
