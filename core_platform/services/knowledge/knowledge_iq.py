@@ -1476,132 +1476,51 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             logger.error(f"Error listing documents: {e}", exc_info=True)
             return ServiceResult.error_result(f"Failed to list documents: {str(e)}")
     
-<<<<<<< Updated upstream
     async def delete_document(
         self,
         doc_id: UUID
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Delete document (soft delete) and remove from vector database.
-=======
-    # async def delete_document(
-    #     self,
-    #     doc_id: UUID
-    # ) -> ServiceResult[Dict[str, Any]]:
-    #     """
-    #     Delete document (soft delete).
->>>>>>> Stashed changes
+        Delete document (soft delete).
         
-    #     Args:
-    #         doc_id: Document ID to delete
+        Args:
+            doc_id: Document ID to delete
             
-    #     Returns:
-    #         ServiceResult with deletion results
-    #     """
-    #     try:
-    #         # Check permissions
-    #         auth_result = await self.pre_call_authorization(
-    #             "delete_document",
-    #             self._create_auth_context("delete", resource_id=doc_id, workspace_id=self.workspace_id)
-    #         )
-    #         if not auth_result.success:
-    #             return ServiceResult.error_result("Insufficient permissions to delete document")
+        Returns:
+            ServiceResult with deletion results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "delete_document",
+                self._create_auth_context("delete", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to delete document")
             
-    #         # Get document from database using repository
-    #         knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            # Get document from database using repository
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-    #         if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
-    #             return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
-<<<<<<< Updated upstream
-            # Get all chunks for this document
-            chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
-            chunk_ids = [chunk.id for chunk in chunks]
-            
-            # Delete from vector database (Pinecone) if chunks exist
-            vector_deleted = True
-            if chunk_ids:
-                try:
-                    # Try direct Pinecone deletion first
-                    from core_platform.services.vector.pinecone_service import PineconeVectorService
-                    
-                    pinecone_service = PineconeVectorService()
-                    
-                    # Create proper vector IDs for Pinecone (format: workspace_id_knowledge_item_id_chunk_index)
-                    vector_ids = []
-                    for i, chunk in enumerate(chunks):
-                        vector_id = f"{self.workspace_id}_{doc_id}_{i}"
-                        vector_ids.append(vector_id)
-                    
-                    # Delete from Pinecone with workspace namespace
-                    vector_deleted = await pinecone_service.delete_vectors(vector_ids, namespace=str(self.workspace_id))
-                    
-                    if not vector_deleted:
-                        logger.warning(f"Failed to delete vectors from Pinecone for document {doc_id}")
-                    else:
-                        logger.info(f"Successfully deleted {len(vector_ids)} vectors from Pinecone for document {doc_id}")
-                    
-                    # Also try through indexer as backup
-                    try:
-                        from core_platform.services.iq_framework.components import IndexerFactory
-                        
-                        indexer = IndexerFactory.create_indexer("hybrid", {
-                            "db_session": self.session,
-                            "workspace_id": str(self.workspace_id)
-                        })
-                        
-                        if indexer:
-                            index_result = await indexer.delete_chunks(chunk_ids)
-                            if index_result.success:
-                                logger.info(f"Successfully deleted vectors via indexer for document {doc_id}")
-                            else:
-                                logger.warning(f"Indexer deletion failed: {index_result.error}")
-                    except Exception as indexer_e:
-                        logger.warning(f"Indexer deletion failed: {indexer_e}")
-                        
-                except Exception as e:
-                    logger.error(f"Error deleting vectors for document {doc_id}: {e}")
-                    vector_deleted = False
-            
-            # Hard delete chunks from PostgreSQL first
-            chunks_deleted = 0
-            for chunk_id in chunk_ids:
-                chunk_delete_success = await self.chunk_repo.delete_by_id(chunk_id, soft=False)
-                if chunk_delete_success:
-                    chunks_deleted += 1
-            
-            # Hard delete knowledge item from PostgreSQL
-            delete_success = await self.knowledge_item_repo.delete_by_id(doc_id, soft=False)
-            
-            if not delete_success:
-                return ServiceResult.error_result("Failed to delete document from database")
+            # Soft delete using repository
+            await self.knowledge_item_repo.delete_by_id(doc_id, soft=True)
             
             deletion_data = {
                 "doc_id": doc_id,
-                "deleted_at": datetime.now().isoformat(),
-                "chunks_deleted": chunks_deleted,
-                "vector_deleted": vector_deleted,
-                "message": f"Document deleted successfully. {chunks_deleted}/{len(chunk_ids)} chunks deleted from database, vectors {'deleted' if vector_deleted else 'deletion failed'}"
+                "deleted_at": knowledge_item.deleted_at.isoformat(),
+                "message": "Document deleted successfully"
             }
-=======
-    #         # Soft delete using repository
-    #         await self.knowledge_item_repo.soft_delete(doc_id)
             
-    #         deletion_data = {
-    #             "doc_id": doc_id,
-    #             "deleted_at": knowledge_item.deleted_at.isoformat(),
-    #             "message": "Document deleted successfully"
-    #         }
->>>>>>> Stashed changes
+            return ServiceResult.success_result(
+                message="Document deleted successfully",
+                data=deletion_data
+            )
             
-    #         return ServiceResult.success_result(
-    #             message="Document deleted successfully",
-    #             data=deletion_data
-    #         )
-            
-    #     except Exception as e:
-    #         logger.error(f"Error deleting document: {e}")
-    #         return ServiceResult.error_result("Failed to delete document")
+        except Exception as e:
+            logger.error(f"Error deleting document: {e}")
+            return ServiceResult.error_result("Failed to delete document")
     
     async def delete_all_documents(
         self
@@ -1623,7 +1542,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
             # Get all documents in workspace
             documents = await self.knowledge_item_repo.get_by_workspace(
-                workspace_id=self.workspace_id,
+                workspace_id=self.workspace_id or UUID(),
                 limit=10000  # Large limit for bulk operations
             )
             
