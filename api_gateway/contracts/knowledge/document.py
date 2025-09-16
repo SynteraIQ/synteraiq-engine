@@ -119,3 +119,20 @@ class DocumentListResponse(BaseModel):
     page: int = Field(..., description="Current page number")
     page_size: int = Field(..., description="Page size")
     has_next: bool = Field(..., description="Whether there are more pages")
+
+
+class DocumentDeleteResponse(BaseModel):
+    """Response for document deletion."""
+    doc_id: UUID = Field(..., description="Deleted document ID")
+    deleted_at: datetime = Field(..., description="Deletion timestamp")
+    chunks_deleted: int = Field(..., description="Number of chunks deleted from vector database")
+    vector_deleted: bool = Field(..., description="Whether vectors were successfully deleted")
+    message: str = Field(..., description="Deletion status message")
+
+
+class DocumentDeleteAllResponse(BaseModel):
+    """Response for bulk document deletion."""
+    deleted_count: int = Field(..., description="Number of documents deleted")
+    chunks_deleted: int = Field(..., description="Number of chunks deleted from vector database")
+    vector_deleted: bool = Field(..., description="Whether vectors were successfully deleted")
+    message: str = Field(..., description="Deletion status message")

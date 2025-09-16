@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Query, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.error_responses import APIErrorResponse, handle_service_result_error
 from core_platform.db.async_session import get_async_session
@@ -46,25 +47,27 @@ async def list_permissions(
     is_system: Optional[bool] = Query(None, description="Filter system permissions"),
     search: Optional[str] = Query(None, description="Search in key or description"),
     page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(50, ge=1, le=100, description="Items per page"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
     """
-    List all permissions with optional filtering.
-    
+    List all permissions with optional filtering and pagination.
+
     Requires: role.read permission
     """
+    handler = ServiceHandler(session, current_user)
+
     try:
         # Validate pagination parameters
         pagination = RBACValidation.validate_pagination_params(page, page_size)
-        
+
         # Validate and sanitize search
         search = RBACValidation.validate_search_params(search)
-        
+
         service = PermissionService(session)
-        
+
         filters = {}
         if category is not None:
             filters['category'] = category
@@ -72,26 +75,63 @@ async def list_permissions(
             filters['is_system'] = is_system
         if search:
             filters['search'] = search
-        
+
         result = await service.list_permissions(
+            account_id=current_user.account_id,
             filters=filters,
             page=pagination["page"],
             page_size=pagination["page_size"]
         )
-        
+
         if not result.success:
             raise handle_service_result_error(result, "Failed to list permissions")
-        
-        return result.data
-        
+
+        # Extract data and pagination info from service result
+        # The service returns permissions in result.data["permissions"]
+        items = result.data.get("permissions", [])
+        total = result.data.get("total", 0)
+
+        # Calculate pagination metadata
+        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+        has_next = page < total_pages
+        has_prev = page > 1
+
+        # Transform items to response format
+        permission_items = []
+        for perm in items:
+            permission_items.append({
+                "id": str(perm.get("id")) if perm.get("id") else None,
+                "key": perm.get("key"),
+                "description": perm.get("description"),
+                "category": perm.get("category"),
+                "is_system": perm.get("is_system", False),
+                "created_at": perm.get("created_at"),
+                "updated_at": perm.get("updated_at")
+            })
+
+        return handler.success_response(
+            data=permission_items,
+            message=f"Found {len(permission_items)} permissions",
+            meta={
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "total_pages": total_pages,
+                    "has_next": has_next,
+                    "has_prev": has_prev
+                }
+            }
+        )
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error listing permissions: {e}", exc_info=True)
-        raise APIErrorResponse.internal_error(
+        handler.error_response(
             message="An unexpected error occurred while listing permissions",
-            details={"operation": "list_permissions"},
-            error_id=str(e)[:50]
+            code="PERMISSION_LIST_ERROR",
+            status_code=500
         )
 
 

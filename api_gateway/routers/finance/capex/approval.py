@@ -86,7 +86,7 @@ async def list_all_approvals(
     search: SearchParams = Depends(),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -141,7 +141,7 @@ async def list_pending_approvals(
     pagination: PaginationParams = Depends(),
     amount_min: Optional[float] = Query(None, description="Minimum amount filter"),
     amount_max: Optional[float] = Query(None, description="Maximum amount filter"),
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -221,7 +221,7 @@ async def search_approvals_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -288,7 +288,7 @@ async def search_approvals_get(
 @router.post("/search")
 async def search_approvals(
     search_request: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -362,7 +362,7 @@ async def search_approvals(
 async def approve_workflow_step(
     workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(default={}),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -424,7 +424,7 @@ async def approve_workflow_step(
 async def reject_workflow_step(
     workflow_run_id: UUID,
     request_body: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -488,7 +488,7 @@ async def reject_workflow_step(
 async def bulk_approve_proposals(
     proposal_ids: List[UUID] = Body(..., description="List of proposal IDs"),
     reason: str = Body("Bulk approved"),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -536,7 +536,7 @@ async def bulk_approve_proposals(
 async def hold_workflow(
     workflow_run_id: UUID,
     request: Optional[Dict[str, Any]] = Body(None),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -589,7 +589,7 @@ async def hold_workflow(
 async def release_workflow(
     workflow_run_id: UUID,
     request: Optional[Dict[str, Any]] = Body(None),
-    _: bool = Depends(PermissionChecker("proposal.approve")),
+    _: bool = Depends(PermissionChecker("capex.proposal.approve")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -641,7 +641,7 @@ async def release_workflow(
 async def get_approval_history(
     pagination: PaginationParams = Depends(),
     days: int = Query(30, ge=1, le=365),
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -694,7 +694,7 @@ async def delegate_approval(
     proposal_id: UUID,
     delegate_to: UUID = Body(..., description="User ID to delegate to"),
     note: str = Body(None, description="Delegation note"),
-    _: bool = Depends(PermissionChecker("proposal.delegate")),
+    _: bool = Depends(PermissionChecker("capex.proposal.delegate")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -750,7 +750,7 @@ async def delegate_approval(
 @router.get("/matrix")
 async def get_approval_matrix(
     category: Optional[str] = Query(None),
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -775,7 +775,7 @@ async def get_approval_matrix(
 @router.put("/matrix")
 async def update_approval_matrix(
     matrix_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("approval.admin")),
+    _: bool = Depends(PermissionChecker("capex.approval.admin")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -804,7 +804,7 @@ async def update_approval_matrix(
 @router.get("/analytics")
 async def get_approval_analytics(
     period: str = Query("month", regex="^(week|month|quarter|year)$"),
-    _: bool = Depends(PermissionChecker("approval.analytics")),
+    _: bool = Depends(PermissionChecker("capex.approval.analytics")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -870,7 +870,7 @@ async def get_approval_analytics(
 # ============================================================================
 @router.get("/search/metadata")
 async def get_approval_search_metadata(
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -910,7 +910,7 @@ async def get_approval_search_metadata(
 # ============================================================================
 @router.get("/metadata")
 async def get_approval_metadata(
-    _: bool = Depends(PermissionChecker("approval.read")),
+    _: bool = Depends(PermissionChecker("capex.approval.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

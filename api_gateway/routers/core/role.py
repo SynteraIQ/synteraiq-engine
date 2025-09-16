@@ -9,12 +9,15 @@ import logging
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Response, Query
 from pydantic import BaseModel, Field
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.utils.audit import audit_logger, AuditAction
+from sqlalchemy.ext.asyncio import AsyncSession
+from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.cache import add_cache_headers, CacheControl
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.core.role_service import RoleService
@@ -43,26 +46,56 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
-    include_system: bool = True,
+    include_system: bool = Query(True, description="Include system roles"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """List all roles available to the current account."""
+    """List all roles available to the current account with pagination."""
+    handler = ServiceHandler(session, current_user)
+
     try:
         service = RoleService()
-        
+
+        # Get all roles (we'll handle pagination manually for now)
         roles = await service.list_roles(
             account_id=current_user.account_id,
             include_system=include_system
         )
-        
-        # Cache headers handled by middleware
-        
+
+        # Calculate pagination
+        total = len(roles)
+        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+        has_next = page < total_pages
+        has_prev = page > 1
+
+        # Paginate roles
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated_roles = roles[start_idx:end_idx]
+
         # Transform to response format
-        return RoleMapper.to_list_response(roles)
-        
+        items = [RoleMapper.to_response_dict(role) for role in paginated_roles]
+
+        return handler.success_response(
+            data=items,
+            message=f"Found {len(items)} roles",
+            meta={
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "total_pages": total_pages,
+                    "has_next": has_next,
+                    "has_prev": has_prev
+                }
+            }
+        )
+
     except Exception as e:
         logger.error(f"Error listing roles: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        handler.error_response(str(e), "ROLE_LIST_ERROR", 500)
 
 
 @router.get("/{role_id}")
@@ -144,23 +177,27 @@ async def create_role(
             created_by=current_user.id
         )
         
-        # Audit log role creation
-        audit_logger.log(
-            action=AuditAction.ROLE_CREATE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="role",
-            entity_id=role.id,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "role_name": validated_data["name"],
-                "permissions_count": len(validated_data.get("permissions", [])),
-                "description": validated_data.get("description"),
-                "created_by": current_user.email
-            }
-        )
+        # Audit log role creation (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_CREATE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="role",
+                entity_id=role.id,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "role_name": validated_data["name"],
+                    "permissions_count": len(validated_data.get("permissions", [])),
+                    "description": validated_data.get("description"),
+                    "created_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role creation: {e}")
+            # Continue without failing the operation
         
         # Transform to response format
         return RoleMapper.to_response_dict(role)
@@ -235,25 +272,29 @@ async def assign_role_to_user(
                 }
             )
         
-        # Audit log role assignment
-        audit_logger.log(
-            action=AuditAction.ROLE_ASSIGN,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user_role",
-            entity_id=str(validated_data["user_id"]),
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "target_user_id": str(validated_data["user_id"]),
-                "role_id": str(validated_data["role_id"]),
-                "role_name": role.name if role else "Unknown",
-                "scope": scope,
-                "workspace_id": str(workspace_id) if workspace_id else None,
-                "assigned_by": current_user.email
-            }
-        )
+        # Audit log role assignment (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_ASSIGN,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="user_role",
+                entity_id=str(validated_data["user_id"]),
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "target_user_id": str(validated_data["user_id"]),
+                    "role_id": str(validated_data["role_id"]),
+                    "role_name": role.name if role else "Unknown",
+                    "scope": scope,
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "assigned_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role assignment: {e}")
+            # Continue without failing the operation
         
         # Check if role was already assigned
         if assignment_result.data and assignment_result.data.get("already_assigned"):
@@ -306,24 +347,28 @@ async def remove_role_from_user(
             role_id=role_id
         )
         
-        # Audit log role removal
-        audit_logger.log(
-            action=AuditAction.ROLE_REMOVE,
-            user_id=current_user.id,
-            account_id=current_user.account_id,
-            entity_type="user_role",
-            entity_id=user_id,
-            success=success,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            request_id=request_id,
-            details={
-                "target_user_id": str(user_id),
-                "role_id": str(role_id),
-                "role_name": role.name if role else "Unknown",
-                "removed_by": current_user.email
-            }
-        )
+        # Audit log role removal (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_REMOVE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="user_role",
+                entity_id=user_id,
+                success=success,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "target_user_id": str(user_id),
+                    "role_id": str(role_id),
+                    "role_name": role.name if role else "Unknown",
+                    "removed_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role removal: {e}")
+            # Continue without failing the operation
         
         return {
             "success": success,

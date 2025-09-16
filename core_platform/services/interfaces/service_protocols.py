@@ -39,6 +39,7 @@ class ServiceResultStatus(str, Enum):
     BAD_REQUEST = "bad_request"
     ALREADY_EXISTS = "already_exists"
     PERMISSION_ERROR = "permission_error"
+    FORBIDDEN = "forbidden"
 
 
 @dataclass

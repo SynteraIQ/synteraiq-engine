@@ -48,7 +48,7 @@ def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str
     This ensures consistency between list and search endpoints.
     """
     transformed_items = []
-    
+
     for entity in entities:
         try:
             # If it's already a dict from the search service
@@ -58,16 +58,16 @@ def transform_project_entities_to_response(entities: List[Any]) -> List[Dict[str
             else:
                 # It's an entity, use to_project_response which returns a dict
                 response_dict = AOPMapper.to_project_response(entity)
-            
+
             # Remove any response metadata fields that shouldn't be in list items
             for field in ['success', 'message', 'timestamp', 'request_id', 'trace_id']:
                 response_dict.pop(field, None)
-            
+
             transformed_items.append(response_dict)
         except Exception as e:
             logger.warning(f"Failed to transform project entity: {e}")
             continue
-    
+
     return transformed_items
 
 
@@ -89,7 +89,7 @@ async def list_aop_projects(
     year: Optional[int] = Query(None, description="Filter by year"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
-    _: bool = Depends(PermissionChecker("aop.read"))
+    _: bool = Depends(PermissionChecker("capex.project.read"))
 ) -> Dict[str, Any]:
     """List AOP projects with pagination and filtering."""
 
@@ -157,17 +157,17 @@ async def search_aop_projects_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Search AOP projects with query parameters."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Build SearchRequest from query params
     from core_platform.services.base_search_service import SearchRequest
-    
+
     filters = {}
     if status:
         filters["status"] = status
@@ -177,7 +177,7 @@ async def search_aop_projects_get(
         filters["type"] = type
     if nature:
         filters["nature"] = nature
-    
+
     search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -188,24 +188,24 @@ async def search_aop_projects_get(
         page=page,
         page_size=page_size
     )
-    
+
     # Execute search
     service_result = await handler.execute_service(
         service_class=AOPProjectSearchService,
         method_name="search",
         request=search_req
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code="SEARCH_ERROR"
         )
-    
+
     # Transform results using the helper function
     items = service_result.data.get("items", [])
     transformed_items = transform_project_entities_to_response(items)
-    
+
     return handler.success_response(
         data=transformed_items,
         message=service_result.message,
@@ -230,13 +230,13 @@ async def search_aop_projects_get(
 @router.post("/projects/search")
 async def search_aop_projects(
     search_request: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Search AOP projects with advanced filters and sorting.
-    
+
     Request body example:
     {
         "search_term": "project name",
@@ -257,7 +257,7 @@ async def search_aop_projects(
 
     # Build search request from body
     from core_platform.services.base_search_service import SearchRequest
-    
+
     search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -309,32 +309,32 @@ async def search_aop_projects(
 # ============================================================================
 @router.get("/projects/search/metadata")
 async def get_aop_project_search_metadata(
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Get search metadata for AOP projects.
-    
+
     Returns available filter options, field mappings, and statistics
     that can be used to build search interfaces.
     """
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Get metadata from search service
     search_service = AOPProjectSearchService(session)
     service_result = await search_service.get_search_metadata(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id
     )
-    
+
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "METADATA_ERROR"
         )
-    
+
     return handler.success_response(
         data=service_result.data,
         message="Search metadata retrieved successfully",
@@ -352,7 +352,7 @@ async def get_aop_project_search_metadata(
 async def get_aop_project(
     project_id: UUID,
     include_years: bool = Query(True, description="Include year allocations"),
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -392,7 +392,7 @@ async def get_aop_project(
 @router.post("/projects")
 async def create_aop_project(
     request_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("aop.create")),
+    _: bool = Depends(PermissionChecker("capex.project.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -433,7 +433,7 @@ async def create_aop_project(
 async def update_aop_project(
     project_id: UUID,
     request_data: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("aop.update")),
+    _: bool = Depends(PermissionChecker("capex.project.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -479,7 +479,7 @@ async def update_aop_project(
 @router.delete("/projects/{project_id}")
 async def delete_aop_project(
     project_id: UUID,
-    _: bool = Depends(PermissionChecker("aop.delete")),
+    _: bool = Depends(PermissionChecker("capex.project.delete")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -523,7 +523,7 @@ async def upload_aop_projects(
     fiscal_year: Optional[int] = Form(None, description="Fiscal year for the projects"),
     validate_only: bool = Form(False, description="Only validate without uploading"),
     version_note: Optional[str] = Form(None, description="Version note for this upload"),
-    _: bool = Depends(PermissionChecker("aop.create")),
+    _: bool = Depends(PermissionChecker("capex.project.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -639,7 +639,7 @@ async def upload_aop_projects(
 async def import_aop_projects(
     file: UploadFile = File(...),
     validate_only: bool = Form(False, description="Only validate without importing"),
-    _: bool = Depends(PermissionChecker("aop.import")),
+    _: bool = Depends(PermissionChecker("capex.project.import")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -699,7 +699,7 @@ async def export_aop_projects(
     format: str = Query("xlsx", regex="^(xlsx|csv)$", description="Export format"),
     year: Optional[int] = Query(None, description="Filter by year"),
     status: Optional[str] = Query(None, description="Filter by status"),
-    _: bool = Depends(PermissionChecker("aop.export")),
+    _: bool = Depends(PermissionChecker("capex.project.export")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> StreamingResponse:
@@ -746,7 +746,7 @@ async def export_aop_projects(
 @router.get("/uploads")  # Alias for backward compatibility
 async def get_upload_history(
     pagination: PaginationParams = Depends(),
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -811,17 +811,17 @@ async def search_upload_history_get(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     # Dependencies
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """Search upload history with query parameters."""
-    
+
     handler = ServiceHandler(session, current_user)
-    
+
     # Build SearchRequest from query params
     from core_platform.services.base_search_service import SearchRequest
-    
+
     filters = {}
     if status:
         filters["status"] = status
@@ -829,7 +829,7 @@ async def search_upload_history_get(
         filters["date_from"] = uploaded_after.isoformat()
     if uploaded_before:
         filters["date_to"] = uploaded_before.isoformat()
-    
+
     search_req = SearchRequest(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -840,24 +840,24 @@ async def search_upload_history_get(
         page=page,
         page_size=page_size
     )
-    
+
     # Execute search with formatting
     service_result = await handler.execute_service(
         service_class=AOPUploadHistorySearchService,
         method_name="search_formatted",
         request=search_req
     )
-    
+
     if not service_result.success:
         return handler.error_response(
             message=service_result.message,
             code="SEARCH_ERROR"
         )
-    
+
     # Items are already transformed in service when return_formatted=True
     # But this endpoint might not have that, so get uploads directly
     transformed_items = service_result.data.get("uploads", [])
-    
+
     return handler.success_response(
         data=transformed_items,
         message=service_result.message,
@@ -882,13 +882,13 @@ async def search_upload_history_get(
 @router.post("/uploads/search")
 async def search_upload_history(
     search_request: Dict[str, Any] = Body(...),
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
     Search upload history with advanced filters and sorting.
-    
+
     Request body example:
     {
         "search_term": "filename",
@@ -906,7 +906,7 @@ async def search_upload_history(
 
     handler = ServiceHandler(session, current_user)
 
-    # Use service to build search request - no business logic in router  
+    # Use service to build search request - no business logic in router
     search_req = AOPUploadHistorySearchService.build_search_request_from_body(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
@@ -928,7 +928,7 @@ async def search_upload_history(
 
     # Items are already transformed in service when return_formatted=True
     transformed_items = service_result.data.get("uploads", [])
-    
+
     # Return using the same format as list endpoint
     return handler.success_response(
         data=transformed_items,
@@ -954,7 +954,7 @@ async def search_upload_history(
 # ============================================================================
 @router.get("/uploads/metadata")
 async def get_upload_metadata(
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -987,7 +987,7 @@ async def get_upload_metadata(
 @router.get("/statistics")
 async def get_aop_statistics(
     year: Optional[int] = Query(None, description="Filter by year"),
-    _: bool = Depends(PermissionChecker("aop.read")),
+    _: bool = Depends(PermissionChecker("capex.project.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -1018,7 +1018,7 @@ async def get_aop_statistics(
     "/metadata",
     summary="Get Project Metadata",
     description="Get comprehensive metadata for project filtering and display. Requires AOP read permission.",
-    dependencies=[Depends(PermissionChecker("aop.read"))]
+    dependencies=[Depends(PermissionChecker("capex.project.read"))]
 )
 async def get_project_metadata(
     current_user: CurrentUser = Depends(get_current_user),
@@ -1092,7 +1092,7 @@ async def get_project_metadata(
 @router.post("/bulk-update")
 async def bulk_update_aop_projects(
     updates: List[Dict[str, Any]] = Body(...),
-    _: bool = Depends(PermissionChecker("aop.update")),
+    _: bool = Depends(PermissionChecker("capex.project.update")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
