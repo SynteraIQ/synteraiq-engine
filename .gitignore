@@ -408,6 +408,7 @@ Thumbs.db
 *.orig
 
 *.pdf
+*.docx
 
 # Compressed
 *.zip

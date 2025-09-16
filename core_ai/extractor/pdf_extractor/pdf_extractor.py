@@ -1,11 +1,14 @@
 from pathlib import Path
 from typing import Dict, Any, Union, List, Optional
 from datetime import datetime
+import tempfile
+import os
 
-import fitz  # PyMuPDF
+import fitz
 
 from core_ai.extractor.base_extractor import BaseExtractor
-from core_ai.model.metadata import PDFMetadata
+from core_ai.model.metadata import PDFMetadata, DocumentMetadata
+from core_platform.services.iq_framework.utils.document_converter import convert_doc_to_pdf_for_processing, cleanup_temp_file
 
 class PdfExtractor(BaseExtractor):
     """
@@ -17,12 +20,13 @@ class PdfExtractor(BaseExtractor):
         supported_extensions = BaseExtractor.load_supported_extensions("pdf_extractor")
         super().__init__(supported_extensions)
     
-    def extract_text(self, document: Union[str, Path]) -> str:
+    def extract_text(self, document: Union[str, Path], metadata: DocumentMetadata = None) -> str:
         """
-        Extracts text from a PDF file.
+        Extracts text from a PDF file or DOCX file (converted to PDF).
         
         Args:
-            document: Path to the PDF file
+            document: Path to the PDF or DOCX file
+            metadata: Document metadata containing file type information (optional)
             
         Returns:
             Extracted text content
@@ -36,8 +40,17 @@ class PdfExtractor(BaseExtractor):
         if not document_path.exists():
             raise FileNotFoundError(f"Document not found: {document_path}")
         
+        pdf_path = str(document_path)
+        is_temporary = False
+        
         try:
-            with fitz.open(document_path) as doc:
+            # If metadata is provided and detected file type is DOCX, convert to PDF first
+            if metadata and metadata.file_info.detected_file_type == "docx":
+                pdf_path, is_temporary = convert_doc_to_pdf_for_processing(str(document_path))
+                if not pdf_path:
+                    raise Exception(f"Failed to convert DOCX file {document_path} to PDF")
+
+            with fitz.open(pdf_path) as doc:
                 if doc.page_count == 0:
                     return ""
                 
@@ -53,13 +66,18 @@ class PdfExtractor(BaseExtractor):
                 
         except Exception as e:
             raise Exception(f"Error extracting text from PDF {document_path}: {str(e)}")
+        finally:
+            # Clean up temporary PDF file if it was created
+            if is_temporary and pdf_path and os.path.exists(pdf_path):
+                cleanup_temp_file(pdf_path, is_temporary)
 
-    def extract_pages(self, document: Union[str, Path]) -> List[str]:
+    def extract_pages(self, document: Union[str, Path], metadata: DocumentMetadata) -> List[str]:
         """
-        Extracts individual pages from a PDF file.
+        Extracts individual pages from a PDF file or DOCX file (converted to PDF).
 
         Args:
-            document: The path to the PDF file.
+            document: The path to the PDF or DOCX file.
+            metadata: Document metadata containing file type information.
 
         Returns:
             A list of text content from each page of the PDF file.
@@ -73,8 +91,17 @@ class PdfExtractor(BaseExtractor):
         if not document_path.exists():
             raise FileNotFoundError(f"Document not found: {document_path}")
         
+        pdf_path = str(document_path)
+        is_temporary = False
+        
         try:
-            with fitz.open(document_path) as doc:
+            # If detected file type is DOCX, convert to PDF first
+            if metadata.file_info.detected_file_type == "docx":
+                pdf_path, is_temporary = convert_doc_to_pdf_for_processing(str(document_path))
+                if not pdf_path:
+                    raise Exception(f"Failed to convert DOCX file {document_path} to PDF")
+
+            with fitz.open(pdf_path) as doc:
                 pages = []
                 for page_num in range(doc.page_count):
                     page = doc[page_num]
@@ -85,13 +112,18 @@ class PdfExtractor(BaseExtractor):
 
         except Exception as e:
             raise Exception(f"Error extracting pages from {document_path}: {str(e)}")
+        finally:
+            # Clean up temporary PDF file if it was created
+            if is_temporary and pdf_path and os.path.exists(pdf_path):
+                cleanup_temp_file(pdf_path, is_temporary)
 
-    def extract_metadata(self, document: Union[str, Path]) -> PDFMetadata:
+    def extract_metadata(self, document: Union[str, Path], metadata: DocumentMetadata = None) -> PDFMetadata:
         """
-        Extracts metadata from a PDF file.
+        Extracts metadata from a PDF file or DOCX file (converted to PDF).
 
         Args:
-            document: The path to the PDF file.
+            document: The path to the PDF or DOCX file.
+            metadata: Document metadata containing file type information (optional)
 
         Returns:
             PDFMetadata object containing PDF metadata.
@@ -105,8 +137,17 @@ class PdfExtractor(BaseExtractor):
         if not document_path.exists():
             raise FileNotFoundError(f"Document not found: {document_path}")
         
+        pdf_path = str(document_path)
+        is_temporary = False
+        
         try:
-            with fitz.open(document_path) as doc:
+            # If metadata is provided and detected file type is DOCX, convert to PDF first
+            if metadata and metadata.file_info.detected_file_type == "docx":
+                pdf_path, is_temporary = convert_doc_to_pdf_for_processing(str(document_path))
+                if not pdf_path:
+                    raise Exception(f"Failed to convert DOCX file {document_path} to PDF")
+
+            with fitz.open(pdf_path) as doc:
                 # Get basic document metadata
                 meta = doc.metadata
                 
@@ -130,6 +171,10 @@ class PdfExtractor(BaseExtractor):
                 
         except Exception as e:
             raise Exception(f"Error extracting metadata from PDF {document_path}: {str(e)}")
+        finally:
+            # Clean up temporary PDF file if it was created
+            if is_temporary and pdf_path and os.path.exists(pdf_path):
+                cleanup_temp_file(pdf_path, is_temporary)
 
     def _parse_pdf_date(self, date_str: str) -> Optional[datetime]:
         """Parse PDF date string to datetime object."""
@@ -175,6 +220,4 @@ class PdfExtractor(BaseExtractor):
         
         return None
 
-    def _to_pdf(self, document: Union[str, Path]) -> Any:
-        pass
         
