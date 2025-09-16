@@ -603,7 +603,7 @@ class PermissionRegistry(BaseService):
             
             # Annual Operating Plan
             PermissionDefinition(
-                key="aop.create",
+                key="capex.project.create",
                 name="Create AOP",
                 description="Create AOP entries",
                 level=PermissionLevel.DOMAIN,
@@ -611,7 +611,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="aop.upload",
+                key="capex.project.upload",
                 name="Upload AOP",
                 description="Upload AOP data",
                 level=PermissionLevel.DOMAIN,
@@ -619,7 +619,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="aop.read",
+                key="capex.project.read",
                 name="View AOP",
                 description="View AOP data",
                 level=PermissionLevel.DOMAIN,
@@ -627,7 +627,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="aop.update",
+                key="capex.project.update",
                 name="Update AOP",
                 description="Modify AOP data",
                 level=PermissionLevel.DOMAIN,
@@ -635,25 +635,25 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="aop.delete",
+                key="capex.project.delete",
                 name="Delete AOP",
                 description="Delete AOP data",
                 level=PermissionLevel.DOMAIN,
                 category="finance.aop",
-                dependencies=["aop.admin"]
+                dependencies=["capex.project.admin"]
             ),
             PermissionDefinition(
-                key="aop.admin",
+                key="capex.project.admin",
                 name="AOP Administrator",
                 description="Full AOP management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.aop",
-                implies=["aop.create", "aop.upload", "aop.read", "aop.update", "aop.delete"]
+                implies=["capex.project.create", "capex.project.upload", "capex.project.read", "capex.project.update", "capex.project.delete"]
             ),
 
             # Approval Management
             PermissionDefinition(
-                key="approval.create",
+                key="capex.approval.create",
                 name="Create Approval",
                 description="Create approval requests",
                 level=PermissionLevel.DOMAIN,
@@ -661,7 +661,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="approval.read",
+                key="capex.approval.read",
                 name="View Approvals",
                 description="View approval requests",
                 level=PermissionLevel.DOMAIN,
@@ -669,7 +669,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="approval.update",
+                key="capex.approval.update",
                 name="Update Approval",
                 description="Update approval requests",
                 level=PermissionLevel.DOMAIN,
@@ -677,15 +677,15 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="approval.delete",
+                key="capex.approval.delete",
                 name="Delete Approval",
                 description="Delete approval requests",
                 level=PermissionLevel.DOMAIN,
                 category="finance.approval",
-                dependencies=["approval.admin"]
+                dependencies=["capex.approval.admin"]
             ),
             PermissionDefinition(
-                key="approval.approve",
+                key="capex.approval.approve",
                 name="Approve Request",
                 description="Approve requests",
                 level=PermissionLevel.DOMAIN,
@@ -693,7 +693,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="approval.reject",
+                key="capex.approval.reject",
                 name="Reject Request",
                 description="Reject requests",
                 level=PermissionLevel.DOMAIN,
@@ -701,17 +701,17 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="approval.admin",
+                key="capex.approval.admin",
                 name="Approval Administrator",
                 description="Full approval management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.approval",
-                implies=["approval.create", "approval.read", "approval.update", "approval.delete", "approval.approve", "approval.reject"]
+                implies=["capex.approval.create", "capex.approval.read", "capex.approval.update", "capex.approval.delete", "capex.approval.approve", "capex.approval.reject"]
             ),
 
             # Attachment Management
             PermissionDefinition(
-                key="attachment.create",
+                key="capex.attachment.create",
                 name="Create Attachment",
                 description="Upload attachments",
                 level=PermissionLevel.DOMAIN,
@@ -719,7 +719,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="attachment.read",
+                key="capex.attachment.read",
                 name="View Attachments",
                 description="View and download attachments",
                 level=PermissionLevel.DOMAIN,
@@ -727,7 +727,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="attachment.update",
+                key="capex.attachment.update",
                 name="Update Attachment",
                 description="Update attachment metadata",
                 level=PermissionLevel.DOMAIN,
@@ -735,7 +735,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="attachment.delete",
+                key="capex.attachment.delete",
                 name="Delete Attachment",
                 description="Delete attachments",
                 level=PermissionLevel.DOMAIN,
@@ -743,12 +743,12 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="attachment.admin",
+                key="capex.attachment.admin",
                 name="Attachment Administrator",
                 description="Full attachment management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.attachment",
-                implies=["attachment.create", "attachment.read", "attachment.update", "attachment.delete"]
+                implies=["capex.attachment.create", "capex.attachment.read", "capex.attachment.update", "capex.attachment.delete"]
             ),
         ]
         
@@ -958,7 +958,7 @@ class PermissionRegistry(BaseService):
             
             # Attachment permissions
             PermissionDefinition(
-                key="attachment.upload",
+                key="capex.attachment.upload",
                 name="Upload Attachments",
                 description="Upload files and documents",
                 level=PermissionLevel.PLATFORM,
@@ -966,7 +966,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="attachment.read",
+                key="capex.attachment.read",
                 name="View Attachments",
                 description="View attached files",
                 level=PermissionLevel.PLATFORM,
@@ -974,7 +974,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="attachment.delete",
+                key="capex.attachment.delete",
                 name="Delete Attachments",
                 description="Remove attached files",
                 level=PermissionLevel.PLATFORM,
@@ -982,12 +982,12 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="attachment.admin",
+                key="capex.attachment.admin",
                 name="Attachment Administrator",
                 description="Full attachment management",
                 level=PermissionLevel.PLATFORM,
                 category="attachment",
-                implies=["attachment.upload", "attachment.read", "attachment.delete"]
+                implies=["capex.attachment.upload", "capex.attachment.read", "capex.attachment.delete"]
             ),
             
             # Audit permissions

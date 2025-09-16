@@ -658,6 +658,7 @@ class PermissionService(BaseService):
 
     async def list_permissions(
         self,
+        account_id: Optional[UUID] = None,
         filters: Optional[Dict[str, Any]] = None,
         page: int = 1,
         page_size: int = 50
@@ -666,6 +667,7 @@ class PermissionService(BaseService):
         List permissions with optional filtering.
 
         Args:
+            account_id: Account ID for tenant isolation
             filters: Optional filters (category, is_system, search)
             page: Page number
             page_size: Items per page
@@ -679,6 +681,10 @@ class PermissionService(BaseService):
 
             # Build query
             stmt = select(Permission)
+
+            # Apply account filter for tenant isolation
+            if account_id:
+                stmt = stmt.where(Permission.account_id == account_id)
 
             # Apply filters
             if 'category' in filters:

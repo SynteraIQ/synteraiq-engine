@@ -692,17 +692,12 @@ class RoleService(BaseService):
                 )
 
                 if account_id:
-                    if include_system:
-                        # Include both account-specific and system roles
-                        query = query.where(
-                            or_(
-                                Role.account_id == account_id,
-                                Role.is_system == True
-                            )
-                        )
-                    else:
-                        # Only account-specific roles
-                        query = query.where(Role.account_id == account_id)
+                    # Always filter by account_id for tenant isolation
+                    query = query.where(Role.account_id == account_id)
+
+                    if not include_system:
+                        # Exclude system roles if requested
+                        query = query.where(Role.is_system == False)
                 elif not include_system:
                     # Exclude system roles if not specified
                     query = query.where(Role.is_system == False)

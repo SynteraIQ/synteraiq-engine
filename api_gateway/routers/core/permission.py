@@ -77,6 +77,7 @@ async def list_permissions(
             filters['search'] = search
 
         result = await service.list_permissions(
+            account_id=current_user.account_id,
             filters=filters,
             page=pagination["page"],
             page_size=pagination["page_size"]
@@ -86,7 +87,8 @@ async def list_permissions(
             raise handle_service_result_error(result, "Failed to list permissions")
 
         # Extract data and pagination info from service result
-        items = result.data.get("items", [])
+        # The service returns permissions in result.data["permissions"]
+        items = result.data.get("permissions", [])
         total = result.data.get("total", 0)
 
         # Calculate pagination metadata
