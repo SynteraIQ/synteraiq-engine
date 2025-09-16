@@ -567,7 +567,12 @@ class PermissionRegistry(BaseService):
                 description="Full CAPEX administration",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
-                implies=["capex.read", "capex.project.*", "proposal.*"]
+                implies=[
+                    "capex.read",
+                    "capex.project.create", "capex.project.read", "capex.project.update",
+                    "proposal.create", "proposal.read", "proposal.update", "proposal.delete",
+                    "proposal.submit", "proposal.approve", "proposal.reject"
+                ]
             ),
             
             # Capital Expenditure - Projects
