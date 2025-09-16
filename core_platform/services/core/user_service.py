@@ -1526,6 +1526,7 @@ class UserService(BaseService):
         role: Optional[str] = None,
         status: Optional[str] = None,
         workspace_id: Optional[UUID] = None,
+        current_workspace_id: Optional[UUID] = None,  # Current user's workspace
         request_id: Optional[str] = None,
     ) -> ServiceResult[Dict[str, Any]]:
         """
@@ -1572,18 +1573,12 @@ class UserService(BaseService):
                         workspace_id=workspace_id
                     )
                     
-                    # Convert users to dict format with account_id and derive workspace_id
+                    # Convert users to dict format with account_id
+                    # Use workspace_id from filter if provided, otherwise use current user's workspace
+                    display_workspace_id = workspace_id or current_workspace_id
+
                     user_list = []
                     for user in users:
-                        # Get workspace_id from user's roles if available
-                        user_workspace_id = None
-                        if hasattr(user, 'user_roles') and user.user_roles:
-                            # Get the first workspace_id from user's roles
-                            for user_role in user.user_roles:
-                                if hasattr(user_role, 'workspace_id') and user_role.workspace_id:
-                                    user_workspace_id = str(user_role.workspace_id)
-                                    break
-
                         user_list.append({
                             "id": str(user.id),
                             "email": user.email,
@@ -1594,7 +1589,7 @@ class UserService(BaseService):
                             "email_verified": user.email_verified,
                             "avatar_url": user.avatar_url,
                             "account_id": str(account_id),  # Include the account_id we know
-                            "workspace_id": user_workspace_id or (str(workspace_id) if workspace_id else None),  # Include workspace_id
+                            "workspace_id": str(display_workspace_id) if display_workspace_id else None,  # Include workspace_id
                             "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
                             "created_at": user.created_at.isoformat() if user.created_at else None,
                             "updated_at": user.updated_at.isoformat() if user.updated_at else None
