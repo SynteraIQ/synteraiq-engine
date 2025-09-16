@@ -15,6 +15,7 @@ from ..base import BaseRequest, BaseResponse
 class LoginRequest(BaseRequest):
     """Simple login request."""
     email: str = Field(..., description="User email address")
+    password: str = Field(..., description="User password")
 
     @field_validator('email')
     @classmethod
@@ -24,8 +25,6 @@ class LoginRequest(BaseRequest):
         if not re.match(email_regex, v):
             raise ValueError('Invalid email format')
         return v.lower()
-    password: str
-    account_slug: Optional[str] = None  # For multi-tenant
 
 
 class UserInfo(BaseModel):

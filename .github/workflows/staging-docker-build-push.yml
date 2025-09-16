@@ -1,9 +1,8 @@
-name: Build, Push Docker Image, and Deploy to DigitalOcean (GHCR) on Staging
+name: Staging - Build, Push Docker Image, and Deploy to DigitalOcean
 
 on:
   push:
     branches: [ staging ]
-    tags: [ 'v*', '*.*.*' ]
   pull_request:
     branches: [ staging ]
   workflow_dispatch:
@@ -61,7 +60,7 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
-            type=sha,prefix={{branch}}-
+            type=sha,prefix=${{ github.ref_name }}-
 
       - name: Build & push to GHCR
         uses: docker/build-push-action@v5
@@ -89,7 +88,7 @@ jobs:
           cat tags.txt
           echo "Looking for branch: ${REF}"
           
-          # Prefer a branch-sha tag (from type=sha,prefix={{branch}}-)
+          # Prefer a branch-sha tag (from type=sha,prefix=${{ github.ref_name }}-)
           CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7}$" tags.txt | head -n1 || true)
           if [ -n "$CANDIDATE" ]; then
             TAG="${CANDIDATE##*:}"

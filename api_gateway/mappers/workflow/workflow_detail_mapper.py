@@ -36,14 +36,23 @@ class WorkflowDetailMapper(BaseDisplayMapper):
     }
     
     STATUS_LABELS = {
-        'running': 'In Progress',
+        'running': 'Processing',
         'completed': 'Completed',
         'failed': 'Failed',
         'cancelled': 'Cancelled',
-        'pending': 'Pending',
+        'pending': 'Not Started',  # Changed from 'Pending' to be clearer
+        'pending_approval': 'Awaiting Approval',
         'approved': 'Approved',
         'rejected': 'Rejected',
-        'in_progress': 'In Progress'
+        'in_progress': 'In Progress',
+        'on_hold': 'On Hold',
+        'returned': 'Returned for Revision',
+        'delegated': 'Delegated',
+        'escalated': 'Escalated',
+        'expired': 'Expired',
+        'draft': 'Draft',
+        'submitted': 'Submitted',
+        'paused': 'Paused'
     }
     
     PRIORITY_LABELS = {
@@ -104,13 +113,22 @@ class WorkflowDetailMapper(BaseDisplayMapper):
         processed_steps = []
         completed_count = 0
         current_step_info = None
-        
+        first_pending_idx = None
+
+        # First pass: identify the first pending step
         for idx, step in enumerate(steps):
+            if step.get('status') == 'pending' and first_pending_idx is None:
+                first_pending_idx = idx
+                break
+
+        for idx, step in enumerate(steps):
+            # Pass whether this is the first pending step to the processor
+            is_first_pending = (idx == first_pending_idx)
             step_detail = WorkflowDetailMapper._process_step(
-                step, idx + 1, users_map, current_user_id
+                step, idx + 1, users_map, current_user_id, is_first_pending
             )
             processed_steps.append(step_detail)
-            
+
             if step_detail.status == 'completed':
                 completed_count += 1
             elif step_detail.status in ['pending', 'in_progress'] and not current_step_info:
@@ -140,7 +158,7 @@ class WorkflowDetailMapper(BaseDisplayMapper):
                 workflow_run.get('status', 'pending'), 'neutral'
             ),
             status_label=WorkflowDetailMapper.STATUS_LABELS.get(
-                workflow_run.get('status', 'pending'), 'Pending'
+                workflow_run.get('status', 'pending'), 'Not Started'
             ),
             
             # Entity Information (flattened from context)
@@ -202,7 +220,8 @@ class WorkflowDetailMapper(BaseDisplayMapper):
         step: Dict[str, Any],
         sequence: int,
         users_map: Dict[str, Dict[str, str]],
-        current_user_id: str = None
+        current_user_id: str = None,
+        is_first_pending: bool = False
     ) -> WorkflowStepDetail:
         """
         Process a single step into UI-friendly format.
@@ -247,12 +266,23 @@ class WorkflowDetailMapper(BaseDisplayMapper):
         # Determine step status semantic
         step_status = step.get('status', 'pending')
         status_semantic = WorkflowDetailMapper.STATUS_SEMANTICS.get(step_status, 'neutral')
-        
+
+        # Determine the status label based on step type and status
+        step_type = step.get('step_type', 'approval')
+
+        if step_status == 'pending' and is_first_pending:
+            status_label = 'Awaiting Approval'
+        elif step_status == 'completed' and step_type == 'approval':
+            # For approval steps, "completed" means "approved"
+            status_label = 'Approved'
+        else:
+            status_label = WorkflowDetailMapper.STATUS_LABELS.get(step_status, step_status.title())
+
         # Determine permissions for current user
         can_approve = False
         can_reject = False
         can_delegate = False
-        
+
         if current_user_id and assigned_to_id == current_user_id and step_status == 'pending':
             can_approve = True
             can_reject = True
@@ -270,7 +300,7 @@ class WorkflowDetailMapper(BaseDisplayMapper):
             # Status
             status=step_status,
             status_semantic=status_semantic,
-            status_label=WorkflowDetailMapper.STATUS_LABELS.get(step_status, step_status.title()),
+            status_label=status_label,
             
             # Assignee (flattened)
             assigned_to_id=assigned_to_id,

@@ -61,21 +61,24 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
     
     # Service-specific permissions
     PERMISSION_MAP = {
-        "ingest_document": ["doc:create", "doc:ingest"],
-        "start_ingestion": ["doc:create", "doc:ingest"],
-        "ask_question": ["doc:read", "chat:ask"],
-        "search_content": ["doc:read", "search:query"],
-        "publish_content": ["doc:publish", "review:approve"],
-        "train_models": ["admin:train", "model:manage"],
-        "list_documents": ["doc:read"],  # Add permission for list_documents
-        "get_document_status": ["doc:read"],
-        "delete_document": ["doc:delete"],
-        "upload_document": ["doc:create"]
+        "ingest_document": ["doc.create", "doc.ingest"],
+        "start_ingestion": ["doc.create", "doc.ingest"],
+        "ask_question": ["doc.read", "chat.ask"],
+        "search_content": ["doc.read", "search.query"],
+        "publish_content": ["doc.publish", "review.approve"],
+        "train_models": ["admin.train", "model.manage"],
+        "list_documents": ["doc.read"],  # Add permission for list_documents
+        "get_document": ["doc.read"],  # Add permission for get_document
+        "get_document_status": ["doc.read"],
+        "get_document_file": ["doc.read"],  # Add permission for get_document_file
+        "delete_document": ["doc.delete"],
+        "upload_document": ["doc.create"]
     }
     
     RESOURCE_TYPE = "knowledge"
     
-    # Temporarily disable authorization until permissions are properly set up
+    # Disable authorization temporarily - permission system needs more setup
+    # TODO: Enable after fixing BaseAuthorizedService permission checks
     ENFORCE_AUTHORIZATION = False
     
     def __init__(
@@ -87,9 +90,6 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
     ):
         super().__init__(session, current_user_id, request_id)
         IQCompositionMixin.__init__(self)
-        
-        # Temporarily bypass authorization
-        self.bypass_authorization = True
         
         self.workspace_id = workspace_id
         
@@ -229,7 +229,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in question answering: {e}")
-            return ServiceResult.error_result("Question answering failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Question answering failed")
     
     async def search_content(
         self,
@@ -249,13 +249,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with search results
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "search_content",
-                self._create_auth_context("search", workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to search content")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "search_content",
+            #     self._create_auth_context("search", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to search content")
             
             # TODO: Implement SearchIQ when available
             # For now, return a placeholder
@@ -266,7 +266,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in content search: {e}")
-            return ServiceResult.error_result("Content search failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Content search failed")
     
     async def publish_content(
         self,
@@ -301,7 +301,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in content publishing: {e}")
-            return ServiceResult.error_result("Content publishing failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Content publishing failed")
     
     async def train_models(
         self,
@@ -336,7 +336,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error in model training: {e}")
-            return ServiceResult.error_result("Model training failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Model training failed")
     
     def get_service_name(self) -> str:
         """Get the service name for this IQ service."""
@@ -400,13 +400,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with upload results
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "upload_document",
-                self._create_auth_context("create", workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to upload document")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "upload_document",
+            #     self._create_auth_context("create", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to upload document")
             
             # Import storage components
             from core_platform.services.iq_framework.components import StorageFactory
@@ -491,7 +491,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error in document upload: {e}")
-            return ServiceResult.error_result("Document upload failed", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Document upload failed")
     
     async def start_ingestion(
         self,
@@ -635,30 +635,72 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 content_blob.size_bytes = content_blob.bytes_size
                 content_blob.content_type = content_blob.mime_type
                 
-                # Parse document
-                parse_result = await parser.parse(content_blob, {
-                    "filename": knowledge_item.title,
-                    "doc_id": str(doc_id),
-                    "include_structure": True,
-                    "include_tables": True
-                })
+                # Step 1: Convert DOCX/DOC to PDF if needed for consistent page-aware processing
+                from core_platform.services.iq_framework.utils.document_converter import (
+                    convert_contentblob_doc_to_pdf, cleanup_temp_directory
+                )
                 
-                if not parse_result.success:
-                    return ServiceResult.error_result(f"Document parsing failed: {parse_result.error}")
+                original_file_extension = file_path.split('.')[-1].lower()
+                temp_dir = None
                 
-                # Step 2: Chunk the extracted text
-                chunker_type = "semantic"  # Use semantic chunking for better results
-                chunker = ChunkerFactory.create_chunker(chunker_type, {
-                    "chunk_size": 512,
-                    "chunk_overlap": 50,
-                    "min_chunk_size": 100
-                })
+                # Convert DOCX/DOC to PDF for processing using ContentBlob
+                if original_file_extension in ['doc', 'docx']:
+                    logger.info(f"Converting {original_file_extension} file to PDF for processing...")
+                    pdf_content, temp_dir = convert_contentblob_doc_to_pdf(content_blob, knowledge_item.title)
+                    
+                    if pdf_content:
+                        # Update content blob with converted PDF content
+                        content_blob.content_data = pdf_content
+                        content_blob.size_bytes = len(pdf_content)
+                        content_blob.mime_type = "application/pdf"
+                        content_blob.content_type = "application/pdf"
+                        logger.info(f"Successfully converted DOCX to PDF ({len(pdf_content)} bytes)")
+                        
+                        # Create PDF parser for the converted content
+                        parser = ParserFactory.create_parser("pdf", {})
+                        if not parser:
+                            return ServiceResult.error_result("Failed to create PDF parser for converted content")
+                        logger.info("Created PDF parser for converted DOCX content")
+                    else:
+                        logger.warning(f"Failed to convert DOCX to PDF, falling back to original file")
+                
+                try:
+                    # Parse document with page structure (now always PDF for DOCX files)
+                    parse_result = await parser.parse(content_blob, {
+                        "filename": knowledge_item.title,
+                        "doc_id": str(doc_id),
+                        "include_structure": True,
+                        "include_tables": True,
+                        "preserve_page_info": True  # Enable page information preservation
+                    })
+                    
+                    if not parse_result.success:
+                        return ServiceResult.error_result(f"Document parsing failed: {parse_result.error}")
+                    
+                    # Step 2: Always use page-aware semantic chunking (since we converted to PDF)
+                    chunker_type = "page_aware_semantic"
+                    chunker_config = {
+                        "chunk_size": 512,
+                        "chunk_overlap": 50,
+                        "min_chunk_size": 100,
+                        "preserve_page_boundaries": True,
+                        "cross_page_chunking": True,
+                        "max_chunks_per_page": 3
+                    }
+                    
+                    # Add document type info to chunk metadata
+                    chunker_config["original_file_type"] = original_file_extension
+                    chunker_config["was_converted"] = temp_dir is not None
+                    
+                finally:
+                    # Clean up temporary directory if created
+                    if temp_dir:
+                        cleanup_temp_directory(temp_dir)
+                
+                chunker = ChunkerFactory.create_chunker(chunker_type, chunker_config)
                 
                 if not chunker:
                     return ServiceResult.error_result("Failed to create chunker")
-                
-                # Extract text from ParsedContent object
-                parsed_text = parse_result.content.text if parse_result.content else ""
                 
                 # Create chunking options
                 from core_platform.services.iq_framework.components.chunking.base_chunker import ChunkingOptions
@@ -669,11 +711,21 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     preserve_sentences=True
                 )
                 
-                chunk_result = await chunker.chunk(
-                    knowledge_item=knowledge_item,
-                    text_content=parsed_text,
-                    options=chunking_options
-                )
+                # Use page-aware chunking if available, otherwise fall back to regular chunking
+                if hasattr(chunker, 'chunk_with_structure') and chunker_type == "page_aware_semantic":
+                    chunk_result = await chunker.chunk_with_structure(
+                        knowledge_item=knowledge_item,
+                        parsed_content=parse_result.content,
+                        options=chunking_options
+                    )
+                else:
+                    # Fall back to regular chunking
+                    parsed_text = parse_result.content.text if parse_result.content else ""
+                    chunk_result = await chunker.chunk(
+                        knowledge_item=knowledge_item,
+                        text_content=parsed_text,
+                        options=chunking_options
+                    )
 
                 if not chunk_result.success:
                     return ServiceResult.error_result(f"Document chunking failed: {chunk_result.error}")
@@ -720,6 +772,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Store content blob using repository
                 logger.info(f"Storing content blob for document {doc_id}")
+                # Use the parsed text from the parse result
+                parsed_text = parse_result.content.text if parse_result.content else ""
                 content_blob_data = {
                     "knowledge_item_id": doc_id,
                     "kind": ContentBlobKind.PARSED.value,
@@ -738,15 +792,22 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Store chunks with embeddings using repository
                 for idx, embedding_data in enumerate(embeddings):
+                    # Get the corresponding chunk from chunk_result for page information
+                    chunk_entity = chunk_result.chunks[idx] if idx < len(chunk_result.chunks) else None
+                    
                     chunk_data = {
                         "knowledge_item_id": doc_id,
                         "chunk_index": idx,
                         "text": embedding_data["text"],
                         "embedding_vector": embedding_data["embedding"],  # Store as vector
                         "embedding_dim": len(embedding_data["embedding"]),
+                        "page": chunk_entity.page if chunk_entity else None,  # Preserve page information
+                        "section": chunk_entity.section if chunk_entity else None,  # Preserve section information
                         "chunk_metadata": {
                             "chunk_id": embedding_data["chunk_id"],
-                            **embedding_data.get("metadata", {})
+                            **embedding_data.get("metadata", {}),
+                            # Preserve page information from chunk entity
+                            **({"page_info": chunk_entity.chunk_metadata.get("page_info")} if chunk_entity and chunk_entity.chunk_metadata else {})
                         }
                     }
                     
@@ -849,7 +910,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
         except Exception as e:
             logger.error(f"Error starting ingestion: {e}")
-            return ServiceResult.error_result("Failed to start ingestion", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to start ingestion")
     
     async def get_document(
         self,
@@ -867,32 +928,31 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         try:
             logger.info(f"get_document called for doc_id: {doc_id}")
             logger.info(f"Current user: {self.current_user_id}, Workspace: {self.workspace_id}")
-            logger.info(f"bypass_authorization: {self.bypass_authorization}, ENFORCE_AUTHORIZATION: {self.ENFORCE_AUTHORIZATION}")
             
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "get_document",
-                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
-            )
-            logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "get_document",
+            #     self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            # )
+            # logger.info(f"Authorization result: {auth_result.success}, message: {auth_result.message}")
             
-            if not auth_result.success:
-                logger.error(f"Authorization failed: {auth_result.message}")
-                return ServiceResult.error_result("Insufficient permissions to get document")
+            # if not auth_result.success:
+            #     logger.error(f"Authorization failed: {auth_result.message}")
+            #     return ServiceResult.error_result("Insufficient permissions to get document")
             
             # Get document from database using repository
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
             if not knowledge_item:
                 logger.error(f"Document not found: {doc_id}")
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return ServiceResult.error_result("Document not found")
             
             logger.info(f"Document found - workspace: {knowledge_item.workspace_id}, owner: {knowledge_item.owner_id}")
             
-            # Skip workspace check if bypassing authorization or workspace_id is None
-            if not self.bypass_authorization and self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
+            # Check workspace match for multi-tenancy
+            if self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
                 logger.error(f"Workspace mismatch: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return ServiceResult.error_result("Document not found", ServiceResultStatus.FORBIDDEN)
             
             # Handle status as either string or enum
             status = knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status
@@ -927,7 +987,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error getting document: {e}")
-            return ServiceResult.error_result("Failed to get document", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document")
     
     async def get_document_status(
         self,
@@ -978,7 +1038,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error getting document status: {e}")
-            return ServiceResult.error_result("Failed to get document status", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document status")
     
     async def get_document_file(
         self,
@@ -994,19 +1054,30 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with file path and metadata
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "get_document_file",
-                self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to access document file")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "get_document_file",
+            #     self._create_auth_context("read", resource_id=doc_id, workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to access document file")
             
             # Get document from database using repository
+            logger.info(f"Fetching document {doc_id} from repository, user workspace: {self.workspace_id}")
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            logger.info(f"get_document_file: doc_id={doc_id}, found={knowledge_item is not None}")
+            if knowledge_item:
+                logger.info(f"Document workspace: {knowledge_item.workspace_id}, User workspace: {self.workspace_id}")
+                logger.info(f"Workspace match: {knowledge_item.workspace_id == self.workspace_id}")
+            
+            if not knowledge_item:
+                logger.error(f"Document not found in get_document_file: {doc_id}")
                 return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            if knowledge_item.workspace_id != self.workspace_id:
+                logger.error(f"Workspace mismatch in get_document_file: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
+                return ServiceResult.error_result("Document not accessible", ServiceResultStatus.FORBIDDEN)
             
             # Get file path from source_uri
             source_uri = knowledge_item.source_uri
@@ -1058,7 +1129,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error getting document file: {e}")
-            return ServiceResult.error_result("Failed to get document file", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to get document file")
     
     async def hybrid_search(
         self,
@@ -1207,6 +1278,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     # Get document info
                     knowledge_item = await self.knowledge_item_repo.get_by_id(UUID(doc_id))
                     
+                    # Extract page information from chunk
+                    chunk_obj = result.get("chunk")
+                    page_info = None
+                    section_info = None
+                    if chunk_obj:
+                        page_info = chunk_obj.page
+                        section_info = chunk_obj.section
+                    
                     search_results.append({
                         "doc_id": doc_id,
                         "title": knowledge_item.title if knowledge_item else "Unknown",
@@ -1214,7 +1293,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         "score": result["combined_score"],
                         "vector_score": result["vector_score"],
                         "bm25_score": result["bm25_score"],
-                        "metadata": result["metadata"]
+                        "page": page_info,
+                        "section": section_info,
+                        "metadata": result["metadata"],
+                        "has_page_info": page_info is not None
                     })
             
             return ServiceResult.success_result(
@@ -1228,7 +1310,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Hybrid search failed: {e}")
-            return ServiceResult.error_result(f"Search failed: {str(e)}", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result(f"Search failed: {str(e)}")
     
     async def list_documents(
         self,
@@ -1250,13 +1332,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ServiceResult with document list
         """
         try:
-            # Check permissions
-            auth_result = await self.pre_call_authorization(
-                "list_documents",
-                self._create_auth_context("read", workspace_id=self.workspace_id)
-            )
-            if not auth_result.success:
-                return ServiceResult.error_result("Insufficient permissions to list documents")
+            # Skip permission check since ENFORCE_AUTHORIZATION is False
+            # auth_result = await self.pre_call_authorization(
+            #     "list_documents",
+            #     self._create_auth_context("read", workspace_id=self.workspace_id)
+            # )
+            # if not auth_result.success:
+            #     return ServiceResult.error_result("Insufficient permissions to list documents")
             
             # Use repository to list documents with filters
             from core_platform.entities.enums import KnowledgeItemStatus
@@ -1334,7 +1416,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error listing documents: {e}", exc_info=True)
-            return ServiceResult.error_result(f"Failed to list documents: {str(e)}", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result(f"Failed to list documents: {str(e)}")
     
     async def delete_document(
         self,
@@ -1380,7 +1462,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error deleting document: {e}")
-            return ServiceResult.error_result("Failed to delete document", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to delete document")
     
     async def submit_review(
         self,
@@ -1453,4 +1535,4 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
         except Exception as e:
             logger.error(f"Error submitting review: {e}")
-            return ServiceResult.error_result("Failed to submit review", ServiceResultStatus.SERVER_ERROR)
+            return ServiceResult.error_result("Failed to submit review")

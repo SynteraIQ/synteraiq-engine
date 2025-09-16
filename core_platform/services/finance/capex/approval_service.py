@@ -1942,15 +1942,22 @@ class ApprovalService:
     def _format_approval_status_options(self, counts: Dict[str, int]) -> List[Dict[str, Any]]:
         """Format status counts into UI-friendly options."""
         status_labels = {
-            'pending': 'Pending',
+            'pending': 'Not Started',  # Changed from 'Pending' to be clearer
+            'pending_approval': 'Awaiting Approval',
+            'in_progress': 'In Progress',
             'approved': 'Approved',
             'rejected': 'Rejected',
             'on_hold': 'On Hold',
-            'returned': 'Returned',
+            'returned': 'Returned for Revision',
             'delegated': 'Delegated',
             'escalated': 'Escalated',
             'expired': 'Expired',
-            'cancelled': 'Cancelled'
+            'cancelled': 'Cancelled',
+            'draft': 'Draft',
+            'submitted': 'Submitted',
+            'running': 'Processing',
+            'completed': 'Completed',
+            'failed': 'Failed'
         }
         
         return [

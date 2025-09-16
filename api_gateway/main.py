@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from fastapi.staticfiles import StaticFiles
 
 # Configure logging
 logging.basicConfig(
@@ -375,29 +376,30 @@ else:
 # ----------------------------------------------------------------------------
 # Exception handlers
 # ----------------------------------------------------------------------------
-from typing import Any, Awaitable, Dict
-
 # Exception handling is now done via dependency injection
 # See: api_gateway/dependencies/exception_handler.py
+app.mount("/public", StaticFiles(directory="public"), name="public")
 
+# Import response models from contracts
+from api_gateway.contracts.v1.root import RootResponse, LegacyHealthResponse
 
 # ----------------------------------------------------------------------------
 # Base endpoints
 # ----------------------------------------------------------------------------
-@app.get("/")
-async def root() -> Dict[str, Any]:
-    return {
-        "message": "Welcome to SynteraIQ API",
-        "version": "1.0.0",
-        "docs": "/docs",
-        "health": "/api/v1/health"
-    }
+@app.get("/", response_model=RootResponse)
+async def root() -> RootResponse:
+    return RootResponse(
+        message="Welcome to SynteraIQ API",
+        version="1.0.0",
+        docs="/docs",
+        health="/api/v1/health"
+    )
 
 
 # Backward compatibility health endpoint (without API prefix)
-@app.get("/health", tags=["health"])
+@app.get("/health", tags=["health"], response_model=LegacyHealthResponse)
 @limiter.limit("100 per minute")  # Higher limit for health checks
-async def health_check_legacy(request: Request) -> Dict[str, Any]:
+async def health_check_legacy(request: Request) -> LegacyHealthResponse:
     """
     Legacy health check endpoint for backward compatibility.
     
@@ -422,12 +424,12 @@ async def health_check_legacy(request: Request) -> Dict[str, Any]:
     )
     
     # Return simple health status
-    return {
-        "status": "healthy",
-        "service": "SynteraIQ API Gateway",
-        "timestamp": datetime.now().isoformat(),
-        "note": "Please use /api/v1/health for detailed health information"
-    }
+    return LegacyHealthResponse(
+        status="healthy",
+        message="SynteraIQ API Gateway is running",
+        timestamp=datetime.now().isoformat(),
+        caller=caller_ip
+    )
 
 
 # ----------------------------------------------------------------------------

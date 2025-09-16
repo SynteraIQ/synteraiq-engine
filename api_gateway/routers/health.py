@@ -5,13 +5,17 @@ Basic health monitoring for the API Gateway.
 """
 
 from datetime import datetime
-from typing import Dict, Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 
 from core_platform.db.async_session import get_async_session
+from api_gateway.contracts.v1.health import (
+    HealthResponse,
+    ReadinessResponse,
+    LivenessResponse
+)
 
 router = APIRouter(prefix="/health", tags=["health"])
 
@@ -19,24 +23,24 @@ router = APIRouter(prefix="/health", tags=["health"])
 SERVICE_START_TIME = datetime.now()
 
 
-@router.get("")
-async def health_check() -> Dict[str, Any]:
+@router.get("", response_model=HealthResponse)
+async def health_check() -> HealthResponse:
     """
     Basic health check endpoint.
     
     Returns simple status indicating the service is running.
     """
-    return {
-        "status": "healthy",
-        "timestamp": datetime.now().isoformat(),
-        "uptime_seconds": int((datetime.now() - SERVICE_START_TIME).total_seconds())
-    }
+    return HealthResponse(
+        status="healthy",
+        timestamp=datetime.now().isoformat(),
+        uptime_seconds=int((datetime.now() - SERVICE_START_TIME).total_seconds())
+    )
 
 
-@router.get("/ready")
+@router.get("/ready", response_model=ReadinessResponse)
 async def readiness_check(
     session: AsyncSession = Depends(get_async_session)
-) -> Dict[str, Any]:
+) -> ReadinessResponse:
     """
     Readiness check with database connectivity.
     
@@ -46,31 +50,31 @@ async def readiness_check(
         # Simple database connectivity check
         await session.execute(text("SELECT 1"))
         
-        return {
-            "status": "ready",
-            "timestamp": datetime.now().isoformat(),
-            "database": "connected",
-            "uptime_seconds": int((datetime.now() - SERVICE_START_TIME).total_seconds())
-        }
+        return ReadinessResponse(
+            status="ready",
+            timestamp=datetime.now().isoformat(),
+            database="connected",
+            uptime_seconds=int((datetime.now() - SERVICE_START_TIME).total_seconds())
+        )
         
     except Exception as e:
-        return {
-            "status": "not_ready", 
-            "timestamp": datetime.now().isoformat(),
-            "database": "disconnected",
-            "error": str(e),
-            "uptime_seconds": int((datetime.now() - SERVICE_START_TIME).total_seconds())
-        }
+        return ReadinessResponse(
+            status="not_ready",
+            timestamp=datetime.now().isoformat(),
+            database="disconnected",
+            error=str(e),
+            uptime_seconds=int((datetime.now() - SERVICE_START_TIME).total_seconds())
+        )
 
 
-@router.get("/live")
-async def liveness_check() -> Dict[str, Any]:
+@router.get("/live", response_model=LivenessResponse)
+async def liveness_check() -> LivenessResponse:
     """
     Liveness check endpoint.
     
     Always returns healthy unless the application is completely down.
     """
-    return {
-        "status": "alive",
-        "timestamp": datetime.now().isoformat()
-    }
+    return LivenessResponse(
+        status="alive",
+        timestamp=datetime.now().isoformat()
+    )

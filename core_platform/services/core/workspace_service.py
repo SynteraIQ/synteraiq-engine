@@ -61,7 +61,8 @@ class WorkspaceService(BaseService):
         slug: Optional[str] = None,
         description: Optional[str] = None,
         is_default: bool = False,
-        settings: Optional[Dict[str, Any]] = None
+        settings: Optional[Dict[str, Any]] = None,
+        created_by: Optional[UUID] = None
     ) -> Workspace:
         """
         Create a new workspace with settings and IQ modules.
@@ -129,7 +130,8 @@ class WorkspaceService(BaseService):
                 slug=slug,
                 description=description,
                 is_default=is_default,
-                metadata=metadata
+                metadata=metadata,
+                created_by=created_by  # Set the creator
             )
             
             workspace = await workspace_repo.create_entity(workspace)
@@ -246,30 +248,15 @@ class WorkspaceService(BaseService):
             workspaces = result[0]  # items
             total = result[1]       # total count
 
-            # Convert SQLAlchemy entities to dicts to avoid serialization issues
-            # This is necessary because ServiceResult will be serialized by FastAPI
-            serializable_workspaces = []
-            for workspace in workspaces:
-                workspace_dict = {
-                    "id": workspace.id,
-                    "name": workspace.name,
-                    "slug": workspace.slug,
-                    "description": workspace.description,
-                    "account_id": workspace.account_id,
-                    "is_default": workspace.is_default,
-                    "created_at": workspace.created_at,
-                    "updated_at": workspace.updated_at
-                }
-                serializable_workspaces.append(workspace_dict)
-
             logger.info(f"Found {len(workspaces)} workspaces (total: {total}) for account {account_id}")
 
+            # Return entities directly - mapper will handle transformation
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message=f"Found {total} workspaces",
                 data={
-                    "items": serializable_workspaces,
+                    "items": workspaces,  # Return entities, not dicts
                     "total": total
                 }
             )
@@ -326,24 +313,13 @@ class WorkspaceService(BaseService):
                     errors=["NOT_FOUND"]
                 )
 
-            # Convert SQLAlchemy entity to dict to avoid serialization issues
-            workspace_dict = {
-                "id": workspace.id,
-                "name": workspace.name,
-                "slug": workspace.slug,
-                "description": workspace.description,
-                "account_id": workspace.account_id,
-                "is_default": workspace.is_default,
-                "created_at": workspace.created_at,
-                "updated_at": workspace.updated_at
-            }
-
             logger.debug(f"Workspace found: {workspace.name}")
+            # Return entity directly - mapper will handle transformation
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message="Workspace details retrieved successfully",
-                data=workspace_dict
+                data=workspace
             )
 
         except Exception as e:
@@ -519,7 +495,7 @@ class WorkspaceService(BaseService):
                     for template in templates_result.data:
                         templates_created.append({
                             "id": str(template.id),
-                            "name": template.name,
+                            "approval_title": template.name,
                             "type": "approval",
                             "domain": template.domain,
                             "category": template.category
@@ -540,7 +516,7 @@ class WorkspaceService(BaseService):
                         if definition_result.success:
                             definitions_created.append({
                                 "id": str(definition_result.data.id),
-                                "name": definition_result.data.name,
+                                "approval_title": definition_result.data.name,
                                 "workflow_type": definition_result.data.workflow_type
                             })
                             logger.info(f"Created workflow definition: {definition_result.data.name}")
@@ -552,42 +528,42 @@ class WorkspaceService(BaseService):
                 # Create finance-specific workspace roles
                 finance_roles = [
                     {
-                        "name": "Workspace Admin",
+                        "approval_title": "Workspace Admin",
                         "account_id": workspace.account_id,
                         "description": "Full control over workspace",
                         "permissions": ["workspace.admin", "workspace.manage", "workflow.create", "workflow.manage"],
                         "created_by": user_id
                     },
                     {
-                        "name": "Finance Manager", 
+                        "approval_title": "Finance Manager", 
                         "account_id": workspace.account_id,
                         "description": "Approve finance requests",
                         "permissions": ["workflow.approve", "finance.manage", "proposal.approve"],
                         "created_by": user_id
                     },
                     {
-                        "name": "Department Head",
+                        "approval_title": "Department Head",
                         "account_id": workspace.account_id,
                         "description": "Approve department expenses", 
                         "permissions": ["department.manage", "proposal.approve.department"],
                         "created_by": user_id
                     },
                     {
-                        "name": "CFO",
+                        "approval_title": "CFO",
                         "account_id": workspace.account_id,
                         "description": "Approve high-value items",
                         "permissions": ["finance.cfo", "proposal.approve.high_value"],
                         "created_by": user_id
                     },
                     {
-                        "name": "Finance Reviewer",
+                        "approval_title": "Finance Reviewer",
                         "account_id": workspace.account_id,
                         "description": "Review and process requests",
                         "permissions": ["finance.review", "proposal.process"],
                         "created_by": user_id
                     },
                     {
-                        "name": "Finance Viewer",
+                        "approval_title": "Finance Viewer",
                         "account_id": workspace.account_id,
                         "description": "Read-only access to finance data",
                         "permissions": ["finance.view", "proposal.view"],
@@ -602,7 +578,7 @@ class WorkspaceService(BaseService):
                             role_info = role_result.data["role"]
                             roles_created.append({
                                 "id": role_info["id"],
-                                "name": role_info["name"],
+                                "approval_title": role_info["name"],
                                 "description": role_info["description"]
                             })
                             logger.info(f"Created workspace role: {role_info['name']}")
@@ -730,11 +706,11 @@ class WorkspaceService(BaseService):
 
             # Add membership
             membership_repo = WorkspaceMembershipRepository(self.session)
-            membership = await membership_repo.create(
+            membership = await membership_repo.add(  # Fixed: use 'add' not 'create'
                 workspace_id=workspace_id,
                 user_id=user_id,
                 status="active",
-                attributes={
+                meta={  # Fixed: use 'meta' parameter name
                     "role": role,
                     "added_by": str(added_by) if added_by else None
                 }
@@ -742,7 +718,7 @@ class WorkspaceService(BaseService):
 
             await self.session.commit()
 
-            logger.info(f"User added to workspace successfully: {membership.id}")
+            logger.info(f"User {user_id} added to workspace {workspace_id} successfully")
             return membership
 
         except IntegrityError as e:
@@ -858,7 +834,8 @@ class WorkspaceService(BaseService):
                 logger.info(f"Successfully set up {module_id} for workspace {workspace_id}")
             except Exception as e:
                 logger.error(f"Failed to set up {module_id}: {e}", exc_info=True)
-                # Continue with other modules even if one fails
+                # Re-raise to ensure transaction rollback - workspace creation should be atomic
+                raise DatabaseException(f"Failed to set up IQ module '{module_id}': {str(e)}")
     
     async def _setup_knowledge_iq(self, workspace_id: UUID) -> None:
         """Set up KnowledgeIQ foundation module."""
@@ -905,8 +882,8 @@ class WorkspaceService(BaseService):
             
         except Exception as e:
             logger.error(f"Failed to set up CapEx IQ for workspace {workspace_id}: {e}", exc_info=True)
-            # Don't fail workspace creation if CapEx setup fails
-            # This allows workspace to be created and CapEx to be set up later
+            # Re-raise to ensure transaction rollback - workspace creation should be atomic
+            raise DatabaseException(f"Failed to set up CapEx IQ: {str(e)}")
     
     async def _setup_field_iq(self, workspace_id: UUID) -> None:
         """Set up Field IQ module."""
@@ -928,79 +905,53 @@ class WorkspaceService(BaseService):
     # ========================================================================
     
     async def _create_capex_workflow_templates(self, account_id: UUID, workspace_id: UUID) -> None:
-        """Create CapEx workflow templates."""
-        from core_platform.entities.workflow.workflow_template import WorkflowTemplate
-        from flow.flows.finance.capex.standard_workflow_builder import StandardCapExWorkflowBuilder
-        from flow.flows.finance.capex.capex_default_builder import CapExDefaultBuilder
-        
-        templates = [
-            {
-                "slug": "capex-standard-approval",
-                "name": "Standard CapEx Approval",
-                "description": "Standard CapEx approval workflow with hierarchical approvals based on amount",
-                "domain": "finance",
-                "category": "capex",
-                "workflow_type": "approval",
-                "schema": StandardCapExWorkflowBuilder.build_standard_workflow(account_id),
-                "is_published": True
-            },
-            {
-                "slug": "capex-default-approval",
-                "name": "Default CapEx Approval",
-                "description": "Default CapEx approval workflow with comprehensive checks",
-                "domain": "finance",
-                "category": "capex",
-                "workflow_type": "approval",
-                "schema": CapExDefaultBuilder.build_default_workflow(account_id),
-                "is_published": True
-            },
-            {
-                "slug": "capex-standard-approval",
-                "name": "Standard CapEx Approval",
-                "description": "Clean hierarchical approval workflow for CapEx proposals",
-                "domain": "finance",
-                "category": "capex",
-                "workflow_type": "approval",
-                "schema": StandardCapExWorkflowBuilder.build_standard_workflow(account_id),
-                "is_published": True
-            }
-        ]
-        
-        for template_data in templates:
-            try:
-                template = WorkflowTemplate(
-                    account_id=account_id,
-                    **template_data
-                )
-                self.session.add(template)
-                logger.info(f"Created CapEx workflow template: {template_data['name']}")
-            except Exception as e:
-                logger.error(f"Failed to create template {template_data['name']}: {e}")
+        """Create CapEx workflow templates using WorkflowTemplateService."""
+        from core_platform.services.workflow.management.template_service import WorkflowTemplateService
+
+        try:
+            # Use the workflow template service to create core templates
+            template_service = WorkflowTemplateService(self.session)
+
+            # Create core templates (this includes budgeted and unbudgeted CapEx templates)
+            result = await template_service.create_core_templates(
+                account_id=account_id,
+                created_by=workspace_id  # Using workspace_id as created_by for system-created templates
+            )
+
+            if result.success:
+                logger.info(f"Created {len(result.data)} CapEx workflow templates for account {account_id}")
+            else:
+                logger.error(f"Failed to create CapEx workflow templates: {result.message}")
+                raise DatabaseException(f"Failed to create workflow templates: {result.message}")
+
+        except Exception as e:
+            logger.error(f"Failed to create CapEx workflow templates: {e}")
+            raise  # Re-raise to trigger rollback
     
     async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
-        """Create default CapEx workflow definitions for the workspace."""
-        from core_platform.entities.workflow.workflow_definition import WorkflowDefinition
-        
-        # Create a default standard approval workflow definition
+        """Create default CapEx workflow definitions using WorkflowDefinitionService."""
+        from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
+
         try:
-            workflow_def = WorkflowDefinition(
+            # Use the workflow definition service to create default definitions
+            definition_service = WorkflowDefinitionService(self.session)
+
+            # Create default workflow definitions for the workspace
+            result = await definition_service.create_default_definitions(
                 account_id=account_id,
                 workspace_id=workspace_id,
-                name="Default CapEx Approval Workflow",
-                description="Default workflow for CapEx proposal approvals",
-                workflow_type="approval",
-                is_active=True,
-                configuration={
-                    "auto_assign": True,
-                    "allow_delegation": True,
-                    "require_comments": True,
-                    "notification_enabled": True
-                }
+                created_by=workspace_id  # Using workspace_id as created_by for system-created definitions
             )
-            self.session.add(workflow_def)
-            logger.info(f"Created default CapEx workflow definition for workspace {workspace_id}")
+
+            if result.success:
+                logger.info(f"Created {len(result.data)} default workflow definitions for workspace {workspace_id}")
+            else:
+                logger.error(f"Failed to create workflow definitions: {result.message}")
+                raise DatabaseException(f"Failed to create workflow definitions: {result.message}")
+
         except Exception as e:
-            logger.error(f"Failed to create workflow definition: {e}")
+            logger.error(f"Failed to create workflow definitions: {e}")
+            raise  # Re-raise to trigger rollback
     
     async def _create_capex_document_templates(self, workspace_id: UUID) -> None:
         """Create CapEx document templates."""
@@ -1061,27 +1012,27 @@ class WorkspaceService(BaseService):
         roles_to_create = [
             {
                 "slug": "gm",
-                "name": "General Manager",
+                "approval_title": "General Manager",
                 "description": "General Manager - CapEx approver for amounts up to 5L"
             },
             {
                 "slug": "vp",
-                "name": "Vice President",
+                "approval_title": "Vice President",
                 "description": "Vice President - CapEx approver for amounts 5L-10L"
             },
             {
                 "slug": "evp",
-                "name": "Executive VP",
+                "approval_title": "Executive VP",
                 "description": "Executive Vice President - CapEx approver for amounts 10L-15L"
             },
             {
                 "slug": "deputy-ceo",
-                "name": "Deputy CEO",
+                "approval_title": "Deputy CEO",
                 "description": "Deputy CEO - CapEx approver for amounts 15L-20L"
             },
             {
                 "slug": "ceo",
-                "name": "CEO",
+                "approval_title": "CEO",
                 "description": "Chief Executive Officer - CapEx approver for amounts above 20L"
             }
         ]
@@ -1214,72 +1165,28 @@ class WorkspaceService(BaseService):
                 logger.error(f"Failed to assign permissions to {role_slug}: {e}")
     
     async def _create_approval_thresholds(self, account_id: UUID, workspace_id: UUID) -> None:
-        """Create CapEx approval threshold configurations."""
-        from core_platform.entities.finance.capex.approval_threshold import ApprovalThreshold
-        
-        thresholds = [
-            {
-                "workspace_id": workspace_id,
-                "min_amount": 0,
-                "max_amount": 500000,  # 5L in paise (smallest currency unit)
-                "approval_role": "gm",
-                "approval_level": 1,
-                "name": "GM Approval",
-                "is_active": True,
-                "description": "General Manager approval for amounts up to 5L"
-            },
-            {
-                "workspace_id": workspace_id,
-                "min_amount": 500001,
-                "max_amount": 1000000,  # 10L
-                "approval_role": "vp",
-                "approval_level": 2,
-                "name": "VP Approval",
-                "is_active": True,
-                "description": "VP approval for amounts 5L-10L"
-            },
-            {
-                "workspace_id": workspace_id,
-                "min_amount": 1000001,
-                "max_amount": 1500000,  # 15L
-                "approval_role": "evp",
-                "approval_level": 3,
-                "name": "EVP Approval",
-                "is_active": True,
-                "description": "EVP approval for amounts 10L-15L"
-            },
-            {
-                "workspace_id": workspace_id,
-                "min_amount": 1500001,
-                "max_amount": 2000000,  # 20L
-                "approval_role": "deputy-ceo",
-                "approval_level": 4,
-                "name": "Deputy CEO Approval",
-                "is_active": True,
-                "description": "Deputy CEO approval for amounts 15L-20L"
-            },
-            {
-                "workspace_id": workspace_id,
-                "min_amount": 2000001,
-                "max_amount": None,  # No upper limit
-                "approval_role": "ceo",
-                "approval_level": 5,
-                "name": "CEO Approval",
-                "is_active": True,
-                "description": "CEO approval for amounts above 20L"
-            }
-        ]
-        
-        for threshold_data in thresholds:
-            try:
-                threshold = ApprovalThreshold(
-                    account_id=account_id,
-                    **threshold_data
-                )
-                self.session.add(threshold)
-                logger.info(f"Created approval threshold: {threshold_data['name']}")
-            except Exception as e:
-                logger.error(f"Failed to create threshold {threshold_data['name']}: {e}")
+        """
+        Create CapEx approval threshold configurations using ApprovalThresholdService.
+
+        Uses the proper service layer to create approval thresholds instead of
+        directly creating entities, following the layered architecture pattern.
+        """
+        from core_platform.services.finance.capex.approval_threshold_service import ApprovalThresholdService
+
+        threshold_service = ApprovalThresholdService(self.session)
+
+        # Create default approval thresholds using the service
+        result = await threshold_service.create_default_thresholds(
+            account_id=account_id,
+            workspace_id=workspace_id,
+            created_by=workspace_id  # Use workspace_id as created_by for system-created thresholds
+        )
+
+        if not result.success:
+            logger.error(f"Failed to create approval thresholds: {result.errors}")
+            raise Exception(f"Failed to create approval thresholds: {result.errors[0] if result.errors else 'Unknown error'}")
+
+        logger.info(f"✅ Created {result.metadata.get('thresholds_created', 0)} approval thresholds for workspace")
     
     async def _setup_audit_iq(self, workspace_id: UUID) -> None:
         """Set up Audit IQ module."""

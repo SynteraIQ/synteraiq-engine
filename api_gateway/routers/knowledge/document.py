@@ -18,7 +18,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-from api_gateway.dependencies.auth import get_current_user
+from sqlalchemy.ext.asyncio import AsyncSession
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.workspace import get_current_workspace
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.knowledge.document import (
@@ -228,125 +229,91 @@ async def start_document_ingestion(
             detail=f"Ingestion failed: {str(e)}"
         )
 
-@router.get("/{doc_id}/status", response_model=DocumentStatusResponse)
-async def get_document_status(
-    doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
-) -> DocumentStatusResponse:
-    """
-    Get document processing status.
+# @router.get("/{doc_id}/status", response_model=DocumentStatusResponse)
+# async def get_document_status(
+#     doc_id: UUID,
+#     current_user: User = Depends(get_current_user),
+#     current_workspace: Workspace = Depends(get_current_workspace),
+#     session = Depends(get_async_session)
+# ) -> DocumentStatusResponse:
+#     """
+#     Get document processing status.
     
-    **Frontend Integration Guide:**
+#     **Frontend Integration Guide:**
     
-    **Purpose:** Returns current status, progress, and any error messages for document processing.
+#     **Purpose:** Returns current status, progress, and any error messages for document processing.
     
-    **Required Data:**
-    - `doc_id`: UUID of the document
+#     **Required Data:**
+#     - `doc_id`: UUID of the document
     
-    **Response Data:**
-    - `doc_id`: UUID of the document
-    - `status`: Current status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
-    - `progress_percentage`: Progress percentage (0-100)
-    - `current_step`: Current processing step description
-    - `error_message`: Error message if processing failed
-    - `chunks_count`: Number of chunks created
-    - `last_updated`: Last status update timestamp
+#     **Response Data:**
+#     - `doc_id`: UUID of the document
+#     - `status`: Current status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
+#     - `progress_percentage`: Progress percentage (0-100)
+#     - `current_step`: Current processing step description
+#     - `error_message`: Error message if processing failed
+#     - `chunks_count`: Number of chunks created
+#     - `last_updated`: Last status update timestamp
     
-    **Frontend Flow:**
-    1. Poll this endpoint every 2-3 seconds during processing
-    2. Show progress bar using `progress_percentage`
-    3. Display current step using `current_step`
-    4. Handle errors using `error_message`
-    5. Stop polling when status is "ready" or "error"
+#     **Frontend Flow:**
+#     1. Poll this endpoint every 2-3 seconds during processing
+#     2. Show progress bar using `progress_percentage`
+#     3. Display current step using `current_step`
+#     4. Handle errors using `error_message`
+#     5. Stop polling when status is "ready" or "error"
     
-    **Status Values:**
-    - `draft`: Document uploaded, not yet processed
-    - `parsing`: Extracting text from document
-    - `chunking`: Splitting text into chunks
-    - `embedding`: Generating vector embeddings
-    - `indexing`: Adding to search index
-    - `ready`: Processing complete, document searchable
-    - `error`: Processing failed
+#     **Status Values:**
+#     - `draft`: Document uploaded, not yet processed
+#     - `parsing`: Extracting text from document
+#     - `chunking`: Splitting text into chunks
+#     - `embedding`: Generating vector embeddings
+#     - `indexing`: Adding to search index
+#     - `ready`: Processing complete, document searchable
+#     - `error`: Processing failed
     
-    **Authentication:** Required (JWT token)
-    **Permissions:** User must have access to the document
-    """
-    try:
-        # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=current_user.id,
-            request_id="unknown",  # No request object available
-            workspace_id=current_workspace.id
-        )
+#     **Authentication:** Required (JWT token)
+#     **Permissions:** User must have access to the document
+#     """
+#     try:
+#         # Create KnowledgeIQ service
+#         knowledge_iq = KnowledgeIQ(
+#             session=session,
+#             current_user_id=current_user.id,
+#             request_id="unknown",  # No request object available
+#             workspace_id=current_workspace.id
+#         )
         
-        # Get document status using KnowledgeIQ
-        result = await knowledge_iq.get_document_status(doc_id=doc_id)
+#         # Get document status using KnowledgeIQ
+#         result = await knowledge_iq.get_document_status(doc_id=doc_id)
         
-        if result.success:
-            return DocumentStatusResponse(
-                doc_id=doc_id,
-                status=result.data["status"],
-                chunks_count=result.data["chunks_count"],
-                created_at=result.data["created_at"],
-                updated_at=result.data["updated_at"]
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=result.message
-            )
+#         if result.success:
+#             return DocumentStatusResponse(
+#                 doc_id=doc_id,
+#                 status=result.data["status"],
+#                 chunks_count=result.data["chunks_count"],
+#                 created_at=result.data["created_at"],
+#                 updated_at=result.data["updated_at"]
+#             )
+#         else:
+#             raise HTTPException(
+#                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
+#                 detail=result.message
+#             )
             
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get document status: {str(e)}"
-        )
+#     except HTTPException:
+#         raise
+#     except Exception as e:
+#         raise HTTPException(
+#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#             detail=f"Failed to get document status: {str(e)}"
+#         )
 
-
-@router.get("/public/{doc_id}")
-async def get_document_public(
-    doc_id: UUID,
-    session = Depends(get_async_session)
-):
-    """
-    Temporary public endpoint for testing - bypasses all auth
-    """
-    try:
-        # Create KnowledgeIQ service with test user credentials
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # test user
-            request_id="unknown",
-            workspace_id=UUID("a4e992f6-6978-48f1-8b33-1edf38fbd948")  # test workspace
-        )
-        
-        # Get full document information
-        result = await knowledge_iq.get_document(doc_id=doc_id)
-        
-        if result.success:
-            return result.data
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=result.message
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get document: {str(e)}"
-        )
 
 @router.get("/{doc_id}", response_model=DocumentResponse)
 async def get_document(
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
     session = Depends(get_async_session)
 ) -> DocumentResponse:
     """
@@ -356,15 +323,22 @@ async def get_document(
     """
     logger.info(f"GET document endpoint called for doc_id: {doc_id}")
     logger.info(f"Current user: {current_user.id if current_user else 'None'}")
-    logger.info(f"User workspace: {current_user.workspace_id if current_user else 'None'}")
+    logger.info(f"User workspace: {current_workspace.id if current_workspace else 'None'}")
     
     try:
         # Create KnowledgeIQ service - use workspace_id from current_user
+        workspace_id = current_user.workspace_id or (current_workspace.id if current_workspace else None)
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No workspace found for user"
+            )
+        
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",  # No request object available
-            workspace_id=current_user.workspace_id  # Get from user instead of workspace dependency
+            workspace_id=workspace_id
         )
         
         # Get full document information
@@ -508,234 +482,46 @@ async def list_documents(
         )
 
 
-@router.get("/public/{doc_id}/file")
-@router.head("/public/{doc_id}/file")
-async def serve_document_file_public(
-    doc_id: UUID,
-    format: Optional[str] = None,  # Add format parameter (pdf, original)
-    session = Depends(get_async_session)
-):
-    """
-    Temporary public endpoint for serving files - bypasses all auth.
-    
-    Args:
-        doc_id: Document ID
-        format: Optional format conversion ('pdf' to convert to PDF, None for original)
-        
-    Features:
-        - format=pdf: Converts Word docs to PDF with caching
-        - Caches converted PDFs to avoid repeated conversion
-        - Falls back to original file if conversion fails
-        
-    Examples:
-        - /api/v1/knowledge/documents/public/{doc_id}/file - Original file
-        - /api/v1/knowledge/documents/public/{doc_id}/file?format=pdf - PDF conversion
-    """
-    from fastapi.responses import FileResponse
-    import subprocess
-    import tempfile
-    from pathlib import Path
-    
-    try:
-        # Create KnowledgeIQ service with test user credentials
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # test user
-            request_id="unknown",
-            workspace_id=UUID("a4e992f6-6978-48f1-8b33-1edf38fbd948")  # test workspace
-        )
-        
-        # Get document file using KnowledgeIQ
-        result = await knowledge_iq.get_document_file(doc_id=doc_id)
-        
-        if not result.success:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=result.message
-            )
-        
-        file_path = result.data.get("file_path")
-        file_type = result.data.get("file_type", "").lower()
-        original_filename = result.data.get("filename", f"document_{doc_id}")
-        
-        if not file_path or not Path(file_path).exists():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Document file not found"
-            )
-        
-        # Handle format parameter
-        if format == "pdf":
-            # Check if original is already PDF
-            if file_type == "pdf" or file_path.endswith(".pdf"):
-                return FileResponse(
-                    path=file_path,
-                    media_type="application/pdf",
-                    filename=f"{Path(original_filename).stem}.pdf"
-                )
-            
-            # Check cache for converted PDF
-            import os
-            import hashlib
-            cache_dir = "./cache/pdf_conversions"
-            os.makedirs(cache_dir, exist_ok=True)
-            
-            # Create cache key from file path and modification time
-            file_stat = os.stat(file_path)
-            cache_key = f"{doc_id}_{file_stat.st_mtime}".encode()
-            cache_hash = hashlib.md5(cache_key).hexdigest()
-            cached_pdf_path = os.path.join(cache_dir, f"{cache_hash}.pdf")
-            
-            # Return cached PDF if it exists
-            if os.path.exists(cached_pdf_path):
-                return FileResponse(
-                    path=cached_pdf_path,
-                    media_type="application/pdf",
-                    filename=f"{Path(original_filename).stem}.pdf"
-                )
-            
-            # Convert document to PDF
-            if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
-                # Convert Word document to PDF using LibreOffice
-                import subprocess
-                import tempfile
-                
-                try:
-                    # Create temporary directory for conversion
-                    with tempfile.TemporaryDirectory() as temp_dir:
-                        temp_output = os.path.join(temp_dir, "output.pdf")
-                        
-                        # Use LibreOffice to convert
-                        cmd = [
-                            "soffice", 
-                            "--headless", 
-                            "--convert-to", "pdf", 
-                            "--outdir", temp_dir,
-                            file_path
-                        ]
-                        
-                        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-                        
-                        if result.returncode == 0:
-                            # Find the converted PDF (LibreOffice names it based on input file)
-                            input_stem = Path(file_path).stem
-                            converted_pdf = os.path.join(temp_dir, f"{input_stem}.pdf")
-                            
-                            if os.path.exists(converted_pdf):
-                                # Copy to cache
-                                import shutil
-                                shutil.copy2(converted_pdf, cached_pdf_path)
-                                
-                                return FileResponse(
-                                    path=cached_pdf_path,
-                                    media_type="application/pdf",
-                                    filename=f"{Path(original_filename).stem}.pdf"
-                                )
-                        
-                        # If conversion failed, fall back to original file
-                        logger.warning(f"PDF conversion failed for {file_path}: {result.stderr}")
-                        
-                except subprocess.TimeoutExpired:
-                    logger.error(f"PDF conversion timeout for {file_path}")
-                except Exception as e:
-                    logger.error(f"PDF conversion error for {file_path}: {e}")
-        
-        # Serve original file
-        import mimetypes
-        content_type, _ = mimetypes.guess_type(file_path)
-        return FileResponse(
-            path=file_path,
-            media_type=content_type or "application/octet-stream",
-            filename=original_filename
-        )
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to serve document file: {str(e)}"
-        )
-
-
-@router.post("/public/{doc_id}/ingest", response_model=DocumentIngestResponse)
-async def start_document_ingestion_public(
-    doc_id: UUID,
-    request_data: DocumentIngestRequest,
-    session = Depends(get_async_session)
-) -> DocumentIngestResponse:
-    """
-    Public endpoint to ingest document - bypasses auth for testing.
-    
-    Triggers the IngestIQ workflow: parse → chunk → embed → index.
-    This will create chunks and embeddings for Q&A functionality.
-    """
-    try:
-        # Create KnowledgeIQ service with test user/workspace
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=UUID("098f30b0-8a90-4d6a-9385-da8837cd9138"),  # test user
-            request_id="unknown",
-            workspace_id=UUID("a4e992f6-6978-48f1-8b33-1edf38fbd948")  # test workspace
-        )
-        
-        # Start ingestion using KnowledgeIQ
-        result = await knowledge_iq.start_ingestion(
-            doc_id=doc_id,
-            force_reprocess=request_data.force_reprocess or False
-        )
-        
-        if result.success:
-            ingestion_data = result.data
-            return DocumentIngestResponse(
-                doc_id=ingestion_data["doc_id"],
-                status=ingestion_data["status"],
-                workflow_id=ingestion_data.get("workflow_id")
-            )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Ingestion failed: {result.message}"
-            )
-            
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to start ingestion: {str(e)}"
-        )
-
 @router.get("/{doc_id}/file")
 async def serve_document_file(
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
+    format: Optional[str] = None,  # Add format parameter
+    current_user: CurrentUser = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session)
 ):
     """
-    Serve document file as PDF.
+    Serve document file with optional format conversion.
     
     **Frontend Integration Guide:**
     
-    **Purpose:** Returns the document file as a PDF for viewing/downloading.
+    **Purpose:** Returns the document file in the requested format for viewing/downloading.
     
-    **Required Data:**
+    **Parameters:**
     - `doc_id`: UUID of the document
+    - `format`: Optional format parameter ('pdf' to convert to PDF, None for original)
     
     **Response:**
-    - Binary PDF file stream
-    - Content-Type: application/pdf
-    - For non-PDF files: Automatically converts to PDF before serving
+    - Binary file stream in requested format
+    - Content-Type varies based on format
+    - For DOCX files with format=pdf: Converts to PDF using LibreOffice
+    
+    **Format Options:**
+    - `format=pdf`: Converts DOCX/DOC to PDF, serves PDF files directly
+    - `format=None`: Returns original file format
     
     **Frontend Flow:**
     1. Use this endpoint URL directly in iframe or embed tags
-    2. Or fetch and display in PDF viewer component
+    2. Or fetch and display in appropriate viewer component
     3. Can be used for download links
     
     **Example Usage:**
     ```html
-    <iframe src="/api/v1/knowledge/documents/{doc_id}/file" />
+    <!-- PDF view -->
+    <iframe src="/api/v1/knowledge/documents/{doc_id}/file?format=pdf" />
+    
+    <!-- Original file download -->
+    <a href="/api/v1/knowledge/documents/{doc_id}/file">Download Original</a>
     ```
     
     **Authentication:** Required (JWT token)
@@ -746,6 +532,10 @@ async def serve_document_file(
         import subprocess
         import tempfile
         from pathlib import Path
+        import logging
+        
+        logger = logging.getLogger(__name__)
+        logger.info(f"serve_document_file called: doc_id={doc_id}, user={current_user.id}, workspace={current_workspace.id}")
         
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
@@ -755,10 +545,18 @@ async def serve_document_file(
             workspace_id=current_workspace.id
         )
         
+        logger.info(f"Calling knowledge_iq.get_document_file for doc_id={doc_id}")
         # Get document file using KnowledgeIQ
         result = await knowledge_iq.get_document_file(doc_id=doc_id)
+        logger.info(f"Service result: success={result.success}, message={result.message if not result.success else 'OK'}")
         
         if not result.success:
+            # Check for permission/access errors
+            if "permission" in result.message.lower() or "forbidden" in result.message.lower() or "not accessible" in result.message.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=result.message
+                )
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
@@ -774,6 +572,123 @@ async def serve_document_file(
                 detail="Document file not found"
             )
         
+        # Handle format parameter
+        if format == "pdf":
+            # If it's already a PDF, serve directly
+            if file_type == "pdf" or file_path.endswith(".pdf"):
+                return FileResponse(
+                    path=file_path,
+                    media_type="application/pdf",
+                    filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
+                )
+            
+            # For Word documents, convert to PDF using our document converter utility
+            if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
+                try:
+                    # Import our document converter utility
+                    from core_platform.services.iq_framework.utils.document_converter import (
+                        docx_to_pdf, is_libreoffice_available
+                    )
+                    
+                    # Check if LibreOffice is available
+                    if not is_libreoffice_available():
+                        logger.warning("LibreOffice not available for PDF conversion")
+                        # Fall back to original file
+                        return FileResponse(
+                            path=file_path,
+                            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            filename=original_filename
+                        )
+                    
+                    # Create temporary directory for conversion
+                    temp_dir = tempfile.mkdtemp()
+                    logger.info(f"Converting {file_path} to PDF in temp directory: {temp_dir}")
+                    
+                    try:
+                        # Convert Word document to PDF using our utility
+                        converted_pdf_path = docx_to_pdf(file_path, temp_dir)
+                        
+                        logger.info(f"Conversion result - PDF path: {converted_pdf_path}")
+                        
+                        if converted_pdf_path and Path(converted_pdf_path).exists():
+                            pdf_size = Path(converted_pdf_path).stat().st_size
+                            logger.info(f"Successfully converted {file_path} to PDF ({pdf_size} bytes)")
+                            
+                            # Create a custom FileResponse subclass that handles cleanup
+                            from fastapi.responses import FileResponse
+                            import asyncio
+                            import shutil
+                            
+                            class TempFileResponse(FileResponse):
+                                def __init__(self, *args, **kwargs):
+                                    self._temp_dir = kwargs.pop('temp_dir', None)
+                                    super().__init__(*args, **kwargs)
+                                
+                                async def __call__(self, scope, receive, send):
+                                    try:
+                                        await super().__call__(scope, receive, send)
+                                    finally:
+                                        # Clean up after response is sent
+                                        if self._temp_dir:
+                                            try:
+                                                shutil.rmtree(self._temp_dir)
+                                                logger.info(f"Cleaned up temporary directory: {self._temp_dir}")
+                                            except Exception as e:
+                                                logger.warning(f"Failed to clean up temp directory {self._temp_dir}: {e}")
+                            
+                            # Return the converted PDF file using custom FileResponse
+                            return TempFileResponse(
+                                path=converted_pdf_path,
+                                media_type="application/pdf",
+                                filename=f"{Path(original_filename).stem}.pdf",
+                                temp_dir=temp_dir
+                            )
+                        else:
+                            logger.warning(f"PDF conversion failed for {file_path}")
+                            logger.warning(f"Expected PDF path: {converted_pdf_path}")
+                            if converted_pdf_path:
+                                logger.warning(f"File exists: {Path(converted_pdf_path).exists()}")
+                            
+                            # Clean up temp directory since conversion failed
+                            import shutil
+                            try:
+                                shutil.rmtree(temp_dir)
+                                logger.info(f"Cleaned up temporary directory after failed conversion: {temp_dir}")
+                            except Exception as e:
+                                logger.warning(f"Failed to clean up temp directory {temp_dir}: {e}")
+                            
+                            # Fall back to original file
+                            return FileResponse(
+                                path=file_path,
+                                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                filename=original_filename
+                            )
+                    except Exception as e:
+                        # Clean up temp directory on any exception
+                        import shutil
+                        try:
+                            shutil.rmtree(temp_dir)
+                            logger.info(f"Cleaned up temporary directory after exception: {temp_dir}")
+                        except Exception as cleanup_e:
+                            logger.warning(f"Failed to clean up temp directory {temp_dir}: {cleanup_e}")
+                        raise e
+                            
+                except Exception as e:
+                    logger.error(f"PDF conversion error for {file_path}: {e}")
+                    # Fall back to original file
+                    return FileResponse(
+                        path=file_path,
+                        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        filename=original_filename
+                    )
+            else:
+                # Cannot convert other file types to PDF
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Cannot convert {file_type} files to PDF"
+                )
+        
+        # For original format requests (format=None or no format specified)
         # If it's already a PDF, serve directly
         if file_type == "pdf" or file_path.endswith(".pdf"):
             return FileResponse(
@@ -782,52 +697,13 @@ async def serve_document_file(
                 filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
             )
         
-        # For Word documents, convert to PDF
+        # For Word documents, serve as original format
         if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
-            # Create temp directory for conversion
-            with tempfile.TemporaryDirectory() as temp_dir:
-                output_pdf = Path(temp_dir) / f"{doc_id}.pdf"
-                
-                # Try using LibreOffice for conversion
-                try:
-                    subprocess.run(
-                        [
-                            "soffice", "--headless", "--invisible", "--nodefault", "--nolockcheck",
-                            "--nologo", "--norestore", "--convert-to", "pdf",
-                            "--outdir", temp_dir, file_path
-                        ],
-                        check=True,
-                        capture_output=True,
-                        timeout=30
-                    )
-                    
-                    # Find the generated PDF file
-                    pdf_files = list(Path(temp_dir).glob("*.pdf"))
-                    if pdf_files:
-                        output_pdf = pdf_files[0]
-                    
-                    if output_pdf.exists():
-                        # Read the PDF content
-                        with open(output_pdf, "rb") as f:
-                            pdf_content = f.read()
-                        
-                        # Return as response with proper headers
-                        from fastapi.responses import Response
-                        return Response(
-                            content=pdf_content,
-                            media_type="application/pdf",
-                            headers={
-                                "Content-Disposition": f'inline; filename="{original_filename}.pdf"'
-                            }
-                        )
-                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-                    logger.warning(f"LibreOffice conversion failed: {e}, serving original file")
-                    # Fall back to serving the original file
-                    return FileResponse(
-                        path=file_path,
-                        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        filename=original_filename
-                    )
+            return FileResponse(
+                path=file_path,
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                filename=original_filename
+            )
         
         # For text files, serve as-is
         if file_type in ["txt", "text", "md", "markdown"] or file_path.endswith((".txt", ".md")):
@@ -853,51 +729,4 @@ async def serve_document_file(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to serve document file: {str(e)}"
-        )
-
-
-@router.delete("/{doc_id}")
-@limiter.limit("20 per minute")  # Limit delete requests
-async def delete_document(
-    request: Request,
-    doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
-    session = Depends(get_async_session)
-) -> dict:
-    """
-    Delete document (soft delete).
-    
-    Marks document as deleted but preserves data for audit.
-    """
-    try:
-        # Create KnowledgeIQ service
-        knowledge_iq = KnowledgeIQ(
-            session=session,
-            current_user_id=current_user.id,
-            request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
-        )
-        
-        # Delete document using KnowledgeIQ
-        result = await knowledge_iq.delete_document(doc_id=doc_id)
-        
-        if result.success:
-            return {
-                "success": True,
-                "message": result.message,
-                "deleted_at": result.data["deleted_at"]
-            }
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND if "not found" in result.message.lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=result.message
-            )
-            
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete document: {str(e)}"
         )
