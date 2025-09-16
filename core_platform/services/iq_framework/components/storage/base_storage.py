@@ -237,3 +237,16 @@ class BaseStorage(ABC):
             "allowed_mime_types": self.allowed_mime_types,
             "config": self.config
         }
+    
+    def get_storage_type(self) -> str:
+        """Get the type of storage."""
+        return "base"
+    
+    def get_supported_features(self) -> List[str]:
+        """Get list of supported storage features."""
+        return [
+            "file_storage",
+            "file_retrieval",
+            "file_deletion",
+            "file_listing"
+        ]

@@ -8,6 +8,13 @@ import logging
 from .base_storage import BaseStorage
 from .filesystem_storage import FileSystemStorage
 
+try:
+    from .s3_storage import S3Storage
+    S3_AVAILABLE = True
+except ImportError:
+    S3Storage = None
+    S3_AVAILABLE = False
+
 logger = logging.getLogger(__name__)
 
 class StorageFactory:
@@ -19,6 +26,20 @@ class StorageFactory:
         "local": FileSystemStorage,  # Alias for filesystem
         "default": FileSystemStorage
     }
+    
+    @classmethod
+    def _initialize_storages(cls):
+        """Initialize available storage backends."""
+        # Add S3 storage if available
+        if S3_AVAILABLE and S3Storage:
+            cls._storages.update({
+                "s3": S3Storage,
+                "aws": S3Storage,  # Alias for S3
+                "cloud": S3Storage  # Alias for S3
+            })
+            logger.info("S3 storage backend registered")
+        else:
+            logger.warning("S3 storage not available - boto3 not installed")
     
     @classmethod
     def create_storage(
@@ -37,6 +58,9 @@ class StorageFactory:
             Storage instance or None if not supported
         """
         try:
+            # Initialize storages if not already done
+            cls._initialize_storages()
+            
             # Normalize storage type
             normalized_type = storage_type.lower().strip()
             
@@ -58,7 +82,7 @@ class StorageFactory:
     
     @classmethod
     def create_storage_by_requirements(
-        self,
+        cls,
         requirements: Dict[str, Any],
         config: Optional[Dict[str, Any]] = None
     ) -> Optional[BaseStorage]:
@@ -74,7 +98,7 @@ class StorageFactory:
         """
         try:
             # Determine storage type based on requirements
-            storage_type = self._determine_storage_type(requirements)
+            storage_type = cls._determine_storage_type(requirements)
             if not storage_type:
                 logger.warning(f"No suitable storage found for requirements: {requirements}")
                 return None
@@ -97,7 +121,7 @@ class StorageFactory:
     @classmethod
     def get_storage_capabilities(cls) -> Dict[str, list[str]]:
         """Get capabilities of each storage type."""
-        return {
+        capabilities = {
             "filesystem": [
                 "file_storage",
                 "file_retrieval",
@@ -108,10 +132,25 @@ class StorageFactory:
                 "path_validation"
             ]
         }
+        
+        if S3_AVAILABLE:
+            capabilities["s3"] = [
+                "file_storage",
+                "file_retrieval",
+                "file_deletion",
+                "file_listing",
+                "multipart_upload",
+                "server_side_encryption",
+                "metadata_support",
+                "access_control",
+                "versioning"
+            ]
+        
+        return capabilities
     
     @classmethod
     def register_storage(
-        self,
+        cls,
         storage_type: str,
         storage_class: Type[BaseStorage]
     ) -> None:
@@ -142,7 +181,7 @@ class StorageFactory:
         for storage_type, storage_class in cls._storages.items():
             try:
                 # Create temporary instance to get info
-                temp_storage = storage_class()
+                temp_storage = storage_class({})  # Pass empty config
                 info["storages"][storage_type] = {
                     "class": storage_class.__name__,
                     "type": temp_storage.get_storage_type(),
@@ -165,8 +204,7 @@ class StorageFactory:
         if requirements.get("local_storage") or requirements.get("filesystem"):
             return "filesystem"
         elif requirements.get("cloud_storage") or requirements.get("s3"):
-            # TODO: Implement S3 storage
-            return "filesystem"  # Fallback to filesystem for now
+            return "s3" if S3_AVAILABLE else "filesystem"
         
         # Default to filesystem
         return "filesystem"

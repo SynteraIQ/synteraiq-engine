@@ -48,6 +48,11 @@ class AuditAction(Enum):
     # Permission actions
     PERMISSION_GRANT = "permission.grant"
     PERMISSION_REVOKE = "permission.revoke"
+
+    # Role management actions
+    ROLE_CREATE = "role.create"
+    ROLE_UPDATE = "role.update"
+    ROLE_DELETE = "role.delete"
     ROLE_ASSIGN = "role.assign"
     ROLE_REMOVE = "role.remove"
     

@@ -32,7 +32,7 @@ class QuestionRequest(BaseModel):
 class DocumentQuestionRequest(BaseModel):
     """Request to ask a question about specific documents."""
     question: str = Field(..., min_length=1, max_length=1000, description="Question to ask")
-    document_ids: List[UUID] = Field(..., min_items=1, max_items=10, description="Document IDs to search in")
+    document_ids: List[UUID] = Field(..., min_items=1, description="Document IDs to search in")
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context for the question")
     max_results: int = Field(5, ge=1, le=20, description="Maximum number of results to return")
 

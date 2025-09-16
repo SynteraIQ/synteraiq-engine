@@ -45,7 +45,7 @@ def transform_attachments_to_response(attachments: List[Any]) -> List[Dict[str, 
 @router.get("/{attachment_id}/download")
 async def download_attachment(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("attachment.read")),
+    _: bool = Depends(PermissionChecker("capex.attachment.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> FileResponse:
@@ -90,7 +90,7 @@ async def download_attachment(
 @router.get("/{attachment_id}")
 async def get_attachment_info(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("attachment.read")),
+    _: bool = Depends(PermissionChecker("capex.attachment.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -129,7 +129,7 @@ async def list_attachments(
     file_type: Optional[str] = Query(None, description="Filter by file type"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    _: bool = Depends(PermissionChecker("attachment.read")),
+    _: bool = Depends(PermissionChecker("capex.attachment.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -199,7 +199,7 @@ async def upload_attachment(
     entity_id: UUID = Form(...),
     description: Optional[str] = Form(None),
     category: Optional[str] = Form("document"),
-    _: bool = Depends(PermissionChecker("attachment.create")),
+    _: bool = Depends(PermissionChecker("capex.attachment.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -274,7 +274,7 @@ async def upload_multiple_attachments(
     files: List[UploadFile] = File(...),
     entity_type: str = Form(...),
     entity_id: UUID = Form(...),
-    _: bool = Depends(PermissionChecker("attachment.create")),
+    _: bool = Depends(PermissionChecker("capex.attachment.create")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -359,7 +359,7 @@ async def upload_multiple_attachments(
 @router.delete("/{attachment_id}")
 async def delete_attachment(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("attachment.delete")),
+    _: bool = Depends(PermissionChecker("capex.attachment.delete")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
@@ -402,7 +402,7 @@ async def delete_attachment(
 @router.get("/{attachment_id}/analysis")
 async def get_attachment_analysis(
     attachment_id: UUID,
-    _: bool = Depends(PermissionChecker("attachment.read")),
+    _: bool = Depends(PermissionChecker("capex.attachment.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

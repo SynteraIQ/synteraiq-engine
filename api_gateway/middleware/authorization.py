@@ -406,8 +406,8 @@ class RoleChecker:
 # Convenience dependencies
 RequireAdmin = RoleChecker(["admin", "super_admin"])
 RequireManager = RoleChecker(["manager", "admin", "super_admin"])
-RequireApprover = PermissionChecker("proposal.approve")
-RequireViewer = PermissionChecker("proposal.read")
+RequireApprover = PermissionChecker("capex.proposal.approve")
+RequireViewer = PermissionChecker("capex.proposal.read")
 
 
 # Combined authorization checker

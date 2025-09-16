@@ -1,23 +1,25 @@
 """
-Department Service - Handles department management operations.
+Department Service - Production-ready department management with comprehensive features.
 
 This service provides:
-- CRUD operations for departments
+- CRUD operations for departments with pagination
+- Department hierarchy management
 - Department lookup by name or code
-- Hierarchical department management
+- Proper repository pattern with BaseRepository
+- ServiceResult pattern for consistent responses
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from uuid import UUID
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
-from sqlalchemy.orm import selectinload
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from core_platform.utils.logging import get_logger, log_timing
-from core_platform.entities.core import Department
-from core_platform.exceptions import ValidationException, BusinessException
+from core_platform.entities.core.department import Department
+from core_platform.repositories.core.department import DepartmentRepository
+from core_platform.exceptions import ValidationException, BusinessException, ResourceNotFoundException, DuplicateResourceException
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 
@@ -31,1142 +33,447 @@ class DepartmentService(BaseService):
         """Initialize service with database session."""
         super().__init__(session)
         self.session = session
+        self._repo = DepartmentRepository(session)
 
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "DepartmentService"
 
     # ========================================================================
-    # Clean Architecture Methods with ServiceResult
+    # Core CRUD Operations
     # ========================================================================
-
-    # Removed log_timing decorator
-    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
-        """
-        Create a new department using clean architecture patterns.
-
-        Args:
-            data: Validated input data from router/contract
-
-        Returns:
-            ServiceResult with created department data
-        """
-        logger.info(
-            "Creating department",
-            extra={
-                'department_name': data.get('name'),
-                'account_id': data.get('account_id'),
-                'operation': 'create_department'
-            }
-        )
-
-        try:
-            # Validate required fields
-            if not data.get('name'):
-                raise ValidationException("Department name is required")
-            if not data.get('account_id'):
-                raise ValidationException("Account ID is required")
-            if not data.get('user_id'):
-                raise ValidationException("User ID is required")
-
-            # Generate code if not provided
-            code = data.get('code') or self._generate_code(data['name'])
-
-            # Create department
-            department = await self.create_department(
-                account_id=data['account_id'],
-                name=data['name'],
-                code=code,
-                user_id=data['user_id'],
-                description=data.get('description'),
-                parent_id=data.get('parent_id'),
-                manager_id=data.get('manager_id'),
-                cost_center=data.get('cost_center')
-            )
-
-            department_data = {
-                "id": str(department.id),
-                "name": department.name,
-                "code": department.code,
-                "description": department.description,
-                "parent_id": str(department.parent_id) if department.parent_id else None,
-                "manager_id": str(department.manager_id) if department.manager_id else None,
-                "cost_center": department.cost_center,
-                "is_active": department.is_active,
-                "created_at": department.created_at.isoformat() if department.created_at else None
-            }
-
-            return ServiceResult.success_result(
-                message="Department created successfully",
-                data={"department": department_data},
-                metadata={"department_id": str(department.id)}
-            )
-
-        except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
-            return ServiceResult.error_result(
-                message="Invalid input data",
-                errors=[str(e)],
-                metadata={"validation_error": True}
-            )
-
-        except BusinessException as e:
-            logger.warning(f"Business rule violation: {e}")
-            return ServiceResult.error_result(
-                message=str(e),
-                errors=["BUSINESS_RULE_VIOLATION"],
-                metadata={"business_error": True}
-            )
-
-        except Exception as e:
-            logger.error(f"Unexpected error creating department: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to create department",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
-
-    # Removed log_timing decorator
-    async def get_by_id(self, department_id: UUID, account_id: UUID) -> ServiceResult[Dict[str, Any]]:
-        """
-        Get department by ID using clean architecture patterns.
-
-        Args:
-            department_id: Department UUID
-            account_id: Account UUID for security
-
-        Returns:
-            ServiceResult with department data
-        """
-        logger.info(
-            f"Retrieving department: {department_id}",
-            extra={
-                'department_id': str(department_id),
-                'account_id': str(account_id),
-                'operation': 'get_department_by_id'
-            }
-        )
-
-        try:
-            department = await self.get_department(department_id, account_id)
-
-            if not department:
-                return ServiceResult.error_result(
-                    message="Department not found",
-                    errors=["DEPARTMENT_NOT_FOUND"],
-                    metadata={"department_id": str(department_id)}
-                )
-
-            department_data = {
-                "id": str(department.id),
-                "name": department.name,
-                "code": department.code,
-                "description": department.description,
-                "parent_id": str(department.parent_id) if department.parent_id else None,
-                "manager_id": str(department.manager_id) if department.manager_id else None,
-                "cost_center": department.cost_center,
-                "is_active": department.is_active,
-                "created_at": department.created_at.isoformat() if department.created_at else None,
-                "updated_at": department.updated_at.isoformat() if department.updated_at else None
-            }
-
-            return ServiceResult.success_result(
-                message="Department retrieved successfully",
-                data={"department": department_data},
-                metadata={"department_id": str(department_id)}
-            )
-
-        except Exception as e:
-            logger.error(f"Error retrieving department {department_id}: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to retrieve department",
-                errors=["SYSTEM_ERROR"],
-                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
-            )
-
-    # Removed log_timing decorator
-    async def update(self, department_id: UUID, account_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
-        """
-        Update department using clean architecture patterns.
-
-        Args:
-            department_id: Department UUID
-            account_id: Account UUID for validation
-            data: Validated update data from router/contract
-
-        Returns:
-            ServiceResult with updated department data
-        """
-        logger.info(
-            f"Updating department: {department_id}",
-            extra={
-                'department_id': str(department_id),
-                'account_id': str(account_id),
-                'operation': 'update_department'
-            }
-        )
-
-        try:
-            if not data.get('user_id'):
-                raise ValidationException("User ID is required for update")
-
-            # Remove user_id from update_data
-            user_id = data.pop('user_id')
-
-            updated_department = await self.update_department(
-                department_id=department_id,
-                account_id=account_id,
-                user_id=user_id,
-                update_data=data
-            )
-
-            if not updated_department:
-                return ServiceResult.error_result(
-                    message="Department not found",
-                    errors=["DEPARTMENT_NOT_FOUND"],
-                    metadata={"department_id": str(department_id)}
-                )
-
-            department_data = {
-                "id": str(updated_department.id),
-                "name": updated_department.name,
-                "code": updated_department.code,
-                "description": updated_department.description,
-                "parent_id": str(updated_department.parent_id) if updated_department.parent_id else None,
-                "manager_id": str(updated_department.manager_id) if updated_department.manager_id else None,
-                "cost_center": updated_department.cost_center,
-                "is_active": updated_department.is_active,
-                "updated_at": updated_department.updated_at.isoformat() if updated_department.updated_at else None
-            }
-
-            return ServiceResult.success_result(
-                message="Department updated successfully",
-                data={"department": department_data},
-                metadata={
-                    "department_id": str(department_id),
-                    "fields_updated": list(data.keys())
-                }
-            )
-
-        except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
-            return ServiceResult.error_result(
-                message="Invalid input data",
-                errors=[str(e)],
-                metadata={"validation_error": True}
-            )
-
-        except Exception as e:
-            logger.error(f"Error updating department {department_id}: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to update department",
-                errors=["SYSTEM_ERROR"],
-                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
-            )
-
-    # Removed log_timing decorator
-    async def list(self, account_id: UUID, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
-        """
-        List departments using clean architecture patterns.
-
-        Args:
-            account_id: Account UUID
-            filters: Optional filters (is_active, parent_id, limit, offset)
-
-        Returns:
-            ServiceResult with list of departments
-        """
-        logger.info(
-            "Listing departments",
-            extra={
-                'account_id': str(account_id),
-                'filters': filters,
-                'operation': 'list_departments'
-            }
-        )
-
-        try:
-            filters = filters or {}
-            departments = await self.list_departments(
-                account_id=account_id,
-                is_active=filters.get('is_active'),
-                parent_id=filters.get('parent_id'),
-                limit=filters.get('limit', 100),
-                offset=filters.get('offset', 0)
-            )
-
-            departments_data = []
-            for dept in departments:
-                departments_data.append({
-                    "id": str(dept.id),
-                    "name": dept.name,
-                    "code": dept.code,
-                    "description": dept.description,
-                    "parent_id": str(dept.parent_id) if dept.parent_id else None,
-                    "manager_id": str(dept.manager_id) if dept.manager_id else None,
-                    "cost_center": dept.cost_center,
-                    "is_active": dept.is_active,
-                    "created_at": dept.created_at.isoformat() if dept.created_at else None
-                })
-
-            return ServiceResult.success_result(
-                message="Departments retrieved successfully",
-                data={
-                    "departments": departments_data,
-                    "total": len(departments_data)
-                },
-                metadata={
-                    "account_id": str(account_id),
-                    "filters_applied": list(filters.keys())
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"Error listing departments: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to list departments",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
-
-    # Removed log_timing decorator
-    async def delete(self, department_id: UUID, account_id: UUID, user_id: UUID) -> ServiceResult[Dict[str, Any]]:
-        """
-        Soft delete department using clean architecture patterns.
-
-        Args:
-            department_id: Department UUID
-            account_id: Account UUID for validation
-            user_id: User performing deletion
-
-        Returns:
-            ServiceResult with deletion status
-        """
-        logger.info(
-            f"Deleting department: {department_id}",
-            extra={
-                'department_id': str(department_id),
-                'account_id': str(account_id),
-                'user_id': str(user_id),
-                'operation': 'delete_department'
-            }
-        )
-
-        try:
-            deleted = await self.delete_department(
-                department_id=department_id,
-                account_id=account_id,
-                user_id=user_id
-            )
-
-            if not deleted:
-                return ServiceResult.error_result(
-                    message="Department not found",
-                    errors=["DEPARTMENT_NOT_FOUND"],
-                    metadata={"department_id": str(department_id)}
-                )
-
-            return ServiceResult.success_result(
-                message="Department deleted successfully",
-                data={"deleted": True, "department_id": str(department_id)},
-                metadata={"deleted_by": str(user_id)}
-            )
-
-        except Exception as e:
-            logger.error(f"Error deleting department {department_id}: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to delete department",
-                errors=["SYSTEM_ERROR"],
-                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
-            )
-
-    # Removed log_timing decorator
-    async def get_or_create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
-        """
-        Get or create department using clean architecture patterns.
-
-        Args:
-            data: Input data containing account_id, department_name, user_id
-
-        Returns:
-            ServiceResult with department data
-        """
-        logger.info(
-            "Get or create department",
-            extra={
-                'department_name': data.get('department_name'),
-                'account_id': data.get('account_id'),
-                'operation': 'get_or_create_department'
-            }
-        )
-
-        try:
-            if not data.get('department_name'):
-                raise ValidationException("Department name is required")
-            if not data.get('account_id'):
-                raise ValidationException("Account ID is required")
-            if not data.get('user_id'):
-                raise ValidationException("User ID is required")
-
-            department = await self.get_or_create_by_name(
-                account_id=data['account_id'],
-                department_name=data['department_name'],
-                user_id=data['user_id']
-            )
-
-            department_data = {
-                "id": str(department.id),
-                "name": department.name,
-                "code": department.code,
-                "description": department.description,
-                "parent_id": str(department.parent_id) if department.parent_id else None,
-                "manager_id": str(department.manager_id) if department.manager_id else None,
-                "cost_center": department.cost_center,
-                "is_active": department.is_active,
-                "created_at": department.created_at.isoformat() if department.created_at else None
-            }
-
-            return ServiceResult.success_result(
-                message="Department retrieved or created successfully",
-                data={"department": department_data},
-                metadata={
-                    "department_id": str(department.id),
-                    "was_created": department.created_at == department.updated_at if department.updated_at else True
-                }
-            )
-
-        except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
-            return ServiceResult.error_result(
-                message="Invalid input data",
-                errors=[str(e)],
-                metadata={"validation_error": True}
-            )
-
-        except Exception as e:
-            logger.error(f"Error in get_or_create department: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to get or create department",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
-
-    # ========================================================================
-    # Original Methods (kept for backward compatibility)
-    # ========================================================================
-
-    async def get_or_create_by_name(
-        self,
-        account_id: UUID,
-        department_name: str,
-        user_id: UUID
-    ) -> Department:
-        """
-        Get existing department by name or create a new one.
-
-        Args:
-            account_id: Account UUID
-            department_name: Name of the department
-            user_id: User performing the operation
-
-        Returns:
-            Department entity
-        """
-        # Try to find existing department by name
-        department = await self.find_by_name(account_id, department_name)
-
-        if not department:
-            # Generate base code from name
-            base_code = department_name.upper().replace(' ', '_')[:10]  # Limit to 10 chars
-            code = base_code
-
-            # Check if a department with this code already exists
-            counter = 1
-            while True:
-                existing_by_code = await self.find_by_code(account_id, code)
-
-                if not existing_by_code:
-                    # Code is available, create the department
-                    break
-
-                # If the existing department has the same name (case-insensitive), use it
-                if existing_by_code.name.lower() == department_name.lower():
-                    logger.info(f"Found existing department with same name (different case): '{existing_by_code.name}'")
-                    return existing_by_code
-
-                # Generate a new code with counter suffix
-                counter += 1
-                code = f"{base_code[:8]}_{counter}"  # Ensure we don't exceed length limits
-
-                if counter > 99:
-                    # Fallback to UUID suffix if too many conflicts
-                    import uuid
-                    code = f"{base_code[:6]}_{uuid.uuid4().hex[:4].upper()}"
-                    break
-
-            # Create new department with unique code
-            department = await self.create_department(
-                account_id=account_id,
-                name=department_name,
-                code=code,
-                user_id=user_id
-            )
-            logger.info(f"Created new department: '{department_name}' with code '{code}' and ID {department.id}")
-
-        return department
-
-    async def find_by_name(
-        self,
-        account_id: UUID,
-        name: str
-    ) -> Optional[Department]:
-        """
-        Find department by name.
-
-        Args:
-            account_id: Account UUID
-            name: Department name
-
-        Returns:
-            Department if found, None otherwise
-        """
-        stmt = select(Department).where(
-            and_(
-                Department.account_id == account_id,
-                Department.name == name,
-                Department.deleted_at.is_(None)
-            )
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
-
-    async def find_by_code(
-        self,
-        account_id: UUID,
-        code: str
-    ) -> Optional[Department]:
-        """
-        Find department by code.
-
-        Args:
-            account_id: Account UUID
-            code: Department code
-
-        Returns:
-            Department if found, None otherwise
-        """
-        stmt = select(Department).where(
-            and_(
-                Department.account_id == account_id,
-                Department.code == code,
-                Department.deleted_at.is_(None)
-            )
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
 
     async def create_department(
         self,
         account_id: UUID,
-        name: str,
         code: str,
-        user_id: UUID,
+        name: str,
         description: Optional[str] = None,
         parent_id: Optional[UUID] = None,
         manager_id: Optional[UUID] = None,
-        cost_center: Optional[str] = None
-    ) -> Department:
+        cost_center: Optional[str] = None,
+        annual_budget: Optional[str] = None,
+        currency: str = "USD",
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        location: Optional[str] = None,
+        meta_data: Optional[str] = None,
+        created_by: Optional[UUID] = None
+    ) -> ServiceResult[Department]:
         """
         Create a new department.
 
         Args:
-            account_id: Account UUID
+            account_id: Account ID
+            code: Department code (unique within account)
             name: Department name
-            code: Department code
-            user_id: User creating the department
             description: Optional description
             parent_id: Optional parent department ID
             manager_id: Optional manager user ID
             cost_center: Optional cost center code
+            annual_budget: Optional annual budget
+            currency: Currency code (default: USD)
+            email: Optional department email
+            phone: Optional department phone
+            location: Optional department location
+            meta_data: Optional metadata JSON string
+            created_by: User who created the department
 
         Returns:
-            Created Department entity
-
-        Raises:
-            ValidationException: If validation fails
-            BusinessException: If department code already exists
+            ServiceResult containing the created department
         """
-        # Validate required fields
-        if not name:
-            raise ValidationException("Department name is required")
-        if not code:
-            raise ValidationException("Department code is required")
+        try:
+            # Validate inputs
+            if not code or not code.strip():
+                return ServiceResult.error_result("Department code is required")
 
-        # Check if code already exists
-        existing = await self.find_by_code(account_id, code)
-        if existing:
-            raise BusinessException(f"Department with code '{code}' already exists")
+            if not name or not name.strip():
+                return ServiceResult.error_result("Department name is required")
 
-        # Create department
-        department = Department(
-            account_id=account_id,
-            name=name,
-            code=code,
-            description=description,
-            parent_id=parent_id,
-            manager_id=manager_id,
-            cost_center=cost_center,
-            is_active=True,
-            created_by=user_id,
-            updated_by=user_id
-        )
+            # Validate parent department if provided
+            if parent_id:
+                parent = await self._repo.get_by_id(parent_id)
+                if not parent:
+                    return ServiceResult.error_result("Parent department not found")
+                if parent.account_id != account_id:
+                    return ServiceResult.error_result("Parent department must be in the same account")
 
-        self.session.add(department)
-        await self.session.flush()
+            # Create department
+            department = await self._repo.create_department(
+                account_id=account_id,
+                code=code.strip(),
+                name=name.strip(),
+                description=description,
+                parent_id=parent_id,
+                manager_id=manager_id,
+                cost_center=cost_center,
+                annual_budget=annual_budget,
+                currency=currency,
+                email=email,
+                phone=phone,
+                location=location,
+                meta_data=meta_data,
+                created_by=created_by
+            )
 
-        logger.info(f"Created department {department.name} ({department.code}) with ID {department.id}")
-        return department
+            logger.info(f"Created department: {department.code} ({department.id})", extra={
+                "department_id": str(department.id),
+                "account_id": str(account_id),
+                "created_by": str(created_by) if created_by else None
+            })
 
-    async def get_department(
-        self,
-        department_id: UUID,
-        account_id: UUID
-    ) -> Optional[Department]:
+            return ServiceResult.success_result("Operation successful", department)
+
+        except ValueError as e:
+            logger.warning(f"Department creation validation error: {str(e)}")
+            return ServiceResult.error_result(str(e))
+        except IntegrityError as e:
+            logger.error(f"Department creation integrity error: {str(e)}")
+            return ServiceResult.error_result("Department code already exists")
+        except Exception as e:
+            logger.error(f"Department creation failed: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to create department")
+
+    async def get_department(self, department_id: UUID) -> ServiceResult[Optional[Department]]:
         """
         Get department by ID.
 
         Args:
-            department_id: Department UUID
-            account_id: Account UUID for security
+            department_id: Department ID
 
         Returns:
-            Department if found and belongs to account
+            ServiceResult containing the department or None
         """
-        stmt = select(Department).where(
-            and_(
-                Department.id == department_id,
-                Department.account_id == account_id,
-                Department.deleted_at.is_(None)
-            )
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        try:
+            department = await self._repo.get_by_id(department_id)
+            return ServiceResult.success_result("Operation successful", department)
+        except Exception as e:
+            logger.error(f"Failed to get department {department_id}: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to get department")
 
-    async def list_departments(
-        self,
-        account_id: UUID,
-        is_active: Optional[bool] = None,
-        parent_id: Optional[UUID] = None,
-        limit: int = 100,
-        offset: int = 0
-    ) -> List[Department]:
+    async def get_department_by_code(self, account_id: UUID, code: str) -> ServiceResult[Optional[Department]]:
         """
-        List departments with filters.
+        Get department by code within an account.
 
         Args:
-            account_id: Account UUID
-            is_active: Optional filter for active status
-            parent_id: Optional filter for parent department
-            limit: Maximum results
-            offset: Pagination offset
+            account_id: Account ID
+            code: Department code
 
         Returns:
-            List of Department entities
+            ServiceResult containing the department or None
         """
-        query = select(Department).where(
-            and_(
-                Department.account_id == account_id,
-                Department.deleted_at.is_(None)
-            )
-        )
-
-        if is_active is not None:
-            query = query.where(Department.is_active == is_active)
-
-        if parent_id is not None:
-            query = query.where(Department.parent_id == parent_id)
-
-        query = query.order_by(Department.name)
-        query = query.limit(limit).offset(offset)
-
-        result = await self.session.execute(query)
-        return result.scalars().all()
+        try:
+            department = await self._repo.get_by_code(account_id, code)
+            return ServiceResult.success_result("Operation successful", department)
+        except Exception as e:
+            logger.error(f"Failed to get department by code {code}: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to get department")
 
     async def update_department(
         self,
         department_id: UUID,
-        account_id: UUID,
-        user_id: UUID,
-        update_data: Dict[str, Any]
-    ) -> Optional[Department]:
+        **updates
+    ) -> ServiceResult[Optional[Department]]:
         """
-        Update department.
+        Update a department.
 
         Args:
-            department_id: Department UUID
-            account_id: Account UUID for validation
-            user_id: User performing update
-            update_data: Fields to update
+            department_id: Department ID
+            **updates: Fields to update
 
         Returns:
-            Updated Department if found
+            ServiceResult containing the updated department or None if not found
         """
-        department = await self.get_department(department_id, account_id)
-        if not department:
-            return None
+        try:
+            # Get existing department
+            existing = await self._repo.get_by_id(department_id)
+            if not existing:
+                return ServiceResult.error_result("Department not found")
 
-        # Update allowed fields
-        allowed_fields = ['name', 'description', 'parent_id', 'manager_id',
-                         'cost_center', 'is_active']
+            # Validate code uniqueness if being updated
+            if 'code' in updates and updates['code'] != existing.code:
+                if await self._repo.exists_by_code(existing.account_id, updates['code'], department_id):
+                    return ServiceResult.error_result("Department code already exists")
 
-        for field, value in update_data.items():
-            if field in allowed_fields:
-                setattr(department, field, value)
+            # Update department
+            department = await self._repo.update_department(department_id, **updates)
 
-        department.updated_by = user_id
-        department.updated_at = datetime.now()
+            logger.info(f"Updated department: {department.code} ({department.id})", extra={
+                "department_id": str(department.id),
+                "updates": list(updates.keys())
+            })
 
-        await self.session.flush()
+            return ServiceResult.success_result("Operation successful", department)
 
-        logger.info(f"Updated department {department_id}")
-        return department
+        except Exception as e:
+            logger.error(f"Failed to update department {department_id}: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to update department")
 
-    async def delete_department(
-        self,
-        department_id: UUID,
-        account_id: UUID,
-        user_id: UUID
-    ) -> bool:
+    async def delete_department(self, department_id: UUID, deleted_by: Optional[UUID] = None) -> ServiceResult[bool]:
         """
         Soft delete a department.
 
         Args:
-            department_id: Department UUID
-            account_id: Account UUID for validation
-            user_id: User performing deletion
+            department_id: Department ID
+            deleted_by: User who deleted the department
 
         Returns:
-            True if deleted, False if not found
+            ServiceResult containing success status
         """
-        department = await self.get_department(department_id, account_id)
-        if not department:
-            return False
-
-        department.deleted_at = datetime.now()
-        department.deleted_by = user_id
-
-        await self.session.flush()
-
-        logger.info(f"Soft deleted department {department_id}")
-        return True
-
-    def _generate_code(self, name: str) -> str:
-        """
-        Generate department code from name.
-
-        Args:
-            name: Department name
-
-        Returns:
-            Generated code (uppercase, no spaces, max 10 chars)
-        """
-        # Take first 3 letters of each word, or just first 10 chars
-        words = name.split()
-        if len(words) > 1:
-            # Multi-word: take first 3 letters of each word
-            code = ''.join(word[:3].upper() for word in words if word)
-        else:
-            # Single word: use first 10 characters
-            code = ''.join(c for c in name if c.isalnum())
-            code = code.upper()
-
-        # Limit to 10 characters
-        return code[:10]
-
-    # ========================================================================
-    # Hierarchy Management Methods
-    # ========================================================================
-
-    async def get_department_tree(
-        self,
-        account_id: UUID,
-        parent_id: Optional[UUID] = None,
-        include_inactive: bool = False
-    ) -> ServiceResult[List[Dict[str, Any]]]:
-        """
-        Get department hierarchy tree.
-
-        Args:
-            account_id: Account UUID
-            parent_id: Optional parent to start from (None for root departments)
-            include_inactive: Whether to include inactive departments
-
-        Returns:
-            ServiceResult with hierarchical department tree
-        """
-        logger.info(
-            "Getting department tree",
-            extra={
-                'account_id': str(account_id),
-                'parent_id': str(parent_id) if parent_id else 'root',
-                'include_inactive': include_inactive
-            }
-        )
-
         try:
-            # Build query for root or specific parent
-            stmt = select(Department).where(
-                Department.account_id == account_id
-            )
+            success = await self._repo.soft_delete_department(department_id, deleted_by)
 
-            if parent_id:
-                stmt = stmt.where(Department.parent_id == parent_id)
-            else:
-                stmt = stmt.where(Department.parent_id.is_(None))
+            if not success:
+                return ServiceResult.error_result("Department not found")
 
-            if not include_inactive:
-                stmt = stmt.where(Department.is_active == True)
-
-            # Load children eagerly
-            stmt = stmt.options(selectinload(Department.children))
-            stmt = stmt.order_by(Department.name)
-
-            result = await self.session.execute(stmt)
-            departments = result.scalars().all()
-
-            # Build tree recursively
-            tree = []
-            for dept in departments:
-                tree.append(await self._build_department_node(dept, include_inactive))
-
-            return ServiceResult.success_result(
-                message="Department tree retrieved successfully",
-                data=tree,
-                metadata={"total_roots": len(tree)}
-            )
-
-        except Exception as e:
-            logger.error(f"Error getting department tree: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to get department tree",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
-
-    async def _build_department_node(
-        self,
-        department: Department,
-        include_inactive: bool = False
-    ) -> Dict[str, Any]:
-        """
-        Build a department node with its children.
-
-        Args:
-            department: Department entity
-            include_inactive: Whether to include inactive children
-
-        Returns:
-            Department node dictionary with children
-        """
-        # Filter children based on active status
-        children = []
-        for child in department.children:
-            if include_inactive or child.is_active:
-                children.append(await self._build_department_node(child, include_inactive))
-
-        return {
-            "id": str(department.id),
-            "name": department.name,
-            "code": department.code,
-            "description": department.description,
-            "parent_id": str(department.parent_id) if department.parent_id else None,
-            "manager_id": str(department.manager_id) if department.manager_id else None,
-            "cost_center": department.cost_center,
-            "level": department.level,
-            "full_path": department.full_path,
-            "is_active": department.is_active,
-            "children": children,
-            "has_children": len(children) > 0,
-            "created_at": department.created_at.isoformat() if department.created_at else None
-        }
-
-    async def get_department_children(
-        self,
-        department_id: UUID,
-        account_id: UUID,
-        include_inactive: bool = False,
-        recursive: bool = False
-    ) -> ServiceResult[List[Dict[str, Any]]]:
-        """
-        Get children of a department.
-
-        Args:
-            department_id: Department UUID
-            account_id: Account UUID
-            include_inactive: Whether to include inactive departments
-            recursive: Whether to get all descendants or just immediate children
-
-        Returns:
-            ServiceResult with list of child departments
-        """
-        logger.info(
-            "Getting department children",
-            extra={
-                'department_id': str(department_id),
-                'account_id': str(account_id),
-                'recursive': recursive
-            }
-        )
-
-        try:
-            # Verify department exists and belongs to account
-            parent_stmt = select(Department).where(
-                Department.id == department_id,
-                Department.account_id == account_id
-            )
-            parent_result = await self.session.execute(parent_stmt)
-            parent = parent_result.scalar_one_or_none()
-
-            if not parent:
-                return ServiceResult.error_result(
-                    message="Department not found",
-                    errors=["DEPARTMENT_NOT_FOUND"],
-                    metadata={"department_id": str(department_id)}
-                )
-
-            if recursive:
-                # Get all descendants
-                descendants = await self._get_all_descendants(department_id, account_id, include_inactive)
-                return ServiceResult.success_result(
-                    message="Department descendants retrieved successfully",
-                    data=descendants,
-                    metadata={"total_descendants": len(descendants)}
-                )
-            else:
-                # Get immediate children only
-                stmt = select(Department).where(
-                    Department.parent_id == department_id,
-                    Department.account_id == account_id
-                )
-
-                if not include_inactive:
-                    stmt = stmt.where(Department.is_active == True)
-
-                stmt = stmt.order_by(Department.name)
-
-                result = await self.session.execute(stmt)
-                children = result.scalars().all()
-
-                children_data = [
-                    {
-                        "id": str(child.id),
-                        "name": child.name,
-                        "code": child.code,
-                        "description": child.description,
-                        "parent_id": str(child.parent_id),
-                        "level": child.level,
-                        "full_path": child.full_path,
-                        "is_active": child.is_active,
-                        "created_at": child.created_at.isoformat() if child.created_at else None
-                    }
-                    for child in children
-                ]
-
-                return ServiceResult.success_result(
-                    message="Department children retrieved successfully",
-                    data=children_data,
-                    metadata={"total_children": len(children_data)}
-                )
-
-        except Exception as e:
-            logger.error(f"Error getting department children: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to get department children",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
-
-    async def _get_all_descendants(
-        self,
-        department_id: UUID,
-        account_id: UUID,
-        include_inactive: bool = False
-    ) -> List[Dict[str, Any]]:
-        """
-        Recursively get all descendants of a department.
-
-        Args:
-            department_id: Department UUID
-            account_id: Account UUID
-            include_inactive: Whether to include inactive departments
-
-        Returns:
-            List of all descendant departments
-        """
-        descendants = []
-
-        # Get immediate children
-        stmt = select(Department).where(
-            Department.parent_id == department_id,
-            Department.account_id == account_id
-        )
-
-        if not include_inactive:
-            stmt = stmt.where(Department.is_active == True)
-
-        result = await self.session.execute(stmt)
-        children = result.scalars().all()
-
-        for child in children:
-            # Add child to list
-            descendants.append({
-                "id": str(child.id),
-                "name": child.name,
-                "code": child.code,
-                "description": child.description,
-                "parent_id": str(child.parent_id),
-                "level": child.level,
-                "full_path": child.full_path,
-                "is_active": child.is_active,
-                "created_at": child.created_at.isoformat() if child.created_at else None
+            logger.info(f"Deleted department: {department_id}", extra={
+                "department_id": str(department_id),
+                "deleted_by": str(deleted_by) if deleted_by else None
             })
 
-            # Recursively get children of this child
-            child_descendants = await self._get_all_descendants(
-                child.id, account_id, include_inactive
-            )
-            descendants.extend(child_descendants)
+            return ServiceResult.success_result("Operation successful", True)
 
-        return descendants
+        except ValueError as e:
+            logger.warning(f"Department deletion validation error: {str(e)}")
+            return ServiceResult.error_result(str(e))
+        except Exception as e:
+            logger.error(f"Failed to delete department {department_id}: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to delete department")
 
-    async def move_department(
+    # ========================================================================
+    # List and Pagination Operations
+    # ========================================================================
+
+    async def list_departments(
         self,
-        department_id: UUID,
-        new_parent_id: Optional[UUID],
         account_id: UUID,
-        user_id: UUID
+        page: int = 1,
+        page_size: int = 20,
+        search: Optional[str] = None,
+        is_active: Optional[bool] = None,
+        parent_id: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Move a department to a new parent.
+        List departments with pagination and filtering.
 
         Args:
-            department_id: Department to move
-            new_parent_id: New parent department (None for root)
-            account_id: Account UUID
-            user_id: User performing the move
+            account_id: Account ID
+            page: Page number (1-based)
+            page_size: Items per page
+            search: Search term for name or code
+            is_active: Filter by active status
+            parent_id: Filter by parent department
 
         Returns:
-            ServiceResult with updated department data
+            ServiceResult containing paginated department list
         """
-        logger.info(
-            "Moving department",
-            extra={
-                'department_id': str(department_id),
-                'new_parent_id': str(new_parent_id) if new_parent_id else 'root',
-                'account_id': str(account_id)
-            }
-        )
-
         try:
-            # Get the department to move
-            stmt = select(Department).where(
-                Department.id == department_id,
-                Department.account_id == account_id
-            )
-            result = await self.session.execute(stmt)
-            department = result.scalar_one_or_none()
-
-            if not department:
-                return ServiceResult.error_result(
-                    message="Department not found",
-                    errors=["DEPARTMENT_NOT_FOUND"],
-                    metadata={"department_id": str(department_id)}
-                )
-
-            # Check for circular reference
-            if new_parent_id:
-                if await self._would_create_circular_reference(department_id, new_parent_id, account_id):
-                    return ServiceResult.error_result(
-                        message="Cannot move department: would create circular reference",
-                        errors=["CIRCULAR_REFERENCE"],
-                        metadata={
-                            "department_id": str(department_id),
-                            "new_parent_id": str(new_parent_id)
-                        }
-                    )
-
-                # Verify new parent exists and belongs to same account
-                parent_stmt = select(Department).where(
-                    Department.id == new_parent_id,
-                    Department.account_id == account_id
-                )
-                parent_result = await self.session.execute(parent_stmt)
-                new_parent = parent_result.scalar_one_or_none()
-
-                if not new_parent:
-                    return ServiceResult.error_result(
-                        message="New parent department not found",
-                        errors=["PARENT_NOT_FOUND"],
-                        metadata={"parent_id": str(new_parent_id)}
-                    )
-
-            # Update the department
-            old_parent_id = department.parent_id
-            department.parent_id = new_parent_id
-            department.updated_by = user_id
-            department.updated_at = datetime.now()
-
-            await self.session.flush()
-
-            logger.info(
-                f"Moved department {department_id} from parent {old_parent_id} to {new_parent_id}"
+            departments, total_count, total_pages = await self._repo.find_by_account_with_pagination(
+                account_id=account_id,
+                page=page,
+                page_size=page_size,
+                search=search,
+                is_active=is_active,
+                parent_id=parent_id
             )
 
-            return ServiceResult.success_result(
-                message="Department moved successfully",
-                data={
-                    "id": str(department.id),
-                    "name": department.name,
-                    "code": department.code,
-                    "old_parent_id": str(old_parent_id) if old_parent_id else None,
-                    "new_parent_id": str(new_parent_id) if new_parent_id else None,
-                    "level": department.level,
-                    "full_path": department.full_path
-                },
-                metadata={"moved_by": str(user_id)}
-            )
+            return ServiceResult.success_result("Departments retrieved successfully", {
+                "items": departments,
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total_count": total_count,
+                    "total_pages": total_pages,
+                    "has_next": page < total_pages,
+                    "has_prev": page > 1
+                }
+            })
 
         except Exception as e:
-            logger.error(f"Error moving department: {e}", exc_info=True)
-            return ServiceResult.error_result(
-                message="Failed to move department",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
-            )
+            logger.error(f"Failed to list departments: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to list departments")
 
-    async def _would_create_circular_reference(
-        self,
-        department_id: UUID,
-        new_parent_id: UUID,
-        account_id: UUID
-    ) -> bool:
+    async def get_department_hierarchy(self, account_id: UUID) -> ServiceResult[List[Department]]:
         """
-        Check if moving department would create a circular reference.
+        Get all departments for an account in hierarchical order.
 
         Args:
-            department_id: Department being moved
-            new_parent_id: Proposed new parent
-            account_id: Account UUID
+            account_id: Account ID
 
         Returns:
-            True if circular reference would be created
+            ServiceResult containing hierarchical department list
         """
-        # Can't be your own parent
-        if department_id == new_parent_id:
-            return True
+        try:
+            departments = await self._repo.get_department_hierarchy(account_id)
+            return ServiceResult.success_result("Operation successful", departments)
+        except Exception as e:
+            logger.error(f"Failed to get department hierarchy: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to get department hierarchy")
 
-        # Check if new_parent is a descendant of department
-        descendants = await self._get_all_descendants(department_id, account_id, include_inactive=True)
-        descendant_ids = {UUID(d["id"]) for d in descendants}
+    async def get_root_departments(self, account_id: UUID) -> ServiceResult[List[Department]]:
+        """
+        Get root departments (no parent) for an account.
 
-        return new_parent_id in descendant_ids
+        Args:
+            account_id: Account ID
+
+        Returns:
+            ServiceResult containing root departments
+        """
+        try:
+            departments = await self._repo.get_root_departments(account_id)
+            return ServiceResult.success_result("Operation successful", departments)
+        except Exception as e:
+            logger.error(f"Failed to get root departments: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to get root departments")
+
+    async def get_children_departments(self, parent_id: UUID) -> ServiceResult[List[Department]]:
+        """
+        Get child departments of a parent department.
+
+        Args:
+            parent_id: Parent department ID
+
+        Returns:
+            ServiceResult containing child departments
+        """
+        try:
+            departments = await self._repo.get_children_departments(parent_id)
+            return ServiceResult.success_result("Operation successful", departments)
+        except Exception as e:
+            logger.error(f"Failed to get children departments: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to get children departments")
+
+    async def get_departments_by_manager(self, manager_id: UUID) -> ServiceResult[List[Department]]:
+        """
+        Get departments managed by a specific user.
+
+        Args:
+            manager_id: Manager user ID
+
+        Returns:
+            ServiceResult containing departments managed by the user
+        """
+        try:
+            departments = await self._repo.get_by_manager(manager_id)
+            return ServiceResult.success_result("Operation successful", departments)
+        except Exception as e:
+            logger.error(f"Failed to get departments by manager: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to get departments by manager")
+
+    # ========================================================================
+    # Legacy Methods for Backward Compatibility
+    # ========================================================================
+
+    async def create(self, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
+        """Legacy create method for backward compatibility."""
+        try:
+            # Extract data
+            account_id = data.get("account_id")
+            code = data.get("code")
+            name = data.get("name")
+
+            if not account_id or not code or not name:
+                return ServiceResult.error_result("Missing required fields: account_id, code, name", ServiceResultStatus.VALIDATION_ERROR)
+
+            # Create department
+            result = await self.create_department(
+                account_id=UUID(account_id),
+                code=code,
+                name=name,
+                description=data.get("description"),
+                parent_id=UUID(data["parent_id"]) if data.get("parent_id") else None,
+                manager_id=UUID(data["manager_id"]) if data.get("manager_id") else None,
+                cost_center=data.get("cost_center"),
+                annual_budget=data.get("annual_budget"),
+                currency=data.get("currency", "USD"),
+                email=data.get("email"),
+                phone=data.get("phone"),
+                location=data.get("location"),
+                meta_data=data.get("meta_data"),
+                created_by=UUID(data["created_by"]) if data.get("created_by") else None
+            )
+
+            if result.success:
+                # Convert department to dict for legacy compatibility
+                department = result.data
+                return ServiceResult.success_result("Department created successfully", {
+                    "id": str(department.id),
+                    "account_id": str(department.account_id),
+                    "code": department.code,
+                    "name": department.name,
+                    "description": department.description,
+                    "parent_id": str(department.parent_id) if department.parent_id else None,
+                    "manager_id": str(department.manager_id) if department.manager_id else None,
+                    "cost_center": department.cost_center,
+                    "annual_budget": department.annual_budget,
+                    "currency": department.currency,
+                    "is_active": department.is_active,
+                    "email": department.email,
+                    "phone": department.phone,
+                    "location": department.location,
+                    "created_at": department.created_at.isoformat() if department.created_at else None,
+                    "updated_at": department.updated_at.isoformat() if department.updated_at else None
+                })
+            else:
+                return result
+
+        except Exception as e:
+            logger.error(f"Legacy create failed: {str(e)}", exc_info=True)
+            return ServiceResult.error_result("Failed to create department")
+
+    async def get_by_id(self, department_id: UUID) -> ServiceResult[Optional[Dict[str, Any]]]:
+        """Legacy get by ID method for backward compatibility."""
+        result = await self.get_department(department_id)
+
+        if result.success and result.data:
+            department = result.data
+            return ServiceResult.success_result("Department retrieved successfully", {
+                "id": str(department.id),
+                "account_id": str(department.account_id),
+                "code": department.code,
+                "name": department.name,
+                "description": department.description,
+                "parent_id": str(department.parent_id) if department.parent_id else None,
+                "manager_id": str(department.manager_id) if department.manager_id else None,
+                "cost_center": department.cost_center,
+                "annual_budget": department.annual_budget,
+                "currency": department.currency,
+                "is_active": department.is_active,
+                "email": department.email,
+                "phone": department.phone,
+                "location": department.location,
+                "created_at": department.created_at.isoformat() if department.created_at else None,
+                "updated_at": department.updated_at.isoformat() if department.updated_at else None
+            })
+        else:
+            return result
+
+    async def list_all(self, account_id: UUID) -> ServiceResult[List[Dict[str, Any]]]:
+        """Legacy list all method for backward compatibility."""
+        result = await self.get_department_hierarchy(account_id)
+
+        if result.success:
+            departments = []
+            for dept in result.data:
+                departments.append({
+                    "id": str(dept.id),
+                    "account_id": str(dept.account_id),
+                    "code": dept.code,
+                    "name": dept.name,
+                    "description": dept.description,
+                    "parent_id": str(dept.parent_id) if dept.parent_id else None,
+                    "manager_id": str(dept.manager_id) if dept.manager_id else None,
+                    "cost_center": dept.cost_center,
+                    "annual_budget": dept.annual_budget,
+                    "currency": dept.currency,
+                    "is_active": dept.is_active,
+                    "email": dept.email,
+                    "phone": dept.phone,
+                    "location": dept.location,
+                    "created_at": dept.created_at.isoformat() if dept.created_at else None,
+                    "updated_at": dept.updated_at.isoformat() if dept.updated_at else None
+                })
+            return ServiceResult.success_result("Operation successful", departments)
+        else:
+            return result

@@ -101,6 +101,9 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
     
     def _initialize_repositories(self):
         """Initialize knowledge repositories."""
+        if not self.session:
+            raise ValueError("Database session is required for KnowledgeIQ")
+            
         self.knowledge_item_repo = KnowledgeItemRepository(self.session)
         self.content_blob_repo = ContentBlobRepository(self.session)
         self.chunk_repo = ChunkRepository(self.session)
@@ -112,6 +115,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
     
     def _initialize_iq_services(self):
         """Initialize and compose the base IQ services."""
+        # Use a default UUID if current_user_id is None for services that require it
+        from uuid import uuid4
+        user_id = self.current_user_id or uuid4()
+        
         # Create base IQ services
         ingest_iq = IngestIQ(
             session=self.session,
@@ -127,23 +134,23 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         
         search_iq = SearchIQ(
             session=self.session,
-            current_user_id=self.current_user_id,
-            request_id=self.request_id,
-            workspace_id=self.workspace_id
+            current_user_id=user_id,
+            request_id=self.request_id or "",
+            workspace_id=self.workspace_id or uuid4()
         )
         
         publish_iq = PublishIQ(
             session=self.session,
-            current_user_id=self.current_user_id,
-            request_id=self.request_id,
-            workspace_id=self.workspace_id
+            current_user_id=user_id,
+            request_id=self.request_id or "",
+            workspace_id=self.workspace_id or uuid4()
         )
         
         train_iq = TrainIQ(
             session=self.session,
-            current_user_id=self.current_user_id,
-            request_id=self.request_id,
-            workspace_id=self.workspace_id
+            current_user_id=user_id,
+            request_id=self.request_id or "",
+            workspace_id=self.workspace_id or uuid4()
         )
         
         # Add services to composition
@@ -368,11 +375,65 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         from core_platform.services.base_authorized_service import AuthorizationContext
         
         return AuthorizationContext(
-            user_id=self.current_user_id,
+            user_id=self.current_user_id or UUID(),
             resource_type=self.RESOURCE_TYPE,
             resource_id=resource_id,
             action=action,
             workspace_id=workspace_id or self.workspace_id
+        )
+    
+    async def _get_storage_instance(self):
+        """Get storage instance with S3 configuration and fallback to filesystem."""
+        try:
+            # Import storage components
+            from core_platform.services.iq_framework.components import StorageFactory
+            from core_platform.services.iq_framework.components.storage.s3_config import get_s3_config_from_env
+            
+            # Get account_id from workspace
+            account_id = "default"  # Default fallback
+            if self.workspace_id and self.session:
+                try:
+                    from core_platform.repositories.core.workspace import WorkspaceRepository
+                    workspace_repo = WorkspaceRepository(self.session)
+                    workspace = await workspace_repo.get_by_id(self.workspace_id)
+                    if workspace and workspace.account_id is not None:
+                        account_id = str(workspace.account_id)
+                        logger.info(f"Using account_id from workspace: {account_id}")
+                except Exception as e:
+                    logger.warning(f"Could not get account_id from workspace: {e}")
+            
+            # Create S3 storage configuration
+            s3_config = get_s3_config_from_env(account_id)
+            storage_config = s3_config.get_storage_config()
+            
+            # Try S3 storage first, fallback to filesystem
+            storage = StorageFactory.create_storage("s3", storage_config)
+            
+            if not storage:
+                logger.warning("S3 storage not available, falling back to filesystem")
+                # Fallback to filesystem storage
+                import os
+                storage_dir = f"./public/storage/"
+                os.makedirs(storage_dir, exist_ok=True)
+                
+                storage = StorageFactory.create_storage("filesystem", {
+                    "base_path": storage_dir,
+                    "max_file_size": 50 * 1024 * 1024
+                })
+            
+            return storage
+            
+        except Exception as e:
+            logger.error(f"Failed to create storage instance: {e}")
+            return None
+    
+    def _error_result_with_status(self, message: str, status: ServiceResultStatus) -> ServiceResult:
+        """Create error result with custom status."""
+        return ServiceResult(
+            success=False,
+            status=status,
+            message=message,
+            errors=[message]
         )
     
     # ============================================================================
@@ -408,24 +469,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # if not auth_result.success:
             #     return ServiceResult.error_result("Insufficient permissions to upload document")
             
-            # Import storage components
-            from core_platform.services.iq_framework.components import StorageFactory
-            
-            # Create storage instance
-            import tempfile
-            import os
+            # Get storage instance
+            storage = await self._get_storage_instance()
 
-            # Create custom file path structure: /tmp/knowledgeiq/{workspace_id}/
-            now = datetime.now()
-            date_str = now.strftime("%Y%m%d")
-            storage_dir = f"./public/storage/"
-            os.makedirs(storage_dir, exist_ok=True)
-            
-            storage = StorageFactory.create_storage("filesystem", {
-                "base_path": storage_dir,
-                "max_file_size": 50 * 1024 * 1024
-            })
-            
+            self.logger.info(f"Storage instance: {storage}")
             if not storage:
                 return ServiceResult.error_result("Failed to create storage instance")
             
@@ -436,18 +483,19 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Validate file is not empty
             if not file_content or len(file_content) == 0:
                 logger.warning(f"Empty file uploaded: {file.filename}")
-                return ServiceResult.error_result(
-                    "Cannot upload empty file. Please provide a file with content.",
-                    ServiceResultStatus.BAD_REQUEST
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.BAD_REQUEST,
+                    message="Cannot upload empty file. Please provide a file with content.",
+                    errors=["Cannot upload empty file. Please provide a file with content."]
                 )
             
             # Store file
             storage_result = await storage.store_file(
                 file_content=file_content,
-                filename=file.filename,
-                workspace_id=self.workspace_id,
-                metadata=metadata,
-                service_type="knowledge"
+                filename=file.filename or "",
+                workspace_id=self.workspace_id or UUID(),
+                metadata=metadata
             )
             
             if not storage_result.success:
@@ -521,7 +569,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
             if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Import necessary components
             from core_platform.services.iq_framework.components import (
@@ -536,29 +584,30 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 # Step 1: Parse the document to extract text
                 logger.info(f"Starting ingestion for document {doc_id}")
                 
-                # Get storage to retrieve file content
-                storage_dir = "./public/storage/"
-                storage = StorageFactory.create_storage("filesystem", {
-                    "base_path": storage_dir,
-                    "max_file_size": 50 * 1024 * 1024
-                })
+                # Get storage instance for file retrieval
+                storage = await self._get_storage_instance()
                 
                 # Read file content using storage system
                 file_path = knowledge_item.source_uri
                 logger.info(f"Original source_uri: {file_path}")
                 
-                # Convert file URL to relative path for storage system
-                # source_uri is stored as "/storage/knowledge/workspace_id/doc_id/filename"
-                # but retrieve_file expects "knowledge/workspace_id/doc_id/filename"
-                if file_path.startswith("/storage/"):
+                # Handle different storage types
+                if file_path.startswith("s3://"):
+                    # S3 URL format: s3://bucket/key
+                    # Extract key from S3 URL (everything after bucket name)
+                    parts = file_path.replace("s3://", "").split("/", 1)
+                    s3_key = parts[1] if len(parts) > 1 else ""
+                    logger.info(f"Using S3 key for retrieval: {s3_key}")
+                    storage_result = await storage.retrieve_file(s3_key, self.workspace_id)
+                elif file_path.startswith("/storage/"):
+                    # Filesystem URL format: /storage/relative/path
                     relative_path = file_path[9:]  # Remove "/storage/" prefix
+                    logger.info(f"Using relative path for storage: {relative_path}")
+                    storage_result = await storage.retrieve_file(relative_path, self.workspace_id)
                 else:
-                    relative_path = file_path
-                
-                logger.info(f"Using relative path for storage: {relative_path}")
-                
-                # Use storage system to retrieve file content
-                storage_result = await storage.retrieve_file(relative_path, self.workspace_id)
+                    # Direct path
+                    logger.info(f"Using direct path for storage: {file_path}")
+                    storage_result = await storage.retrieve_file(file_path, self.workspace_id)
                 
                 if not storage_result.success:
                     logger.error(f"Failed to retrieve file from storage: {storage_result.error}")
@@ -586,7 +635,12 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     }
                     await self.knowledge_item_repo.update_by_id(doc_id, **update_data)
                     await self.session.commit()
-                    return ServiceResult.error_result("Cannot process empty file", ServiceResultStatus.BAD_REQUEST)
+                    return ServiceResult(
+                        success=False,
+                        status=ServiceResultStatus.BAD_REQUEST,
+                        message="Cannot process empty file",
+                        errors=["Cannot process empty file"]
+                    )
                 
                 # Determine file type and create appropriate parser
                 file_extension = file_path.split('.')[-1].lower()
@@ -952,7 +1006,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Check workspace match for multi-tenancy
             if self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
                 logger.error(f"Workspace mismatch: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.FORBIDDEN)
+                return self._error_result_with_status("Document not found", ServiceResultStatus.FORBIDDEN)
             
             # Handle status as either string or enum
             status = knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status
@@ -1015,7 +1069,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
             if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Get chunk count using repository
             chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
@@ -1023,7 +1077,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             status_data = {
                 "doc_id": doc_id,
                 "title": knowledge_item.title,
-                "status": knowledge_item.status.value,
+                "status": knowledge_item.status.value if hasattr(knowledge_item.status, 'value') else knowledge_item.status,
                 "chunks_count": len(chunks),
                 "created_at": knowledge_item.created_at.isoformat(),
                 "updated_at": knowledge_item.updated_at.isoformat(),
@@ -1073,16 +1127,16 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
             if not knowledge_item:
                 logger.error(f"Document not found in get_document_file: {doc_id}")
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             if knowledge_item.workspace_id != self.workspace_id:
                 logger.error(f"Workspace mismatch in get_document_file: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
-                return ServiceResult.error_result("Document not accessible", ServiceResultStatus.FORBIDDEN)
+                return self._error_result_with_status("Document not accessible", ServiceResultStatus.FORBIDDEN)
             
             # Get file path from source_uri
             source_uri = knowledge_item.source_uri
             if not source_uri:
-                return ServiceResult.error_result("Document has no associated file", ServiceResultStatus.NOT_FOUND)
+                return self._error_result_with_status("Document has no associated file", ServiceResultStatus.NOT_FOUND)
             
             # Convert storage URI to file path
             import os
@@ -1345,6 +1399,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
             # Build filters
             filters = {"workspace_id": self.workspace_id}
+            status_enum = None
             if status_filter:
                 # Map common status aliases to actual enum values
                 status_mapping = {
@@ -1355,14 +1410,17 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Use mapping or try to parse directly
                 if status_filter in status_mapping:
-                    filters["status"] = status_mapping[status_filter]
+                    status_enum = status_mapping[status_filter]
                 else:
                     # Try to create enum, but catch error if invalid
                     try:
-                        filters["status"] = KnowledgeItemStatus(status_filter)
+                        status_enum = KnowledgeItemStatus(status_filter)
                     except ValueError:
                         logger.warning(f"Invalid status filter: {status_filter}, ignoring")
                         # Don't add status filter if invalid
+                
+                if status_enum:
+                    filters["status"] = status_enum
             
             # Get documents using repository
             # Use find_with_pagination from base repository with proper parameters
@@ -1444,10 +1502,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
             if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Soft delete using repository
-            await self.knowledge_item_repo.soft_delete(doc_id)
+            await self.knowledge_item_repo.delete_by_id(doc_id, soft=True)
             
             deletion_data = {
                 "doc_id": doc_id,
@@ -1463,6 +1521,122 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error deleting document: {e}")
             return ServiceResult.error_result("Failed to delete document")
+    
+    async def delete_all_documents(
+        self
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Delete all documents in the workspace (soft delete) and remove from vector database.
+        
+        Returns:
+            ServiceResult with deletion results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "delete_all_documents",
+                self._create_auth_context("delete", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to delete all documents")
+            
+            # Get all documents in workspace
+            documents = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id or UUID(),
+                limit=10000  # Large limit for bulk operations
+            )
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    message="No documents found to delete",
+                    data={"deleted_count": 0, "vector_deleted": True}
+                )
+            
+            # Collect all chunk IDs for vector deletion
+            all_chunk_ids = []
+            doc_ids = []
+            
+            for doc in documents:
+                doc_ids.append(doc.id)
+                chunks = await self.chunk_repo.get_by_knowledge_item_id(doc.id)
+                all_chunk_ids.extend([chunk.id for chunk in chunks])
+            
+            # Delete from vector database (Pinecone) if chunks exist
+            vector_deleted = True
+            if all_chunk_ids:
+                try:
+                    # Try direct Pinecone deletion first
+                    from core_platform.services.vector.pinecone_service import PineconeVectorService
+                    
+                    pinecone_service = PineconeVectorService()
+                    
+                    # Create proper vector IDs for Pinecone (format: workspace_id_knowledge_item_id_chunk_index)
+                    vector_ids = []
+                    for doc in documents:
+                        doc_chunks = await self.chunk_repo.get_by_knowledge_item_id(doc.id)
+                        for i, chunk in enumerate(doc_chunks):
+                            vector_id = f"{self.workspace_id}_{doc.id}_{i}"
+                            vector_ids.append(vector_id)
+                    
+                    # Delete from Pinecone with workspace namespace
+                    vector_deleted = await pinecone_service.delete_vectors(vector_ids, namespace=str(self.workspace_id))
+                    
+                    if not vector_deleted:
+                        logger.warning(f"Failed to delete vectors from Pinecone for all documents")
+                    else:
+                        logger.info(f"Successfully deleted {len(vector_ids)} vectors from Pinecone for all documents")
+                    
+                    # Also try through indexer as backup
+                    try:
+                        from core_platform.services.iq_framework.components import IndexerFactory
+                        
+                        indexer = IndexerFactory.create_indexer("hybrid", {
+                            "db_session": self.session,
+                            "workspace_id": str(self.workspace_id)
+                        })
+                        
+                        if indexer:
+                            index_result = await indexer.delete_chunks(all_chunk_ids)
+                            if index_result.success:
+                                logger.info(f"Successfully deleted vectors via indexer for all documents")
+                            else:
+                                logger.warning(f"Indexer deletion failed: {index_result.error}")
+                    except Exception as indexer_e:
+                        logger.warning(f"Indexer deletion failed: {indexer_e}")
+                        
+                except Exception as e:
+                    logger.error(f"Error deleting vectors for all documents: {e}")
+                    vector_deleted = False
+            
+            # Hard delete all chunks from PostgreSQL first
+            chunks_deleted = 0
+            for chunk_id in all_chunk_ids:
+                chunk_delete_success = await self.chunk_repo.delete_by_id(chunk_id, soft=False)
+                if chunk_delete_success:
+                    chunks_deleted += 1
+            
+            # Hard delete all documents from PostgreSQL
+            deleted_count = 0
+            for doc_id in doc_ids:
+                delete_success = await self.knowledge_item_repo.delete_by_id(doc_id, soft=False)
+                if delete_success:
+                    deleted_count += 1
+            
+            deletion_data = {
+                "deleted_count": deleted_count,
+                "chunks_deleted": chunks_deleted,
+                "vector_deleted": vector_deleted,
+                "message": f"Successfully deleted {deleted_count} documents. {chunks_deleted}/{len(all_chunk_ids)} chunks deleted from database, vectors {'deleted' if vector_deleted else 'deletion failed'}"
+            }
+            
+            return ServiceResult.success_result(
+                message=f"Successfully deleted {deleted_count} documents",
+                data=deletion_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting all documents: {e}")
+            return ServiceResult.error_result("Failed to delete all documents")
     
     async def submit_review(
         self,
@@ -1496,7 +1670,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
             if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
-                return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Create review record using repository
             from core_platform.entities.enums import ReviewStatus

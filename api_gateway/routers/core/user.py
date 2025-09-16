@@ -160,6 +160,7 @@ async def list_users(
         account_id=current_user.account_id,
         limit=page_size,
         offset=offset,
+        current_workspace_id=current_user.workspace_id,  # Pass current user's workspace
         **filters
     )
     

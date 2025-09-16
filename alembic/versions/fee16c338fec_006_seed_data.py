@@ -81,6 +81,18 @@ PERM_AOP_APPROVE = str(uuid4())
 # Additional module permissions for frontend compatibility
 PERM_APPROVAL_READ = str(uuid4())
 PERM_APPROVAL_MANAGE = str(uuid4())
+PERM_APPROVAL_CREATE = str(uuid4())
+PERM_APPROVAL_UPDATE = str(uuid4())
+PERM_APPROVAL_DELETE = str(uuid4())
+PERM_APPROVAL_ADMIN = str(uuid4())
+PERM_APPROVAL_ANALYTICS = str(uuid4())
+
+# Attachment permissions
+PERM_ATTACHMENT_CREATE = str(uuid4())
+PERM_ATTACHMENT_READ = str(uuid4())
+PERM_ATTACHMENT_UPDATE = str(uuid4())
+PERM_ATTACHMENT_DELETE = str(uuid4())
+PERM_ATTACHMENT_ADMIN = str(uuid4())
 
 # Proposal permissions (generic proposal management)
 PERM_PROPOSAL_CREATE = str(uuid4())
@@ -221,36 +233,52 @@ def upgrade() -> None:
         ('{PERM_WORKFLOW_EXECUTE}', 'workflow.execute', 'Execute workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
-    # AOP (Annual Operating Plan) permissions
+    # CapEx Project (AOP) permissions
     op.execute(f"""
         INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
-        VALUES 
-        ('{PERM_AOP_CREATE}', 'aop.create', 'Create AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_AOP_READ}', 'aop.read', 'View AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_AOP_UPDATE}', 'aop.update', 'Update AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_AOP_DELETE}', 'aop.delete', 'Delete AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_AOP_APPROVE}', 'aop.approve', 'Approve AOP projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        VALUES
+        ('{PERM_AOP_CREATE}', 'capex.project.create', 'Create CapEx projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_READ}', 'capex.project.read', 'View CapEx projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_UPDATE}', 'capex.project.update', 'Update CapEx projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_DELETE}', 'capex.project.delete', 'Delete CapEx projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_AOP_APPROVE}', 'capex.project.approve', 'Approve CapEx projects', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
-    # Additional module permissions for frontend compatibility
+    # CapEx Approval permissions
     op.execute(f"""
         INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
-        VALUES 
-        ('{PERM_APPROVAL_READ}', 'approval.read', 'View approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_APPROVAL_MANAGE}', 'approval.manage', 'Manage approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        VALUES
+        ('{PERM_APPROVAL_READ}', 'capex.approval.read', 'View CapEx approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_MANAGE}', 'capex.approval.manage', 'Manage CapEx approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_CREATE}', 'capex.approval.create', 'Create CapEx approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_UPDATE}', 'capex.approval.update', 'Update CapEx approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_DELETE}', 'capex.approval.delete', 'Delete CapEx approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_ADMIN}', 'capex.approval.admin', 'Administer CapEx approval workflows', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_APPROVAL_ANALYTICS}', 'capex.approval.analytics', 'View CapEx approval analytics', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+    """)
+
+    # CapEx Attachment permissions
+    op.execute(f"""
+        INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
+        VALUES
+        ('{PERM_ATTACHMENT_CREATE}', 'capex.attachment.create', 'Upload CapEx attachments', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ATTACHMENT_READ}', 'capex.attachment.read', 'View CapEx attachments', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ATTACHMENT_UPDATE}', 'capex.attachment.update', 'Update CapEx attachments', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ATTACHMENT_DELETE}', 'capex.attachment.delete', 'Delete CapEx attachments', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_ATTACHMENT_ADMIN}', 'capex.attachment.admin', 'Administer CapEx attachments', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
-    # Proposal permissions (generic proposal management)
+    # CapEx Proposal permissions
     op.execute(f"""
         INSERT INTO permissions (id, key, description, account_id, created_by, updated_by)
-        VALUES 
-        ('{PERM_PROPOSAL_CREATE}', 'proposal.create', 'Create proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_PROPOSAL_READ}', 'proposal.read', 'View proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_PROPOSAL_UPDATE}', 'proposal.update', 'Update proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_PROPOSAL_DELETE}', 'proposal.delete', 'Delete proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_PROPOSAL_APPROVE}', 'proposal.approve', 'Approve proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_PROPOSAL_SUBMIT}', 'proposal.submit', 'Submit proposals for approval', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
-        ('{PERM_PROPOSAL_REVIEW}', 'proposal.review', 'Review and comment on proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
+        VALUES
+        ('{PERM_PROPOSAL_CREATE}', 'capex.proposal.create', 'Create CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_READ}', 'capex.proposal.read', 'View CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_UPDATE}', 'capex.proposal.update', 'Update CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_DELETE}', 'capex.proposal.delete', 'Delete CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_APPROVE}', 'capex.proposal.approve', 'Approve CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_SUBMIT}', 'capex.proposal.submit', 'Submit CapEx proposals for approval', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}'),
+        ('{PERM_PROPOSAL_REVIEW}', 'capex.proposal.review', 'Review and comment on CapEx proposals', '{TEST_ACCOUNT_ID}', '{SYSTEM_USER_ID}', '{SYSTEM_USER_ID}')
     """)
     
     # === Create Roles ===

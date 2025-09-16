@@ -1526,6 +1526,7 @@ class UserService(BaseService):
         role: Optional[str] = None,
         status: Optional[str] = None,
         workspace_id: Optional[UUID] = None,
+        current_workspace_id: Optional[UUID] = None,  # Current user's workspace
         request_id: Optional[str] = None,
     ) -> ServiceResult[Dict[str, Any]]:
         """
@@ -1572,7 +1573,10 @@ class UserService(BaseService):
                         workspace_id=workspace_id
                     )
                     
-                    # Convert users to dict format
+                    # Convert users to dict format with account_id
+                    # Use workspace_id from filter if provided, otherwise use current user's workspace
+                    display_workspace_id = workspace_id or current_workspace_id
+
                     user_list = []
                     for user in users:
                         user_list.append({
@@ -1584,6 +1588,8 @@ class UserService(BaseService):
                             "status": user.status,
                             "email_verified": user.email_verified,
                             "avatar_url": user.avatar_url,
+                            "account_id": str(account_id),  # Include the account_id we know
+                            "workspace_id": str(display_workspace_id) if display_workspace_id else None,  # Include workspace_id
                             "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
                             "created_at": user.created_at.isoformat() if user.created_at else None,
                             "updated_at": user.updated_at.isoformat() if user.updated_at else None
