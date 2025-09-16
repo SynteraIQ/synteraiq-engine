@@ -1097,7 +1097,7 @@ class WorkspaceService(BaseService):
         for perm_data in permissions_to_create:
             try:
                 # Check if permission already exists
-                existing_perm = await permission_repo.get_by_key(account_id, perm_data["key"])
+                existing_perm = await permission_repo.get_by_key(perm_data["key"], account_id)
                 if not existing_perm:
                     permission = Permission(
                         account_id=account_id,
@@ -1139,10 +1139,10 @@ class WorkspaceService(BaseService):
         
         for role_slug, permission_keys in role_permission_mappings:
             try:
-                role = await role_repo.get_by_slug(account_id, role_slug)
+                role = await role_repo.get_by_slug(role_slug, account_id)
                 if role:
                     for perm_key in permission_keys:
-                        permission = await permission_repo.get_by_key(account_id, perm_key)
+                        permission = await permission_repo.get_by_key(perm_key, account_id)
                         if permission:
                             # Check if assignment already exists
                             from sqlalchemy import select, text
