@@ -378,7 +378,21 @@ else:
 # ----------------------------------------------------------------------------
 # Exception handling is now done via dependency injection
 # See: api_gateway/dependencies/exception_handler.py
-app.mount("/public", StaticFiles(directory="public"), name="public")
+
+# Mount static files (create directory if it doesn't exist)
+import os
+public_dir = "public"
+if not os.path.exists(public_dir):
+    os.makedirs(public_dir, exist_ok=True)
+    logger.info(f"Created {public_dir} directory for static files")
+
+# Create subdirectories for organization
+for subdir in ["uploads", "storage", "assets"]:
+    subdir_path = os.path.join(public_dir, subdir)
+    os.makedirs(subdir_path, exist_ok=True)
+
+app.mount("/public", StaticFiles(directory=public_dir), name="public")
+logger.info("Static files mounted at /public")
 
 # Import response models from contracts
 from api_gateway.contracts.v1.root import RootResponse, LegacyHealthResponse
