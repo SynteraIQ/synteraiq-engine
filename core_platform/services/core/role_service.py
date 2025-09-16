@@ -769,10 +769,26 @@ class RoleService(BaseService):
                 if existing.scalar_one_or_none():
                     raise DuplicateResourceException(f"Role '{name}' already exists")
 
+                # Generate slug from name - remove special characters
+                slug = name.lower().replace(' ', '_').replace('(', '').replace(')', '')
+
+                # Check if slug already exists - if it does, throw error
+                slug_check = await ctx.session.execute(
+                    select(Role).where(
+                        and_(
+                            Role.slug == slug,
+                            Role.account_id == account_id,
+                            Role.deleted_at.is_(None)
+                        )
+                    )
+                )
+                if slug_check.scalar_one_or_none():
+                    raise Exception("A role with a similar name already exists. Please choose a different name.")
+
                 # Create the role
                 role = Role(
                     name=name,
-                    slug=name.lower().replace(' ', '_'),
+                    slug=slug,
                     description=description,
                     account_id=account_id,
                     created_by=created_by,
@@ -811,6 +827,8 @@ class RoleService(BaseService):
                 return role
 
         except DuplicateResourceException:
+            raise
+        except ValidationException:
             raise
         except Exception as e:
             logger.error(f"Error creating role: {e}")
