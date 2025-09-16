@@ -9,12 +9,15 @@ import logging
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Response, Query
 from pydantic import BaseModel, Field
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.utils.audit import audit_logger, AuditAction
+from sqlalchemy.ext.asyncio import AsyncSession
+from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.cache import add_cache_headers, CacheControl
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.services.core.role_service import RoleService
@@ -43,26 +46,56 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
-    include_system: bool = True,
+    include_system: bool = Query(True, description="Include system roles"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """List all roles available to the current account."""
+    """List all roles available to the current account with pagination."""
+    handler = ServiceHandler(session, current_user)
+
     try:
         service = RoleService()
-        
+
+        # Get all roles (we'll handle pagination manually for now)
         roles = await service.list_roles(
             account_id=current_user.account_id,
             include_system=include_system
         )
-        
-        # Cache headers handled by middleware
-        
+
+        # Calculate pagination
+        total = len(roles)
+        total_pages = (total + page_size - 1) // page_size if total > 0 else 1
+        has_next = page < total_pages
+        has_prev = page > 1
+
+        # Paginate roles
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        paginated_roles = roles[start_idx:end_idx]
+
         # Transform to response format
-        return RoleMapper.to_list_response(roles)
-        
+        items = [RoleMapper.to_response_dict(role) for role in paginated_roles]
+
+        return handler.success_response(
+            data=items,
+            message=f"Found {len(items)} roles",
+            meta={
+                "pagination": {
+                    "page": page,
+                    "page_size": page_size,
+                    "total": total,
+                    "total_pages": total_pages,
+                    "has_next": has_next,
+                    "has_prev": has_prev
+                }
+            }
+        )
+
     except Exception as e:
         logger.error(f"Error listing roles: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        handler.error_response(str(e), "ROLE_LIST_ERROR", 500)
 
 
 @router.get("/{role_id}")
