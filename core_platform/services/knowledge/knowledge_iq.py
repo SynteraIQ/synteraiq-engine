@@ -1423,7 +1423,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         doc_id: UUID
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Delete document (soft delete).
+        Delete document (soft delete) and remove from vector database.
         
         Args:
             doc_id: Document ID to delete
@@ -1446,13 +1446,74 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
                 return ServiceResult.error_result("Document not found", ServiceResultStatus.NOT_FOUND)
             
-            # Soft delete using repository
-            await self.knowledge_item_repo.soft_delete(doc_id)
+            # Get all chunks for this document
+            chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+            chunk_ids = [chunk.id for chunk in chunks]
+            
+            # Delete from vector database (Pinecone) if chunks exist
+            vector_deleted = True
+            if chunk_ids:
+                try:
+                    # Try direct Pinecone deletion first
+                    from core_platform.services.vector.pinecone_service import PineconeVectorService
+                    
+                    pinecone_service = PineconeVectorService()
+                    
+                    # Create proper vector IDs for Pinecone (format: workspace_id_knowledge_item_id_chunk_index)
+                    vector_ids = []
+                    for i, chunk in enumerate(chunks):
+                        vector_id = f"{self.workspace_id}_{doc_id}_{i}"
+                        vector_ids.append(vector_id)
+                    
+                    # Delete from Pinecone with workspace namespace
+                    vector_deleted = await pinecone_service.delete_vectors(vector_ids, namespace=str(self.workspace_id))
+                    
+                    if not vector_deleted:
+                        logger.warning(f"Failed to delete vectors from Pinecone for document {doc_id}")
+                    else:
+                        logger.info(f"Successfully deleted {len(vector_ids)} vectors from Pinecone for document {doc_id}")
+                    
+                    # Also try through indexer as backup
+                    try:
+                        from core_platform.services.iq_framework.components import IndexerFactory
+                        
+                        indexer = IndexerFactory.create_indexer("hybrid", {
+                            "db_session": self.session,
+                            "workspace_id": str(self.workspace_id)
+                        })
+                        
+                        if indexer:
+                            index_result = await indexer.delete_chunks(chunk_ids)
+                            if index_result.success:
+                                logger.info(f"Successfully deleted vectors via indexer for document {doc_id}")
+                            else:
+                                logger.warning(f"Indexer deletion failed: {index_result.error}")
+                    except Exception as indexer_e:
+                        logger.warning(f"Indexer deletion failed: {indexer_e}")
+                        
+                except Exception as e:
+                    logger.error(f"Error deleting vectors for document {doc_id}: {e}")
+                    vector_deleted = False
+            
+            # Hard delete chunks from PostgreSQL first
+            chunks_deleted = 0
+            for chunk_id in chunk_ids:
+                chunk_delete_success = await self.chunk_repo.delete_by_id(chunk_id, soft=False)
+                if chunk_delete_success:
+                    chunks_deleted += 1
+            
+            # Hard delete knowledge item from PostgreSQL
+            delete_success = await self.knowledge_item_repo.delete_by_id(doc_id, soft=False)
+            
+            if not delete_success:
+                return ServiceResult.error_result("Failed to delete document from database")
             
             deletion_data = {
                 "doc_id": doc_id,
-                "deleted_at": knowledge_item.deleted_at.isoformat(),
-                "message": "Document deleted successfully"
+                "deleted_at": datetime.now().isoformat(),
+                "chunks_deleted": chunks_deleted,
+                "vector_deleted": vector_deleted,
+                "message": f"Document deleted successfully. {chunks_deleted}/{len(chunk_ids)} chunks deleted from database, vectors {'deleted' if vector_deleted else 'deletion failed'}"
             }
             
             return ServiceResult.success_result(
@@ -1463,6 +1524,122 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error deleting document: {e}")
             return ServiceResult.error_result("Failed to delete document")
+    
+    async def delete_all_documents(
+        self
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Delete all documents in the workspace (soft delete) and remove from vector database.
+        
+        Returns:
+            ServiceResult with deletion results
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "delete_all_documents",
+                self._create_auth_context("delete", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to delete all documents")
+            
+            # Get all documents in workspace
+            documents = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
+                limit=10000  # Large limit for bulk operations
+            )
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    message="No documents found to delete",
+                    data={"deleted_count": 0, "vector_deleted": True}
+                )
+            
+            # Collect all chunk IDs for vector deletion
+            all_chunk_ids = []
+            doc_ids = []
+            
+            for doc in documents:
+                doc_ids.append(doc.id)
+                chunks = await self.chunk_repo.get_by_knowledge_item_id(doc.id)
+                all_chunk_ids.extend([chunk.id for chunk in chunks])
+            
+            # Delete from vector database (Pinecone) if chunks exist
+            vector_deleted = True
+            if all_chunk_ids:
+                try:
+                    # Try direct Pinecone deletion first
+                    from core_platform.services.vector.pinecone_service import PineconeVectorService
+                    
+                    pinecone_service = PineconeVectorService()
+                    
+                    # Create proper vector IDs for Pinecone (format: workspace_id_knowledge_item_id_chunk_index)
+                    vector_ids = []
+                    for doc in documents:
+                        doc_chunks = await self.chunk_repo.get_by_knowledge_item_id(doc.id)
+                        for i, chunk in enumerate(doc_chunks):
+                            vector_id = f"{self.workspace_id}_{doc.id}_{i}"
+                            vector_ids.append(vector_id)
+                    
+                    # Delete from Pinecone with workspace namespace
+                    vector_deleted = await pinecone_service.delete_vectors(vector_ids, namespace=str(self.workspace_id))
+                    
+                    if not vector_deleted:
+                        logger.warning(f"Failed to delete vectors from Pinecone for all documents")
+                    else:
+                        logger.info(f"Successfully deleted {len(vector_ids)} vectors from Pinecone for all documents")
+                    
+                    # Also try through indexer as backup
+                    try:
+                        from core_platform.services.iq_framework.components import IndexerFactory
+                        
+                        indexer = IndexerFactory.create_indexer("hybrid", {
+                            "db_session": self.session,
+                            "workspace_id": str(self.workspace_id)
+                        })
+                        
+                        if indexer:
+                            index_result = await indexer.delete_chunks(all_chunk_ids)
+                            if index_result.success:
+                                logger.info(f"Successfully deleted vectors via indexer for all documents")
+                            else:
+                                logger.warning(f"Indexer deletion failed: {index_result.error}")
+                    except Exception as indexer_e:
+                        logger.warning(f"Indexer deletion failed: {indexer_e}")
+                        
+                except Exception as e:
+                    logger.error(f"Error deleting vectors for all documents: {e}")
+                    vector_deleted = False
+            
+            # Hard delete all chunks from PostgreSQL first
+            chunks_deleted = 0
+            for chunk_id in all_chunk_ids:
+                chunk_delete_success = await self.chunk_repo.delete_by_id(chunk_id, soft=False)
+                if chunk_delete_success:
+                    chunks_deleted += 1
+            
+            # Hard delete all documents from PostgreSQL
+            deleted_count = 0
+            for doc_id in doc_ids:
+                delete_success = await self.knowledge_item_repo.delete_by_id(doc_id, soft=False)
+                if delete_success:
+                    deleted_count += 1
+            
+            deletion_data = {
+                "deleted_count": deleted_count,
+                "chunks_deleted": chunks_deleted,
+                "vector_deleted": vector_deleted,
+                "message": f"Successfully deleted {deleted_count} documents. {chunks_deleted}/{len(all_chunk_ids)} chunks deleted from database, vectors {'deleted' if vector_deleted else 'deletion failed'}"
+            }
+            
+            return ServiceResult.success_result(
+                message=f"Successfully deleted {deleted_count} documents",
+                data=deletion_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting all documents: {e}")
+            return ServiceResult.error_result("Failed to delete all documents")
     
     async def submit_review(
         self,

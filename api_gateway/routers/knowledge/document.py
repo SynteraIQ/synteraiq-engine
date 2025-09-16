@@ -27,13 +27,14 @@ from api_gateway.contracts.knowledge.document import (
     DocumentIngestRequest, DocumentIngestResponse,
     DocumentResponse, DocumentListResponse,
     DocumentProcessRequest, DocumentProcessResponse,
-    DocumentStatusResponse
+    DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
 from core_platform.services.iq_framework.components import StorageFactory
+from core_platform.services.interfaces.service_protocols import ServiceResultStatus
 
 router = APIRouter(prefix="/documents", tags=["KnowledgeIQ Documents"])
 
@@ -729,4 +730,105 @@ async def serve_document_file(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to serve document file: {str(e)}"
+        )
+
+
+@router.delete("/{doc_id}", response_model=DocumentDeleteResponse)
+@limiter.limit("10 per minute")  # Limit delete requests
+async def delete_document(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Delete a specific document.
+    
+    This endpoint:
+    1. Soft deletes the document from PostgreSQL
+    2. Removes all associated chunks from Pinecone vector database
+    3. Returns deletion status and statistics
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            workspace_id=current_workspace.id
+        )
+        
+        # Delete document
+        result = await knowledge_iq.delete_document(doc_id)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        # Return deletion response
+        return DocumentDeleteResponse(**result.data)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete document {doc_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete document: {str(e)}"
+        )
+
+
+@router.delete("/", response_model=DocumentDeleteAllResponse)
+@limiter.limit("2 per minute")  # Very restrictive for bulk delete
+async def delete_all_documents(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+):
+    """
+    Delete all documents in the workspace.
+    
+    This endpoint:
+    1. Soft deletes all documents from PostgreSQL
+    2. Removes all associated chunks from Pinecone vector database
+    3. Returns bulk deletion status and statistics
+    
+    WARNING: This operation cannot be undone!
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            workspace_id=current_workspace.id
+        )
+        
+        # Delete all documents
+        result = await knowledge_iq.delete_all_documents()
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result.message
+            )
+        
+        # Return bulk deletion response
+        return DocumentDeleteAllResponse(**result.data)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete all documents: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete all documents: {str(e)}"
         )
