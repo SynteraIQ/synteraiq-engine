@@ -1,4 +1,4 @@
-name: Production - Build, Push Docker Image, and Deploy to DigitalOcean
+name: Build, Push Docker Image, and Deploy to DigitalOcean (GHCR)
 
 on:
   push:
@@ -64,7 +64,6 @@ jobs:
             type=sha,prefix=${{ github.ref_name }}-
 
       - name: Build & push to GHCR
-        id: build
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -77,14 +76,6 @@ jobs:
           build-args: |
             BUILDKIT_CONTEXT_KEEP_GIT_DIR=true
 
-      - name: Verify build success
-        if: github.event_name != 'pull_request'
-        run: |
-          echo "Build completed successfully"
-          echo "Image digest: ${{ steps.build.outputs.digest }}"
-          echo "Image ID: ${{ steps.build.outputs.imageid }}"
-          echo "Metadata: ${{ steps.build.outputs.metadata }}"
-
       - name: Choose tag to deploy (prefer branch-sha like main-abcdef0)
         id: picktag
         shell: bash
@@ -93,16 +84,10 @@ jobs:
           OWNER='${{ steps.lc.outputs.owner }}'
           REF="${GITHUB_REF_NAME}"
           echo '${{ steps.meta.outputs.tags }}' | tr ' ' '\n' > tags.txt
-          
-          echo "Available tags:"
-          cat tags.txt
-          echo "Looking for branch: ${REF}"
-          
           # Prefer a branch-sha tag (from type=sha,prefix=${{ github.ref_name }}-)
           CANDIDATE=$(grep -E "^ghcr\.io/${OWNER}/engine:${REF}-[0-9a-f]{7}$" tags.txt | head -n1 || true)
           if [ -n "$CANDIDATE" ]; then
             TAG="${CANDIDATE##*:}"
-            echo "Found branch-SHA tag: $TAG"
           else
             echo "No branch-SHA tag found, checking for branch name tag..."
             # Fallback to branch name tag
@@ -117,26 +102,6 @@ jobs:
           fi
           echo "Deploying tag: $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Verify image exists in GHCR
-        if: github.event_name != 'pull_request'
-        run: |
-          OWNER="${{ steps.lc.outputs.owner }}"
-          TAG="${{ steps.picktag.outputs.tag }}"
-          IMAGE="ghcr.io/${OWNER}/engine:${TAG}"
-          
-          echo "Verifying image exists: $IMAGE"
-          
-          # Try to inspect the image in GHCR
-          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
-            echo "✅ Image verified in GHCR: $IMAGE"
-          else
-            echo "❌ Image NOT found in GHCR: $IMAGE"
-            echo "Available tags for ghcr.io/${OWNER}/engine:"
-            # This will fail but show what tags are actually available
-            docker manifest inspect "ghcr.io/${OWNER}/engine" 2>&1 || true
-            exit 1
-          fi
 
       - name: Summary
         if: github.event_name != 'pull_request'
@@ -182,24 +147,7 @@ jobs:
             echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ secrets.GHCR_USERNAME }}" --password-stdin
 
             # --- Pre-pull the image to surface auth/pull errors early ---
-            echo "Attempting to pull: ghcr.io/${OWNER}/engine:${TAG}"
-            if ! docker pull "ghcr.io/${OWNER}/engine:${TAG}"; then
-              echo "❌ Failed to pull image: ghcr.io/${OWNER}/engine:${TAG}"
-              echo "Checking what images are available..."
-              
-              # Try to list available tags (this might fail but could give useful info)
-              echo "Available images in GHCR for ${OWNER}/engine:"
-              curl -H "Authorization: Bearer ${{ secrets.GHCR_PAT }}" \
-                   -H "Accept: application/vnd.github.v3+json" \
-                   "https://api.github.com/users/${OWNER}/packages/container/engine/versions" 2>/dev/null | \
-                   jq -r '.[].metadata.container.tags[]?' 2>/dev/null || echo "Could not list available tags"
-              
-              echo "Docker images currently on droplet:"
-              docker images "ghcr.io/${OWNER}/engine" || true
-              
-              exit 1
-            fi
-            echo "✅ Successfully pulled: ghcr.io/${OWNER}/engine:${TAG}"
+            docker pull "ghcr.io/${OWNER}/engine:${TAG}"
 
             # --- Update image line in compose to the new GHCR tag (works whether it was DOCR or GHCR before) ---
             # Replace any existing engine image reference to our new GHCR one

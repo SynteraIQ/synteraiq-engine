@@ -3,7 +3,6 @@ name: Staging - Build, Push Docker Image, and Deploy to DigitalOcean
 on:
   push:
     branches: [ staging ]
-    tags: [ 'v*', '*.*.*' ]
   pull_request:
     branches: [ staging ]
   workflow_dispatch:
