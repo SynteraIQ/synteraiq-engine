@@ -235,7 +235,8 @@ async def create_workspace(
             "slug": request_data.slug,
             "description": request_data.description,
             "is_default": request_data.is_default,
-            "settings": request_data.settings.model_dump() if request_data.settings else None
+            "settings": request_data.settings.model_dump() if request_data.settings else None,
+            "created_by": current_user.id  # Pass current user as creator
         }
 
         # Execute service (services manage their own transactions)
