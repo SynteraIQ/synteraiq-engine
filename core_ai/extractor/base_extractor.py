@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Union, List, Set, Dict, Any
+from collections.abc import Iterable
 import json
 from pathlib import Path
 
@@ -98,4 +99,12 @@ class BaseExtractor(ABC):
     
     @abstractmethod
     def extract_text(self, document: Union[str, Path]) -> str:
+        raise NotImplementedError
+
+    @abstractmethod
+    def extract_pages(self, document: Union[str, Path]) -> Iterable[str]:
+        raise NotImplementedError
+    
+    @abstractmethod
+    def extract_metadata(self, document: Union[str, Path]) -> Dict[str, Any]:
         raise NotImplementedError
