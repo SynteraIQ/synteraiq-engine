@@ -1,12 +1,13 @@
 import os
 import mimetypes
 from pathlib import Path
-from typing import Union, Dict, Any, Optional, Tuple
+from typing import Union, Dict, Any, Optional, Tuple, List
 from datetime import datetime, timezone
 import hashlib
 import re
 
 from core_ai.extractor.base_extractor import BaseExtractor
+from core_ai.model.metadata import DocumentMetadata, BaseFileMetadata, ContentAnalysis
 
 class MetadataExtractor(BaseExtractor):
     """
@@ -24,7 +25,10 @@ class MetadataExtractor(BaseExtractor):
     def extract_text(self, document: Union[str, Path]) -> str:
         pass
 
-    def extract_metadata(self, document: Union[str, Path]) -> Dict[str, Any]:
+    def extract_pages(self, document: Union[str, Path]) -> List[str]:
+        pass
+
+    def extract_metadata(self, document: Union[str, Path]) -> DocumentMetadata:
         """
         Extract comprehensive metadata from a document.
         
@@ -32,21 +36,29 @@ class MetadataExtractor(BaseExtractor):
             document: Path to the document file
             
         Returns:
-            Dictionary containing extracted metadata
+            DocumentMetadata object containing extracted metadata
         """
         document_path = Path(document) if isinstance(document, str) else document
         
         if not document_path.exists():
             raise FileNotFoundError(f"Document not found: {document_path}")
         
-        metadata = {
-            "extraction_timestamp": datetime.now(timezone.utc).isoformat(),
-            "file_info": self._extract_file_info(document_path),
-            "content_analysis": self._analyze_content(document_path),
-            "document_properties": self._extract_document_properties(document_path)
-        }
+        # Get existing dict data
+        file_info_dict = self._extract_file_info(document_path)
+        content_analysis_dict = self._analyze_content(document_path)
+        document_properties = self._extract_document_properties(document_path)
         
-        return metadata
+        # Convert to Pydantic models
+        file_info = BaseFileMetadata(**file_info_dict)
+        content_analysis = ContentAnalysis(**content_analysis_dict)
+        
+        return DocumentMetadata(
+            extraction_timestamp=datetime.now(timezone.utc),
+            extractor_type="metadata_extractor",
+            file_info=file_info,
+            content_analysis=content_analysis,
+            document_properties=document_properties
+        )
     
     def _extract_file_info(self, document_path: Path) -> Dict[str, Any]:
         """Extract basic file information."""
@@ -64,12 +76,17 @@ class MetadataExtractor(BaseExtractor):
             "extension_matches_type": self._validate_extension_match(file_extension, detected_type),
             "file_size_bytes": stat.st_size,
             "file_size_mb": round(stat.st_size / (1024 * 1024), 2),
-            "created_at": datetime.fromtimestamp(stat.st_ctime, tz=timezone.utc).isoformat(),
-            "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-            "accessed_at": datetime.fromtimestamp(stat.st_atime, tz=timezone.utc).isoformat(),
+            "created_at": datetime.fromtimestamp(stat.st_ctime, tz=timezone.utc),
+            "modified_at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+            "accessed_at": datetime.fromtimestamp(stat.st_atime, tz=timezone.utc),
             "mime_type": mimetypes.guess_type(str(document_path))[0] or "unknown",
             "detected_mime_type": self._get_detected_mime_type(detected_type),
-            "file_hash": self._calculate_file_hash(document_path)
+            "file_hash": self._calculate_file_hash(document_path),
+            "is_readable": os.access(document_path, os.R_OK),
+            "is_writable": os.access(document_path, os.W_OK),
+            "is_executable": os.access(document_path, os.X_OK),
+            "parent_directory": str(document_path.parent),
+            "absolute_path": str(document_path.absolute())
         }
     
     def _analyze_content(self, document_path: Path) -> Dict[str, Any]:

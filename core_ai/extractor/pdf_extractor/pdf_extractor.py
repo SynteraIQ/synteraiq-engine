@@ -1,9 +1,11 @@
 from pathlib import Path
-from typing import Dict, Any, Union, List
+from typing import Dict, Any, Union, List, Optional
+from datetime import datetime
 
 import fitz  # PyMuPDF
 
 from core_ai.extractor.base_extractor import BaseExtractor
+from core_ai.model.metadata import PDFMetadata
 
 class PdfExtractor(BaseExtractor):
     """
@@ -84,7 +86,7 @@ class PdfExtractor(BaseExtractor):
         except Exception as e:
             raise Exception(f"Error extracting pages from {document_path}: {str(e)}")
 
-    def extract_metadata(self, document: Union[str, Path]) -> Dict[str, Any]:
+    def extract_metadata(self, document: Union[str, Path]) -> PDFMetadata:
         """
         Extracts metadata from a PDF file.
 
@@ -92,7 +94,7 @@ class PdfExtractor(BaseExtractor):
             document: The path to the PDF file.
 
         Returns:
-            A dictionary of metadata from the PDF file.
+            PDFMetadata object containing PDF metadata.
             
         Raises:
             FileNotFoundError: If the document doesn't exist
@@ -108,13 +110,71 @@ class PdfExtractor(BaseExtractor):
                 # Get basic document metadata
                 meta = doc.metadata
                 
-                meta["name"] = doc.name
-                meta["page_count"] = doc.page_count
-                meta["version_count"] = doc.version_count
-                meta["chapter_count"] = doc.chapter_count
-                
-                return meta
+                return PDFMetadata(
+                    page_count=doc.page_count,
+                    is_encrypted=doc.is_encrypted,
+                    is_pdf=doc.is_pdf,
+                    version=str(doc.version) if hasattr(doc, 'version') else None,
+                    needs_pass=doc.needs_pass,
+                    title=meta.get('title'),
+                    author=meta.get('author'),
+                    subject=meta.get('subject'),
+                    keywords=meta.get('keywords'),
+                    creator=meta.get('creator'),
+                    producer=meta.get('producer'),
+                    creation_date=self._parse_pdf_date(meta.get('creationDate', '')),
+                    modification_date=self._parse_pdf_date(meta.get('modDate', '')),
+                    version_count=doc.version_count,
+                    chapter_count=doc.chapter_count
+                )
                 
         except Exception as e:
             raise Exception(f"Error extracting metadata from PDF {document_path}: {str(e)}")
+
+    def _parse_pdf_date(self, date_str: str) -> Optional[datetime]:
+        """Parse PDF date string to datetime object."""
+        if not date_str or date_str.strip() == '':
+            return None
+        
+        try:
+            # PDF dates are in format: D:YYYYMMDDHHmmSSOHH'mm'
+            # Example: "D:20250913213010+03'00'"
+            if date_str.startswith('D:'):
+                date_str = date_str[2:]  # Remove 'D:' prefix
+            
+            # Handle timezone info
+            if '+' in date_str or '-' in date_str:
+                # Find timezone separator
+                tz_pos = max(date_str.rfind('+'), date_str.rfind('-'))
+                if tz_pos > 0:
+                    date_part = date_str[:tz_pos]
+                    tz_part = date_str[tz_pos:]
+                    # Remove quotes from timezone
+                    tz_part = tz_part.replace("'", "")
+                    date_str = date_part
+            
+            # Parse the date part (YYYYMMDDHHmmSS)
+            if len(date_str) >= 14:
+                year = int(date_str[:4])
+                month = int(date_str[4:6])
+                day = int(date_str[6:8])
+                hour = int(date_str[8:10])
+                minute = int(date_str[10:12])
+                second = int(date_str[12:14])
+                
+                return datetime(year, month, day, hour, minute, second)
+            elif len(date_str) >= 8:
+                # Just date part
+                year = int(date_str[:4])
+                month = int(date_str[4:6])
+                day = int(date_str[6:8])
+                return datetime(year, month, day)
+                
+        except (ValueError, IndexError):
+            pass
+        
+        return None
+
+    def _to_pdf(self, document: Union[str, Path]) -> Any:
+        pass
         
