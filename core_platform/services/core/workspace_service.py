@@ -1039,22 +1039,22 @@ class WorkspaceService(BaseService):
         
         for role_data in roles_to_create:
             try:
-                # Check if role already exists
-                existing_role = await role_repo.get_by_slug(account_id, role_data["slug"])
+                # Check if role already exists - note: get_by_slug expects (slug, account_id)
+                existing_role = await role_repo.get_by_slug(role_data["slug"], account_id)
                 if not existing_role:
                     role = Role(
                         account_id=account_id,
                         slug=role_data["slug"],
-                        name=role_data["name"],
+                        name=role_data["approval_title"],  # Use approval_title as name
                         description=role_data["description"],
                         is_system=False
                     )
                     self.session.add(role)
-                    logger.info(f"Created CapEx approval role: {role_data['name']}")
+                    logger.info(f"Created CapEx approval role: {role_data['approval_title']}")
                 else:
-                    logger.debug(f"Role already exists: {role_data['name']}")
+                    logger.debug(f"Role already exists: {role_data['approval_title']}")
             except Exception as e:
-                logger.error(f"Failed to create role {role_data['name']}: {e}")
+                logger.error(f"Failed to create role {role_data.get('approval_title', role_data.get('slug'))}: {e}")
     
     async def _create_capex_approval_permissions(self, account_id: UUID) -> None:
         """Create CapEx approval permissions."""
