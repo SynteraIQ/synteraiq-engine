@@ -472,7 +472,7 @@ class PermissionRegistry(BaseService):
         finance_perms = [
             # Capital Expenditure - Proposals
             PermissionDefinition(
-                key="proposal.create",
+                key="capex.proposal.create",
                 name="Create Proposal",
                 description="Create CapEx proposals",
                 level=PermissionLevel.DOMAIN,
@@ -480,7 +480,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="proposal.read",
+                key="capex.proposal.read",
                 name="View Proposals",
                 description="View CapEx proposals",
                 level=PermissionLevel.DOMAIN,
@@ -488,7 +488,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="proposal.read_assigned",
+                key="capex.proposal.read_assigned",
                 name="View Assigned Proposals",
                 description="View proposals assigned to user",
                 level=PermissionLevel.DOMAIN,
@@ -496,7 +496,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace"]
             ),
             PermissionDefinition(
-                key="proposal.update",
+                key="capex.proposal.update",
                 name="Update Proposal",
                 description="Edit CapEx proposals",
                 level=PermissionLevel.DOMAIN,
@@ -504,7 +504,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="proposal.update_own",
+                key="capex.proposal.update_own",
                 name="Update Own Proposals",
                 description="Edit own CapEx proposals",
                 level=PermissionLevel.DOMAIN,
@@ -512,7 +512,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="proposal.submit",
+                key="capex.proposal.submit",
                 name="Submit Proposal",
                 description="Submit CapEx proposals for approval",
                 level=PermissionLevel.DOMAIN,
@@ -520,15 +520,15 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="proposal.delete",
+                key="capex.proposal.delete",
                 name="Delete Proposal",
                 description="Delete CapEx proposals",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
-                dependencies=["proposal.admin"]
+                dependencies=["capex.proposal.admin"]
             ),
             PermissionDefinition(
-                key="proposal.approve",
+                key="capex.proposal.approve",
                 name="Approve Proposal",
                 description="Approve CapEx proposals",
                 level=PermissionLevel.DOMAIN,
@@ -536,7 +536,7 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="proposal.reject",
+                key="capex.proposal.reject",
                 name="Reject Proposal",
                 description="Reject CapEx proposals",
                 level=PermissionLevel.DOMAIN,
@@ -544,12 +544,12 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
-                key="proposal.admin",
+                key="capex.proposal.admin",
                 name="Proposal Administrator",
                 description="Full proposal management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
-                implies=["proposal.create", "proposal.read", "proposal.update", "proposal.delete", "proposal.approve", "proposal.reject", "proposal.submit"]
+                implies=["capex.proposal.create", "capex.proposal.read", "capex.proposal.update", "capex.proposal.delete", "capex.proposal.approve", "capex.proposal.reject", "capex.proposal.submit"]
             ),
             
             # Capital Expenditure - General
@@ -570,8 +570,8 @@ class PermissionRegistry(BaseService):
                 implies=[
                     "capex.read",
                     "capex.project.create", "capex.project.read", "capex.project.update",
-                    "proposal.create", "proposal.read", "proposal.update", "proposal.delete",
-                    "proposal.submit", "proposal.approve", "proposal.reject"
+                    "capex.proposal.create", "capex.proposal.read", "capex.proposal.update", "capex.proposal.delete",
+                    "capex.proposal.submit", "capex.proposal.approve", "capex.proposal.reject"
                 ]
             ),
             
