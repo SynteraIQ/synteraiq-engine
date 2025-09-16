@@ -598,6 +598,14 @@ class PermissionRegistry(BaseService):
             
             # Annual Operating Plan
             PermissionDefinition(
+                key="aop.create",
+                name="Create AOP",
+                description="Create AOP entries",
+                level=PermissionLevel.DOMAIN,
+                category="finance.aop",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
                 key="aop.upload",
                 name="Upload AOP",
                 description="Upload AOP data",
@@ -635,7 +643,107 @@ class PermissionRegistry(BaseService):
                 description="Full AOP management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.aop",
-                implies=["aop.upload", "aop.read", "aop.update", "aop.delete"]
+                implies=["aop.create", "aop.upload", "aop.read", "aop.update", "aop.delete"]
+            ),
+
+            # Approval Management
+            PermissionDefinition(
+                key="approval.create",
+                name="Create Approval",
+                description="Create approval requests",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="approval.read",
+                name="View Approvals",
+                description="View approval requests",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="approval.update",
+                name="Update Approval",
+                description="Update approval requests",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="approval.delete",
+                name="Delete Approval",
+                description="Delete approval requests",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                dependencies=["approval.admin"]
+            ),
+            PermissionDefinition(
+                key="approval.approve",
+                name="Approve Request",
+                description="Approve requests",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="approval.reject",
+                name="Reject Request",
+                description="Reject requests",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="approval.admin",
+                name="Approval Administrator",
+                description="Full approval management",
+                level=PermissionLevel.DOMAIN,
+                category="finance.approval",
+                implies=["approval.create", "approval.read", "approval.update", "approval.delete", "approval.approve", "approval.reject"]
+            ),
+
+            # Attachment Management
+            PermissionDefinition(
+                key="attachment.create",
+                name="Create Attachment",
+                description="Upload attachments",
+                level=PermissionLevel.DOMAIN,
+                category="finance.attachment",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="attachment.read",
+                name="View Attachments",
+                description="View and download attachments",
+                level=PermissionLevel.DOMAIN,
+                category="finance.attachment",
+                requires_context=["workspace"]
+            ),
+            PermissionDefinition(
+                key="attachment.update",
+                name="Update Attachment",
+                description="Update attachment metadata",
+                level=PermissionLevel.DOMAIN,
+                category="finance.attachment",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="attachment.delete",
+                name="Delete Attachment",
+                description="Delete attachments",
+                level=PermissionLevel.DOMAIN,
+                category="finance.attachment",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="attachment.admin",
+                name="Attachment Administrator",
+                description="Full attachment management",
+                level=PermissionLevel.DOMAIN,
+                category="finance.attachment",
+                implies=["attachment.create", "attachment.read", "attachment.update", "attachment.delete"]
             ),
         ]
         
