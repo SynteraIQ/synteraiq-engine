@@ -13,7 +13,7 @@ from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, delete
 from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
@@ -430,78 +430,100 @@ class RoleService(BaseService):
     async def update(self, role_id: UUID, data: Dict[str, Any]) -> ServiceResult[Dict[str, Any]]:
         """
         Update an existing role using clean architecture patterns.
-        
+
         Args:
             role_id: Role ID to update
             data: Validated update data
-            
+
         Returns:
             ServiceResult with updated role data
         """
         logger.info(
-            f"Updating role: {role_id}",
+            f"Updating role: {role_id} with data: {data}",
             extra={
                 'role_id': str(role_id),
-                'operation': 'update_role'
+                'operation': 'update_role',
+                'has_session': self.session is not None
             }
         )
-        
+
         try:
-            async with DatabaseContext(self.session or async_session, "update_role") as ctx:
-                role_repo = RoleRepository(ctx.session)
-                role = await role_repo.get_by_id(role_id)
-                
-                if not role:
-                    raise ResourceNotFoundException(f"Role {role_id} not found")
-                
-                # Don't allow updating system roles
-                if role.is_system:
-                    return ServiceResult.error_result(
-                        message="Cannot modify system roles",
-                        errors=["ROLE_IMMUTABLE"],
-                        metadata={"role_id": str(role_id)}
-                    )
-                
-                # Update allowed fields
-                if 'name' in data:
-                    role.name = data['name']
-                if 'description' in data:
-                    role.description = data['description']
-                if 'updated_by' in data:
-                    role.updated_by = data['updated_by']
-                
-                # Update permissions if provided
-                if 'permissions' in data:
-                    # Clear existing permissions
-                    role.permissions = []
-                    
-                    # Add new permissions
-                    if data['permissions']:
-                        perm_repo = PermissionRepository(ctx.session)
-                        for perm_key in data['permissions']:
-                            permission = await perm_repo.get_by_key(perm_key)
-                            if permission:
-                                role.permissions.append(permission)
-                
-                await ctx.session.commit()
-                await ctx.session.refresh(role)
-                
-                role_data = {
-                    "id": str(role.id),
-                    "name": role.name,
-                    "slug": role.slug,
-                    "description": role.description,
-                    "account_id": str(role.account_id) if role.account_id else None,
-                    "is_system_role": role.is_system,
-                    "permissions": [p.key for p in role.permissions],
-                    "updated_at": role.updated_at.isoformat() if role.updated_at else None
-                }
-                
-                return ServiceResult.success_result(
-                    message="Role updated successfully",
-                    data={"role": role_data},
+            # Use the session provided by the router
+            session = self.session
+
+            # Query role directly
+            logger.info(f"Looking up role {role_id}")
+            stmt = select(Role).where(Role.id == role_id)
+            result = await session.execute(stmt)
+            role = result.scalar_one_or_none()
+
+            if not role:
+                logger.error(f"Role {role_id} not found in database")
+                raise ResourceNotFoundException(f"Role {role_id} not found")
+
+            # Don't allow updating system roles
+            if role.is_system:
+                return ServiceResult.error_result(
+                    message="Cannot modify system roles",
+                    errors=["ROLE_IMMUTABLE"],
                     metadata={"role_id": str(role_id)}
                 )
+
+            # Update allowed fields
+            if 'name' in data:
+                role.name = data['name']
+            if 'description' in data:
+                role.description = data['description']
+            if 'updated_by' in data:
+                role.updated_by = data['updated_by']
+
+            # Update permissions if provided
+            if 'permissions' in data:
+                # Delete existing permissions
+                await session.execute(
+                    delete(RolePermission).where(RolePermission.role_id == role.id)
+                )
+
+                # Add new permissions
+                if data['permissions']:
+                    perm_result = await session.execute(
+                        select(Permission).where(Permission.key.in_(data['permissions']))
+                    )
+                    permission_entities = perm_result.scalars().all()
+
+                    # Create new role-permission mappings
+                    for permission in permission_entities:
+                        role_permission = RolePermission(
+                            role_id=role.id,
+                            permission_id=permission.id
+                        )
+                        session.add(role_permission)
+
+            await session.commit()
+
+            # Reload with eager loading to avoid lazy load issues
+            query = select(Role).options(
+                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+            ).where(Role.id == role.id)
+            result = await session.execute(query)
+            role = result.scalar_one()
+
+            role_data = {
+                "id": str(role.id),
+                "name": role.name,
+                "slug": role.slug,
+                "description": role.description,
+                "account_id": str(role.account_id) if role.account_id else None,
+                "is_system_role": role.is_system,
+                "permissions": [rp.permission.key for rp in (role.role_permissions or []) if rp.permission],
+                "updated_at": role.updated_at.isoformat() if role.updated_at else None
+            }
+
+            return ServiceResult.success_result(
+                message="Role updated successfully",
+                data={"role": role_data},
+                metadata={"role_id": str(role_id)}
+            )
                 
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
