@@ -890,8 +890,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         "chunk_overlap": 50,
                         "min_chunk_size": 100,
                         "preserve_page_boundaries": True,
-                        "cross_page_chunking": True,
-                        "max_chunks_per_page": 3
+                        "cross_page_chunking": False,  # Disable cross-page chunking for one chunk per page
+                        "max_chunks_per_page": 1  # Enforce exactly one chunk per page
                     }
                     
                     # Add document type info to chunk metadata
