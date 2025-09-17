@@ -373,9 +373,8 @@ Question: {query}
 Instructions:
 1. Answer the question based ONLY on the information provided in the context above
 2. If the context doesn't contain enough information to answer the question, say so clearly
-3. Provide specific citations by referencing the source numbers (e.g., "According to Source 1...")
-4. Be concise but comprehensive
-5. If you quote directly from the context, use quotation marks
+3. Be concise but comprehensive
+4. If you quote directly from the context, use quotation marks
 
 Answer:"""
 

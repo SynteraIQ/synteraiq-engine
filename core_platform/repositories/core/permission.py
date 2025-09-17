@@ -329,51 +329,148 @@ class PermissionRepository(BaseRepository[Permission]):
             List of created permissions
         """
         standard_permissions = [
-            # System
-            {"key": "system.admin", "description": "Full system administration"},
-            {"key": "system.config", "description": "System configuration access"},
+            # System-level permissions
+            {"key": "system.admin", "description": "Full system administration access"},
+            {"key": "system.config", "description": "Manage system configuration"},
+            {"key": "system.audit", "description": "View system audit logs"},
             
-            # Account
+            # Account management
             {"key": "account.create", "description": "Create new accounts"},
-            {"key": "account.read", "description": "View account details"},
-            {"key": "account.update", "description": "Update account information"},
+            {"key": "account.read", "description": "View account information"},
+            {"key": "account.update", "description": "Update account settings"},
             {"key": "account.delete", "description": "Delete accounts"},
+            {"key": "account.admin", "description": "Full account administration"},
             
-            # User
+            # Department management
+            {"key": "department.create", "description": "Create new departments"},
+            {"key": "department.read", "description": "View department information"},
+            {"key": "department.update", "description": "Update department information"},
+            {"key": "department.delete", "description": "Delete departments"},
+            {"key": "department.admin", "description": "Full department management"},
+            
+            # User management
             {"key": "user.create", "description": "Create new users"},
-            {"key": "user.read", "description": "View user details"},
-            {"key": "user.update", "description": "Update user information"},
+            {"key": "user.read", "description": "View user information"},
+            {"key": "user.update", "description": "Update user profiles"},
             {"key": "user.delete", "description": "Delete users"},
-            {"key": "user.manage_roles", "description": "Manage user role assignments"},
+            {"key": "user.admin", "description": "Full user management"},
+            {"key": "user.roles.create", "description": "Assign roles to users"},
+            {"key": "user.roles.read", "description": "View user roles"},
+            {"key": "user.roles.update", "description": "Update user role assignments"},
+            {"key": "user.roles.delete", "description": "Remove roles from users"},
+            {"key": "user.activity.read", "description": "View user activity logs"},
             
-            # Workspace
+            # Role management
+            {"key": "role.create", "description": "Create custom roles"},
+            {"key": "role.read", "description": "View role information"},
+            {"key": "role.update", "description": "Modify role permissions"},
+            {"key": "role.delete", "description": "Delete custom roles"},
+            {"key": "role.assign", "description": "Assign roles to users"},
+            {"key": "role.admin", "description": "Full role management"},
+            
+            # Workspace management
             {"key": "workspace.create", "description": "Create new workspaces"},
-            {"key": "workspace.read", "description": "View workspace details"},
-            {"key": "workspace.update", "description": "Update workspace information"},
+            {"key": "workspace.read", "description": "View workspace information"},
+            {"key": "workspace.update", "description": "Update workspace settings"},
             {"key": "workspace.delete", "description": "Delete workspaces"},
-            {"key": "workspace.manage_members", "description": "Manage workspace membership"},
+            {"key": "workspace.admin", "description": "Full workspace administration"},
+            {"key": "workspace.invite", "description": "Invite users to workspace"},
+            {"key": "workspace.members.create", "description": "Add members to workspace"},
+            {"key": "workspace.members.read", "description": "View workspace members"},
+            {"key": "workspace.members.update", "description": "Update member roles in workspace"},
+            {"key": "workspace.members.delete", "description": "Remove members from workspace"},
+            {"key": "workspace.settings.read", "description": "View workspace settings"},
+            {"key": "workspace.settings.update", "description": "Update workspace settings"},
+            {"key": "workspace.activity.read", "description": "View workspace activity logs"},
             
-            # Role
-            {"key": "role.create", "description": "Create new roles"},
-            {"key": "role.read", "description": "View role details"},
-            {"key": "role.update", "description": "Update role information"},
-            {"key": "role.delete", "description": "Delete roles"},
-            {"key": "role.manage_permissions", "description": "Manage role permissions"},
+            # Capital Expenditure - Proposals
+            {"key": "capex.proposal.create", "description": "Create CapEx proposals"},
+            {"key": "capex.proposal.read", "description": "View CapEx proposals"},
+            {"key": "capex.proposal.read_assigned", "description": "View proposals assigned to user"},
+            {"key": "capex.proposal.update", "description": "Edit CapEx proposals"},
+            {"key": "capex.proposal.update_own", "description": "Edit own CapEx proposals"},
+            {"key": "capex.proposal.submit", "description": "Submit CapEx proposals for approval"},
+            {"key": "capex.proposal.delete", "description": "Delete CapEx proposals"},
+            {"key": "capex.proposal.approve", "description": "Approve CapEx proposals"},
+            {"key": "capex.proposal.reject", "description": "Reject CapEx proposals"},
+            {"key": "capex.proposal.admin", "description": "Full proposal management"},
             
-            # CapEx (for future)
-            {"key": "capex.create", "description": "Create CapEx proposals"},
-            {"key": "capex.read", "description": "View CapEx proposals"},
-            {"key": "capex.update", "description": "Update CapEx proposals"},
-            {"key": "capex.delete", "description": "Delete CapEx proposals"},
-            {"key": "capex.approve", "description": "Approve CapEx proposals"},
-            {"key": "capex.reject", "description": "Reject CapEx proposals"},
+            # Capital Expenditure - General
+            {"key": "capex.read", "description": "View CAPEX data and reports"},
+            {"key": "capex.admin", "description": "Full CAPEX administration"},
             
-            # Workflow (for future)
-            {"key": "workflow.create", "description": "Create workflows"},
-            {"key": "workflow.read", "description": "View workflows"},
-            {"key": "workflow.execute", "description": "Execute workflows"},
+            # Capital Expenditure - Projects
+            {"key": "capex.project.create", "description": "Create CAPEX projects"},
+            {"key": "capex.project.read", "description": "View CAPEX project details"},
+            {"key": "capex.project.update", "description": "Update CAPEX project details"},
+            {"key": "capex.project.upload", "description": "Upload AOP data"},
+            {"key": "capex.project.delete", "description": "Delete AOP data"},
+            {"key": "capex.project.admin", "description": "Full AOP management"},
+            
+            # Approval Management
+            {"key": "capex.approval.create", "description": "Create approval requests"},
+            {"key": "capex.approval.read", "description": "View approval requests"},
+            {"key": "capex.approval.update", "description": "Update approval requests"},
+            {"key": "capex.approval.delete", "description": "Delete approval requests"},
+            {"key": "capex.approval.approve", "description": "Approve requests"},
+            {"key": "capex.approval.reject", "description": "Reject requests"},
+            {"key": "capex.approval.admin", "description": "Full approval management"},
+            
+            # Attachment Management
+            {"key": "capex.attachment.create", "description": "Upload attachments"},
+            {"key": "capex.attachment.read", "description": "View and download attachments"},
+            {"key": "capex.attachment.update", "description": "Update attachment metadata"},
+            {"key": "capex.attachment.delete", "description": "Delete attachments"},
+            {"key": "capex.attachment.upload", "description": "Upload files and documents"},
+            {"key": "capex.attachment.admin", "description": "Full attachment management"},
+            
+            # Workflow management
+            {"key": "workflow.create", "description": "Create workflow definitions"},
+            {"key": "workflow.read", "description": "View workflow definitions"},
+            {"key": "workflow.execute", "description": "Start workflow instances"},
             {"key": "workflow.approve", "description": "Approve workflow steps"},
-            {"key": "workflow.admin", "description": "Administer workflows"},
+            {"key": "workflow.admin", "description": "Full workflow management"},
+            
+            # Knowledge management
+            {"key": "knowledge.create", "description": "Create knowledge base articles"},
+            {"key": "knowledge.read", "description": "View knowledge articles"},
+            {"key": "knowledge.update", "description": "Edit knowledge articles"},
+            {"key": "knowledge.delete", "description": "Remove knowledge articles"},
+            {"key": "knowledge.publish", "description": "Publish articles to knowledge base"},
+            {"key": "knowledge.review", "description": "Review and approve knowledge content"},
+            {"key": "knowledge.admin", "description": "Full knowledge management"},
+            
+            # Membership permissions
+            {"key": "membership.create", "description": "Add users to account or workspace"},
+            {"key": "membership.read", "description": "View membership information"},
+            {"key": "membership.update", "description": "Modify membership roles"},
+            {"key": "membership.delete", "description": "Remove users from account or workspace"},
+            {"key": "membership.admin", "description": "Full membership management"},
+            
+            # Budget permissions
+            {"key": "budget.create", "description": "Create budget allocations"},
+            {"key": "budget.read", "description": "View budget information"},
+            {"key": "budget.update", "description": "Modify budget allocations"},
+            {"key": "budget.delete", "description": "Remove budget allocations"},
+            {"key": "budget.approve", "description": "Approve budget changes"},
+            {"key": "budget.admin", "description": "Full budget management"},
+            
+            # Audit permissions
+            {"key": "audit.read", "description": "View audit trail and logs"},
+            {"key": "audit.export", "description": "Export audit logs and reports"},
+            {"key": "audit.admin", "description": "Full audit management"},
+            
+            # Threshold permissions
+            {"key": "threshold.create", "description": "Create approval thresholds"},
+            {"key": "threshold.read", "description": "View approval thresholds"},
+            {"key": "threshold.update", "description": "Modify approval thresholds"},
+            {"key": "threshold.delete", "description": "Remove approval thresholds"},
+            {"key": "threshold.admin", "description": "Full threshold management"},
+            
+            # Telemetry permissions
+            {"key": "telemetry.read", "description": "View usage data and metrics"},
+            {"key": "telemetry.export", "description": "Export usage metrics"},
+            {"key": "telemetry.admin", "description": "Full telemetry access"},
         ]
         
         return await self.bulk_create_permissions(standard_permissions)
