@@ -2,14 +2,14 @@
 Embedding Factory - Factory for creating embedding providers.
 """
 
-from typing import Any, Dict, List, Optional, Type, Union
+from typing import Any, Dict, List, Optional, Type
 import logging
 
-from .base_embedding import BaseEmbedding
-from .openai import OpenAIEmbedding
-from .hugging_face import SentenceTransformersEmbedding
-from .bedrock import BedrockEmbedding
-from ..model.embedding import (
+from core_ai.embedding.base_embedding import BaseEmbedding
+from core_ai.embedding.openai.openai_embedding import OpenAIEmbedding
+from core_ai.embedding.hugging_face.sentence_transformers.sentence_transformers_embedding import SentenceTransformersEmbedding
+from core_ai.embedding.bedrock.bedrock_embedding import BedrockEmbedding
+from core_ai.model.embedding.embedding_config import (
     BaseEmbeddingConfig,
     OpenAIEmbeddingConfig,
     SentenceTransformersConfig,
@@ -35,14 +35,14 @@ class EmbeddingFactory:
     def create_embedding(
         cls,
         provider: str,
-        config: Optional[Union[BaseEmbeddingConfig, Dict[str, Any]]] = None
+        config: Optional[BaseEmbeddingConfig] = None
     ) -> Optional[BaseEmbedding]:
         """
         Create an embedding provider for the given provider name.
         
         Args:
             provider: Embedding provider name
-            config: Embedding configuration (Pydantic model or dict)
+            config: Embedding configuration (Pydantic model)
             
         Returns:
             Embedding instance or None if not supported
@@ -71,14 +71,14 @@ class EmbeddingFactory:
     def create_embedding_by_model(
         cls,
         model_name: str,
-        config: Optional[Union[BaseEmbeddingConfig, Dict[str, Any]]] = None
+        config: Optional[BaseEmbeddingConfig] = None
     ) -> Optional[BaseEmbedding]:
         """
         Create an embedding provider based on model name.
         
         Args:
             model_name: Model name (e.g., 'text-embedding-3-small', 'all-MiniLM-L6-v2')
-            config: Embedding configuration (Pydantic model or dict)
+            config: Embedding configuration (Pydantic model)
             
         Returns:
             Embedding instance or None if not supported
@@ -90,16 +90,13 @@ class EmbeddingFactory:
                 logger.warning(f"Could not detect provider for model: {model_name}")
                 return None
             
-            # Add model name to config
-            if isinstance(config, dict):
-                embedder_config = config.copy()
-                embedder_config["model_name"] = model_name
-            elif isinstance(config, BaseEmbeddingConfig):
+            # Create a new config with updated model_name
+            if config is None:
+                # Create default config with model_name
+                embedder_config = BaseEmbeddingConfig(model_name=model_name)
+            else:
                 # Create a new config with updated model_name
                 embedder_config = config.model_copy(update={"model_name": model_name})
-            else:
-                # Create default config with model_name
-                embedder_config = {"model_name": model_name}
             
             return cls.create_embedding(provider, embedder_config)
             

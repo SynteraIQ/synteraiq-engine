@@ -1,5 +1,6 @@
 from .metadata import *
 from .embedding import *
+from .vectordb import *
 
 __all__ = [
     'BaseFileMetadata',
@@ -13,5 +14,11 @@ __all__ = [
     'BaseEmbeddingConfig',
     'OpenAIEmbeddingConfig',
     'SentenceTransformersConfig',
-    'BedrockEmbeddingConfig'
+    'BedrockEmbeddingConfig',
+    'Vector',
+    'VectorQuery',
+    'VectorSearchResult',
+    'VectorOperationResult',
+    'VectorBatchOperation',
+    'VectorDBConfig'
 ]

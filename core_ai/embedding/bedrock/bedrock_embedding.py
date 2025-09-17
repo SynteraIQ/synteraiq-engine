@@ -2,12 +2,14 @@
 AWS Bedrock Embedding Provider - AWS Bedrock embedding model integration.
 """
 
-from typing import List, Dict, Any, Optional, Union
+import boto3
+from typing import List, Dict, Any, Optional
 import asyncio
 import logging
 
-from ..base_embedding import BaseEmbedding
-from ...model.embedding import EmbeddingResult, BedrockEmbeddingConfig
+from core_ai.embedding.base_embedding import BaseEmbedding
+from core_ai.model.embedding.embedding_result import EmbeddingResult
+from core_ai.model.embedding.embedding_config import BedrockEmbeddingConfig
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +17,15 @@ logger = logging.getLogger(__name__)
 class BedrockEmbedding(BaseEmbedding):
     """AWS Bedrock embedding model integration."""
     
-    def __init__(self, config: Optional[Union[BedrockEmbeddingConfig, Dict[str, Any]]] = None):
-        super().__init__(config)
+    def __init__(self, config: Optional[BedrockEmbeddingConfig] = None):
+        # Use provided config or create default
+        if config is None:
+            self.config = BedrockEmbeddingConfig()
+        else:
+            self.config = config
+        
+        # Initialize base class with the config
+        super().__init__(self.config)
         
         # AWS Bedrock settings from Pydantic config
         self.region_name = self.config.region_name
@@ -35,9 +44,7 @@ class BedrockEmbedding(BaseEmbedding):
     
     def _initialize_client(self):
         """Initialize AWS Bedrock client."""
-        try:
-            import boto3
-            
+        try:            
             # Create Bedrock client
             session_kwargs = {
                 "region_name": self.region_name

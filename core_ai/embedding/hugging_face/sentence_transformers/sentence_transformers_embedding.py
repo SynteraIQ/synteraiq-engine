@@ -2,12 +2,14 @@
 HuggingFace Sentence Transformers Embedding Provider - Local embedding model integration.
 """
 
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional
 import asyncio
 import logging
+from sentence_transformers import SentenceTransformer
 
-from ...base_embedding import BaseEmbedding
-from ....model.embedding import EmbeddingResult, SentenceTransformersConfig
+from core_ai.embedding.base_embedding import BaseEmbedding
+from core_ai.model.embedding.embedding_result import EmbeddingResult
+from core_ai.model.embedding.embedding_config import SentenceTransformersConfig
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +17,15 @@ logger = logging.getLogger(__name__)
 class SentenceTransformersEmbedding(BaseEmbedding):
     """HuggingFace sentence-transformers embedding model integration."""
     
-    def __init__(self, config: Optional[Union[SentenceTransformersConfig, Dict[str, Any]]] = None):
-        super().__init__(config)
+    def __init__(self, config: Optional[SentenceTransformersConfig] = None):
+        # Use provided config or create default
+        if config is None:
+            self.config = SentenceTransformersConfig()
+        else:
+            self.config = config
+        
+        # Initialize base class with the config
+        super().__init__(self.config)
         
         # Model settings from Pydantic config
         self.model_path = self.config.model_path
@@ -32,9 +41,7 @@ class SentenceTransformersEmbedding(BaseEmbedding):
     
     def _initialize_model(self):
         """Initialize the sentence-transformers model."""
-        try:
-            from sentence_transformers import SentenceTransformer
-            
+        try:            
             # Load model
             if self.model_path:
                 self._model = SentenceTransformer(self.model_path, device=self.device)

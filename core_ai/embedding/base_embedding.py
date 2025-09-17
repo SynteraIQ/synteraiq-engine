@@ -3,10 +3,11 @@ Base Embedding Class - Abstract base class for all embedding providers.
 """
 
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Optional, Union, Type
+from typing import List, Dict, Any, Optional, Type
 import logging
 
-from ..model.embedding import EmbeddingResult, BaseEmbeddingConfig
+from core_ai.model.embedding.embedding_result import EmbeddingResult
+from core_ai.model.embedding.embedding_config import BaseEmbeddingConfig
 
 logger = logging.getLogger(__name__)
 
@@ -14,20 +15,18 @@ logger = logging.getLogger(__name__)
 class BaseEmbedding(ABC):
     """Abstract base class for embedding providers."""
     
-    def __init__(self, config: Optional[Union[BaseEmbeddingConfig, Dict[str, Any]]] = None):
+    def __init__(self, config: Optional[BaseEmbeddingConfig] = None):
         """
         Initialize the embedding provider.
         
         Args:
-            config: Configuration object or dictionary for the embedding provider
+            config: Configuration object for the embedding provider
         """
-        # Convert dict to Pydantic model if needed
-        if isinstance(config, dict):
-            self.config = self._get_config_class()(**config)
-        elif isinstance(config, BaseEmbeddingConfig):
-            self.config = config
-        else:
+        # Use provided config or create default
+        if config is None:
             self.config = self._get_config_class()()
+        else:
+            self.config = config
         
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         

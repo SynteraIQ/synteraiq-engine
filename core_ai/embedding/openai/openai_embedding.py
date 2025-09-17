@@ -2,12 +2,14 @@
 OpenAI Embedding Provider - OpenAI embedding model integration.
 """
 
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional
 import asyncio
 import logging
+import openai
 
-from ..base_embedding import BaseEmbedding
-from ...model.embedding import EmbeddingResult, OpenAIEmbeddingConfig
+from core_ai.embedding.base_embedding import BaseEmbedding
+from core_ai.model.embedding.embedding_result import EmbeddingResult
+from core_ai.model.embedding.embedding_config import OpenAIEmbeddingConfig
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +17,15 @@ logger = logging.getLogger(__name__)
 class OpenAIEmbedding(BaseEmbedding):
     """OpenAI embedding model integration."""
     
-    def __init__(self, config: Optional[Union[OpenAIEmbeddingConfig, Dict[str, Any]]] = None):
-        super().__init__(config)
+    def __init__(self, config: Optional[OpenAIEmbeddingConfig] = None):
+        # Use provided config or create default
+        if config is None:
+            self.config = OpenAIEmbeddingConfig()
+        else:
+            self.config = config
+        
+        # Initialize base class with the config
+        super().__init__(self.config)
         
         # OpenAI-specific settings from Pydantic config
         self.api_key = self.config.api_key
@@ -38,9 +47,7 @@ class OpenAIEmbedding(BaseEmbedding):
     
     def _initialize_client(self):
         """Initialize OpenAI client."""
-        try:
-            import openai
-            
+        try:            
             self._client = openai.AsyncOpenAI(
                 api_key=self.api_key,
                 organization=self.organization,
