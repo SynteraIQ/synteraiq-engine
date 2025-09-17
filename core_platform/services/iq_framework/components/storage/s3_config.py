@@ -28,8 +28,8 @@ class S3Config:
     
     # Performance settings
     multipart_threshold: int = 8 * 1024 * 1024  # 8MB
-    multipart_chunksize: int = 8 * 1024 * 1024  # 8MB
-    max_concurrency: int = 10
+    multipart_chunksize: int = 1 * 1024 * 1024  # 8MB
+    max_concurrency: int = 15
     
     # Storage settings
     max_file_size: int = 100 * 1024 * 1024  # 100MB

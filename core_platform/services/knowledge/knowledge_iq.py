@@ -383,41 +383,62 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         )
     
     async def _get_storage_instance(self):
-        """Get storage instance using S3 only (no filesystem fallback)."""
+        """Get storage instance with S3 preferred, filesystem fallback."""
         try:
             # Import storage components
             from core_platform.services.iq_framework.components import StorageFactory
             from core_platform.services.iq_framework.components.storage.s3_config import get_s3_config_from_env
+            import os
             
-            # Get account_id from workspace
-            account_id = "default"  # Default fallback
-            if self.workspace_id and self.session:
+            # Check if AWS credentials are available
+            aws_access_key = os.environ.get("AWS_ACCESS_KEY_ID")
+            aws_secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY")
+            
+            if aws_access_key and aws_secret_key:
+                logger.info("AWS credentials found, attempting S3 storage...")
+                
+                # Get account_id from workspace
+                account_id = "default"  # Default fallback
+                if self.workspace_id and self.session:
+                    try:
+                        from core_platform.repositories.core.workspace import WorkspaceRepository
+                        workspace_repo = WorkspaceRepository(self.session)
+                        workspace = await workspace_repo.get_by_id(self.workspace_id)
+                        if workspace and workspace.account_id is not None:
+                            account_id = str(workspace.account_id)
+                            logger.info(f"Using account_id from workspace: {account_id}")
+                    except Exception as e:
+                        logger.warning(f"Could not get account_id from workspace: {e}")
+                
+                # Try S3 storage first
                 try:
-                    from core_platform.repositories.core.workspace import WorkspaceRepository
-                    workspace_repo = WorkspaceRepository(self.session)
-                    workspace = await workspace_repo.get_by_id(self.workspace_id)
-                    if workspace and workspace.account_id is not None:
-                        account_id = str(workspace.account_id)
-                        logger.info(f"Using account_id from workspace: {account_id}")
-                except Exception as e:
-                    logger.warning(f"Could not get account_id from workspace: {e}")
+                    s3_config = get_s3_config_from_env(account_id)
+                    storage_config = s3_config.get_storage_config()
+                    storage = StorageFactory.create_storage("s3", storage_config)
+                    
+                    if storage:
+                        logger.info(f"S3 storage instance created successfully for account: {account_id}")
+                        return storage
+                    else:
+                        logger.warning("S3 storage creation failed, falling back to filesystem")
+                except Exception as s3_error:
+                    logger.warning(f"S3 storage failed: {s3_error}, falling back to filesystem")
+            else:
+                logger.info("AWS credentials not found, using filesystem storage")
             
-            # Create S3 storage configuration
-            s3_config = get_s3_config_from_env(account_id)
-            storage_config = s3_config.get_storage_config()
-            
-            # Use S3 storage only (no filesystem fallback)
-            storage = StorageFactory.create_storage("s3", storage_config)
+            # Fallback to filesystem storage
+            logger.info("Creating filesystem storage instance...")
+            storage = StorageFactory.create_storage("filesystem", {})
             
             if not storage:
-                logger.error("S3 storage creation failed - no fallback available")
+                logger.error("Both S3 and filesystem storage creation failed")
                 return None
             
-            logger.info(f"S3 storage instance created successfully for account: {account_id}")
+            logger.info("Filesystem storage instance created successfully")
             return storage
             
         except Exception as e:
-            logger.error(f"Failed to create S3 storage instance: {e}")
+            logger.error(f"Failed to create storage instance: {e}")
             return None
     
     def _error_result_with_status(self, message: str, status: ServiceResultStatus) -> ServiceResult:
