@@ -383,7 +383,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         )
     
     async def _get_storage_instance(self):
-        """Get storage instance with S3 configuration and fallback to filesystem."""
+        """Get storage instance using S3 only (no filesystem fallback)."""
         try:
             # Import storage components
             from core_platform.services.iq_framework.components import StorageFactory
@@ -406,25 +406,18 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             s3_config = get_s3_config_from_env(account_id)
             storage_config = s3_config.get_storage_config()
             
-            # Try S3 storage first, fallback to filesystem
+            # Use S3 storage only (no filesystem fallback)
             storage = StorageFactory.create_storage("s3", storage_config)
             
             if not storage:
-                logger.warning("S3 storage not available, falling back to filesystem")
-                # Fallback to filesystem storage
-                import os
-                storage_dir = f"./public/storage/"
-                os.makedirs(storage_dir, exist_ok=True)
-                
-                storage = StorageFactory.create_storage("filesystem", {
-                    "base_path": storage_dir,
-                    "max_file_size": 50 * 1024 * 1024
-                })
+                logger.error("S3 storage creation failed - no fallback available")
+                return None
             
+            logger.info(f"S3 storage instance created successfully for account: {account_id}")
             return storage
             
         except Exception as e:
-            logger.error(f"Failed to create storage instance: {e}")
+            logger.error(f"Failed to create S3 storage instance: {e}")
             return None
     
     def _error_result_with_status(self, message: str, status: ServiceResultStatus) -> ServiceResult:
@@ -540,6 +533,144 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error in document upload: {e}")
             return ServiceResult.error_result("Document upload failed")
+    
+    async def update_document_file(
+        self,
+        doc_id: UUID,
+        file: UploadFile,
+        file_content: Optional[bytes] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update/replace the file for an existing document.
+        
+        This method will:
+        1. Verify the document exists and user has permission
+        2. Store the new file in S3 (enforced, no filesystem fallback)
+        3. Update the document record with new file information
+        4. Optionally trigger reprocessing
+        
+        Args:
+            doc_id: Document ID to update
+            file: New file to upload
+            file_content: Optional file content (will read from file if not provided)
+            
+        Returns:
+            ServiceResult with update results
+        """
+        try:
+            # Check if document exists and user has permission
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return ServiceResult.error_result("Document not found or access denied")
+            
+            # Read file content if not provided
+            if file_content is None:
+                file_content = await file.read()
+            
+            # Validate file is not empty
+            if not file_content or len(file_content) == 0:
+                return ServiceResult.error_result("Cannot upload empty file")
+            
+            # Get S3 storage instance (enforce S3, no filesystem fallback)
+            storage = await self._get_s3_storage_instance()
+            if not storage:
+                return ServiceResult.error_result("S3 storage not available")
+            
+            # Store new file in S3
+            storage_result = await storage.store_file(
+                file_content=file_content,
+                filename=file.filename or f"document_{doc_id}",
+                workspace_id=self.workspace_id or UUID(),
+                knowledge_item_id=doc_id,
+                metadata={
+                    "doc_id": str(doc_id),
+                    "updated_by": str(self.current_user_id),
+                    "updated_at": datetime.now().isoformat(),
+                    "content_type": file.content_type,
+                    "original_filename": file.filename
+                }
+            )
+            
+            if not storage_result.success:
+                return ServiceResult.error_result(f"File storage failed: {storage_result.error}")
+            
+            # Update knowledge item with new file information
+            from core_platform.entities.enums import KnowledgeItemStatus
+            
+            update_data = {
+                "source_uri": storage_result.file_url,
+                "file_hash": storage_result.file_hash,
+                "status": KnowledgeItemStatus.DRAFT,  # Reset to draft since file changed
+                "updated_at": datetime.now(),
+                "attributes": {
+                    **(knowledge_item.attributes or {}),
+                    "file_updated_at": datetime.now().isoformat(),
+                    "file_size": len(file_content),
+                    "content_type": file.content_type,
+                    "storage_type": "s3"
+                }
+            }
+            
+            # Update the knowledge item
+            updated_item = await self.knowledge_item_repo.update(doc_id, update_data)
+            
+            response_data = {
+                "doc_id": str(doc_id),
+                "filename": file.filename,
+                "file_url": storage_result.file_url,
+                "file_size": len(file_content),
+                "file_hash": storage_result.file_hash,
+                "storage_type": "s3",
+                "status": "updated",
+                "updated_at": updated_item.updated_at.isoformat() if updated_item.updated_at else None
+            }
+            
+            return ServiceResult.success_result(
+                "Document file updated successfully",
+                data=response_data
+            )
+            
+        except Exception as e:
+            logger.error(f"Error updating document file: {e}", exc_info=True)
+            return ServiceResult.error_result(f"Document file update failed: {str(e)}")
+    
+    async def _get_s3_storage_instance(self):
+        """Get S3 storage instance with no filesystem fallback."""
+        try:
+            from core_platform.services.iq_framework.components import StorageFactory
+            from core_platform.services.iq_framework.components.storage.s3_config import get_s3_config_from_env
+            
+            # Get account_id from workspace
+            account_id = "default"
+            if self.workspace_id and self.session:
+                try:
+                    from core_platform.repositories.core.workspace import WorkspaceRepository
+                    workspace_repo = WorkspaceRepository(self.session)
+                    workspace = await workspace_repo.get_by_id(self.workspace_id)
+                    if workspace and workspace.account_id is not None:
+                        account_id = str(workspace.account_id)
+                        logger.info(f"Using account_id from workspace: {account_id}")
+                except Exception as e:
+                    logger.warning(f"Could not get account_id from workspace: {e}")
+            
+            # Create S3 storage configuration
+            s3_config = get_s3_config_from_env(account_id)
+            storage_config = s3_config.get_storage_config()
+            
+            # Create S3 storage (no fallback)
+            storage = StorageFactory.create_storage("s3", storage_config)
+            
+            if not storage:
+                logger.error("S3 storage creation failed")
+                return None
+            
+            logger.info(f"S3 storage instance created successfully for account: {account_id}")
+            return storage
+            
+        except Exception as e:
+            logger.error(f"Failed to create S3 storage instance: {e}")
+            return None
     
     async def start_ingestion(
         self,
@@ -1138,13 +1269,66 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             if not source_uri:
                 return self._error_result_with_status("Document has no associated file", ServiceResultStatus.NOT_FOUND)
             
-            # Convert storage URI to file path
+            # Handle different storage types
             import os
-            if source_uri.startswith("/storage/"):
-                # Convert to actual file path
+            import tempfile
+            from pathlib import Path
+            
+            file_path = None
+            temp_file = None
+            
+            if source_uri.startswith("s3://"):
+                # Handle S3 storage - download file to temporary location
+                logger.info(f"Downloading S3 file: {source_uri}")
+                
+                try:
+                    # Get S3 storage instance
+                    storage = await self._get_s3_storage_instance()
+                    if not storage:
+                        return self._error_result_with_status("S3 storage not available", ServiceResultStatus.INTERNAL_ERROR)
+                    
+                    # Extract S3 key from URI (s3://bucket/key)
+                    s3_key = source_uri.replace("s3://", "").split("/", 1)[1] if "/" in source_uri.replace("s3://", "") else ""
+                    
+                    # Download file from S3
+                    storage_result = await storage.retrieve_file(
+                        file_path=s3_key,
+                        workspace_id=self.workspace_id or UUID()
+                    )
+                    
+                    if not storage_result.success:
+                        logger.error(f"Failed to download S3 file: {storage_result.error}")
+                        return self._error_result_with_status(f"Failed to retrieve file from S3: {storage_result.error}", ServiceResultStatus.NOT_FOUND)
+                    
+                    # Get file content from storage result
+                    file_content = storage_result.metadata.get("file_content")
+                    if not file_content:
+                        return self._error_result_with_status("File content not available", ServiceResultStatus.NOT_FOUND)
+                    
+                    # Create temporary file
+                    original_filename = knowledge_item.attributes.get("filename") if knowledge_item.attributes else knowledge_item.title
+                    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=f"_{original_filename}")
+                    temp_file.write(file_content)
+                    temp_file.close()
+                    
+                    file_path = temp_file.name
+                    logger.info(f"S3 file downloaded to temporary location: {file_path}")
+                    
+                except Exception as e:
+                    logger.error(f"Error downloading S3 file: {e}")
+                    return self._error_result_with_status(f"Failed to download file from S3: {str(e)}", ServiceResultStatus.INTERNAL_ERROR)
+                    
+            elif source_uri.startswith("/storage/"):
+                # Handle legacy local storage
                 file_path = os.path.join("./public", source_uri.lstrip("/"))
             else:
+                # Direct file path
                 file_path = source_uri
+            
+            # Verify file exists (for local files)
+            if not source_uri.startswith("s3://") and not os.path.exists(file_path):
+                logger.error(f"File not found at path: {file_path}")
+                return self._error_result_with_status("Document file not found on disk", ServiceResultStatus.NOT_FOUND)
             
             # Determine file type from attributes or filename
             file_type = ""
@@ -1173,7 +1357,9 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "file_type": file_type,
                 "filename": filename,
                 "title": knowledge_item.title,
-                "source_uri": source_uri
+                "source_uri": source_uri,
+                "is_temp_file": temp_file is not None,  # Flag to indicate if cleanup is needed
+                "storage_type": "s3" if source_uri.startswith("s3://") else "local"
             }
             
             return ServiceResult.success_result(
