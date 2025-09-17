@@ -110,6 +110,11 @@ services:
       REDIS_HOST: db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com
       REDIS_PORT: 25061
       REDIS_PASSWORD: AVNS_F3hgW8nfH6AINOe0SxJ
+
+      AWS_ACCESS_KEY_ID: "AKIAQ4J5YEE7TPBPMXUN"
+      AWS_SECRET_ACCESS_KEY: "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"
+      SYNTERAIQ_S3_BUCKET_NAME: "synteraiq-bucket-staging"
+      SYNTERAIQ_S3_ACCOUNT_ID: "0607-9592-0703"
       # Application Configuration
       #RUN_MIGRATIONS: true
       #INIT_TEST_DATA: true

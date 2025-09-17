@@ -46,10 +46,10 @@ class S3Storage(BaseStorage):
         self.endpoint_url = self.config.get("endpoint_url")  # For S3-compatible services
         self.signature_version = self.config.get("signature_version", "s3v4")
         
-        # Performance settings
-        self.multipart_threshold = self.config.get("multipart_threshold", 8 * 1024 * 1024)  # 8MB
-        self.multipart_chunksize = self.config.get("multipart_chunksize", 8 * 1024 * 1024)  # 8MB
-        self.max_concurrency = self.config.get("max_concurrency", 10)
+        # Performance settings - optimized for parallel uploads
+        self.multipart_threshold = self.config.get("multipart_threshold", 16 * 1024 * 1024)  # 16MB threshold
+        self.multipart_chunksize = self.config.get("multipart_chunksize", 1 * 1024 * 1024)   # 8MB chunks
+        self.max_concurrency = self.config.get("max_concurrency", 15)  # 5 concurrent uploads for better performance
         
         # Initialize S3 client
         self._initialize_s3_client()
@@ -70,7 +70,7 @@ class S3Storage(BaseStorage):
             # Create session
             session = boto3.Session(**session_config)
             
-            # Build client configuration
+            # Build client configuration with timeouts
             client_config = {
                 'region_name': self.region,
                 'use_ssl': self.use_ssl,
@@ -78,6 +78,13 @@ class S3Storage(BaseStorage):
                     signature_version=self.signature_version,
                     s3={
                         'addressing_style': 'virtual'
+                    },
+                    # Add timeout configurations
+                    connect_timeout=60,  # 60 seconds to establish connection
+                    read_timeout=300,    # 5 minutes to read response
+                    retries={
+                        'max_attempts': 3,
+                        'mode': 'adaptive'
                     }
                 )
             }
@@ -106,6 +113,7 @@ class S3Storage(BaseStorage):
             # Try to head the bucket
             self.s3_client.head_bucket(Bucket=self.bucket_name)
             logger.info(f"Successfully connected to S3 bucket: {self.bucket_name}")
+            logger.info(f"Parallel upload config: {self.max_concurrency} concurrent {self.multipart_chunksize / (1024*1024):.1f}MB chunks, threshold {self.multipart_threshold / (1024*1024):.1f}MB")
         except ClientError as e:
             error_code = e.response['Error']['Code']
             if error_code == '404':
@@ -198,9 +206,12 @@ class S3Storage(BaseStorage):
         start_time = datetime.now(timezone.utc)
         
         try:
+            logger.info(f"Starting S3 upload for file: {filename}, size: {len(file_content)} bytes")
+            
             # Validate file
             is_valid, error_message = self.validate_file(filename, file_content)
             if not is_valid:
+                logger.error(f"File validation failed: {error_message}")
                 return StorageResult(
                     success=False,
                     error=error_message,
@@ -209,9 +220,12 @@ class S3Storage(BaseStorage):
             
             # Generate S3 key
             s3_key = self.generate_s3_key(filename, workspace_id, knowledge_item_id, service_type)
+            logger.info(f"Generated S3 key: {s3_key}")
             
             # Generate file hash
+            logger.info("Generating file hash...")
             file_hash = hashlib.sha256(file_content).hexdigest()
+            logger.info(f"File hash generated: {file_hash}")
             
             # Prepare S3 metadata
             s3_metadata = {
@@ -246,16 +260,79 @@ class S3Storage(BaseStorage):
                 'ServerSideEncryption': 'AES256'  # Enable server-side encryption
             }
             
-            # Add additional upload configuration
-            if len(file_content) > self.multipart_threshold:
-                # Use multipart upload for large files
-                upload_args['Config'] = boto3.s3.transfer.TransferConfig(
-                    multipart_threshold=self.multipart_threshold,
-                    multipart_chunksize=self.multipart_chunksize,
-                    max_concurrency=self.max_concurrency
-                )
+            # Upload to S3 - use different methods based on file size
+            logger.info(f"Starting S3 upload. File size: {len(file_content)}, threshold: {self.multipart_threshold}")
             
-            self.s3_client.put_object(**upload_args)
+            # Add timeout wrapper for S3 operations
+            import asyncio
+            
+            async def upload_with_timeout():
+                def sync_upload():
+                    if len(file_content) > self.multipart_threshold:
+                        logger.info(f"Using parallel multipart upload for large file ({len(file_content) / (1024*1024):.1f}MB)")
+                        logger.info(f"Upload configuration: {self.max_concurrency} concurrent chunks of {self.multipart_chunksize / (1024*1024):.1f}MB each")
+                        
+                        # Use managed upload for large files (handles multipart automatically)
+                        import boto3.s3.transfer as s3transfer
+                        
+                        # Create optimized transfer config for parallel uploads
+                        transfer_config = s3transfer.TransferConfig(
+                            multipart_threshold=self.multipart_threshold,
+                            multipart_chunksize=self.multipart_chunksize,
+                            max_concurrency=self.max_concurrency,
+                            use_threads=True,
+                            max_io_queue=100,  # Allow more queued operations
+                            io_chunksize=1024 * 1024,  # 1MB I/O chunks
+                            num_download_attempts=3,  # Retry failed chunks
+                            max_bandwidth=None  # No bandwidth limit
+                        )
+                        
+                        # Create a BytesIO object from file content
+                        from io import BytesIO
+                        file_obj = BytesIO(file_content)
+                        
+                        # Calculate expected number of parts for logging
+                        expected_parts = (len(file_content) + self.multipart_chunksize - 1) // self.multipart_chunksize
+                        logger.info(f"Starting parallel multipart upload to S3 ({expected_parts} parts)...")
+                        
+                        try:
+                            # Use upload_fileobj with optimized transfer config
+                            self.s3_client.upload_fileobj(
+                                Fileobj=file_obj,
+                                Bucket=self.bucket_name,
+                                Key=s3_key,
+                                ExtraArgs={
+                                    'ContentType': content_type,
+                                    'Metadata': s3_metadata,
+                                    'ServerSideEncryption': 'AES256'
+                                },
+                                Config=transfer_config
+                            )
+                            logger.info("Parallel multipart upload completed successfully")
+                        except Exception as upload_error:
+                            logger.error(f"Parallel multipart upload failed: {upload_error}")
+                            logger.error(f"Upload details - Bucket: {self.bucket_name}, Key: {s3_key}, Size: {len(file_content)}")
+                            raise
+                    else:
+                        logger.info(f"Using simple upload for small file ({len(file_content) / (1024*1024):.1f}MB)")
+                        try:
+                            # Use simple put_object for smaller files
+                            self.s3_client.put_object(**upload_args)
+                            logger.info("Simple upload completed successfully")
+                        except Exception as upload_error:
+                            logger.error(f"Simple upload failed: {upload_error}")
+                            logger.error(f"Upload details - Bucket: {self.bucket_name}, Key: {s3_key}, Size: {len(file_content)}")
+                            raise
+                
+                # Run the synchronous upload in a thread pool with extended timeout for large files
+                upload_timeout = min(600.0, max(120.0, len(file_content) / (1024 * 1024) * 10))  # 10 seconds per MB, min 2min, max 10min
+                logger.info(f"Upload timeout set to {upload_timeout:.0f} seconds")
+                
+                loop = asyncio.get_event_loop()
+                await asyncio.wait_for(
+                    loop.run_in_executor(None, sync_upload),
+                    timeout=upload_timeout
+                )
             
             # Generate file URL
             file_url = f"s3://{self.bucket_name}/{s3_key}"

@@ -16,6 +16,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.utils.audit import audit_logger, AuditAction
+from api_gateway.middleware.authorization import PermissionChecker
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.cache import add_cache_headers, CacheControl
@@ -25,6 +26,7 @@ from api_gateway.mappers.core.role import RoleMapper
 from api_gateway.validators.core import RoleValidator
 from api_gateway.contracts.v1.core.role import (
     CreateRoleRequest,
+    UpdateRoleRequest,
     AssignRoleRequest,
     PermissionCheckRequest
 )
@@ -51,8 +53,11 @@ async def list_roles(
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
-    """List all roles available to the current account with pagination."""
+    """List all roles available to the current account with pagination.
+
+    Requires: role.read permission"""
     handler = ServiceHandler(session, current_user)
 
     try:
@@ -104,8 +109,11 @@ async def get_role(
     request: Request,
     role_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
-    """Get a specific role by ID."""
+    """Get a specific role by ID.
+
+    Requires: role.read permission"""
     try:
         service = RoleService()
         role = await service.get_role(role_id)
@@ -146,9 +154,12 @@ async def create_role(
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("role.create"))
 ) -> Dict[str, Any]:
-    """Create a new custom role for the account."""
+    """Create a new custom role for the account.
+
+    Requires: role.create permission"""
     try:
         if not current_user.account_id:
             raise HTTPException(
@@ -210,6 +221,81 @@ async def create_role(
         raise
     except Exception as e:
         logger.error(f"Error creating role: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/{role_id}")
+@limiter.limit("20 per minute")  # Role update
+async def update_role(
+    request: Request,
+    role_id: UUID,
+    request_body: UpdateRoleRequest,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("role.update"))
+) -> Dict[str, Any]:
+    """Update an existing custom role.
+
+    Requires: role.update permission"""
+    try:
+        # Initialize service with session
+        service = RoleService(session)
+
+        # Prepare update data
+        update_data = {
+            "updated_by": current_user.id
+        }
+
+        # Only include fields that were provided
+        if request_body.name is not None:
+            update_data["name"] = request_body.name
+        if request_body.description is not None:
+            update_data["description"] = request_body.description
+        if request_body.permissions is not None:
+            update_data["permissions"] = request_body.permissions
+
+        # Call service to update role
+        result = await service.update(role_id, update_data)
+
+        if not result.success:
+            if "ROLE_NOT_FOUND" in result.errors:
+                raise HTTPException(status_code=404, detail=f"Role {role_id} not found")
+            elif "ROLE_IMMUTABLE" in result.errors:
+                raise HTTPException(status_code=403, detail="Cannot modify system roles")
+            else:
+                raise HTTPException(status_code=400, detail=result.message)
+
+        # Audit log role update (non-blocking)
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_UPDATE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="role",
+                entity_id=role_id,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                details={
+                    "role_id": str(role_id),
+                    "changes": update_data,
+                    "updated_by": current_user.email
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role update: {e}")
+            # Continue without failing the operation
+
+        # The service returns a dict with the role data already transformed
+        return result.data["role"]
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating role: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

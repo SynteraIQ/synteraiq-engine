@@ -30,8 +30,10 @@ class RoleMapper:
         # Extract permission keys from role_permissions relationship
         permission_keys = []
         if hasattr(role, 'role_permissions') and role.role_permissions:
-            permission_keys = [rp.permission.key for rp in role.role_permissions if rp.permission]
-        
+            # Use a set to ensure uniqueness, then convert back to sorted list
+            unique_permissions = set(rp.permission.key for rp in role.role_permissions if rp.permission)
+            permission_keys = sorted(list(unique_permissions))
+
         return {
             "id": str(role.id),
             "name": role.name,
@@ -57,8 +59,11 @@ class RoleMapper:
         # Extract permission keys from role_permissions relationship
         permission_keys = []
         if hasattr(role, 'role_permissions') and role.role_permissions:
-            permission_keys = [rp.permission.key for rp in role.role_permissions if rp.permission]
-        
+            # workaround since there are duplicated permissions in the db
+            # Use a set to ensure uniqueness, then convert back to sorted list
+            unique_permissions = set(rp.permission.key for rp in role.role_permissions if rp.permission)
+            permission_keys = sorted(list(unique_permissions))
+
         return RoleResponse(
             id=role.id,
             name=role.name,
