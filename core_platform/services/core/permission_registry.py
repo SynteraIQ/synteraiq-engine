@@ -576,7 +576,7 @@ class PermissionRegistry(BaseService):
                     "capex.read",
                     "capex.project.create", "capex.project.read", "capex.project.update",
                     "capex.proposal.create", "capex.proposal.read", "capex.proposal.update", "capex.proposal.delete",
-                    "capex.proposal.submit", "capex.proposal.approve", "capex.proposal.reject"
+                    "capex.proposal.submit", "capex.proposal.approve", "capex.proposal.reject", "capex.approval.hold", "capex.approval.release"
                 ]
             ),
             
