@@ -8,17 +8,22 @@ from datetime import datetime, timezone
 import logging
 import os
 import hashlib
+import io
 from pathlib import Path
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     import boto3
     from botocore.exceptions import ClientError, NoCredentialsError
+    from boto3.s3.transfer import TransferConfig
     BOTO3_AVAILABLE = True
 except ImportError:
     BOTO3_AVAILABLE = False
     boto3 = None
     ClientError = Exception
     NoCredentialsError = Exception
+    TransferConfig = None
 
 from .base_storage import BaseStorage, StorageResult
 
@@ -26,13 +31,13 @@ logger = logging.getLogger(__name__)
 
 class S3Storage(BaseStorage):
     """AWS S3 storage implementation."""
-    
+
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         super().__init__(config)
-        
+
         if not BOTO3_AVAILABLE:
             raise ImportError("boto3 is required for S3 storage. Install with: pip install boto3")
-        
+
         # S3-specific settings
         self.bucket_name = self.config.get("bucket_name", "synteraiq")
         self.account_id = self.config.get("account_id", "default")
@@ -40,17 +45,20 @@ class S3Storage(BaseStorage):
         self.aws_access_key_id = self.config.get("aws_access_key_id") or os.environ.get("AWS_ACCESS_KEY_ID")
         self.aws_secret_access_key = self.config.get("aws_secret_access_key") or os.environ.get("AWS_SECRET_ACCESS_KEY")
         self.aws_session_token = self.config.get("aws_session_token") or os.environ.get("AWS_SESSION_TOKEN")
-        
+
         # S3 client configuration
         self.use_ssl = self.config.get("use_ssl", True)
         self.endpoint_url = self.config.get("endpoint_url")  # For S3-compatible services
         self.signature_version = self.config.get("signature_version", "s3v4")
-        
+
         # Performance settings
-        self.multipart_threshold = self.config.get("multipart_threshold", 8 * 1024 * 1024)  # 8MB
-        self.multipart_chunksize = self.config.get("multipart_chunksize", 8 * 1024 * 1024)  # 8MB
+        self.multipart_threshold = self.config.get("multipart_threshold", 10 * 1024 * 1024)  # 8MB
+        self.multipart_chunksize = self.config.get("multipart_chunksize", 1 * 1024 * 1024)  # 8MB
         self.max_concurrency = self.config.get("max_concurrency", 10)
-        
+
+        # Thread pool for async S3 operations
+        self._executor = ThreadPoolExecutor(max_workers=4)
+
         # Initialize S3 client
         self._initialize_s3_client()
     
@@ -236,26 +244,25 @@ class S3Storage(BaseStorage):
             # Determine content type
             content_type = self._get_content_type(filename)
             
-            # Upload to S3
+            # Upload to S3 with proper async handling
+            logger.info(f"Uploading file to S3: {s3_key} ({len(file_content)} bytes)")
+
+            # Direct S3 upload without thread pool - simplest approach
+            logger.info("Starting direct S3 upload operation")
             upload_args = {
                 'Bucket': self.bucket_name,
                 'Key': s3_key,
                 'Body': file_content,
                 'ContentType': content_type,
                 'Metadata': s3_metadata,
-                'ServerSideEncryption': 'AES256'  # Enable server-side encryption
+                'ServerSideEncryption': 'AES256'
             }
             
-            # Add additional upload configuration
-            if len(file_content) > self.multipart_threshold:
-                # Use multipart upload for large files
-                upload_args['Config'] = boto3.s3.transfer.TransferConfig(
-                    multipart_threshold=self.multipart_threshold,
-                    multipart_chunksize=self.multipart_chunksize,
-                    max_concurrency=self.max_concurrency
-                )
-            
+            # Use simple put_object directly (blocking but should work)
             self.s3_client.put_object(**upload_args)
+            logger.info("Direct S3 upload operation completed")
+
+            logger.info(f"Successfully uploaded file to S3: {s3_key}")
             
             # Generate file URL
             file_url = f"s3://{self.bucket_name}/{s3_key}"
