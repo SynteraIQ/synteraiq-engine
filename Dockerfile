@@ -44,6 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     libpq-dev \
+    libreoffice \
     build-essential \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
