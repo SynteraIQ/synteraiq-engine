@@ -486,7 +486,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get storage instance
             storage = await self._get_storage_instance()
 
-            self.logger.info(f"Storage instance: {storage}")
+            logger.info(f"Storage instance: {storage}")
             if not storage:
                 return ServiceResult.error_result("Failed to create storage instance")
             
@@ -509,7 +509,9 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 file_content=file_content,
                 filename=file.filename or "",
                 workspace_id=self.workspace_id or UUID(),
-                metadata=metadata
+                knowledge_item_id=None,  # Will be set after document creation
+                metadata=metadata,
+                service_type="knowledge"
             )
             
             if not storage_result.success:
