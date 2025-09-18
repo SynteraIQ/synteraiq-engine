@@ -69,23 +69,28 @@ class PermissionRegistry(BaseService):
     # Singleton instance
     _instance: Optional['PermissionRegistry'] = None
     _initialized: bool = False
-    
-    # Registry storage
-    _permissions: Dict[str, PermissionDefinition] = {}
-    _categories: Dict[str, List[str]] = {}
-    _dependencies: Dict[str, Set[str]] = {}
-    _implications: Dict[str, Set[str]] = {}
-    
+
     def __new__(cls, session: Optional[AsyncSession] = None):
         """Ensure singleton instance."""
         if not cls._instance:
             cls._instance = super().__new__(cls)
+            # Initialize instance attributes
+            cls._instance._permissions = {}
+            cls._instance._categories = {}
+            cls._instance._dependencies = {}
+            cls._instance._implications = {}
         return cls._instance
-    
+
     def __init__(self, session: Optional[AsyncSession] = None):
         """Initialize registry (only once)."""
-        if not self._initialized:
+        if not self.__class__._initialized:
             super().__init__(session)
+            # Initialize instance storage if not already done
+            if not hasattr(self, '_permissions'):
+                self._permissions = {}
+                self._categories = {}
+                self._dependencies = {}
+                self._implications = {}
             self._initialize_registry()
             self.__class__._initialized = True
     
@@ -445,22 +450,6 @@ class PermissionRegistry(BaseService):
                 level=PermissionLevel.PLATFORM,
                 category="workspace",
                 requires_context=["workspace"]
-            ),
-            
-            # User role management (nested permissions)
-            PermissionDefinition(
-                key="user.roles.create",
-                name="Assign User Roles",
-                description="Assign roles to users",
-                level=PermissionLevel.PLATFORM,
-                category="user"
-            ),
-            PermissionDefinition(
-                key="user.roles.delete",
-                name="Remove User Roles",
-                description="Remove roles from users",
-                level=PermissionLevel.PLATFORM,
-                category="user"
             ),
         ]
         

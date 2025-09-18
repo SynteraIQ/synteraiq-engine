@@ -838,3 +838,5 @@ class PermissionService(BaseService):
                 errors=["SYSTEM_ERROR"],
                 metadata={"user_id": str(user_id)}
             )
+
+
