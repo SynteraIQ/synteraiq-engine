@@ -535,7 +535,7 @@ class PermissionRegistry(BaseService):
             PermissionDefinition(
                 key="capex.approval.hold",
                 name="Hold Approval",
-                description="Hold CapEx proposals",
+                description="Hold CapEx approval",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
                 requires_context=["workspace", "resource"]
