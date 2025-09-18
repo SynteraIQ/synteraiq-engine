@@ -951,11 +951,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 if not embedder:
                     return ServiceResult.error_result("No embedder available")
                 
-                # Generate embeddings for all chunks
+                # Generate embeddings for all chunks in parallel
                 embeddings = []
                 logger.info(f"Processing {len(chunk_result.chunks)} chunks for embedding generation")
                 
-                for idx, chunk in enumerate(chunk_result.chunks):
+                # Process chunks in parallel using asyncio.gather
+                import asyncio
+                
+                async def process_chunk(idx, chunk):
                     logger.info(f"Processing chunk {idx}: {chunk.text[:100]}...")
                     
                     embed_result = await embedder.embed_text(chunk.text, {
@@ -964,14 +967,24 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     })
                     
                     if embed_result.success and embed_result.embeddings:
-                        embeddings.append({
+                        return {
                             "chunk_id": chunk.id,
                             "text": chunk.text,
                             "embedding": embed_result.embeddings[0],  # Get first embedding
                             "metadata": chunk.chunk_metadata
-                        })
+                        }
                     else:
                         logger.warning(f"Failed to generate embedding for chunk {idx}: {embed_result.error if hasattr(embed_result, 'error') else 'Unknown error'}")
+                        return None
+                
+                # Run all chunk processing in parallel
+                chunk_tasks = [process_chunk(idx, chunk) for idx, chunk in enumerate(chunk_result.chunks)]
+                chunk_results = await asyncio.gather(*chunk_tasks, return_exceptions=True)
+                
+                # Filter out None results and exceptions
+                for result in chunk_results:
+                    if result is not None and not isinstance(result, Exception):
+                        embeddings.append(result)
                 
                 # Step 4: Store chunks and embeddings in database using repositories
                 from core_platform.entities.enums import ContentBlobKind
@@ -1024,21 +1037,22 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                         logger.error(f"Failed to create chunk {idx}: {e}")
                         raise
                 
-                # Step 5: Store embeddings in Pinecone
-                logger.info(f"Storing embeddings in Pinecone for document {doc_id}")
+                # Step 5: Store embeddings in Pinecone (batch processing)
+                logger.info(f"Storing {len(embeddings)} embeddings in Pinecone for document {doc_id}")
                 try:
                     from core_platform.services.vector import PineconeVectorService
                     
                     # Initialize Pinecone service
                     pinecone_service = PineconeVectorService()
                     
-                    # Prepare chunk data for Pinecone
+                    # Get all chunks from database in one query
+                    chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+                    
+                    # Prepare chunk data for Pinecone in batch
                     pinecone_chunks = []
                     for idx, embedding_data in enumerate(embeddings):
-                        # Get the chunk from database to include all metadata
-                        chunk = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
-                        if chunk and len(chunk) > idx:
-                            chunk_obj = chunk[idx]
+                        if chunks and len(chunks) > idx:
+                            chunk_obj = chunks[idx]
                             pinecone_chunks.append({
                                 'id': str(chunk_obj.id),
                                 'chunk_index': idx,
@@ -1049,13 +1063,22 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                                 'created_at': chunk_obj.created_at.isoformat() if chunk_obj.created_at else None
                             })
                     
-                    # Upsert to Pinecone
+                    # Batch upsert to Pinecone
                     if pinecone_chunks:
-                        pinecone_success = await pinecone_service.upsert_chunk_vectors(
-                            chunks=pinecone_chunks,
-                            workspace_id=str(self.workspace_id),
-                            knowledge_item_id=str(doc_id)
-                        )
+                        # Use batch upsert if available, otherwise fall back to single upsert
+                        if hasattr(pinecone_service, 'upsert_chunk_vectors_batch'):
+                            pinecone_success = await pinecone_service.upsert_chunk_vectors_batch(
+                                chunks=pinecone_chunks,
+                                workspace_id=str(self.workspace_id),
+                                knowledge_item_id=str(doc_id),
+                                batch_size=100
+                            )
+                        else:
+                            pinecone_success = await pinecone_service.upsert_chunk_vectors(
+                                chunks=pinecone_chunks,
+                                workspace_id=str(self.workspace_id),
+                                knowledge_item_id=str(doc_id)
+                            )
                         
                         if pinecone_success:
                             logger.info(f"Successfully stored {len(pinecone_chunks)} embeddings in Pinecone")
