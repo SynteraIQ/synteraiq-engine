@@ -483,6 +483,102 @@ async def list_documents(
         )
 
 
+@router.post("/{doc_id}/upload", response_model=Dict[str, Any])
+@limiter.limit("5 per minute")  # Limit upload requests
+async def upload_document_file(
+    request: Request,
+    doc_id: UUID,
+    file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Upload or replace a file for an existing document.
+    
+    This endpoint allows updating the file content for an existing document.
+    The file will be stored in S3 and the document record will be updated.
+    
+    Args:
+        doc_id: UUID of the existing document
+        file: New file to upload
+        
+    Returns:
+        Updated document information with new file details
+    """
+    try:
+        # Validate file
+        if not file.filename:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No file provided"
+            )
+        
+        # Read file content
+        file_content = await file.read()
+        if len(file_content) > 50 * 1024 * 1024:  # 50MB limit
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File {file.filename} exceeds 50MB limit"
+            )
+
+        # Create KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown"),
+            workspace_id=current_workspace.id
+        )
+        
+        # Update document with new file using KnowledgeIQ
+        result = await knowledge_iq.update_document_file(
+            doc_id=doc_id,
+            file=file,
+            file_content=file_content
+        )
+        
+        if not result.success:
+            if "not found" in result.message.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            elif "permission" in result.message.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"File upload failed: {result.message}"
+                )
+        
+        # Return success response
+        return {
+            "success": True,
+            "data": {
+                "doc_id": str(doc_id),
+                "filename": file.filename,
+                "file_url": result.data.get("file_url"),
+                "file_size": len(file_content),
+                "status": "updated",
+                "storage_type": result.data.get("storage_type", "s3")
+            },
+            "message": "Document file updated successfully",
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Document file upload failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Upload failed: {str(e)}"
+        )
+
+
 @router.get("/{doc_id}/file")
 async def serve_document_file(
     doc_id: UUID,
@@ -532,6 +628,7 @@ async def serve_document_file(
         from fastapi.responses import FileResponse
         import subprocess
         import tempfile
+        import os
         from pathlib import Path
         import logging
         
@@ -566,22 +663,69 @@ async def serve_document_file(
         file_path = result.data.get("file_path")
         file_type = result.data.get("file_type", "").lower()
         original_filename = result.data.get("filename", f"document_{doc_id}")
+        is_temp_file = result.data.get("is_temp_file", False)
+        storage_type = result.data.get("storage_type", "local")
+        
+        logger.info(f"File details: path={file_path}, type={file_type}, temp={is_temp_file}, storage={storage_type}")
         
         if not file_path or not Path(file_path).exists():
+            logger.error(f"File not found at path: {file_path}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Document file not found"
             )
         
+        # Create helper function for temp file responses
+        def create_file_response(path, media_type, filename, cleanup_files=None):
+            if is_temp_file or cleanup_files:
+                class TempFileResponse(FileResponse):
+                    def __init__(self, *args, **kwargs):
+                        self._cleanup_files = kwargs.pop('cleanup_files', [])
+                        super().__init__(*args, **kwargs)
+                    
+                    async def __call__(self, scope, receive, send):
+                        try:
+                            await super().__call__(scope, receive, send)
+                        finally:
+                            # Clean up individual files
+                            for cleanup_file in self._cleanup_files:
+                                try:
+                                    if Path(cleanup_file).exists():
+                                        os.unlink(cleanup_file)
+                                        logger.info(f"Cleaned up temporary file: {cleanup_file}")
+                                except Exception as e:
+                                    logger.warning(f"Failed to clean up temp file {cleanup_file}: {e}")
+                
+                return TempFileResponse(
+                    path=path,
+                    media_type=media_type,
+                    filename=filename,
+                    cleanup_files=cleanup_files or ([path] if is_temp_file else [])
+                )
+            else:
+                return FileResponse(
+                    path=path,
+                    media_type=media_type,
+                    filename=filename
+                )
+        
         # Handle format parameter
         if format == "pdf":
             # If it's already a PDF, serve directly
             if file_type == "pdf" or file_path.endswith(".pdf"):
-                return FileResponse(
-                    path=file_path,
-                    media_type="application/pdf",
-                    filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
-                )
+                if is_temp_file:
+                    # Use helper function for temp files
+                    return create_file_response(
+                        file_path,
+                        "application/pdf",
+                        f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
+                    )
+                else:
+                    return FileResponse(
+                        path=file_path,
+                        media_type="application/pdf",
+                        filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
+                    )
             
             # For Word documents, convert to PDF using our document converter utility
             if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
@@ -623,6 +767,7 @@ async def serve_document_file(
                             class TempFileResponse(FileResponse):
                                 def __init__(self, *args, **kwargs):
                                     self._temp_dir = kwargs.pop('temp_dir', None)
+                                    self._cleanup_files = kwargs.pop('cleanup_files', [])
                                     super().__init__(*args, **kwargs)
                                 
                                 async def __call__(self, scope, receive, send):
@@ -636,6 +781,15 @@ async def serve_document_file(
                                                 logger.info(f"Cleaned up temporary directory: {self._temp_dir}")
                                             except Exception as e:
                                                 logger.warning(f"Failed to clean up temp directory {self._temp_dir}: {e}")
+                                        
+                                        # Clean up individual files
+                                        for cleanup_file in self._cleanup_files:
+                                            try:
+                                                if Path(cleanup_file).exists():
+                                                    os.unlink(cleanup_file)
+                                                    logger.info(f"Cleaned up temporary file: {cleanup_file}")
+                                            except Exception as e:
+                                                logger.warning(f"Failed to clean up temp file {cleanup_file}: {e}")
                             
                             # Return the converted PDF file using custom FileResponse
                             return TempFileResponse(
@@ -690,37 +844,38 @@ async def serve_document_file(
                 )
         
         # For original format requests (format=None or no format specified)
+        
         # If it's already a PDF, serve directly
         if file_type == "pdf" or file_path.endswith(".pdf"):
-            return FileResponse(
-                path=file_path,
-                media_type="application/pdf",
-                filename=f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
+            return create_file_response(
+                file_path,
+                "application/pdf",
+                f"{original_filename}.pdf" if not original_filename.endswith(".pdf") else original_filename
             )
         
         # For Word documents, serve as original format
         if file_type in ["docx", "doc"] or file_path.endswith((".docx", ".doc")):
-            return FileResponse(
-                path=file_path,
-                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                filename=original_filename
+            return create_file_response(
+                file_path,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                original_filename
             )
         
         # For text files, serve as-is
         if file_type in ["txt", "text", "md", "markdown"] or file_path.endswith((".txt", ".md")):
-            return FileResponse(
-                path=file_path,
-                media_type="text/plain",
-                filename=original_filename
+            return create_file_response(
+                file_path,
+                "text/plain",
+                original_filename
             )
         
         # For other file types, serve with appropriate content type
         import mimetypes
         content_type, _ = mimetypes.guess_type(file_path)
-        return FileResponse(
-            path=file_path,
-            media_type=content_type or "application/octet-stream",
-            filename=original_filename
+        return create_file_response(
+            file_path,
+            content_type or "application/octet-stream",
+            original_filename
         )
         
     except HTTPException:

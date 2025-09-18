@@ -358,6 +358,10 @@ class PageAwareSemanticChunker(BaseChunker):
         groups = []
         used_sentences = set()
 
+        # Special handling for one chunk per page constraint
+        if self.max_chunks_per_page == 1:
+            return self._group_sentences_one_chunk_per_page(sentences_with_pages, options)
+
         for i, sentence_data in enumerate(sentences_with_pages):
             if i in used_sentences:
                 continue
@@ -407,6 +411,43 @@ class PageAwareSemanticChunker(BaseChunker):
 
         return groups
 
+    def _group_sentences_one_chunk_per_page(
+        self,
+        sentences_with_pages: List[Dict[str, Any]],
+        options: ChunkingOptions
+    ) -> List[List[Dict[str, Any]]]:
+        """
+        Group sentences ensuring exactly one chunk per page.
+        
+        This method groups all sentences from each page into a single chunk,
+        ensuring that each page produces exactly one chunk regardless of content length.
+        """
+        groups = []
+        
+        # Group sentences by page
+        page_groups = {}
+        for sentence_data in sentences_with_pages:
+            page_num = sentence_data["page"]["primary_page"]
+            if page_num not in page_groups:
+                page_groups[page_num] = []
+            page_groups[page_num].append(sentence_data)
+        
+        # Create one chunk per page
+        for page_num in sorted(page_groups.keys()):
+            page_sentences = page_groups[page_num]
+            
+            # Combine all sentences from this page into one chunk
+            if page_sentences:
+                # Sort sentences by their position in the text to maintain order
+                page_sentences.sort(key=lambda s: s.get("start_pos", 0))
+                
+                # Create a single group for this page
+                groups.append(page_sentences)
+                
+                logger.debug(f"Created one chunk for page {page_num} with {len(page_sentences)} sentences")
+        
+        return groups
+
     def _page_aware_fallback_chunking(
         self,
         text_content: str,
@@ -414,6 +455,11 @@ class PageAwareSemanticChunker(BaseChunker):
     ) -> List[Tuple[str, Dict[str, Any]]]:
         """Fallback to fixed-size chunking with page awareness."""
         chunks_with_pages = []
+        
+        # Special handling for one chunk per page constraint
+        if self.max_chunks_per_page == 1:
+            return self._fallback_one_chunk_per_page(text_content, options)
+        
         chunk_size = self.fallback_chunk_size
         overlap = self.fallback_overlap
 
@@ -440,6 +486,47 @@ class PageAwareSemanticChunker(BaseChunker):
             if start >= len(text_content):
                 break
 
+        return chunks_with_pages
+
+    def _fallback_one_chunk_per_page(
+        self,
+        text_content: str,
+        options: ChunkingOptions
+    ) -> List[Tuple[str, Dict[str, Any]]]:
+        """
+        Fallback chunking that creates exactly one chunk per page.
+        
+        This method splits the text by page boundaries and creates one chunk
+        for each page, ensuring the one-chunk-per-page constraint is met.
+        """
+        chunks_with_pages = []
+        
+        # If we have page mapping, use it to create one chunk per page
+        if self.page_mapping:
+            for start_pos, end_pos, page_num in self.page_mapping:
+                # Extract text for this page
+                page_text = text_content[start_pos:end_pos].strip()
+                
+                if page_text:
+                    page_info = {
+                        "primary_page": page_num,
+                        "pages": [page_num],
+                        "cross_page": False,
+                        "sentence_count": len(page_text.split('.'))
+                    }
+                    chunks_with_pages.append((page_text, page_info))
+                    logger.debug(f"Created fallback chunk for page {page_num} with {len(page_text)} characters")
+        else:
+            # Fallback: if no page mapping, create a single chunk for the entire text
+            logger.warning("No page mapping available, creating single chunk for entire text")
+            page_info = {
+                "primary_page": 1,
+                "pages": [1],
+                "cross_page": False,
+                "sentence_count": len(text_content.split('.'))
+            }
+            chunks_with_pages.append((text_content.strip(), page_info))
+        
         return chunks_with_pages
 
     def create_chunk_with_page_info(
