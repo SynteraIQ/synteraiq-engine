@@ -12,8 +12,8 @@ class S3Config:
     """S3 storage configuration."""
     
     # Required settings
-    bucket_name: str = "synteraiq"
-    account_id: str = "default"
+    bucket_name: str = "synteraiq-bucket"
+    account_id: str = "Admin"
     region: str = "us-east-1"
     
     # AWS Credentials (optional - can use environment variables)
@@ -28,8 +28,8 @@ class S3Config:
     
     # Performance settings
     multipart_threshold: int = 8 * 1024 * 1024  # 8MB
-    multipart_chunksize: int = 8 * 1024 * 1024  # 8MB
-    max_concurrency: int = 10
+    multipart_chunksize: int = 3 * 1024 * 1024  # 8MB
+    max_concurrency: int = 15
     
     # Storage settings
     max_file_size: int = 100 * 1024 * 1024  # 100MB
