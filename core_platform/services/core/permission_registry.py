@@ -533,12 +533,28 @@ class PermissionRegistry(BaseService):
                 requires_context=["workspace", "resource"]
             ),
             PermissionDefinition(
+                key="capex.approval.hold",
+                name="Hold Approval",
+                description="Hold CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
+                key="capex.approval.release",
+                name="Release Approval",
+                description="Release CapEx proposals",
+                level=PermissionLevel.DOMAIN,
+                category="finance.capex",
+                requires_context=["workspace", "resource"]
+            ),
+            PermissionDefinition(
                 key="capex.proposal.admin",
                 name="Proposal Administrator",
                 description="Full proposal management",
                 level=PermissionLevel.DOMAIN,
                 category="finance.capex",
-                implies=["capex.proposal.create", "capex.proposal.read", "capex.proposal.update", "capex.proposal.delete", "capex.proposal.approve", "capex.proposal.reject", "capex.proposal.submit"]
+                implies=["capex.proposal.create", "capex.proposal.read", "capex.proposal.update", "capex.proposal.delete", "capex.approval.approve", "capex.approval.reject", "capex.approval.hold", "capex.approval.release", "capex.proposal.submit"]
             ),
             
             # Capital Expenditure - General
