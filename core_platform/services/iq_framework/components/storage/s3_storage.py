@@ -32,6 +32,7 @@ class S3Storage(BaseStorage):
         
         if not BOTO3_AVAILABLE:
             raise ImportError("boto3 is required for S3 storage. Install with: pip install boto3")
+            
         
         # S3-specific settings
         self.bucket_name = self.config.get("bucket_name", "synteraiq")
