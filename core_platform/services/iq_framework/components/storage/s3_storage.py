@@ -41,6 +41,7 @@ class S3Storage(BaseStorage):
         self.aws_secret_access_key = self.config.get("aws_secret_access_key") or os.environ.get("AWS_SECRET_ACCESS_KEY")
         self.aws_session_token = self.config.get("aws_session_token") or os.environ.get("AWS_SESSION_TOKEN")
         
+        
         # S3 client configuration
         self.use_ssl = self.config.get("use_ssl", True)
         self.endpoint_url = self.config.get("endpoint_url")  # For S3-compatible services
