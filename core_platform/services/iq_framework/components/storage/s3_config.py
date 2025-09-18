@@ -12,8 +12,8 @@ class S3Config:
     """S3 storage configuration."""
     
     # Required settings
-    bucket_name: str = "synteraiq"
-    account_id: str = "default"
+    bucket_name: str = "synteraiq-bucket"
+    account_id: str = "Admin"
     region: str = "us-east-1"
     
     # AWS Credentials (optional - can use environment variables)
