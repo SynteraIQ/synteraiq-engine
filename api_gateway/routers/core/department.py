@@ -67,7 +67,10 @@ async def create_department(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     transformed = transform_department_entity_to_response(service_result.data)
     return handler.success_response(
@@ -96,7 +99,10 @@ async def get_department(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     transformed = transform_department_entity_to_response(service_result.data)
     return handler.success_response(
@@ -134,7 +140,10 @@ async def update_department(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     transformed = transform_department_entity_to_response(service_result.data)
     return handler.success_response(
@@ -164,7 +173,10 @@ async def delete_department(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     return handler.success_response(
         data={"deleted": True},
@@ -197,7 +209,10 @@ async def list_departments(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     # Transform list items
     items = transform_department_entities_to_response(
@@ -234,7 +249,10 @@ async def get_department_hierarchy(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     departments = transform_department_entities_to_response(service_result.data)
     return handler.success_response(
@@ -265,7 +283,10 @@ async def get_department_by_code(
     )
 
     if not service_result.success:
-        return handler.handle_service_result(service_result)
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "ERROR"
+        )
 
     transformed = transform_department_entity_to_response(service_result.data)
     return handler.success_response(

@@ -330,7 +330,8 @@ class DepartmentRepository(BaseRepository[Department]):
         await self.session.flush()
         await self.session.refresh(department)
 
-        return department
+        # Reload with relationships to avoid lazy loading issues
+        return await self.get_by_id(department.id)
 
     async def update_department(
         self,
@@ -359,7 +360,8 @@ class DepartmentRepository(BaseRepository[Department]):
         await self.session.flush()
         await self.session.refresh(department)
 
-        return department
+        # Reload with relationships to avoid lazy loading issues
+        return await self.get_by_id(department.id)
 
     async def soft_delete_department(self, department_id: UUID, deleted_by: Optional[UUID] = None) -> bool:
         """
