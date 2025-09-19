@@ -574,21 +574,17 @@ class RoleService(BaseService):
                     metadata={"role_id": str(role_id)}
                 )
 
-            # Check if role is assigned to any users
-            query = select(UserRole).where(
-                UserRole.role_id == role_id,
-                UserRole.deleted_at.is_(None)
-            )
-            result = await session.execute(query)
-            user_roles = result.scalars().all()
+            # Check if role is assigned to any users using the helper method
+            user_counts = await self.get_role_user_counts([role_id], session)
+            assigned_users_count = user_counts.get(role_id, 0)
 
-            if user_roles:
+            if assigned_users_count > 0:
                 return ServiceResult.error_result(
                     message="Cannot delete role that is assigned to users",
                     errors=["ROLE_IN_USE"],
                     metadata={
                         "role_id": str(role_id),
-                        "assigned_users_count": len(user_roles)
+                        "assigned_users_count": assigned_users_count
                     }
                 )
 
