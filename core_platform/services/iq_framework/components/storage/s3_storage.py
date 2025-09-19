@@ -8,12 +8,8 @@ from datetime import datetime, timezone
 import logging
 import os
 import hashlib
-<<<<<<< Updated upstream
-import io
-=======
 import sys
 import threading
->>>>>>> Stashed changes
 from pathlib import Path
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -21,10 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 try:
     import boto3
     from botocore.exceptions import ClientError, NoCredentialsError
-<<<<<<< Updated upstream
-=======
     from botocore.config import Config
->>>>>>> Stashed changes
     from boto3.s3.transfer import TransferConfig
     BOTO3_AVAILABLE = True
 except ImportError:
@@ -32,10 +25,7 @@ except ImportError:
     boto3 = None
     ClientError = Exception
     NoCredentialsError = Exception
-<<<<<<< Updated upstream
-=======
     Config = None
->>>>>>> Stashed changes
     TransferConfig = None
 
 from .base_storage import BaseStorage, StorageResult
@@ -140,17 +130,6 @@ class S3Storage(BaseStorage):
         self.use_ssl = self.config.get("use_ssl", True)
         self.endpoint_url = self.config.get("endpoint_url")  # For S3-compatible services
         self.signature_version = self.config.get("signature_version", "s3v4")
-<<<<<<< Updated upstream
-
-        # Performance settings
-        self.multipart_threshold = self.config.get("multipart_threshold", 10 * 1024 * 1024)  # 8MB
-        self.multipart_chunksize = self.config.get("multipart_chunksize", 1 * 1024 * 1024)  # 8MB
-        self.max_concurrency = self.config.get("max_concurrency", 10)
-
-        # Thread pool for async S3 operations
-        self._executor = ThreadPoolExecutor(max_workers=4)
-
-=======
         
         # Optimized performance settings based on AWS best practices
         self.multipart_threshold = self.config.get("multipart_threshold", 64 * 1024 * 1024)  # 64MB - higher threshold
@@ -164,7 +143,6 @@ class S3Storage(BaseStorage):
         self.retries_max_attempts = self.config.get("retries_max_attempts", 3)
         self.retries_mode = self.config.get("retries_mode", "adaptive")
         
->>>>>>> Stashed changes
         # Initialize S3 client
         self._initialize_s3_client()
     
@@ -351,13 +329,6 @@ class S3Storage(BaseStorage):
                 'ServerSideEncryption': 'AES256'
             }
             
-<<<<<<< Updated upstream
-            # Use simple put_object directly (blocking but should work)
-            self.s3_client.put_object(**upload_args)
-            logger.info("Direct S3 upload operation completed")
-
-            logger.info(f"Successfully uploaded file to S3: {s3_key}")
-=======
             # Get optimized upload configuration based on file size
             file_size_mb = len(file_content) / (1024 * 1024)
             transfer_config = self.get_optimized_config_for_file_size(len(file_content))
@@ -472,7 +443,6 @@ class S3Storage(BaseStorage):
             logger.info(f"   Upload time: {upload_duration:.2f}s")
             logger.info(f"   Upload speed: {upload_speed:.2f} MB/s")
             logger.info(f"   Total processing time: {(upload_end_time - start_time).total_seconds():.2f}s")
->>>>>>> Stashed changes
             
             # Generate file URL
             file_url = f"s3://{self.bucket_name}/{s3_key}"
