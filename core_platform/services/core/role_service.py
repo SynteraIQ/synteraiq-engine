@@ -13,7 +13,7 @@ from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
-from sqlalchemy import select, and_, or_, delete
+from sqlalchemy import select, and_, or_, delete, func
 from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
@@ -699,14 +699,72 @@ class RoleService(BaseService):
 
     # ========================================================================
 
+    # ==================== Helper Methods ====================
+
+    async def get_role_user_counts(self, role_ids: List[UUID], session=None) -> Dict[UUID, int]:
+        """
+        Get user counts for multiple roles efficiently in a single query.
+
+        Args:
+            role_ids: List of role IDs to count users for
+            session: Optional database session
+
+        Returns:
+            Dictionary mapping role_id to user count
+        """
+        try:
+            if not role_ids:
+                return {}
+
+            # Use provided session or self.session
+            db_session = session or self.session
+
+            # Count users per role efficiently
+            query = select(
+                UserRole.role_id,
+                func.count(UserRole.user_id).label('user_count')
+            ).where(
+                UserRole.role_id.in_(role_ids),
+                UserRole.deleted_at.is_(None)
+            ).group_by(UserRole.role_id)
+
+            result = await db_session.execute(query)
+
+            # Convert to dictionary
+            user_counts = {}
+            for row in result:
+                user_counts[row.role_id] = row.user_count
+
+            # Ensure all role_ids have a count (default to 0)
+            for role_id in role_ids:
+                if role_id not in user_counts:
+                    user_counts[role_id] = 0
+
+            return user_counts
+
+        except Exception as e:
+            logger.error(f"Error counting users for roles: {e}")
+            # Return empty counts on error
+            return {role_id: 0 for role_id in role_ids}
+
     # ==================== Original Role Management ====================
 
     async def list_roles(
         self,
         account_id: Optional[UUID] = None,
-        include_system: bool = True
+        include_system: bool = True,
+        include_user_counts: bool = True
     ) -> List[Role]:
-        """List all roles for an account"""
+        """List all roles for an account
+
+        Args:
+            account_id: Optional account ID for filtering
+            include_system: Whether to include system roles
+            include_user_counts: Whether to fetch and attach user counts to each role
+
+        Returns:
+            List of Role entities (optionally with user_count attribute)
+        """
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
                 query = select(Role).options(
@@ -726,7 +784,19 @@ class RoleService(BaseService):
 
                 query = query.where(Role.deleted_at.is_(None))
                 result = await ctx.session.execute(query)
-                return result.scalars().all()
+                roles = result.scalars().all()
+
+                # Optionally add user counts
+                if include_user_counts and roles:
+                    role_ids = [role.id for role in roles]
+                    user_counts = await self.get_role_user_counts(role_ids, ctx.session)
+
+                    # Attach user_count to each role entity
+                    for role in roles:
+                        # Add as a dynamic attribute (not persisted to DB)
+                        role.user_count = user_counts.get(role.id, 0)
+
+                return roles
 
         except Exception as e:
             logger.error(f"Error listing roles: {e}")

@@ -63,10 +63,11 @@ async def list_roles(
     try:
         service = RoleService()
 
-        # Get all roles (we'll handle pagination manually for now)
+        # Get all roles with user counts (we'll handle pagination manually for now)
         roles = await service.list_roles(
             account_id=current_user.account_id,
-            include_system=include_system
+            include_system=include_system,
+            include_user_counts=True  # Include user count for each role
         )
 
         # Calculate pagination
