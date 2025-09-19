@@ -83,20 +83,24 @@ class DepartmentService(BaseService):
             ServiceResult containing the created department
         """
         try:
-            # Validate inputs
-            if not code or not code.strip():
-                return ServiceResult.error_result("Department code is required")
-
+            # Validate name
             if not name or not name.strip():
                 return ServiceResult.error_result("Department name is required")
 
+            # Validate code
+            code_validation = await self._validate_code(code, account_id)
+            if not code_validation.success:
+                return ServiceResult.error_result(code_validation.message)
+
             # Validate parent department if provided
-            if parent_id:
-                parent = await self._repo.get_by_id(parent_id)
-                if not parent:
-                    return ServiceResult.error_result("Parent department not found")
-                if parent.account_id != account_id:
-                    return ServiceResult.error_result("Parent department must be in the same account")
+            parent_validation = await self._validate_parent_department(parent_id, account_id)
+            if not parent_validation.success:
+                return ServiceResult.error_result(parent_validation.message)
+
+            # Validate manager if provided
+            manager_validation = await self._validate_manager(manager_id)
+            if not manager_validation.success:
+                return ServiceResult.error_result(manager_validation.message)
 
             # Create department
             department = await self._repo.create_department(
@@ -172,6 +176,7 @@ class DepartmentService(BaseService):
     async def update_department(
         self,
         department_id: UUID,
+        updated_by: Optional[UUID] = None,
         **updates
     ) -> ServiceResult[Optional[Department]]:
         """
@@ -179,6 +184,7 @@ class DepartmentService(BaseService):
 
         Args:
             department_id: Department ID
+            updated_by: User who is updating the department
             **updates: Fields to update
 
         Returns:
@@ -190,20 +196,48 @@ class DepartmentService(BaseService):
             if not existing:
                 return ServiceResult.error_result("Department not found")
 
-            # Validate code uniqueness if being updated
+            # Validate code if being updated
             if 'code' in updates and updates['code'] != existing.code:
-                if await self._repo.exists_by_code(existing.account_id, updates['code'], department_id):
-                    return ServiceResult.error_result("Department code already exists")
+                code_validation = await self._validate_code(
+                    updates['code'],
+                    existing.account_id,
+                    department_id
+                )
+                if not code_validation.success:
+                    return ServiceResult.error_result(code_validation.message)
+
+            # Validate parent department if being updated
+            if 'parent_id' in updates and updates['parent_id'] != existing.parent_id:
+                parent_validation = await self._validate_parent_department(
+                    updates['parent_id'],
+                    existing.account_id,
+                    department_id
+                )
+                if not parent_validation.success:
+                    return ServiceResult.error_result(parent_validation.message)
+
+            # Validate manager if being updated
+            if 'manager_id' in updates:
+                manager_validation = await self._validate_manager(updates['manager_id'])
+                if not manager_validation.success:
+                    return ServiceResult.error_result(manager_validation.message)
+
+            # Add updated_by if provided
+            if updated_by:
+                updates['updated_by'] = updated_by
 
             # Update department
             department = await self._repo.update_department(department_id, **updates)
 
-            logger.info(f"Updated department: {department.code} ({department.id})", extra={
-                "department_id": str(department.id),
-                "updates": list(updates.keys())
-            })
-
-            return ServiceResult.success_result("Operation successful", department)
+            if department:
+                logger.info(f"Updated department: {department.code} ({department.id})", extra={
+                    "department_id": str(department.id),
+                    "updated_by": str(updated_by) if updated_by else None,
+                    "updates": list(updates.keys())
+                })
+                return ServiceResult.success_result("Operation successful", department)
+            else:
+                return ServiceResult.error_result("Failed to update department")
 
         except Exception as e:
             logger.error(f"Failed to update department {department_id}: {str(e)}", exc_info=True)
@@ -477,6 +511,140 @@ class DepartmentService(BaseService):
             return ServiceResult.success_result("Operation successful", departments)
         else:
             return result
+
+    # ========================================================================
+    # Validation Methods
+    # ========================================================================
+
+    async def _validate_code(
+        self,
+        code: str,
+        account_id: UUID,
+        exclude_id: Optional[UUID] = None
+    ) -> ServiceResult[None]:
+        """
+        Validate department code.
+
+        Args:
+            code: Department code to validate
+            account_id: Account ID
+            exclude_id: Department ID to exclude (for updates)
+
+        Returns:
+            ServiceResult with success or error
+        """
+        if not code or not code.strip():
+            return ServiceResult.error_result("Department code is required")
+
+        # Check if code already exists
+        if await self._repo.exists_by_code(account_id, code.strip(), exclude_id):
+            return ServiceResult.error_result("Department code already exists")
+
+        return ServiceResult.success_result("Code is valid")
+
+    async def _validate_parent_department(
+        self,
+        parent_id: Optional[UUID],
+        account_id: UUID,
+        current_department_id: Optional[UUID] = None
+    ) -> ServiceResult[None]:
+        """
+        Validate parent department.
+
+        Args:
+            parent_id: Parent department ID to validate
+            account_id: Account ID
+            current_department_id: Current department ID (for update validation)
+
+        Returns:
+            ServiceResult with success or error
+        """
+        if not parent_id:
+            return ServiceResult.success_result("No parent specified")
+
+        # Check if parent exists
+        parent = await self._repo.get_by_id(parent_id)
+        if not parent:
+            return ServiceResult.error_result("Parent department not found")
+
+        # Check if parent belongs to same account
+        if str(parent.account_id) != str(account_id):
+            return ServiceResult.error_result("Parent department must be in the same account")
+
+        # Check for circular reference if updating
+        if current_department_id:
+            if parent_id == current_department_id:
+                return ServiceResult.error_result("Department cannot be its own parent")
+
+            if await self._would_create_circular_reference(current_department_id, parent_id):
+                return ServiceResult.error_result("Cannot set parent: would create circular reference")
+
+        return ServiceResult.success_result("Parent is valid")
+
+    async def _validate_manager(self, manager_id: Optional[UUID]) -> ServiceResult[None]:
+        """
+        Validate manager exists.
+
+        Args:
+            manager_id: Manager user ID to validate
+
+        Returns:
+            ServiceResult with success or error
+        """
+        if not manager_id:
+            return ServiceResult.success_result("No manager specified")
+
+        # Check if user exists
+        from core_platform.entities.core.user import User
+        from sqlalchemy import select
+
+        stmt = select(User).where(User.id == manager_id)
+        result = await self.session.execute(stmt)
+        user = result.scalar_one_or_none()
+
+        if not user:
+            return ServiceResult.error_result("Manager user not found")
+
+        return ServiceResult.success_result("Manager is valid")
+
+    async def _would_create_circular_reference(
+        self,
+        department_id: UUID,
+        new_parent_id: UUID
+    ) -> bool:
+        """
+        Check if setting new_parent_id would create a circular reference.
+
+        Args:
+            department_id: Department being updated
+            new_parent_id: Proposed new parent
+
+        Returns:
+            True if would create circular reference, False otherwise
+        """
+        if department_id == new_parent_id:
+            return True  # Self-reference
+
+        # Walk up the parent chain from new_parent_id
+        current_id = new_parent_id
+        visited = set()
+
+        while current_id:
+            if current_id in visited:
+                break  # Avoid infinite loop in case of existing circular reference
+            visited.add(current_id)
+
+            if current_id == department_id:
+                return True  # Found circular reference
+
+            # Get parent of current
+            current_dept = await self._repo.get_by_id(current_id)
+            if not current_dept or not current_dept.parent_id:
+                break
+
+            current_id = current_dept.parent_id
+
+        return False
 
     # ========================================================================
     # Utility Methods

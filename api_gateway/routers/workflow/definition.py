@@ -96,13 +96,12 @@ async def create_workflow_definition(
         "created_by": current_user.id
     })
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
-            method_name="create_workflow_definition",
-            **validated_data
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowAuthoringService,
+        method_name="create_workflow_definition",
+        **validated_data
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -456,15 +455,14 @@ async def update_workflow_definition(
     # Add updater context
     validated_data["updated_by"] = current_user.id
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
-            method_name="update_workflow_definition",
-            definition_id=definition_id,
-            account_id=current_user.account_id,
-            **validated_data
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowAuthoringService,
+        method_name="update_workflow_definition",
+        definition_id=definition_id,
+        account_id=current_user.account_id,
+        **validated_data
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -511,15 +509,14 @@ async def delete_workflow_definition(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowAuthoringService,
-            method_name="delete_workflow_definition",
-            definition_id=definition_id,
-            account_id=current_user.account_id,
-            deleted_by=current_user.id
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowAuthoringService,
+        method_name="delete_workflow_definition",
+        definition_id=definition_id,
+        account_id=current_user.account_id,
+        deleted_by=current_user.id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -569,9 +566,9 @@ async def publish_workflow_definition(
     # Validate publish data
     validated_data = WorkflowDefinitionValidator.validate_publish_definition(request_body)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
+    # Execute service (session already manages transaction via dependency)
+
+    service_result = await handler.execute_service(
             service_class=WorkflowAuthoringService,
             method_name="publish_workflow_definition",
             definition_id=definition_id,
@@ -626,9 +623,9 @@ async def archive_workflow_definition(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
+    # Execute service (session already manages transaction via dependency)
+
+    service_result = await handler.execute_service(
             service_class=WorkflowAuthoringService,
             method_name="archive_workflow_definition",
             definition_id=definition_id,
@@ -685,9 +682,9 @@ async def clone_workflow_definition(
     # Validate clone data
     validated_data = WorkflowDefinitionValidator.validate_clone_definition(request_body)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
+    # Execute service (session already manages transaction via dependency)
+
+    service_result = await handler.execute_service(
             service_class=WorkflowAuthoringService,
             method_name="clone_workflow_definition",
             definition_id=definition_id,
@@ -885,9 +882,9 @@ async def import_workflow_definition(
         "created_by": current_user.id
     })
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
+    # Execute service (session already manages transaction via dependency)
+
+    service_result = await handler.execute_service(
             service_class=WorkflowAuthoringService,
             method_name="import_workflow_definition",
             **import_data

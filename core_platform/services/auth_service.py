@@ -105,6 +105,7 @@ class AuthService(BaseService):
         try:
             # Find user by email
             stmt = select(User).where(User.email == email.lower())
+            logger.debug(f"[AUTH DEBUG] Finding user with email: {email.lower()}")
             result = await self.session.execute(stmt)
             user = result.scalar_one_or_none()
 
@@ -124,6 +125,7 @@ class AuthService(BaseService):
                 }
 
             # Get user's authentication context (validates status, account, workspace)
+            logger.debug(f"[AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
             auth_context = await self._get_user_auth_context(user, account_slug)
             if not auth_context:
                 logger.warning(f"Authentication failed - invalid context for: {email}")
@@ -592,17 +594,31 @@ class AuthService(BaseService):
         Returns:
             AccountMembership or None
         """
+        logger.debug(f"[AUTH DEBUG] Getting account membership for user_id: {user_id}, account_slug: {account_slug}")
+
+        # Build base query
         stmt = select(AccountMembership).where(
             AccountMembership.user_id == user_id,
             AccountMembership.status == "active"
-        ).options(selectinload(AccountMembership.account))
+        )
 
-        # Filter by account slug if provided
+        # If filtering by account slug, join with Account table
         if account_slug:
+            # Use join and filter, but need to be careful with selectinload
             stmt = stmt.join(Account).where(Account.slug == account_slug)
+            stmt = stmt.options(selectinload(AccountMembership.account))
+        else:
+            # Only use selectinload when not joining
+            stmt = stmt.options(selectinload(AccountMembership.account))
 
+        logger.debug(f"[AUTH DEBUG] Executing membership query")
         result = await self.session.execute(stmt)
         membership = result.scalars().first()
+
+        if membership:
+            logger.debug(f"[AUTH DEBUG] Found membership for account: {membership.account.slug if membership.account else 'N/A'}")
+        else:
+            logger.debug(f"[AUTH DEBUG] No active membership found")
 
         return membership
 
@@ -616,21 +632,31 @@ class AuthService(BaseService):
         Returns:
             Workspace or None
         """
+        logger.debug(f"[AUTH DEBUG] Getting workspace for account_id: {account_id}")
+
         # Try to get default workspace first
+        # Use .first() instead of scalar_one_or_none() to handle multiple defaults gracefully
         stmt = select(Workspace).where(
             Workspace.account_id == account_id,
             Workspace.is_default == True
-        )
+        ).order_by(Workspace.created_at)  # Ensure deterministic result
+        logger.debug(f"[AUTH DEBUG] Looking for default workspace")
         result = await self.session.execute(stmt)
-        workspace = result.scalar_one_or_none()
+        workspace = result.scalars().first()
 
         # If no default workspace, get any workspace for the account
         if not workspace:
+            logger.debug(f"[AUTH DEBUG] No default workspace found, looking for any workspace")
             stmt = select(Workspace).where(
                 Workspace.account_id == account_id
-            ).limit(1)
+            ).order_by(Workspace.created_at).limit(1)
             result = await self.session.execute(stmt)
-            workspace = result.scalar_one_or_none()
+            workspace = result.scalars().first()
+
+        if workspace:
+            logger.debug(f"[AUTH DEBUG] Found workspace: {workspace.name} (id: {workspace.id})")
+        else:
+            logger.debug(f"[AUTH DEBUG] No workspace found for account")
 
         return workspace
 

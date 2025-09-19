@@ -505,16 +505,19 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 )
             
             # Store file
+            self.logger.info(f"About to store file: {file.filename}, size: {len(file_content)} bytes")
             storage_result = await storage.store_file(
                 file_content=file_content,
                 filename=file.filename or "",
                 workspace_id=self.workspace_id or UUID(),
                 metadata=metadata
             )
+            self.logger.info(f"Storage operation completed, success: {storage_result.success}")
             
             if not storage_result.success:
                 return ServiceResult.error_result(f"File storage failed: {storage_result.error}")
             
+            self.logger.info(f"File stored successfully: {storage_result.file_url}")
             
             # Create KnowledgeItem using repository
             from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
@@ -535,7 +538,13 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             }
             
             # Create knowledge item using repository
+            self.logger.info(f"About to create knowledge item with data: {knowledge_item_data}")
             knowledge_item = await self.knowledge_item_repo.create_from_dict(knowledge_item_data)
+            self.logger.info(f"Successfully created knowledge item: {knowledge_item.id}")
+            
+            # Explicitly commit the session to ensure the transaction completes
+            await self.session.commit()
+            self.logger.info("Database transaction committed successfully")
             
             upload_data = {
                 "doc_id": knowledge_item.id,

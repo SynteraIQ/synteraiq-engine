@@ -130,20 +130,19 @@ async def start_workflow_run(
                 runtime_context["amount"] = str(proposal.get("total_amount", 0))
                 runtime_context["department"] = proposal.get("department", "Unknown")
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowExecutionService,
-            method_name="start_workflow_run",
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            definition_slug=validated_data["definition_slug"],
-            version=validated_data.get("version"),
-            target_entity_type=validated_data["target_entity_type"],
-            target_entity_id=validated_data["target_entity_id"],
-            context=runtime_context,
-            created_by=current_user.id
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowExecutionService,
+        method_name="start_workflow_run",
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        definition_slug=validated_data["definition_slug"],
+        version=validated_data.get("version"),
+        target_entity_type=validated_data["target_entity_type"],
+        target_entity_id=validated_data["target_entity_id"],
+        context=runtime_context,
+        created_by=current_user.id
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -554,16 +553,15 @@ async def cancel_workflow_run(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowExecutionService,
-            method_name="cancel_workflow_with_reason",
-            run_id=run_id,
-            reason=reason,
-            cancelled_by=current_user.id,
-            account_id=current_user.account_id
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowExecutionService,
+        method_name="cancel_workflow_with_reason",
+        run_id=run_id,
+        reason=reason,
+        cancelled_by=current_user.id,
+        account_id=current_user.account_id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -609,15 +607,14 @@ async def retry_workflow_run(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowExecutionService,
-            method_name="retry_workflow_run",
-            run_id=run_id,
-            retried_by=current_user.id,
-            account_id=current_user.account_id
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowExecutionService,
+        method_name="retry_workflow_run",
+        run_id=run_id,
+        retried_by=current_user.id,
+        account_id=current_user.account_id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -724,18 +721,17 @@ async def complete_step_run(
     # Validate input
     validated_data = WorkflowExecutionValidator.validate_complete_step_run(request_data)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkflowExecutionService,
-            method_name="complete_manual_step",
-            run_id=run_id,
-            step_id=step_id,
-            decision=validated_data["decision"],
-            comments=validated_data.get("comments"),
-            completed_by=current_user.id,
-            account_id=current_user.account_id
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkflowExecutionService,
+        method_name="complete_manual_step",
+        run_id=run_id,
+        step_id=step_id,
+        decision=validated_data["decision"],
+        comments=validated_data.get("comments"),
+        completed_by=current_user.id,
+        account_id=current_user.account_id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
@@ -896,40 +892,39 @@ async def bulk_complete_actions(
         "errors": []
     }
     
-    # Process each action in transaction
-    async with session.begin():
-        for action in actions:
-            try:
-                # Validate action data
-                validated_data = WorkflowExecutionValidator.validate_complete_step_run(action)
-                
-                service_result = await handler.execute_service(
-                    service_class=WorkflowExecutionService,
-                    method_name="complete_manual_step",
-                    run_id=action["run_id"],
-                    step_id=action["step_id"],
-                    decision=validated_data["decision"],
-                    comments=validated_data.get("comments"),
-                    completed_by=current_user.id,
-                    account_id=current_user.account_id
-                )
-                
-                if service_result.success:
-                    results["succeeded"] += 1
-                else:
-                    results["failed"] += 1
-                    results["errors"].append({
-                        "run_id": str(action["run_id"]),
-                        "step_id": str(action["step_id"]),
-                        "error": service_result.message
-                    })
-            except Exception as e:
+    # Process each action (session already manages transaction via dependency)
+    for action in actions:
+        try:
+            # Validate action data
+            validated_data = WorkflowExecutionValidator.validate_complete_step_run(action)
+
+            service_result = await handler.execute_service(
+                service_class=WorkflowExecutionService,
+                method_name="complete_manual_step",
+                run_id=action["run_id"],
+                step_id=action["step_id"],
+                decision=validated_data["decision"],
+                comments=validated_data.get("comments"),
+                completed_by=current_user.id,
+                account_id=current_user.account_id
+            )
+
+            if service_result.success:
+                results["succeeded"] += 1
+            else:
                 results["failed"] += 1
                 results["errors"].append({
-                    "run_id": str(action.get("run_id", "unknown")),
-                    "step_id": str(action.get("step_id", "unknown")),
-                    "error": str(e)
+                    "run_id": str(action["run_id"]),
+                    "step_id": str(action["step_id"]),
+                    "error": service_result.message
                 })
+        except Exception as e:
+            results["failed"] += 1
+            results["errors"].append({
+                "run_id": str(action.get("run_id", "unknown")),
+                "step_id": str(action.get("step_id", "unknown")),
+                "error": str(e)
+            })
     
     return handler.success_response(
         data=results,

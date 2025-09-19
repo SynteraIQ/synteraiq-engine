@@ -13,7 +13,7 @@ from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
-from sqlalchemy import select, and_, or_, delete
+from sqlalchemy import select, and_, or_, delete, func
 from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
@@ -542,10 +542,10 @@ class RoleService(BaseService):
     async def delete(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Delete a role (soft delete) using clean architecture patterns.
-        
+
         Args:
             role_id: Role ID to delete
-            
+
         Returns:
             ServiceResult with deletion status
         """
@@ -556,51 +556,47 @@ class RoleService(BaseService):
                 'operation': 'delete_role'
             }
         )
-        
+
         try:
-            async with DatabaseContext(self.session or async_session, "delete_role") as ctx:
-                role_repo = RoleRepository(ctx.session)
-                role = await role_repo.get_by_id(role_id)
-                
-                if not role:
-                    raise ResourceNotFoundException(f"Role {role_id} not found")
-                
-                # Don't allow deleting system roles
-                if role.is_system:
-                    return ServiceResult.error_result(
-                        message="Cannot delete system roles",
-                        errors=["ROLE_IMMUTABLE"],
-                        metadata={"role_id": str(role_id)}
-                    )
-                
-                # Check if role is assigned to any users
-                user_role_repo = UserRoleRepository(ctx.session)
-                query = select(UserRole).where(
-                    UserRole.role_id == role_id,
-                    UserRole.deleted_at.is_(None)
-                )
-                result = await ctx.session.execute(query)
-                user_roles = result.scalars().all()
-                
-                if user_roles:
-                    return ServiceResult.error_result(
-                        message="Cannot delete role that is assigned to users",
-                        errors=["ROLE_IN_USE"],
-                        metadata={
-                            "role_id": str(role_id),
-                            "assigned_users_count": len(user_roles)
-                        }
-                    )
-                
-                # Soft delete
-                role.deleted_at = datetime.utcnow()
-                await ctx.session.commit()
-                
-                return ServiceResult.success_result(
-                    message="Role deleted successfully",
-                    data={"deleted": True},
+            # Use the session provided by the router
+            session = self.session
+            role_repo = RoleRepository(session)
+            role = await role_repo.get_by_id(role_id)
+
+            if not role:
+                raise ResourceNotFoundException(f"Role {role_id} not found")
+
+            # Don't allow deleting system roles
+            if role.is_system:
+                return ServiceResult.error_result(
+                    message="Cannot delete system roles",
+                    errors=["ROLE_IMMUTABLE"],
                     metadata={"role_id": str(role_id)}
                 )
+
+            # Check if role is assigned to any users using the helper method
+            user_counts = await self.get_role_user_counts([role_id], session)
+            assigned_users_count = user_counts.get(role_id, 0)
+
+            if assigned_users_count > 0:
+                return ServiceResult.error_result(
+                    message="Cannot delete role that is assigned to users",
+                    errors=["ROLE_IN_USE"],
+                    metadata={
+                        "role_id": str(role_id),
+                        "assigned_users_count": assigned_users_count
+                    }
+                )
+
+            # Soft delete
+            role.deleted_at = datetime.utcnow()
+            await session.commit()
+
+            return ServiceResult.success_result(
+                message="Role deleted successfully",
+                data={"deleted": True},
+                metadata={"role_id": str(role_id)}
+            )
                 
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
@@ -699,14 +695,72 @@ class RoleService(BaseService):
 
     # ========================================================================
 
+    # ==================== Helper Methods ====================
+
+    async def get_role_user_counts(self, role_ids: List[UUID], session=None) -> Dict[UUID, int]:
+        """
+        Get user counts for multiple roles efficiently in a single query.
+
+        Args:
+            role_ids: List of role IDs to count users for
+            session: Optional database session
+
+        Returns:
+            Dictionary mapping role_id to user count
+        """
+        try:
+            if not role_ids:
+                return {}
+
+            # Use provided session or self.session
+            db_session = session or self.session
+
+            # Count users per role efficiently
+            query = select(
+                UserRole.role_id,
+                func.count(UserRole.user_id).label('user_count')
+            ).where(
+                UserRole.role_id.in_(role_ids),
+                UserRole.deleted_at.is_(None)
+            ).group_by(UserRole.role_id)
+
+            result = await db_session.execute(query)
+
+            # Convert to dictionary
+            user_counts = {}
+            for row in result:
+                user_counts[row.role_id] = row.user_count
+
+            # Ensure all role_ids have a count (default to 0)
+            for role_id in role_ids:
+                if role_id not in user_counts:
+                    user_counts[role_id] = 0
+
+            return user_counts
+
+        except Exception as e:
+            logger.error(f"Error counting users for roles: {e}")
+            # Return empty counts on error
+            return {role_id: 0 for role_id in role_ids}
+
     # ==================== Original Role Management ====================
 
     async def list_roles(
         self,
         account_id: Optional[UUID] = None,
-        include_system: bool = True
+        include_system: bool = True,
+        include_user_counts: bool = True
     ) -> List[Role]:
-        """List all roles for an account"""
+        """List all roles for an account
+
+        Args:
+            account_id: Optional account ID for filtering
+            include_system: Whether to include system roles
+            include_user_counts: Whether to fetch and attach user counts to each role
+
+        Returns:
+            List of Role entities (optionally with user_count attribute)
+        """
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
                 query = select(Role).options(
@@ -726,7 +780,19 @@ class RoleService(BaseService):
 
                 query = query.where(Role.deleted_at.is_(None))
                 result = await ctx.session.execute(query)
-                return result.scalars().all()
+                roles = result.scalars().all()
+
+                # Optionally add user counts
+                if include_user_counts and roles:
+                    role_ids = [role.id for role in roles]
+                    user_counts = await self.get_role_user_counts(role_ids, ctx.session)
+
+                    # Attach user_count to each role entity
+                    for role in roles:
+                        # Add as a dynamic attribute (not persisted to DB)
+                        role.user_count = user_counts.get(role.id, 0)
+
+                return roles
 
         except Exception as e:
             logger.error(f"Error listing roles: {e}")
