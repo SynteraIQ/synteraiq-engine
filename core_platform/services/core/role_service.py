@@ -542,10 +542,10 @@ class RoleService(BaseService):
     async def delete(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Delete a role (soft delete) using clean architecture patterns.
-        
+
         Args:
             role_id: Role ID to delete
-            
+
         Returns:
             ServiceResult with deletion status
         """
@@ -556,51 +556,51 @@ class RoleService(BaseService):
                 'operation': 'delete_role'
             }
         )
-        
+
         try:
-            async with DatabaseContext(self.session or async_session, "delete_role") as ctx:
-                role_repo = RoleRepository(ctx.session)
-                role = await role_repo.get_by_id(role_id)
-                
-                if not role:
-                    raise ResourceNotFoundException(f"Role {role_id} not found")
-                
-                # Don't allow deleting system roles
-                if role.is_system:
-                    return ServiceResult.error_result(
-                        message="Cannot delete system roles",
-                        errors=["ROLE_IMMUTABLE"],
-                        metadata={"role_id": str(role_id)}
-                    )
-                
-                # Check if role is assigned to any users
-                user_role_repo = UserRoleRepository(ctx.session)
-                query = select(UserRole).where(
-                    UserRole.role_id == role_id,
-                    UserRole.deleted_at.is_(None)
-                )
-                result = await ctx.session.execute(query)
-                user_roles = result.scalars().all()
-                
-                if user_roles:
-                    return ServiceResult.error_result(
-                        message="Cannot delete role that is assigned to users",
-                        errors=["ROLE_IN_USE"],
-                        metadata={
-                            "role_id": str(role_id),
-                            "assigned_users_count": len(user_roles)
-                        }
-                    )
-                
-                # Soft delete
-                role.deleted_at = datetime.utcnow()
-                await ctx.session.commit()
-                
-                return ServiceResult.success_result(
-                    message="Role deleted successfully",
-                    data={"deleted": True},
+            # Use the session provided by the router
+            session = self.session
+            role_repo = RoleRepository(session)
+            role = await role_repo.get_by_id(role_id)
+
+            if not role:
+                raise ResourceNotFoundException(f"Role {role_id} not found")
+
+            # Don't allow deleting system roles
+            if role.is_system:
+                return ServiceResult.error_result(
+                    message="Cannot delete system roles",
+                    errors=["ROLE_IMMUTABLE"],
                     metadata={"role_id": str(role_id)}
                 )
+
+            # Check if role is assigned to any users
+            query = select(UserRole).where(
+                UserRole.role_id == role_id,
+                UserRole.deleted_at.is_(None)
+            )
+            result = await session.execute(query)
+            user_roles = result.scalars().all()
+
+            if user_roles:
+                return ServiceResult.error_result(
+                    message="Cannot delete role that is assigned to users",
+                    errors=["ROLE_IN_USE"],
+                    metadata={
+                        "role_id": str(role_id),
+                        "assigned_users_count": len(user_roles)
+                    }
+                )
+
+            # Soft delete
+            role.deleted_at = datetime.utcnow()
+            await session.commit()
+
+            return ServiceResult.success_result(
+                message="Role deleted successfully",
+                data={"deleted": True},
+                metadata={"role_id": str(role_id)}
+            )
                 
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(

@@ -299,6 +299,123 @@ async def update_role(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.delete("/{role_id}")
+@limiter.limit("20 per minute")  # Role deletion - destructive operation
+async def delete_role(
+    request: Request,
+    role_id: UUID,
+    request_id: str = Depends(get_request_id),
+    client_ip: str = Depends(get_client_ip),
+    user_agent: str = Depends(get_user_agent),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("role.delete"))
+) -> Dict[str, Any]:
+    """Delete a custom role (soft delete).
+
+    Cannot delete:
+    - System roles (returns 403)
+    - Roles assigned to users (returns 409)
+
+    Requires: role.delete permission"""
+    handler = ServiceHandler(session, current_user)
+
+    try:
+        # Initialize service with session
+        service = RoleService(session)
+
+        # Call service to delete role (soft delete)
+        result = await service.delete(role_id)
+
+        if not result.success:
+            # Handle specific error cases
+            if "ROLE_NOT_FOUND" in result.errors:
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "message": f"Role {role_id} not found",
+                        "code": "ROLE_NOT_FOUND",
+                        "field": "role_id"
+                    }
+                )
+            elif "ROLE_IMMUTABLE" in result.errors:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "message": "Cannot delete system roles",
+                        "code": "ROLE_IMMUTABLE",
+                        "field": "role_id",
+                        "suggestions": ["System roles are protected and cannot be deleted"]
+                    }
+                )
+            elif "ROLE_IN_USE" in result.errors:
+                # Role is assigned to users
+                assigned_count = result.metadata.get("assigned_users_count", 0)
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": f"Cannot delete role that is assigned to {assigned_count} user(s)",
+                        "code": "ROLE_IN_USE",
+                        "field": "role_id",
+                        "metadata": {
+                            "assigned_users_count": assigned_count
+                        },
+                        "suggestions": [
+                            "Remove this role from all users before deleting",
+                            "Use the /roles/assign endpoint to manage role assignments"
+                        ]
+                    }
+                )
+            else:
+                # Generic error
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": result.message,
+                        "code": "DELETE_FAILED",
+                        "errors": result.errors
+                    }
+                )
+
+        # Success - audit log role deletion
+        try:
+            audit_logger.log(
+                action=AuditAction.ROLE_DELETE,
+                user_id=current_user.id,
+                account_id=current_user.account_id,
+                entity_type="role",
+                entity_id=role_id,
+                ip_address=client_ip,
+                user_agent=user_agent,
+                request_id=request_id,
+                success=True,
+                details={
+                    "role_id": str(role_id),
+                    "deleted_by": current_user.email,
+                    "soft_delete": True
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Failed to audit role deletion: {e}")
+            # Continue without failing the operation
+
+        return handler.success_response(
+            data={"deleted": True},
+            message=f"Role {role_id} deleted successfully",
+            meta={"role_id": str(role_id), "soft_delete": True}
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting role {role_id}: {e}", exc_info=True)
+        return handler.error_response(
+            message="An unexpected error occurred while deleting the role",
+            code="SYSTEM_ERROR",
+            status_code=500
+        )
+
+
 @router.post("/assign")
 @limiter.limit("30 per minute")  # Role assignment operations
 async def assign_role_to_user(
