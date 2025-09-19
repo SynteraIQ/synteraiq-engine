@@ -239,19 +239,18 @@ async def upload_attachment(
     
     validated_data = AttachmentValidator.validate_upload_attachment(form_data)
     
-    # Upload file with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=AttachmentService,
-            method_name="upload_attachment",
-            file=file,
-            proposal_id=entity_id if entity_type == "CapExProposal" else None,
-            uploaded_by=current_user.id,
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            description=description,
-            category=category
-        )
+    # Upload file (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="upload_attachment",
+        file=file,
+        proposal_id=entity_id if entity_type == "CapExProposal" else None,
+        uploaded_by=current_user.id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        description=description,
+        category=category
+    )
     
     if not service_result.success:
         handler.error_response(
@@ -300,9 +299,8 @@ async def upload_multiple_attachments(
     uploaded = []
     failed = []
     
-    # Process files with transaction
-    async with session.begin():
-        for upload_file in files:
+    # Process files (session already manages transaction via dependency)
+    for upload_file in files:
             if not upload_file.filename:
                 failed.append({
                     "filename": "unknown",
@@ -367,16 +365,15 @@ async def delete_attachment(
     
     handler = ServiceHandler(session, current_user)
     
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=AttachmentService,
-            method_name="delete_attachment",
-            attachment_id=attachment_id,
-            account_id=current_user.account_id,
-            workspace_id=current_user.workspace_id,
-            deleted_by=current_user.id
-        )
+    # Execute deletion (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=AttachmentService,
+        method_name="delete_attachment",
+        attachment_id=attachment_id,
+        account_id=current_user.account_id,
+        workspace_id=current_user.workspace_id,
+        deleted_by=current_user.id
+    )
     
     if not service_result.success:
         if "not found" in service_result.message.lower():
