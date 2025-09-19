@@ -293,15 +293,14 @@ async def update_workspace(
     # Convert Pydantic model to dict
     update_data = request_data.model_dump(exclude_none=True)
 
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="update_workspace",
-            workspace_id=workspace_id,
-            account_id=current_user.account_id,
-            **update_data
-        )
+    # Execute service (session already manages transaction via dependency)
+    service_result = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="update_workspace",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+        **update_data
+    )
 
     # Handle ServiceResult - check if it was successful
     if not service_result.success:

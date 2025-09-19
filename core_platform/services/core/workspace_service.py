@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Optional, List, Dict, Any
 from uuid import UUID
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
@@ -101,10 +102,14 @@ class WorkspaceService(BaseService):
             if not slug:
                 slug = 'workspace'
 
+        logger.info(f"[WORKSPACE CREATION] Starting workspace creation for account {account_id}")
+        logger.info(f"[WORKSPACE CREATION] Name: {name}, Slug: {slug}, Default: {is_default}")
+
         try:
             workspace_repo = WorkspaceRepository(self.session)
 
             # Check for duplicate slug within account
+            logger.info(f"[WORKSPACE CREATION] Checking for duplicate slug: {slug}")
             existing = await workspace_repo.get_by_slug(slug, account_id)
             if existing:
                 logger.warning(f"Duplicate workspace slug: {slug} in account {account_id}")
@@ -115,15 +120,23 @@ class WorkspaceService(BaseService):
             if settings and isinstance(settings, dict):
                 modules_to_enable = settings.get('iq_modules', [])
                 if modules_to_enable:
-                    logger.info(f"Enabling IQ modules for workspace: {modules_to_enable}")
+                    logger.info(f"[WORKSPACE CREATION] IQ modules to enable: {modules_to_enable}")
+                else:
+                    logger.info(f"[WORKSPACE CREATION] No IQ modules requested")
                 
             # Prepare metadata
             metadata = {
                 'settings': settings or {},
                 'iq_modules': modules_to_enable  # Store at top level for quick access
             }
-            
+
+            # If this workspace is being set as default, unset any existing default workspace
+            if is_default:
+                logger.info(f"[WORKSPACE CREATION] Workspace is being set as default, unsetting other defaults")
+                await self._unset_other_default_workspaces(account_id)
+
             # Create workspace using BaseRepository.create_entity() with pre-constructed entity
+            logger.info(f"[WORKSPACE CREATION] Creating workspace entity in database")
             workspace = Workspace(
                 account_id=account_id,
                 name=name,
@@ -133,16 +146,23 @@ class WorkspaceService(BaseService):
                 metadata=metadata,
                 created_by=created_by  # Set the creator
             )
-            
+
             workspace = await workspace_repo.create_entity(workspace)
+            logger.info(f"[WORKSPACE CREATION] Workspace created with ID: {workspace.id}")
             
             # Create templates for each IQ module
             if modules_to_enable:
+                logger.info(f"[WORKSPACE CREATION] Setting up IQ modules for workspace {workspace.id}")
                 await self._create_iq_templates(workspace.id, modules_to_enable)
+                logger.info(f"[WORKSPACE CREATION] IQ modules setup completed")
+            else:
+                logger.info(f"[WORKSPACE CREATION] No IQ modules to set up")
 
+            logger.info(f"[WORKSPACE CREATION] Committing transaction")
             await self.session.commit()
 
-            logger.info(f"Workspace created successfully: {workspace.id}")
+            logger.info(f"[WORKSPACE CREATION] ✅ Workspace created successfully: {workspace.id}")
+            logger.info(f"[WORKSPACE CREATION] Summary: Name={name}, ID={workspace.id}, Modules={modules_to_enable}")
             return workspace
 
         except IntegrityError as e:
@@ -338,6 +358,7 @@ class WorkspaceService(BaseService):
         *,
         name: Optional[str] = None,
         description: Optional[str] = None,
+        is_default: Optional[bool] = None,
         settings: Optional[Dict[str, Any]] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> Optional[Workspace]:
@@ -348,6 +369,7 @@ class WorkspaceService(BaseService):
             workspace_id: Workspace to update
             name: New name
             description: New description
+            is_default: Whether to set as default workspace
             settings: Updated settings (merged with existing)
             metadata: Updated metadata (merged with existing)
 
@@ -370,6 +392,14 @@ class WorkspaceService(BaseService):
                 update_data["name"] = name
             if description is not None:
                 update_data["description"] = description
+
+            # Handle default workspace change
+            if is_default is not None:
+                update_data["is_default"] = is_default
+                # If setting as default, unset other defaults
+                if is_default:
+                    logger.info(f"Setting workspace {workspace_id} as default, unsetting others")
+                    await self._unset_other_default_workspaces(workspace.account_id, exclude_workspace_id=workspace_id)
 
             # Merge settings and metadata with existing
             if settings is not None:
@@ -433,6 +463,88 @@ class WorkspaceService(BaseService):
             logger.error(f"Error deleting workspace {workspace_id}: {e}", exc_info=True)
             await self.session.rollback()
             return False
+
+    async def _unset_other_default_workspaces(
+        self,
+        account_id: UUID,
+        exclude_workspace_id: Optional[UUID] = None
+    ) -> None:
+        """
+        Unset default flag for all other workspaces in the account.
+
+        Args:
+            account_id: Account UUID
+            exclude_workspace_id: Workspace to exclude from unsetting
+        """
+        try:
+            # Build the update query
+            stmt = (
+                update(Workspace)
+                .where(Workspace.account_id == account_id)
+                .where(Workspace.is_default == True)
+                .values(is_default=False)
+            )
+
+            # Exclude the workspace being set as default if provided
+            if exclude_workspace_id:
+                stmt = stmt.where(Workspace.id != exclude_workspace_id)
+
+            # Execute the update
+            await self.session.execute(stmt)
+            logger.info(f"Unset default workspaces for account {account_id} except {exclude_workspace_id}")
+
+        except Exception as e:
+            logger.error(f"Error unsetting default workspaces: {e}", exc_info=True)
+            # Don't raise - this is a helper operation
+
+    async def set_default_workspace(
+        self,
+        workspace_id: UUID,
+        account_id: UUID
+    ) -> Optional[Workspace]:
+        """
+        Set a workspace as the default for the account.
+
+        Args:
+            workspace_id: Workspace to set as default
+            account_id: Account UUID (for verification)
+
+        Returns:
+            Updated workspace or None if not found
+        """
+        logger.info(f"Setting workspace {workspace_id} as default for account {account_id}")
+
+        try:
+            workspace_repo = WorkspaceRepository(self.session)
+            workspace = await workspace_repo.get_by_id(workspace_id)
+
+            if not workspace:
+                logger.warning(f"Workspace not found: {workspace_id}")
+                return None
+
+            # Verify the workspace belongs to the account
+            if workspace.account_id != account_id:
+                logger.warning(f"Workspace {workspace_id} does not belong to account {account_id}")
+                return None
+
+            # Unset all other default workspaces for this account
+            await self._unset_other_default_workspaces(account_id, exclude_workspace_id=workspace_id)
+
+            # Set this workspace as default
+            workspace = await workspace_repo.update_by_id(
+                workspace_id,
+                is_default=True
+            )
+
+            await self.session.commit()
+            logger.info(f"Successfully set workspace {workspace_id} as default")
+
+            return workspace
+
+        except Exception as e:
+            logger.error(f"Error setting default workspace: {e}", exc_info=True)
+            await self.session.rollback()
+            return None
 
     async def setup_workspace_domain(
         self,
@@ -807,12 +919,13 @@ class WorkspaceService(BaseService):
     async def _create_iq_templates(self, workspace_id: UUID, iq_modules: List[str]) -> None:
         """
         Create templates and configurations for enabled IQ modules.
-        
+
         Args:
             workspace_id: Workspace UUID
             iq_modules: List of IQ module IDs to set up
         """
-        logger.info(f"Creating IQ templates for workspace {workspace_id}: {iq_modules}")
+        logger.info(f"[IQ SETUP] Starting IQ module setup for workspace {workspace_id}")
+        logger.info(f"[IQ SETUP] Modules to configure: {iq_modules}")
         
         for module_id in iq_modules:
             try:
@@ -820,18 +933,23 @@ class WorkspaceService(BaseService):
                 module_normalized = module_id.replace("_iq", "") if "_iq" in module_id else module_id
                 
                 if module_normalized == "knowledge":
+                    logger.info(f"[IQ SETUP] Setting up Knowledge IQ")
                     await self._setup_knowledge_iq(workspace_id)
                 elif module_normalized == "capex":
+                    logger.info(f"[IQ SETUP] Setting up CapEx IQ")
                     await self._setup_capex_iq(workspace_id)
                 elif module_normalized == "field":
+                    logger.info(f"[IQ SETUP] Setting up Field IQ")
                     await self._setup_field_iq(workspace_id)
                 elif module_normalized == "workflow":
+                    logger.info(f"[IQ SETUP] Setting up Workflow IQ")
                     await self._setup_workflow_iq(workspace_id)
                 elif module_normalized == "safety":
+                    logger.info(f"[IQ SETUP] Setting up Safety IQ")
                     await self._setup_safety_iq(workspace_id)
                 # Add other modules as needed
-                
-                logger.info(f"Successfully set up {module_id} for workspace {workspace_id}")
+
+                logger.info(f"[IQ SETUP] ✅ Successfully set up {module_id} for workspace {workspace_id}")
             except Exception as e:
                 logger.error(f"Failed to set up {module_id}: {e}", exc_info=True)
                 # Re-raise to ensure transaction rollback - workspace creation should be atomic
@@ -852,14 +970,16 @@ class WorkspaceService(BaseService):
         3. Approval matrices
         4. Document templates
         """
-        logger.info(f"Setting up CapEx IQ for workspace {workspace_id}")
-        
+        logger.info(f"[CAPEX SETUP] Starting CapEx IQ setup for workspace {workspace_id}")
+
         try:
             # Import workflow builders
+            logger.info(f"[CAPEX SETUP] Importing workflow builders")
             from flow.flows.finance.capex.standard_workflow_builder import StandardCapExWorkflowBuilder
             from flow.flows.finance.capex.capex_default_builder import CapExDefaultBuilder
-            
+
             # Get workspace to access account_id
+            logger.info(f"[CAPEX SETUP] Fetching workspace details")
             workspace_repo = WorkspaceRepository(self.session)
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
@@ -867,18 +987,26 @@ class WorkspaceService(BaseService):
                 return
                 
             # 1. Create CapEx workflow templates
+            logger.info(f"[CAPEX SETUP] Step 1/4: Creating workflow templates")
             await self._create_capex_workflow_templates(workspace.account_id, workspace_id)
-            
+            logger.info(f"[CAPEX SETUP] ✓ Workflow templates created")
+
             # 2. Create default CapEx workflow definitions
+            logger.info(f"[CAPEX SETUP] Step 2/4: Creating default workflow definitions")
             await self._create_capex_workflow_definitions(workspace.account_id, workspace_id)
-            
+            logger.info(f"[CAPEX SETUP] ✓ Workflow definitions created")
+
             # 3. Create CapEx document templates
+            logger.info(f"[CAPEX SETUP] Step 3/4: Creating document templates")
             await self._create_capex_document_templates(workspace_id)
-            
+            logger.info(f"[CAPEX SETUP] ✓ Document templates created")
+
             # 4. Set up CapEx approval matrices
+            logger.info(f"[CAPEX SETUP] Step 4/4: Setting up approval matrices")
             await self._setup_capex_approval_matrix(workspace_id)
-            
-            logger.info(f"Successfully set up CapEx IQ for workspace {workspace_id}")
+            logger.info(f"[CAPEX SETUP] ✓ Approval matrices configured")
+
+            logger.info(f"[CAPEX SETUP] ✅ Successfully completed CapEx IQ setup for workspace {workspace_id}")
             
         except Exception as e:
             logger.error(f"Failed to set up CapEx IQ for workspace {workspace_id}: {e}", exc_info=True)
@@ -944,9 +1072,12 @@ class WorkspaceService(BaseService):
             )
 
             if result.success:
-                logger.info(f"Created {len(result.data)} default workflow definitions for workspace {workspace_id}")
+                logger.info(f"[WORKFLOW CREATION] ✅ Created {len(result.data)} default workflow definitions for workspace {workspace_id}")
+                for definition in result.data:
+                    if isinstance(definition, dict):
+                        logger.info(f"[WORKFLOW CREATION]   - {definition.get('name', 'Unknown')} (Type: {definition.get('type', 'Unknown')}))")
             else:
-                logger.error(f"Failed to create workflow definitions: {result.message}")
+                logger.error(f"[WORKFLOW CREATION] ❌ Failed to create workflow definitions: {result.message}")
                 raise DatabaseException(f"Failed to create workflow definitions: {result.message}")
 
         except Exception as e:
@@ -973,7 +1104,7 @@ class WorkspaceService(BaseService):
         3. Approval threshold configurations
         4. Role-to-threshold mappings
         """
-        logger.info(f"Setting up CapEx approval matrix for workspace {workspace_id}")
+        logger.info(f"[APPROVAL MATRIX] Starting approval matrix setup for workspace {workspace_id}")
         
         try:
             # Get workspace for account_id

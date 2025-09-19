@@ -60,6 +60,7 @@ class WorkspaceUpdateRequest(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100, description="Workspace name")
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
     is_active: Optional[bool] = Field(None, description="Whether workspace is active")
+    is_default: Optional[bool] = Field(None, description="Whether workspace is the default for the account")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
     settings: Optional[Dict[str, Any]] = Field(None, description="Workspace settings")
     

@@ -325,11 +325,10 @@ class WorkflowSubmissionService(BaseService):
             from core_platform.services.workflow.management.template_service import WorkflowTemplateService
             template_service = WorkflowTemplateService(self.session)
 
-            # Create core templates - pass session parameter
+            # Create core templates
             await template_service.create_core_templates(
                 account_id=account_id,
-                created_by=current_user_id,
-                session=self.session
+                created_by=current_user_id
             )
             await self.session.flush()
 
@@ -438,7 +437,18 @@ class WorkflowSubmissionService(BaseService):
 
         # If no pre-defined steps, check for approval_matrix in definition
         if not workflow_steps and isinstance(workflow_def.definition, dict):
+            # Look for approval_matrix in multiple possible locations
             approval_matrix = workflow_def.definition.get('approval_matrix', [])
+
+            # If not at root level, check in workflow.activities for the approval_matrix activity
+            if not approval_matrix and 'workflow' in workflow_def.definition:
+                workflow_data = workflow_def.definition['workflow']
+                if 'activities' in workflow_data:
+                    for activity in workflow_data['activities']:
+                        if activity.get('id') == 'approval_matrix' and 'matrix' in activity:
+                            approval_matrix = activity['matrix']
+                            break
+
             if approval_matrix:
                 logger.info(f"  Generating steps from approval matrix...")
                 logger.info(f"  Amount: {proposal.amount} Lacs")
@@ -448,8 +458,16 @@ class WorkflowSubmissionService(BaseService):
                 proposal_amount = float(proposal.amount)
 
                 for matrix_entry in approval_matrix:
-                    min_amount = matrix_entry.get('min_amount', 0)
-                    max_amount = matrix_entry.get('max_amount')
+                    # Handle both formats: range array or min_amount/max_amount
+                    if 'range' in matrix_entry:
+                        # New format: "range": [min, max]
+                        range_values = matrix_entry['range']
+                        min_amount = range_values[0] if len(range_values) > 0 else 0
+                        max_amount = range_values[1] if len(range_values) > 1 else None
+                    else:
+                        # Old format: separate min_amount/max_amount fields
+                        min_amount = matrix_entry.get('min_amount', 0)
+                        max_amount = matrix_entry.get('max_amount')
 
                     # Check if proposal amount falls in this range
                     if min_amount is not None and proposal_amount < min_amount:
@@ -457,21 +475,21 @@ class WorkflowSubmissionService(BaseService):
                     if max_amount is not None and proposal_amount >= max_amount:
                         continue
 
-                    # This is the matching range - use its levels
-                    levels = matrix_entry.get('levels', [])
-                    logger.info(f"  Found matching range: {min_amount} - {max_amount} Lacs with {len(levels)} approval levels")
+                    # This is the matching range - use its steps
+                    steps = matrix_entry.get('steps', matrix_entry.get('levels', []))
+                    logger.info(f"  Found matching range: {min_amount} - {max_amount} Lacs with {len(steps)} approval levels")
 
-                    for level in levels:
-                        step_id = f"approval_{level.get('role', 'unknown').lower()}_{level.get('level', 1)}"
+                    for step in steps:
+                        step_id = f"approval_{step.get('role', 'unknown').lower()}_{step.get('level', 1)}"
                         workflow_steps.append({
                             'id': step_id,
-                            'name': f"{level.get('name', 'Approval')} Approval",
+                            'name': f"{step.get('name', 'Approval')} Approval",
                             'type': 'approval',
-                            'role': level.get('role', 'unknown'),
-                            'level': level.get('level', 1),
-                            'timeout_hours': level.get('timeout_hours', 48),
+                            'role': step.get('role', 'unknown'),
+                            'level': step.get('level', 1),
+                            'timeout_hours': step.get('timeout', step.get('timeout_hours', 48)),
                             'required': True,
-                            'sequence': level.get('level', 1)
+                            'sequence': step.get('level', 1)
                         })
 
                     # Found matching range, stop looking
