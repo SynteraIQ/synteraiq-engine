@@ -348,14 +348,25 @@ class DepartmentRepository(BaseRepository[Department]):
         Returns:
             Updated department if found, None otherwise
         """
+        # Define allowed update fields (exclude system fields)
+        ALLOWED_UPDATE_FIELDS = {
+            'code', 'name', 'description', 'parent_id', 'manager_id',
+            'cost_center', 'annual_budget', 'currency', 'is_active',
+            'email', 'phone', 'location', 'meta_data', 'updated_by'
+        }
+
         department = await self.get_by_id(department_id)
         if not department:
             return None
 
-        # Update fields
+        # Filter and update only allowed fields
+        from datetime import datetime, timezone
         for field, value in updates.items():
-            if hasattr(department, field) and value is not None:
+            if field in ALLOWED_UPDATE_FIELDS and hasattr(department, field):
                 setattr(department, field, value)
+
+        # Always update the updated_at timestamp
+        department.updated_at = datetime.now(timezone.utc)
 
         await self.session.flush()
         await self.session.refresh(department)
