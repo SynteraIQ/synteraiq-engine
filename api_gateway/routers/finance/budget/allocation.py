@@ -221,10 +221,6 @@ async def list_budget_allocations(
             status_code=status.HTTP_400_BAD_REQUEST
         )
 
-    # Get allocations using the repository directly
-    from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-
-    repo = BudgetAllocationRepository(session)
     # Ensure we have a workspace_id
     effective_workspace_id = workspace_id or current_user.workspace_id
     if not effective_workspace_id:
@@ -233,13 +229,19 @@ async def list_budget_allocations(
             status_code=status.HTTP_400_BAD_REQUEST
         )
 
-    allocations = await repo.get_by_fiscal_year(
+    # Get allocations using the service
+    result = await budget_service.list_budget_allocations(
         account_id=current_user.account_id,
         workspace_id=effective_workspace_id,
         fiscal_year=fiscal_year_int,
         department_id=department_id,
         budget_type=budget_type
     )
+
+    if not result.success:
+        return handler.handle_service_result(result)
+
+    allocations = result.data.get("allocations", [])
     
     # Convert to response format using BudgetMapper
     allocation_data = []
@@ -265,14 +267,19 @@ async def get_budget_allocation(
     Get detailed information about a specific budget allocation.
     """
     handler = ServiceHandler(session, current_user)
-    
-    from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-    
-    repo = BudgetAllocationRepository(session)
-    allocation = await repo.get_by_id(allocation_id)
-    
-    if not allocation or allocation.account_id != current_user.account_id:
-        raise HTTPException(status_code=404, detail="Budget allocation not found")
+    budget_service = BudgetService(session)
+
+    result = await budget_service.get_budget_allocation(
+        allocation_id=allocation_id,
+        account_id=current_user.account_id
+    )
+
+    if not result.success:
+        if "not found" in result.message.lower():
+            raise HTTPException(status_code=404, detail="Budget allocation not found")
+        return handler.handle_service_result(result)
+
+    allocation = result.data
     
     # Get fiscal year details
     from core_platform.services.finance.budget.fiscal_year_service import FiscalYearService
@@ -302,33 +309,29 @@ async def delete_budget_allocation(
 ) -> Dict[str, Any]:
     """
     Soft delete a budget allocation (marks as inactive).
-    
+
     Cannot delete allocations with committed or spent budget.
     """
     handler = ServiceHandler(session, current_user)
-    
-    from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-    
-    repo = BudgetAllocationRepository(session)
-    allocation = await repo.get_by_id(allocation_id)
-    
-    if not allocation or allocation.account_id != current_user.account_id:
-        raise HTTPException(status_code=404, detail="Budget allocation not found")
-    
-    if allocation.committed_amount > 0 or allocation.spent_amount > 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot delete allocation with committed or spent budget"
-        )
-    
-    if allocation.is_locked:
-        raise HTTPException(status_code=400, detail="Cannot delete locked allocation")
-    
-    # Soft delete
-    allocation.is_active = False
-    allocation.updated_by = current_user.id
-    
-    await session.commit()
+    budget_service = BudgetService(session)
+
+    result = await budget_service.delete_budget_allocation(
+        allocation_id=allocation_id,
+        account_id=current_user.account_id,
+        deleted_by=current_user.id
+    )
+
+    if not result.success:
+        if "not found" in result.message.lower():
+            raise HTTPException(status_code=404, detail="Budget allocation not found")
+        if "committed or spent" in result.message.lower():
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete allocation with committed or spent budget"
+            )
+        if "locked" in result.message.lower():
+            raise HTTPException(status_code=400, detail="Cannot delete locked allocation")
+        return handler.handle_service_result(result)
     
     return handler.success_response(
         message="Budget allocation deleted successfully",

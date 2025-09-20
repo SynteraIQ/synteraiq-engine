@@ -181,15 +181,19 @@ async def get_department_insights(
     if not fiscal_year:
         fiscal_year = await fiscal_service.get_current_fiscal_year(current_user.account_id)
 
-    # Get department allocations
-    from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
-    repo = BudgetAllocationRepository(session)
+    # Get department allocations using service
+    budget_service = BudgetService(session)
 
-    departments = await repo.get_department_allocations(
+    result = await budget_service.get_department_allocations(
         account_id=current_user.account_id,
         workspace_id=workspace_id or current_user.workspace_id,
         fiscal_year=fiscal_year
     )
+
+    if not result.success:
+        return handler.handle_service_result(result)
+
+    departments = result.data.get("departments", [])
 
     # Sort by utilization
     departments.sort(key=lambda x: x['utilization'], reverse=True)

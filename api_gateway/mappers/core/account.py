@@ -344,11 +344,9 @@ class AccountMapper:
 
     @staticmethod
     def to_setup_response(result: Dict[str, Any]) -> Dict[str, Any]:
-        """Transform account setup result to response format - includes RBAC summary"""
+        """Transform account setup result to response format"""
         account = result.get("account")
-        tokens = result.get("tokens", {})
         admin_info = result.get("admin_info", {})
-        rbac_summary = result.get("rbac_summary", {})
         
         # Convert account entity to full dict if needed
         if hasattr(account, 'id'):  # It's an entity
@@ -360,21 +358,11 @@ class AccountMapper:
         out = {
             "account": acc  # Return full account details, not just subset
         }
-        
-        # Add tokens if provided
-        if tokens and tokens.get("access_token"):
-            out["tokens"] = {"access_token": tokens["access_token"]}
-        elif tokens:
-            out["tokens"] = tokens
-            
+
         # Add admin info
         if admin_info:
             out["admin_info"] = admin_info
-            
-        # Add RBAC summary
-        if rbac_summary:
-            out["rbac_summary"] = rbac_summary
-            
+
         # Add user roles and permissions
         if "user_roles" in result:
             out["user_roles"] = result["user_roles"]
