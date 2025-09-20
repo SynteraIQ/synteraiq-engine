@@ -1,5 +1,5 @@
 from __future__ import annotations
-from sqlalchemy import Column, String, Boolean, ForeignKey, Index, UniqueConstraint, CheckConstraint, text
+from sqlalchemy import Column, String, Boolean, ForeignKey, Index, UniqueConstraint, CheckConstraint, text, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
@@ -28,9 +28,10 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     slug        = Column(String(100), nullable=False)
     description = Column(String(500))
     is_default  = Column(Boolean, nullable=False, server_default=text("false"))
-    
-    # IQ module configurations stored in metadata
-    # metadata field from BaseEntity will store: {"iq_modules": ["knowledge_iq", "capex_iq", ...]}
+
+    # Workspace settings - stores all configuration including IQ modules
+    # Settings structure: {"iq_modules": ["knowledge_iq", "capex_iq", ...], "theme": "dark", ...}
+    settings = Column(JSON, nullable=False, server_default=text("'{}'::jsonb"), comment="Workspace settings and preferences")
 
     __table_args__ = (
         # Unique constraints

@@ -22,7 +22,7 @@ from api_gateway.contracts.v1.core.workspace import (
     WorkspaceMemberAddRequest,
     WorkspaceMemberUpdateRequest,
     IQModuleMetadata,
-    WorkspaceMetadataResponse
+    WorkspaceSettingsInfoResponse
 )
 from core_platform.services.core.workspace_service import WorkspaceService
 from core_platform.exceptions.business import (
@@ -294,27 +294,18 @@ async def update_workspace(
     update_data = request_data.model_dump(exclude_none=True)
 
     # Execute service (session already manages transaction via dependency)
-    service_result = await handler.execute_service(
+    workspace = await handler.execute_service(
         service_class=WorkspaceService,
         method_name="update_workspace",
         workspace_id=workspace_id,
-        account_id=current_user.account_id,
         **update_data
     )
 
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "UPDATE_ERROR",
-            status_code=422 if "VALIDATION" in str(service_result.errors) else 500
-        )
-
-    if not service_result.data:
+    if not workspace:
         return handler.not_found("Workspace", workspace_id)
 
     return handler.success_response(
-        data=transform_workspace_detail_to_response(service_result.data),
+        data=transform_workspace_detail_to_response(workspace),
         message="Workspace updated successfully"
     )
 
@@ -713,18 +704,18 @@ async def get_workspace_statistics(
 # Workspace Metadata
 # ============================================================================
 @router.get(
-    "/metadata",
-    summary="Get Workspace Metadata",
-    description="Get comprehensive metadata for workspace creation including available IQ modules, workspace types, settings schema, and limits.",
-    response_model=WorkspaceMetadataResponse
+    "/settings-info",
+    summary="Get Workspace Settings Info",
+    description="Get comprehensive settings info for workspace creation including available IQ modules, workspace types, settings schema, and limits.",
+    response_model=WorkspaceSettingsInfoResponse
 )
-async def get_workspace_metadata(
+async def get_workspace_settings_info(
     _: bool = Depends(PermissionChecker("workspace.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
-) -> WorkspaceMetadataResponse:
+) -> WorkspaceSettingsInfoResponse:
     """
-    Get comprehensive metadata for workspace configuration.
+    Get comprehensive settings info for workspace configuration.
 
     Returns:
     - Available IQ modules with descriptions and pricing
@@ -736,22 +727,22 @@ async def get_workspace_metadata(
 
     handler = ServiceHandler(session, current_user)
 
-    # Get metadata from service
+    # Get settings info from service
     service_result = await handler.execute_service(
         service_class=WorkspaceService,
-        method_name="get_workspace_metadata",
+        method_name="get_workspace_settings_info",
         account_id=current_user.account_id
     )
 
     if not service_result.success:
         handler.error_response(
             message=service_result.message,
-            code="METADATA_ERROR",
+            code="SETTINGS_INFO_ERROR",
             status_code=500
         )
 
     # Transform to response model
-    metadata = service_result.data
+    settings_info = service_result.data
 
     # Define IQ modules metadata (this could be moved to a configuration file)
     iq_modules = [
@@ -903,15 +894,15 @@ async def get_workspace_metadata(
     ]
 
     # Build response
-    response = WorkspaceMetadataResponse(
+    response = WorkspaceSettingsInfoResponse(
         available_iq_modules=iq_modules,
-        workspace_types=metadata.get("workspace_types", [
+        workspace_types=settings_info.get("workspace_types", [
             {"id": "default", "name": "Standard Workspace", "description": "General purpose workspace"},
             {"id": "project", "name": "Project Workspace", "description": "Project-focused workspace"},
             {"id": "department", "name": "Department Workspace", "description": "Department-specific workspace"},
             {"id": "regional", "name": "Regional Workspace", "description": "Regional operations workspace"}
         ]),
-        settings_schema=metadata.get("settings_schema", {
+        settings_schema=settings_info.get("settings_schema", {
             "theme": {"type": "string", "enum": ["light", "dark", "auto"]},
             "timezone": {"type": "string", "format": "timezone"},
             "currency": {"type": "string", "enum": ["USD", "EUR", "INR", "GBP"]},
@@ -925,14 +916,14 @@ async def get_workspace_metadata(
                 }
             }
         }),
-        limits=metadata.get("limits", {
+        limits=settings_info.get("limits", {
             "max_users": 1000,
             "max_projects": 10000,
             "max_storage_gb": 1000,
             "max_api_calls_per_month": 1000000,
             "max_iq_modules": 10
         }),
-        statistics=metadata.get("statistics", {
+        statistics=settings_info.get("statistics", {
             "total_workspaces": 0,
             "active_workspaces": 0,
             "total_users": 0,

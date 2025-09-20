@@ -115,6 +115,7 @@ class WorkspaceService(BaseService):
                 logger.warning(f"Duplicate workspace slug: {slug} in account {account_id}")
                 raise DuplicateResourceException(f"Workspace with slug '{slug}' already exists in this account")
 
+
             # Extract IQ modules from settings
             modules_to_enable = []
             if settings and isinstance(settings, dict):
@@ -123,12 +124,14 @@ class WorkspaceService(BaseService):
                     logger.info(f"[WORKSPACE CREATION] IQ modules to enable: {modules_to_enable}")
                 else:
                     logger.info(f"[WORKSPACE CREATION] No IQ modules requested")
-                
-            # Prepare metadata
-            metadata = {
-                'settings': settings or {},
-                'iq_modules': modules_to_enable  # Store at top level for quick access
+
+            # Build workspace settings - only store workspace-specific settings
+            # Only keep iq_modules, everything else comes from account
+            workspace_settings = {
+                'iq_modules': modules_to_enable if modules_to_enable else []
             }
+
+            logger.info(f"[WORKSPACE CREATION] Workspace settings: {workspace_settings}")
 
             # If this workspace is being set as default, unset any existing default workspace
             if is_default:
@@ -143,7 +146,7 @@ class WorkspaceService(BaseService):
                 slug=slug,
                 description=description,
                 is_default=is_default,
-                metadata=metadata,
+                settings=workspace_settings,  # Use the cleaned workspace settings
                 created_by=created_by  # Set the creator
             )
 
@@ -359,8 +362,7 @@ class WorkspaceService(BaseService):
         name: Optional[str] = None,
         description: Optional[str] = None,
         is_default: Optional[bool] = None,
-        settings: Optional[Dict[str, Any]] = None,
-        metadata: Optional[Dict[str, Any]] = None
+        settings: Optional[Dict[str, Any]] = None
     ) -> Optional[Workspace]:
         """
         Update workspace details.
@@ -371,7 +373,6 @@ class WorkspaceService(BaseService):
             description: New description
             is_default: Whether to set as default workspace
             settings: Updated settings (merged with existing)
-            metadata: Updated metadata (merged with existing)
 
         Returns:
             Updated workspace or None if not found
@@ -401,16 +402,11 @@ class WorkspaceService(BaseService):
                     logger.info(f"Setting workspace {workspace_id} as default, unsetting others")
                     await self._unset_other_default_workspaces(workspace.account_id, exclude_workspace_id=workspace_id)
 
-            # Merge settings and metadata with existing
+            # Merge settings with existing
             if settings is not None:
                 current_settings = workspace.settings or {}
                 current_settings.update(settings)
                 update_data["settings"] = current_settings
-
-            if metadata is not None:
-                current_metadata = workspace.metadata or {}
-                current_metadata.update(metadata)
-                update_data["metadata"] = current_metadata
 
             if update_data:
                 updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
@@ -725,23 +721,23 @@ class WorkspaceService(BaseService):
                 # TODO: Add IT-specific templates (access request, incident management, etc.)
                 pass
             
-            # Update workspace metadata to track enabled domains
-            current_metadata = workspace.metadata or {}
-            enabled_domains = current_metadata.get("enabled_domains", [])
+            # Update workspace settings to track enabled domains
+            current_settings = workspace.settings or {}
+            enabled_domains = current_settings.get("enabled_domains", [])
             if domain not in enabled_domains:
                 enabled_domains.append(domain)
-            current_metadata["enabled_domains"] = enabled_domains
-            
+            current_settings["enabled_domains"] = enabled_domains
+
             # Add domain-specific settings
             if settings:
-                domain_settings = current_metadata.get("domain_settings", {})
+                domain_settings = current_settings.get("domain_settings", {})
                 domain_settings[domain] = settings
-                current_metadata["domain_settings"] = domain_settings
-            
+                current_settings["domain_settings"] = domain_settings
+
             # Update workspace
             await workspace_repo.update_by_id(
                 workspace_id,
-                metadata=current_metadata
+                settings=current_settings
             )
             
             await self.session.commit()
@@ -1317,7 +1313,7 @@ class WorkspaceService(BaseService):
             logger.error(f"Failed to create approval thresholds: {result.errors}")
             raise Exception(f"Failed to create approval thresholds: {result.errors[0] if result.errors else 'Unknown error'}")
 
-        logger.info(f"✅ Created {result.metadata.get('thresholds_created', 0)} approval thresholds for workspace")
+        logger.info(f"✅ Created approval thresholds for workspace")
     
     async def _setup_audit_iq(self, workspace_id: UUID) -> None:
         """Set up Audit IQ module."""
@@ -1401,14 +1397,14 @@ class WorkspaceService(BaseService):
             
             return ServiceResult(
                 success=True,
-                data=metadata,
-                message="Metadata retrieved successfully"
+                data=settings_info,
+                message="Settings info retrieved successfully"
             )
             
         except Exception as e:
-            logger.error(f"Error getting workspace metadata: {e}", exc_info=True)
+            logger.error(f"Error getting workspace settings info: {e}", exc_info=True)
             return ServiceResult(
                 success=False,
-                message=f"Failed to get workspace metadata: {str(e)}",
-                errors=["METADATA_ERROR"]
+                message=f"Failed to get workspace settings info: {str(e)}",
+                errors=["SETTINGS_ERROR"]
             )

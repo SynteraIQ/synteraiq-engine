@@ -49,8 +49,8 @@ class WorkspaceMapper:
             # Active status (derived from soft delete)
             'is_active': workspace.deleted_at is None if hasattr(workspace, 'deleted_at') else True,
 
-            # Settings - check for metadata field if it exists
-            'settings': {},  # Default empty, will be populated if metadata exists
+            # Settings from dedicated field
+            'settings': workspace.settings if hasattr(workspace, 'settings') and workspace.settings else {},
 
             # Member count - will be enriched by service
             'member_count': 0,
@@ -63,10 +63,6 @@ class WorkspaceMapper:
             'created_by': workspace.created_by if hasattr(workspace, 'created_by') and workspace.created_by else None
         }
 
-        # Try to extract settings from metadata if it exists
-        if hasattr(workspace, 'metadata') and workspace.metadata:
-            if isinstance(workspace.metadata, dict):
-                workspace_dict['settings'] = workspace.metadata.get('settings', {})
 
         return WorkspaceResponse.model_validate(workspace_dict)
 
