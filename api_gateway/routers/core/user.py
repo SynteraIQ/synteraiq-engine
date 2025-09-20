@@ -215,9 +215,8 @@ async def get_user(
     
     result = await handler.execute_service(
         service_class=UserService,
-        method_name="get_user_details",
-        user_id=user_id,
-        account_id=current_user.account_id
+        method_name="get_user_by_id",
+        user_id=user_id
     )
     
     if not result:
