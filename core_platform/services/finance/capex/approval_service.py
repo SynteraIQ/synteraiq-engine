@@ -319,10 +319,11 @@ class ApprovalService:
                         errors=["Proposal has no associated workflow"]
                     )
 
-                # Get current approval step (internal call)
+                # Get current approval step for this specific user (internal call)
                 step_run = await self.workflow_query._get_current_approval_step_internal(
                     proposal.workflow_run_id,
-                    proposal.account_id
+                    proposal.account_id,
+                    user_id  # Pass user_id to get step assigned to this user
                 )
 
                 if not step_run:
@@ -533,10 +534,11 @@ class ApprovalService:
                         errors=["Proposal has no associated workflow"]
                     )
 
-                # Get current approval step (internal call)
+                # Get current approval step for this specific user (internal call)
                 step_run = await self.workflow_query._get_current_approval_step_internal(
                     proposal.workflow_run_id,
-                    proposal.account_id
+                    proposal.account_id,
+                    user_id  # Pass user_id to get step assigned to this user
                 )
 
                 if not step_run:
@@ -910,39 +912,73 @@ class ApprovalService:
     ) -> bool:
         """
         Validate if user has permission to approve a step.
-        
+
         Args:
             user_id: User attempting to approve
             step_id: Step to approve
             account_id: Account context
-            
+
         Returns:
             True if user can approve, False otherwise
         """
         try:
+            # First, check if the step is specifically assigned to this user
+            # This is the most important check - user must be assigned to the step
+            if step_id.startswith("STEP-"):
+                # Legacy format, need to get the actual step run
+                proposal_id = UUID(step_id.replace("STEP-", ""))
+                proposal = await self.proposal_service.get_proposal_by_id(proposal_id)
+                if proposal and proposal.workflow_run_id:
+                    step_run = await self.workflow_query._get_current_approval_step_internal(
+                        proposal.workflow_run_id,
+                        account_id,
+                        user_id  # Pass user_id to get step assigned to this user
+                    )
+                    if step_run and hasattr(step_run, 'context') and step_run.context:
+                        assigned_to = step_run.context.get('assigned_to', [])
+                        # Check if user is in the assigned list
+                        if assigned_to and str(user_id) not in assigned_to:
+                            logger.warning(
+                                f"User {user_id} not assigned to step {step_id}. "
+                                f"Step is assigned to: {assigned_to}"
+                            )
+                            return False
+            else:
+                # Direct step run ID
+                step_run = await self.workflow_execution.get_step_run_by_id(UUID(step_id))
+                if step_run and hasattr(step_run, 'context') and step_run.context:
+                    assigned_to = step_run.context.get('assigned_to', [])
+                    # Check if user is in the assigned list
+                    if assigned_to and str(user_id) not in assigned_to:
+                        logger.warning(
+                            f"User {user_id} not assigned to step {step_id}. "
+                            f"Step is assigned to: {assigned_to}"
+                        )
+                        return False
+
             # Check user permissions
             has_permission = await self.permission_service.check_permission(user_id, "approval.approve", account_id)
-            
-            # If user has basic approval permission, they can approve
+
+            # If user has basic approval permission and is assigned (or no assignment exists), they can approve
             if has_permission:
                 return True
-            
+
             # Get user roles for additional checks
             user_details = await self.user_service.get_user_by_id(user_id)
             if not user_details:
                 return False
-                
+
             user_roles = await self.user_service.get_user_roles(user_id, account_id)
             user_role_slugs = [role.slug for role in user_roles] if user_roles else []
-            
+
             # Check if user has any approver role
             approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
             if any(role in approver_roles for role in user_role_slugs):
                 return True
-            
+
             logger.warning(f"User {user_id} lacks permission to approve step {step_id}")
             return False
-            
+
         except Exception as e:
             logger.error(f"Error validating approval permission: {e}")
             return False
@@ -955,17 +991,81 @@ class ApprovalService:
     ) -> bool:
         """
         Validate if user has permission to reject a step.
-        
+
         Args:
             user_id: User attempting to reject
             step_id: Step to reject
             account_id: Account context
-            
+
         Returns:
             True if user can reject, False otherwise
         """
         # For now, same permissions as approve
         return await self._validate_user_can_approve(user_id, step_id, account_id)
+
+    async def _validate_user_can_hold(
+        self,
+        user_id: UUID,
+        workflow_run_id: UUID,
+        account_id: UUID
+    ) -> bool:
+        """
+        Validate if user has permission to hold (pause) a workflow.
+        User must be assigned to the current approval step.
+
+        Args:
+            user_id: User attempting to hold
+            workflow_run_id: Workflow to hold
+            account_id: Account context
+
+        Returns:
+            True if user can hold, False otherwise
+        """
+        try:
+            # Get current approval step for this user
+            step_run = await self.workflow_query._get_current_approval_step_internal(
+                workflow_run_id,
+                account_id,
+                user_id  # Check if user is assigned to current step
+            )
+
+            # User can hold if they are assigned to the current approval step
+            return step_run is not None
+        except Exception as e:
+            logger.error(f"Error validating hold permission: {e}")
+            return False
+
+    async def _validate_user_can_release(
+        self,
+        user_id: UUID,
+        workflow_run_id: UUID,
+        account_id: UUID
+    ) -> bool:
+        """
+        Validate if user has permission to release (resume) a workflow.
+        User must be assigned to the current approval step.
+
+        Args:
+            user_id: User attempting to release
+            workflow_run_id: Workflow to release
+            account_id: Account context
+
+        Returns:
+            True if user can release, False otherwise
+        """
+        try:
+            # Get current approval step for this user
+            step_run = await self.workflow_query._get_current_approval_step_internal(
+                workflow_run_id,
+                account_id,
+                user_id  # Check if user is assigned to current step
+            )
+
+            # User can release if they are assigned to the current approval step
+            return step_run is not None
+        except Exception as e:
+            logger.error(f"Error validating release permission: {e}")
+            return False
 
     # ========================================
     # Batch Operations for Performance
@@ -1488,16 +1588,19 @@ class ApprovalService:
                     errors=["PROPOSAL_NOT_FOUND"]
                 )
             
-            # Check user permissions
+            # Check user permissions - user must be assigned to current approval step
             account_id = proposal.account_id
-            has_permission = await self.permission_service.check_permission(
-                user_id, "approval.approve", account_id
+            can_hold = await self._validate_user_can_hold(
+                user_id, workflow_run_id, account_id
             )
-            
-            if not has_permission:
-                logger.warning(f"User {user_id} lacks permission to hold workflow")
+
+            if not can_hold:
+                logger.warning(
+                    f"User {user_id} not authorized to hold workflow {workflow_run_id} - "
+                    f"not assigned to current approval step"
+                )
                 return ServiceResult.error_result(
-                    message="User not authorized to hold workflow",
+                    message="User not authorized to hold workflow - must be assigned to current approval step",
                     errors=["UNAUTHORIZED"]
                 )
             
@@ -1585,16 +1688,19 @@ class ApprovalService:
                     errors=["NOT_ON_HOLD"]
                 )
             
-            # Check user permissions
+            # Check user permissions - user must be assigned to current approval step
             account_id = proposal.account_id
-            has_permission = await self.permission_service.check_permission(
-                user_id, "approval.approve", account_id
+            can_release = await self._validate_user_can_release(
+                user_id, workflow_run_id, account_id
             )
-            
-            if not has_permission:
-                logger.warning(f"User {user_id} lacks permission to release workflow")
+
+            if not can_release:
+                logger.warning(
+                    f"User {user_id} not authorized to release workflow {workflow_run_id} - "
+                    f"not assigned to current approval step"
+                )
                 return ServiceResult.error_result(
-                    message="User not authorized to release workflow",
+                    message="User not authorized to release workflow - must be assigned to current approval step",
                     errors=["UNAUTHORIZED"]
                 )
             

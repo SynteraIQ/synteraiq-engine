@@ -147,7 +147,8 @@ class WorkflowQueryService(BaseService):
     async def _get_current_approval_step_internal(
         self,
         workflow_run_id: UUID,
-        account_id: UUID
+        account_id: UUID,
+        user_id: Optional[UUID] = None
     ) -> Optional[StepRun]:
         """
         Internal method: Get the current step waiting for approval.
@@ -156,6 +157,7 @@ class WorkflowQueryService(BaseService):
         Args:
             workflow_run_id: Workflow run ID
             account_id: Account ID for security
+            user_id: Optional user ID to filter by assignment
 
         Returns:
             Current StepRun waiting for approval or None
@@ -170,10 +172,22 @@ class WorkflowQueryService(BaseService):
                 )
             ).order_by(
                 StepRun.created_at
-            ).limit(1)
+            )
 
             result = await self.session.execute(stmt)
-            return result.scalar_one_or_none()
+            step_runs = list(result.scalars().all())
+
+            # Filter by assigned user if provided
+            if user_id and step_runs:
+                for step_run in step_runs:
+                    assigned_to = step_run.context.get('assigned_to', []) if step_run.context else []
+                    # If no assignment specified or user is in assigned list, return this step
+                    if not assigned_to or str(user_id) in assigned_to:
+                        return step_run
+                return None  # No step assigned to this user
+
+            # Return first step if no user filter
+            return step_runs[0] if step_runs else None
             
         except Exception as e:
             logger.error(f"Failed to get current approval step: {e}", exc_info=True)
@@ -183,7 +197,8 @@ class WorkflowQueryService(BaseService):
     async def get_current_approval_step(
         self,
         workflow_run_id: UUID,
-        account_id: UUID
+        account_id: UUID,
+        user_id: Optional[UUID] = None
     ) -> ServiceResult[Optional[StepRun]]:
         """
         Router-facing method: Get the current step waiting for approval.
@@ -192,12 +207,13 @@ class WorkflowQueryService(BaseService):
         Args:
             workflow_run_id: Workflow run ID
             account_id: Account ID for security
+            user_id: Optional user ID to filter by assignment
 
         Returns:
             ServiceResult containing Current StepRun waiting for approval
         """
         try:
-            step_run = await self._get_current_approval_step_internal(workflow_run_id, account_id)
+            step_run = await self._get_current_approval_step_internal(workflow_run_id, account_id, user_id)
             return ServiceResult.success_result(
                 message="Found current approval step" if step_run else "No pending approval step",
                 data=step_run,
