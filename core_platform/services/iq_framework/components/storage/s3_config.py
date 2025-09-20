@@ -12,9 +12,9 @@ class S3Config:
     """S3 storage configuration."""
     
     # Required settings
-    bucket_name: str = "synteraiq-bucket"
-    account_id: str = "Admin"
-    region: str = "us-east-1"
+    bucket_name: str = "synteraiq"
+    account_id: str = "default"
+    region: str = "us-east-2"
     
     # AWS Credentials (optional - can use environment variables)
     aws_access_key_id: Optional[str] = None
@@ -26,10 +26,12 @@ class S3Config:
     endpoint_url: Optional[str] = None  # For S3-compatible services
     signature_version: str = "s3v4"
     
-    # Performance settings
-    multipart_threshold: int = 8 * 1024 * 1024  # 8MB
-    multipart_chunksize: int = 3 * 1024 * 1024  # 8MB
-    max_concurrency: int = 15
+    # Performance settings - Optimized for faster uploads
+    multipart_threshold: int = 5 * 1024 * 1024   # 5MB - Use multipart for files > 5MB
+    multipart_chunksize: int = 8 * 1024 * 1024  # 8MB - Larger chunks reduce overhead
+    max_concurrency: int = 20                    # More concurrent uploads
+    use_threads: bool = True                     # Enable threading for better performance
+    max_bandwidth: Optional[int] = None          # No bandwidth limit by default
     
     # Storage settings
     max_file_size: int = 100 * 1024 * 1024  # 100MB
@@ -58,6 +60,8 @@ class S3Config:
             f"{prefix}MULTIPART_THRESHOLD": "multipart_threshold",
             f"{prefix}MULTIPART_CHUNKSIZE": "multipart_chunksize",
             f"{prefix}MAX_CONCURRENCY": "max_concurrency",
+            f"{prefix}USE_THREADS": "use_threads",
+            f"{prefix}MAX_BANDWIDTH": "max_bandwidth",
             f"{prefix}MAX_FILE_SIZE": "max_file_size",
             f"{prefix}CREATE_BUCKET": "create_bucket_if_not_exists",
             f"{prefix}ENABLE_ENCRYPTION": "enable_server_side_encryption",
@@ -74,8 +78,10 @@ class S3Config:
                 # Type conversion for specific fields
                 if config_key in ["use_ssl", "create_bucket_if_not_exists", "enable_server_side_encryption"]:
                     config[config_key] = value.lower() in ("true", "1", "yes", "on")
-                elif config_key in ["multipart_threshold", "multipart_chunksize", "max_concurrency", "max_file_size"]:
-                    config[config_key] = int(value)
+                elif config_key in ["use_threads"]:
+                    config[config_key] = value.lower() in ("true", "1", "yes", "on")
+                elif config_key in ["multipart_threshold", "multipart_chunksize", "max_concurrency", "max_file_size", "max_bandwidth"]:
+                    config[config_key] = int(value) if value.isdigit() else None
                 else:
                     config[config_key] = value
         
@@ -96,6 +102,8 @@ class S3Config:
             "multipart_threshold": self.multipart_threshold,
             "multipart_chunksize": self.multipart_chunksize,
             "max_concurrency": self.max_concurrency,
+            "use_threads": self.use_threads,
+            "max_bandwidth": self.max_bandwidth,
             "max_file_size": self.max_file_size,
             "create_bucket_if_not_exists": self.create_bucket_if_not_exists,
             "enable_server_side_encryption": self.enable_server_side_encryption,
@@ -200,7 +208,7 @@ def get_default_s3_config(account_id: str = "default") -> S3Config:
     return S3Config(
         bucket_name="synteraiq",
         account_id=account_id,
-        region=os.environ.get("AWS_DEFAULT_REGION", "us-east-1"),
+        region=os.environ.get("AWS_DEFAULT_REGION", "us-east-2"),
         create_bucket_if_not_exists=False,
         enable_server_side_encryption=True
     )

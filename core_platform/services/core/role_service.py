@@ -13,7 +13,7 @@ from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 from datetime import datetime
 
-from sqlalchemy import select, and_, or_, delete
+from sqlalchemy import select, and_, or_, delete, func
 from sqlalchemy.orm import selectinload
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
@@ -542,10 +542,10 @@ class RoleService(BaseService):
     async def delete(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
         """
         Delete a role (soft delete) using clean architecture patterns.
-        
+
         Args:
             role_id: Role ID to delete
-            
+
         Returns:
             ServiceResult with deletion status
         """
@@ -556,51 +556,47 @@ class RoleService(BaseService):
                 'operation': 'delete_role'
             }
         )
-        
+
         try:
-            async with DatabaseContext(self.session or async_session, "delete_role") as ctx:
-                role_repo = RoleRepository(ctx.session)
-                role = await role_repo.get_by_id(role_id)
-                
-                if not role:
-                    raise ResourceNotFoundException(f"Role {role_id} not found")
-                
-                # Don't allow deleting system roles
-                if role.is_system:
-                    return ServiceResult.error_result(
-                        message="Cannot delete system roles",
-                        errors=["ROLE_IMMUTABLE"],
-                        metadata={"role_id": str(role_id)}
-                    )
-                
-                # Check if role is assigned to any users
-                user_role_repo = UserRoleRepository(ctx.session)
-                query = select(UserRole).where(
-                    UserRole.role_id == role_id,
-                    UserRole.deleted_at.is_(None)
-                )
-                result = await ctx.session.execute(query)
-                user_roles = result.scalars().all()
-                
-                if user_roles:
-                    return ServiceResult.error_result(
-                        message="Cannot delete role that is assigned to users",
-                        errors=["ROLE_IN_USE"],
-                        metadata={
-                            "role_id": str(role_id),
-                            "assigned_users_count": len(user_roles)
-                        }
-                    )
-                
-                # Soft delete
-                role.deleted_at = datetime.utcnow()
-                await ctx.session.commit()
-                
-                return ServiceResult.success_result(
-                    message="Role deleted successfully",
-                    data={"deleted": True},
+            # Use the session provided by the router
+            session = self.session
+            role_repo = RoleRepository(session)
+            role = await role_repo.get_by_id(role_id)
+
+            if not role:
+                raise ResourceNotFoundException(f"Role {role_id} not found")
+
+            # Don't allow deleting system roles
+            if role.is_system:
+                return ServiceResult.error_result(
+                    message="Cannot delete system roles",
+                    errors=["ROLE_IMMUTABLE"],
                     metadata={"role_id": str(role_id)}
                 )
+
+            # Check if role is assigned to any users using the helper method
+            user_counts = await self.get_role_user_counts([role_id], session)
+            assigned_users_count = user_counts.get(role_id, 0)
+
+            if assigned_users_count > 0:
+                return ServiceResult.error_result(
+                    message="Cannot delete role that is assigned to users",
+                    errors=["ROLE_IN_USE"],
+                    metadata={
+                        "role_id": str(role_id),
+                        "assigned_users_count": assigned_users_count
+                    }
+                )
+
+            # Soft delete
+            role.deleted_at = datetime.utcnow()
+            await session.commit()
+
+            return ServiceResult.success_result(
+                message="Role deleted successfully",
+                data={"deleted": True},
+                metadata={"role_id": str(role_id)}
+            )
                 
         except ResourceNotFoundException as e:
             return ServiceResult.error_result(
@@ -699,14 +695,72 @@ class RoleService(BaseService):
 
     # ========================================================================
 
+    # ==================== Helper Methods ====================
+
+    async def get_role_user_counts(self, role_ids: List[UUID], session=None) -> Dict[UUID, int]:
+        """
+        Get user counts for multiple roles efficiently in a single query.
+
+        Args:
+            role_ids: List of role IDs to count users for
+            session: Optional database session
+
+        Returns:
+            Dictionary mapping role_id to user count
+        """
+        try:
+            if not role_ids:
+                return {}
+
+            # Use provided session or self.session
+            db_session = session or self.session
+
+            # Count users per role efficiently
+            query = select(
+                UserRole.role_id,
+                func.count(UserRole.user_id).label('user_count')
+            ).where(
+                UserRole.role_id.in_(role_ids),
+                UserRole.deleted_at.is_(None)
+            ).group_by(UserRole.role_id)
+
+            result = await db_session.execute(query)
+
+            # Convert to dictionary
+            user_counts = {}
+            for row in result:
+                user_counts[row.role_id] = row.user_count
+
+            # Ensure all role_ids have a count (default to 0)
+            for role_id in role_ids:
+                if role_id not in user_counts:
+                    user_counts[role_id] = 0
+
+            return user_counts
+
+        except Exception as e:
+            logger.error(f"Error counting users for roles: {e}")
+            # Return empty counts on error
+            return {role_id: 0 for role_id in role_ids}
+
     # ==================== Original Role Management ====================
 
     async def list_roles(
         self,
         account_id: Optional[UUID] = None,
-        include_system: bool = True
+        include_system: bool = True,
+        include_user_counts: bool = True
     ) -> List[Role]:
-        """List all roles for an account"""
+        """List all roles for an account
+
+        Args:
+            account_id: Optional account ID for filtering
+            include_system: Whether to include system roles
+            include_user_counts: Whether to fetch and attach user counts to each role
+
+        Returns:
+            List of Role entities (optionally with user_count attribute)
+        """
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
                 query = select(Role).options(
@@ -726,7 +780,19 @@ class RoleService(BaseService):
 
                 query = query.where(Role.deleted_at.is_(None))
                 result = await ctx.session.execute(query)
-                return result.scalars().all()
+                roles = result.scalars().all()
+
+                # Optionally add user counts
+                if include_user_counts and roles:
+                    role_ids = [role.id for role in roles]
+                    user_counts = await self.get_role_user_counts(role_ids, ctx.session)
+
+                    # Attach user_count to each role entity
+                    for role in roles:
+                        # Add as a dynamic attribute (not persisted to DB)
+                        role.user_count = user_counts.get(role.id, 0)
+
+                return roles
 
         except Exception as e:
             logger.error(f"Error listing roles: {e}")
@@ -1141,4 +1207,215 @@ class RoleService(BaseService):
             raise
         except Exception as e:
             logger.error(f"Error removing permission from role: {e}")
+            raise
+
+    async def create_or_update_role_with_populated_permissions(
+        self,
+        account_id: UUID,
+        role_name: str,
+        permissions: List[Any],  # Can be PermissionDefinition objects or permission keys
+        description: Optional[str] = None,
+        created_by: Optional[UUID] = None
+    ) -> Role:
+        """
+        Create or update a role with specific permissions populated from the registry.
+
+        Args:
+            account_id: The account ID to create/update the role for
+            role_name: Name of the role (e.g., "Admin", "Member")
+            permissions: List of PermissionDefinition objects or permission keys to assign
+            description: Optional role description
+            created_by: The user ID creating/updating the role
+
+        Returns:
+            The role with specified permissions assigned
+        """
+        logger.info(f"Creating/updating {role_name} role for account {account_id} with {len(permissions)} permissions")
+
+        try:
+            async with DatabaseContext(async_session, f"create_or_update_{role_name}_role") as ctx:
+                # Generate slug from role name
+                slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
+
+                # Get or create role with existing permissions
+                result = await ctx.session.execute(
+                    select(Role)
+                    .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
+                    .where(
+                        and_(
+                            Role.name == role_name,
+                            Role.account_id == account_id
+                        )
+                    )
+                )
+                role = result.scalar_one_or_none()
+
+                if not role:
+                    # Create new role
+                    role = Role(
+                        name=role_name,
+                        slug=slug,
+                        account_id=account_id,
+                        description=description or f"{role_name} role for the account",
+                        is_system=False,
+                        created_by=created_by
+                    )
+                    ctx.session.add(role)
+                    await ctx.session.flush()
+                    logger.info(f"Created new {role_name} role with ID: {role.id}")
+                    existing_permission_keys = set()  # New role has no permissions
+                else:
+                    # Update description if provided
+                    if description:
+                        role.description = description
+
+                    # Get existing permission keys on this role (already loaded via selectinload)
+                    existing_permission_keys = {
+                        rp.permission.key
+                        for rp in (role.role_permissions or [])
+                        if rp.permission
+                    }
+                logger.info(f"{role_name} role has {len(existing_permission_keys)} existing permissions")
+
+                # Convert permissions to keys if they are PermissionDefinition objects
+                permission_keys_to_add = []
+                for perm in permissions:
+                    if hasattr(perm, 'key'):
+                        # It's a PermissionDefinition object
+                        permission_keys_to_add.append((perm.key, perm.description))
+                    else:
+                        # It's already a permission key string
+                        permission_keys_to_add.append((perm, f"Permission: {perm}"))
+
+                # Filter out permissions that already exist on the role
+                new_permissions = [
+                    perm for perm in permission_keys_to_add
+                    if perm[0] not in existing_permission_keys
+                ]
+
+                logger.info(f"Found {len(new_permissions)} new permissions to add to {role_name} role")
+
+                # Create and assign only the new permissions
+                for perm_key, perm_desc in new_permissions:
+                    # Check if permission exists in database
+                    perm_result = await ctx.session.execute(
+                        select(Permission).where(
+                            and_(
+                                Permission.key == perm_key,
+                                Permission.account_id == account_id
+                            )
+                        )
+                    )
+                    permission = perm_result.scalar_one_or_none()
+
+                    if not permission:
+                        # Create permission in database
+                        permission = Permission(
+                            key=perm_key,
+                            description=perm_desc,
+                            account_id=account_id,
+                            created_by=created_by
+                        )
+
+                        ctx.session.add(permission)
+                        await ctx.session.flush()
+
+                    # Assign to role (we know it's not already assigned because we filtered)
+                    role_permission = RolePermission(
+                        role_id=role.id,
+                        permission_id=permission.id,
+                        created_by=created_by
+                    )
+                    ctx.session.add(role_permission)
+
+                await ctx.commit()
+
+                logger.info(f"{role_name} role setup complete - total permissions: {len(existing_permission_keys) + len(new_permissions)}")
+                return role
+
+        except Exception as e:
+            logger.error(f"Error creating/updating {role_name} role: {e}", exc_info=True)
+            raise
+
+    async def create_or_update_account_admin_role(
+        self,
+        account_id: UUID,
+        created_by: Optional[UUID] = None
+    ) -> Role:
+        """
+        Create or update the Admin role for an account with all platform and system permissions.
+
+        Args:
+            account_id: The account ID to create/update Admin role for
+            created_by: The user ID creating/updating the role
+
+        Returns:
+            The Admin role with all permissions assigned
+        """
+        logger.info(f"Creating/updating Admin role for account {account_id}")
+
+        try:
+            # Get all permissions from registry
+            from core_platform.services.core.permission_registry import registry
+            all_registry_permissions = registry.list_all()
+
+            # Use the new generic method to create/update Admin role with all permissions
+            return await self.create_or_update_role_with_populated_permissions(
+                account_id=account_id,
+                role_name="Admin",
+                permissions=all_registry_permissions,
+                description="Full administrative access to the account",
+                created_by=created_by
+            )
+
+        except Exception as e:
+            logger.error(f"Error creating/updating Admin role: {e}", exc_info=True)
+            raise
+
+    async def create_or_update_account_member_role(
+        self,
+        account_id: UUID,
+        created_by: Optional[UUID] = None
+    ) -> Role:
+        """
+        Create or update the Member role for an account with limited permissions.
+        Member role only gets specific registry query permissions.
+
+        Args:
+            account_id: The account ID to create/update Member role for
+            created_by: The user ID creating/updating the role
+
+        Returns:
+            The Member role with limited permissions assigned
+        """
+        logger.info(f"Creating/updating Member role for account {account_id}")
+
+        try:
+            # Get limited permissions from registry
+            from core_platform.services.core.permission_registry import registry, PermissionLevel
+
+            # Member role gets specific categories and levels
+            member_permissions = []
+
+            # Add permissions by category (user, workspace, dashboard are common read categories)
+            for category in ['user', 'workspace', 'dashboard', 'profile']:
+                member_permissions.extend(registry.list_by_category(category))
+
+            # Add DOMAIN level permissions (domain-specific permissions for standard members)
+            member_permissions.extend(registry.list_by_level(PermissionLevel.DOMAIN))
+
+            # Remove duplicates (some permissions might be in both category and level)
+            unique_permissions = list({perm.key: perm for perm in member_permissions}.values())
+
+            # Use the new generic method to create/update Member role with limited permissions
+            return await self.create_or_update_role_with_populated_permissions(
+                account_id=account_id,
+                role_name="Member",
+                permissions=unique_permissions,
+                description="Standard member access to the account",
+                created_by=created_by
+            )
+
+        except Exception as e:
+            logger.error(f"Error creating/updating Member role: {e}", exc_info=True)
             raise

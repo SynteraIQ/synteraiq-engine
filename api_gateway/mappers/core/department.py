@@ -78,12 +78,12 @@ class DepartmentMapper:
                 "updated_at": DepartmentMapper._format_datetime(department.updated_at if hasattr(department, 'updated_at') else None),
                 "created_by": str(department.created_by) if hasattr(department, 'created_by') and department.created_by else None,
                 "updated_by": str(department.updated_by) if hasattr(department, 'updated_by') and department.updated_by else None,
-                # Computed fields from entity properties (avoid lazy loading)
-                "full_path": department.full_path if hasattr(department, 'full_path') else None,
-                "level": department.level if hasattr(department, 'level') else 0,
-                "parent_name": None,  # Computed in service layer to avoid lazy loading
-                "manager_name": None,  # Computed in service layer to avoid lazy loading
-                "children_count": 0   # Computed in service layer to avoid lazy loading
+                # Computed fields - safely access relationships
+                "full_path": DepartmentMapper._get_full_path(department),
+                "level": DepartmentMapper._get_level(department),
+                "parent_name": DepartmentMapper._get_parent_name(department),
+                "manager_name": DepartmentMapper._get_manager_name(department),
+                "children_count": DepartmentMapper._get_children_count(department)
             }
 
     @staticmethod
@@ -130,3 +130,84 @@ class DepartmentMapper:
         if isinstance(dt, datetime):
             return dt.isoformat()
         return str(dt)
+
+    @staticmethod
+    def _get_full_path(department: Any) -> Optional[str]:
+        """Safely get department full path"""
+        try:
+            # Check if parent relationship is loaded
+            if hasattr(department, '__dict__') and 'parent' in department.__dict__:
+                # Parent is loaded, safe to access full_path
+                return department.full_path if hasattr(department, 'full_path') else department.name
+            else:
+                # Parent not loaded, just return name
+                return department.name if hasattr(department, 'name') else None
+        except Exception:
+            # Any error, just return name
+            return department.name if hasattr(department, 'name') else None
+
+    @staticmethod
+    def _get_level(department: Any) -> int:
+        """Safely get department level"""
+        try:
+            # Check if parent relationship is loaded
+            if hasattr(department, '__dict__') and 'parent' in department.__dict__:
+                # Parent is loaded, safe to access level
+                return department.level if hasattr(department, 'level') else 0
+            else:
+                # Parent not loaded, check if it's a root department
+                return 0 if not (hasattr(department, 'parent_id') and department.parent_id) else 1
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _get_parent_name(department: Any) -> Optional[str]:
+        """Safely get parent department name"""
+        try:
+            # Check if parent relationship is loaded
+            if hasattr(department, '__dict__') and 'parent' in department.__dict__:
+                # Parent is loaded, safe to access
+                return department.parent.name if department.parent else None
+            else:
+                # Parent not loaded
+                return None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _get_manager_name(department: Any) -> Optional[str]:
+        """Safely get manager name"""
+        try:
+            # Check if manager relationship is loaded
+            if hasattr(department, '__dict__') and 'manager' in department.__dict__:
+                # Manager is loaded, safe to access
+                if department.manager:
+                    # Try to get full name or email
+                    if hasattr(department.manager, 'full_name') and department.manager.full_name:
+                        return department.manager.full_name
+                    elif hasattr(department.manager, 'first_name') and hasattr(department.manager, 'last_name'):
+                        first = department.manager.first_name or ''
+                        last = department.manager.last_name or ''
+                        return f"{first} {last}".strip() if (first or last) else None
+                    elif hasattr(department.manager, 'email'):
+                        return department.manager.email
+                return None
+            else:
+                # Manager not loaded
+                return None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _get_children_count(department: Any) -> int:
+        """Safely get children count"""
+        try:
+            # Check if children relationship is loaded
+            if hasattr(department, '__dict__') and 'children' in department.__dict__:
+                # Children is loaded, safe to access
+                return len(department.children) if department.children else 0
+            else:
+                # Children not loaded
+                return 0
+        except Exception:
+            return 0

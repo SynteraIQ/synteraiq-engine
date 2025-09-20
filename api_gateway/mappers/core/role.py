@@ -34,7 +34,7 @@ class RoleMapper:
             unique_permissions = set(rp.permission.key for rp in role.role_permissions if rp.permission)
             permission_keys = sorted(list(unique_permissions))
 
-        return {
+        response = {
             "id": str(role.id),
             "name": role.name,
             "description": role.description,
@@ -47,6 +47,12 @@ class RoleMapper:
             "created_by": str(role.created_by) if role.created_by else None,
             "updated_by": str(role.updated_by) if role.updated_by else None
         }
+
+        # Include user_count if it's attached to the role entity
+        if hasattr(role, 'user_count'):
+            response["user_count"] = role.user_count
+
+        return response
     
     @staticmethod
     def to_dict(role: Role) -> Dict[str, Any]:
