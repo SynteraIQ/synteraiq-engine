@@ -39,16 +39,37 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 # ============================================================================
 # Helper Functions for Consistent Data Transformation
 # ============================================================================
-def transform_workspace_entity_to_response(workspace: Any) -> Dict[str, Any]:
-    """Transform workspace entity to response with consistent enrichment."""
-    # Use new Pydantic model method and convert to dict for API response
-    response_model = WorkspaceMapper.to_response(workspace)
-    return response_model.model_dump()
+def transform_workspace_entity_to_response(workspace: Any, enhanced: bool = False) -> Dict[str, Any]:
+    """
+    Transform workspace entity to response with consistent enrichment.
+
+    Args:
+        workspace: Workspace entity to transform
+        enhanced: If True, use the enhanced list item response with display values
+
+    Returns:
+        Dictionary with workspace data
+    """
+    if enhanced:
+        # Use enhanced mapper with display values for list views
+        # Extract member count if available (service may have enriched it)
+        member_count = getattr(workspace, 'member_count', 0)
+        active_projects = getattr(workspace, 'active_projects', 0)
+
+        return WorkspaceMapper.to_list_item_response(
+            workspace=workspace,
+            member_count=member_count,
+            active_projects=active_projects
+        )
+    else:
+        # Use standard response for detail views
+        response_model = WorkspaceMapper.to_response(workspace)
+        return response_model.model_dump()
 
 
-def transform_workspace_entities_to_response(workspaces: List[Any]) -> List[Dict[str, Any]]:
+def transform_workspace_entities_to_response(workspaces: List[Any], enhanced: bool = False) -> List[Dict[str, Any]]:
     """Transform multiple workspace entities to response list."""
-    return [transform_workspace_entity_to_response(workspace) for workspace in workspaces]
+    return [transform_workspace_entity_to_response(workspace, enhanced=enhanced) for workspace in workspaces]
 
 
 def transform_workspace_detail_to_response(workspace_data: Any) -> Dict[str, Any]:
@@ -149,10 +170,10 @@ async def list_workspaces(
             status_code=500
         )
 
-    # Transform items using mapper
+    # Transform items using enhanced mapper with display values
     items = []
     for workspace_data in service_result.data["items"]:
-        items.append(transform_workspace_entity_to_response(workspace_data))
+        items.append(transform_workspace_entity_to_response(workspace_data, enhanced=True))
 
     # Calculate pagination metadata
     total = service_result.data["total"]
