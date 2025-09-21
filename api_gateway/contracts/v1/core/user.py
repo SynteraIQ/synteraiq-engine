@@ -26,11 +26,9 @@ class UserCreateRequest(BaseModel):
     last_name: str = Field(..., min_length=1, max_length=100, description="User's last name")
     password: str = Field(..., min_length=8, max_length=128, description="User's password")
 
-    # Role and organizational assignment
-    role_id: Optional[UUID] = Field(None, description="Role ID to assign to the user")
-    department_id: Optional[UUID] = Field(None, description="Department ID to assign the user to")
-
-    # Workspace memberships (handled through workspace_memberships table)
+    # Organizational assignments (all many-to-many relationships)
+    role_ids: Optional[List[UUID]] = Field(None, description="List of role IDs to assign to the user")
+    department_ids: Optional[List[UUID]] = Field(None, description="List of department IDs to assign to the user")
     workspace_ids: Optional[List[UUID]] = Field(None, description="List of workspace IDs to add the user to")
 
     # Additional optional fields
@@ -70,9 +68,10 @@ class UserUpdateRequest(BaseModel):
     last_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's last name")
     is_active: Optional[bool] = Field(None, description="Whether user is active")
 
-    # Role and organizational assignment updates
-    role_id: Optional[UUID] = Field(None, description="Update role ID assignment")
-    department_id: Optional[UUID] = Field(None, description="Update department ID assignment")
+    # Organizational assignment updates (all many-to-many relationships)
+    role_ids: Optional[List[UUID]] = Field(None, description="List of role IDs to update for the user")
+    department_ids: Optional[List[UUID]] = Field(None, description="List of department IDs to update for the user")
+    workspace_ids: Optional[List[UUID]] = Field(None, description="List of workspace IDs to update for the user")
 
     # Additional fields
     phone: Optional[str] = Field(None, max_length=20, description="User's phone number")

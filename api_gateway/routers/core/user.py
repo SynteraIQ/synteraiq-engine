@@ -247,10 +247,10 @@ async def create_user(
     user_data["account_id"] = current_user.account_id
     user_data["created_by"] = current_user.id
     
-    # Extract workspace_ids for special handling
+    # Extract lists for special handling (all many-to-many relationships)
     workspace_ids = user_data.pop("workspace_ids", None)
-    role_id = user_data.pop("role_id", None)
-    department_id = user_data.pop("department_id", None)
+    role_ids = user_data.pop("role_ids", None)
+    department_ids = user_data.pop("department_ids", None)
 
     # Execute service - use create_user directly with session
     # The create_user method handles workspace memberships internally
@@ -272,8 +272,10 @@ async def create_user(
         language=user_data.get("language")
     )
 
-    # TODO: Handle department assignment if department_id is provided
-    # This would need a separate service call to assign user to department
+    # TODO: Handle role and department assignments if role_ids or department_ids are provided
+    # These would need separate service calls to handle many-to-many relationships:
+    # - UserRole table for role assignments
+    # - UserDepartment table for department assignments
 
     return handler.success_response(
         data=transform_user_entity_to_response(user),
