@@ -25,6 +25,7 @@ from api_gateway.contracts.v1.core.workspace import (
     WorkspaceSettingsInfoResponse
 )
 from core_platform.services.core.workspace_service import WorkspaceService
+from core_platform.services.core.account_service import AccountService
 from core_platform.exceptions.business import (
     ValidationException,
     DuplicateResourceException
@@ -933,3 +934,125 @@ async def get_workspace_settings_info(
     )
 
     return response
+
+
+
+# ============================================================================
+# Get Workspace Metadata
+# ============================================================================
+@router.get("/metadata")
+async def get_workspace_metadata(
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get workspace metadata including configuration options, available IQ modules, and workspace types."""
+
+    handler = ServiceHandler(session, current_user)
+
+    # Get current workspace details
+    workspace = await handler.execute_service(
+        service_class=WorkspaceService,
+        method_name="get_workspace",
+        workspace_id=current_user.workspace_id
+    )
+
+    if not workspace:
+        handler.not_found("Workspace", current_user.workspace_id)
+
+    # Get account for regional settings
+    account = await handler.execute_service(
+        service_class=AccountService,
+        method_name="get_account",
+        account_id=current_user.account_id
+    )
+
+    # Build comprehensive metadata
+    metadata = {
+        "workspace": {
+            "id": str(workspace.id),
+            "name": workspace.name,
+            "slug": workspace.slug,
+            "type": workspace.type,
+            "status": workspace.status,
+            "is_default": workspace.is_default,
+            "max_users": workspace.max_users
+        },
+        "account_context": {
+            "account_id": str(current_user.account_id),
+            "account_name": account.name if account else None,
+            "country": account.country if account else None,
+            "currency": account.currency if account else None,
+            "timezone": account.timezone if account else None,
+            "language": account.language if account else None
+        },
+        "available_features": {
+            "iq_modules": [
+                {
+                    "id": "knowledge",
+                    "name": "KnowledgeIQ",
+                    "description": "Transform organizational documents into searchable knowledge",
+                    "category": "Foundation",
+                    "status": "available",
+                    "features": [
+                        "Document ingestion and processing",
+                        "AI-powered semantic search",
+                        "Knowledge graph visualization",
+                        "SME review workflows",
+                        "Auto-categorization and tagging",
+                        "Multi-format support"
+                    ]
+                },
+                {
+                    "id": "capex",
+                    "name": "CapExIQ",
+                    "description": "Streamline capital expenditure planning and approvals",
+                    "category": "Finance",
+                    "status": "available",
+                    "features": [
+                        "Multi-level approval workflows",
+                        "Budget tracking and forecasting",
+                        "ROI analysis and reporting",
+                        "Project milestone tracking",
+                        "Vendor management",
+                        "Compliance and audit trails"
+                    ]
+                },
+                {
+                    "id": "field",
+                    "name": "FieldIQ",
+                    "description": "Optimize field operations with real-time data",
+                    "category": "Operations",
+                    "status": "available",
+                    "features": [
+                        "Mobile data collection",
+                        "Offline mode support",
+                        "GPS tracking and geofencing",
+                        "Smart task assignment",
+                        "Real-time status updates",
+                        "Equipment and asset tracking"
+                    ]
+                }
+            ],
+            "workspace_types": ["default", "project", "department", "regional"],
+            "workspace_statuses": ["active", "archived", "suspended"]
+        },
+        "enabled_modules": workspace.settings.get("iq_modules", []) if workspace.settings else [],
+        "settings": workspace.settings if workspace.settings else {},
+        "limits": {
+            "max_users": workspace.max_users,
+            "max_projects": 10000,
+            "max_storage_gb": 100,
+            "max_attachments_per_item": 10,
+            "max_attachment_size_mb": 100
+        },
+        "statistics": {
+            "workspace_users": 0,  # Can be populated from service
+            "active_projects": 0,  # Can be populated from service
+            "enabled_modules": len(workspace.settings.get("iq_modules", [])) if workspace.settings else 0
+        }
+    }
+
+    return handler.success_response(
+        data=metadata,
+        message="Workspace metadata retrieved successfully"
+    )
