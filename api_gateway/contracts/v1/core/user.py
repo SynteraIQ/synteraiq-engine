@@ -28,8 +28,10 @@ class UserCreateRequest(BaseModel):
 
     # Role and organizational assignment
     role_id: Optional[UUID] = Field(None, description="Role ID to assign to the user")
-    workspace_id: Optional[UUID] = Field(None, description="Workspace ID to assign the user to")
     department_id: Optional[UUID] = Field(None, description="Department ID to assign the user to")
+
+    # Workspace memberships (handled through workspace_memberships table)
+    workspace_ids: Optional[List[UUID]] = Field(None, description="List of workspace IDs to add the user to")
 
     # Additional optional fields
     phone: Optional[str] = Field(None, max_length=20, description="User's phone number")
@@ -70,7 +72,6 @@ class UserUpdateRequest(BaseModel):
 
     # Role and organizational assignment updates
     role_id: Optional[UUID] = Field(None, description="Update role ID assignment")
-    workspace_id: Optional[UUID] = Field(None, description="Update workspace ID assignment")
     department_id: Optional[UUID] = Field(None, description="Update department ID assignment")
 
     # Additional fields

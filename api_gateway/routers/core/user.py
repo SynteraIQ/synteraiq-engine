@@ -247,15 +247,36 @@ async def create_user(
     user_data["account_id"] = current_user.account_id
     user_data["created_by"] = current_user.id
     
-    # Execute service (session already manages transaction)
-    result = await handler.execute_service(
+    # Extract workspace_ids for special handling
+    workspace_ids = user_data.pop("workspace_ids", None)
+    role_id = user_data.pop("role_id", None)
+    department_id = user_data.pop("department_id", None)
+
+    # Execute service - use create_user directly with session
+    # The create_user method handles workspace memberships internally
+    user, temp_password = await handler.execute_service(
         service_class=UserService,
-        method_name="create_user_simple",
-        **user_data
+        method_name="create_user",
+        session=session,  # Pass the session
+        email=user_data.get("email"),
+        first_name=user_data.get("first_name"),
+        last_name=user_data.get("last_name"),
+        password=user_data.get("password"),
+        account_id=current_user.account_id,
+        workspace_ids=workspace_ids,
+        role_slug=None,  # TODO: Convert role_id to role_slug if needed
+        send_welcome_email=False,
+        current_user_id=current_user.id,
+        phone=user_data.get("phone"),
+        timezone=user_data.get("timezone"),
+        language=user_data.get("language")
     )
-    
+
+    # TODO: Handle department assignment if department_id is provided
+    # This would need a separate service call to assign user to department
+
     return handler.success_response(
-        data=transform_user_entity_to_response(result),
+        data=transform_user_entity_to_response(user),
         message="User created successfully"
     )
 
