@@ -766,11 +766,30 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"Error setting up workspace domain: {e}", exc_info=True)
             await self.session.rollback()
-            return ServiceResult(
-                success=False,
-                message=f"Failed to setup workspace: {str(e)}",
-                errors=["SETUP_ERROR"]
-            )
+
+            # Provide more specific error messages
+            error_message = str(e)
+            if "duplicate key" in error_message.lower():
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Workspace setup already completed for this domain",
+                    errors=["DOMAIN_ALREADY_SETUP"]
+                )
+            elif "workflow" in error_message.lower() and "template" in error_message.lower():
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Workflow templates already exist for this workspace",
+                    errors=["TEMPLATES_ALREADY_EXIST"]
+                )
+            else:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message=f"Failed to setup workspace: {str(e)}",
+                    errors=["SETUP_ERROR"]
+                )
 
     # ========================================================================
     # Workspace Membership Operations

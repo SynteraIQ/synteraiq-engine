@@ -264,18 +264,14 @@ async def create_user(
         password=user_data.get("password"),
         account_id=current_user.account_id,
         workspace_ids=workspace_ids,
-        role_slug=None,  # TODO: Convert role_id to role_slug if needed
+        role_ids=role_ids,  # Pass multiple role IDs
+        department_ids=department_ids,  # Pass multiple department IDs
         send_welcome_email=False,
         current_user_id=current_user.id,
         phone=user_data.get("phone"),
         timezone=user_data.get("timezone"),
         language=user_data.get("language")
     )
-
-    # TODO: Handle role and department assignments if role_ids or department_ids are provided
-    # These would need separate service calls to handle many-to-many relationships:
-    # - UserRole table for role assignments
-    # - UserDepartment table for department assignments
 
     return handler.success_response(
         data=transform_user_entity_to_response(user),

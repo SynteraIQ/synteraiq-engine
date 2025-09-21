@@ -23,6 +23,7 @@ from .core.workspace import WorkspaceRepository
 # Membership repositories
 from .core.account_membership import AccountMembershipRepository
 from .core.workspace_membership import WorkspaceMembershipRepository
+from .core.department_membership import DepartmentMembershipRepository
 
 # RBAC repositories
 from .core.permission import PermissionRepository

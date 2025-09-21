@@ -28,6 +28,12 @@ from core_platform.exceptions import (
     UnauthorizedException,
     DatabaseException
 )
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata,
+    get_error_message,
+    determine_severity
+)
 from core_platform.utils.database import DatabaseContext, TransactionManager, with_retry
 from core_platform.utils.logging import get_logger, LogContext, log_timing
 from core_platform.utils.transaction import transactional, TransactionMode
@@ -117,6 +123,15 @@ class MembershipService(BaseService):
             # Validate role
             valid_roles = ["owner", "admin", "member", "viewer"]
             if role not in valid_roles:
+                error_metadata = get_error_metadata(
+                    ErrorCode.VALIDATION_ERROR,
+                    context={'role': role, 'valid_roles': valid_roles},
+                    details=f"Invalid role: {role}. Must be one of {valid_roles}"
+                )
+                logger.warning(
+                    f"Invalid membership role provided",
+                    extra=error_metadata
+                )
                 raise ValidationException(f"Invalid role: {role}. Must be one of {valid_roles}")
 
             async with TransactionManager(self.session).transaction("add_account_member"):
@@ -124,12 +139,28 @@ class MembershipService(BaseService):
                 account_repo = AccountRepository(self.session)
                 account = await account_repo.get_by_id(account_id)
                 if not account:
+                    error_metadata = get_error_metadata(
+                        ErrorCode.NOT_FOUND,
+                        context={'resource_type': 'account', 'account_id': str(account_id)}
+                    )
+                    logger.warning(
+                        f"Account not found for membership",
+                        extra=error_metadata
+                    )
                     raise ResourceNotFoundException(f"Account {account_id} not found")
 
                 # Verify user exists
                 user_repo = UserRepository(self.session)
                 user = await user_repo.get_by_id(user_id)
                 if not user:
+                    error_metadata = get_error_metadata(
+                        ErrorCode.USER_NOT_FOUND,
+                        context={'user_id': str(user_id)}
+                    )
+                    logger.warning(
+                        f"User not found for membership",
+                        extra=error_metadata
+                    )
                     raise ResourceNotFoundException(f"User {user_id} not found")
 
                 # Check if user already has an account (users can only belong to one account)
@@ -137,6 +168,19 @@ class MembershipService(BaseService):
                 existing_memberships = await account_membership_repo.list_accounts_for_user(user_id)
                 for membership in existing_memberships:
                     if membership.account_id != account_id:
+                        error_metadata = get_error_metadata(
+                            ErrorCode.USER_ALREADY_MEMBER,
+                            context={
+                                'user_id': str(user_id),
+                                'existing_account_id': str(membership.account_id),
+                                'requested_account_id': str(account_id)
+                            },
+                            details=f"User already belongs to account {membership.account_id}"
+                        )
+                        logger.warning(
+                            f"User already has account membership",
+                            extra=error_metadata
+                        )
                         raise ValidationException(
                             f"User {user_id} already belongs to another account"
                         )

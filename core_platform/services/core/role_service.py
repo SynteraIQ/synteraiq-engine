@@ -30,6 +30,12 @@ from core_platform.exceptions import (
     DuplicateResourceException,
     ValidationException
 )
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata,
+    get_error_message,
+    determine_severity
+)
 
 logger = get_logger(__name__)
 
@@ -100,27 +106,58 @@ class RoleService(BaseService):
             )
 
         except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
+            error_metadata = get_error_metadata(
+                ErrorCode.VALIDATION_ERROR,
+                context={'role_name': data.get('name')},
+                details=str(e)
+            )
+            logger.warning(
+                f"Validation error creating role",
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Invalid input data",
-                errors=[str(e)],
-                metadata={"validation_error": True}
+                message=get_error_message(ErrorCode.VALIDATION_ERROR),
+                errors=[ErrorCode.VALIDATION_ERROR.value],
+                metadata=error_metadata
             )
 
         except DuplicateResourceException as e:
-            logger.warning(f"Duplicate resource error: {e}")
+            error_metadata = get_error_metadata(
+                ErrorCode.ROLE_ALREADY_EXISTS,
+                context={
+                    'role_name': data.get('name'),
+                    'account_id': str(data.get('account_id'))
+                },
+                details=str(e)
+            )
+            logger.warning(
+                f"Duplicate role error",
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message=str(e),
-                errors=["DUPLICATE_ROLE"],
-                metadata={"duplicate_error": True}
+                message=get_error_message(ErrorCode.ROLE_ALREADY_EXISTS),
+                errors=[ErrorCode.ROLE_ALREADY_EXISTS.value],
+                metadata=error_metadata
             )
 
         except Exception as e:
-            logger.error(f"Unexpected error creating role: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'create_role',
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                f"Unexpected error creating role",
+                exc_info=True,
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to create role",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     async def get_by_id(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
@@ -145,10 +182,14 @@ class RoleService(BaseService):
             role = await self.get_role(role_id)
 
             if not role:
+                error_metadata = get_error_metadata(
+                    ErrorCode.ROLE_NOT_FOUND,
+                    context={'role_id': str(role_id)}
+                )
                 return ServiceResult.error_result(
-                    message="Role not found",
-                    errors=["ROLE_NOT_FOUND"],
-                    metadata={"role_id": str(role_id)}
+                    message=get_error_message(ErrorCode.ROLE_NOT_FOUND),
+                    errors=[ErrorCode.ROLE_NOT_FOUND.value],
+                    metadata=error_metadata
                 )
 
             role_data = {
@@ -170,11 +211,24 @@ class RoleService(BaseService):
             )
 
         except Exception as e:
-            logger.error(f"Error retrieving role {role_id}: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'get_role_by_id',
+                    'role_id': str(role_id),
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                f"Error retrieving role",
+                exc_info=True,
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to retrieve role",
-                errors=["SYSTEM_ERROR"],
-                metadata={"role_id": str(role_id), "error_type": type(e).__name__}
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     async def list(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
@@ -463,10 +517,18 @@ class RoleService(BaseService):
 
             # Don't allow updating system roles
             if role.is_system:
+                error_metadata = get_error_metadata(
+                    ErrorCode.SYSTEM_ROLE_IMMUTABLE,
+                    context={'role_id': str(role_id), 'role_name': role.name}
+                )
+                logger.warning(
+                    f"Attempt to modify system role",
+                    extra=error_metadata
+                )
                 return ServiceResult.error_result(
-                    message="Cannot modify system roles",
-                    errors=["ROLE_IMMUTABLE"],
-                    metadata={"role_id": str(role_id)}
+                    message=get_error_message(ErrorCode.SYSTEM_ROLE_IMMUTABLE),
+                    errors=[ErrorCode.SYSTEM_ROLE_IMMUTABLE.value],
+                    metadata=error_metadata
                 )
 
             # Update allowed fields
@@ -568,10 +630,18 @@ class RoleService(BaseService):
 
             # Don't allow deleting system roles
             if role.is_system:
+                error_metadata = get_error_metadata(
+                    ErrorCode.SYSTEM_ROLE_IMMUTABLE,
+                    context={'role_id': str(role_id), 'role_name': role.name}
+                )
+                logger.warning(
+                    f"Attempt to delete system role",
+                    extra=error_metadata
+                )
                 return ServiceResult.error_result(
-                    message="Cannot delete system roles",
-                    errors=["ROLE_IMMUTABLE"],
-                    metadata={"role_id": str(role_id)}
+                    message=get_error_message(ErrorCode.SYSTEM_ROLE_IMMUTABLE),
+                    errors=[ErrorCode.SYSTEM_ROLE_IMMUTABLE.value],
+                    metadata=error_metadata
                 )
 
             # Check if role is assigned to any users using the helper method

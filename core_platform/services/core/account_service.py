@@ -30,6 +30,10 @@ from core_platform.exceptions.business import (
     ResourceNotFoundException,
     DatabaseException
 )
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata
+)
 
 from core_platform.utils.logging import get_logger
 from core_platform.services.base_service import BaseService
@@ -102,7 +106,14 @@ class AccountService(BaseService):
                         
                         return has_admin
                     else:
-                        logger.warning(f"Failed to get role users: {result.error}")
+                        logger.warning(
+                            "Failed to get role users",
+                            extra={
+                                'account_id': str(account_id),
+                                'role_id': str(admin_role.id) if admin_role else None,
+                                'error': result.errors if result and hasattr(result, 'errors') else 'Unknown error'
+                            }
+                        )
                         return False
                         
                 finally:
@@ -112,7 +123,20 @@ class AccountService(BaseService):
             return False
             
         except Exception as e:
-            logger.error(f"Error checking for existing account admin: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'check_existing_account_admin',
+                    'account_id': str(account_id),
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                "Error checking for existing account admin",
+                exc_info=True,
+                extra=error_metadata
+            )
             # In case of error, assume no admin exists (safer to assign than not)
             return False
 
@@ -188,7 +212,14 @@ class AccountService(BaseService):
             similar_accounts = []
             
             if existing_account:
-                logger.info(f"Account already exists with slug: {base_slug}")
+                logger.info(
+                    "Account already exists",
+                    extra={
+                        'slug': base_slug,
+                        'account_id': str(existing_account.id),
+                        'status': existing_account.status
+                    }
+                )
                 account = existing_account
             else:
                 # Also check for numbered variations (e.g., company-1, company-2)

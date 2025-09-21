@@ -131,10 +131,18 @@ class Department(BaseEntity, StandardEntityMixin, AuditMixin):
         remote_side="Department.id",
         backref="children"
     )
-    
+
     manager = relationship(
         "User",
         foreign_keys=[manager_id]
+    )
+
+    # Many-to-many relationship with users through DepartmentMembership
+    memberships = relationship(
+        "DepartmentMembership",
+        back_populates="department",
+        cascade="all, delete-orphan",
+        foreign_keys="DepartmentMembership.department_id"
     )
     
     @property
