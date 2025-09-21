@@ -105,23 +105,44 @@ PERM_PROPOSAL_REVIEW = str(uuid4())
 
 
 def upgrade() -> None:
-    # Create test user with pre-hashed password for Test@123
-    op.execute(f"""
-        INSERT INTO users (id, email, password_hash, first_name, last_name, display_name, 
-                          status, email_verified, created_by, updated_by)
-        VALUES (
-            '{TEST_USER_ID}',
-            'test@example.com',
-            '$2b$12$Oo/PBTKfglb0Ur0NyBOPuO/Y1gh2YusFwtlWZr.Q/1v41mgIl2I8y',
-            'Test',
-            'User',
-            'Test User',
-            'active',
-            true,
-            '{SYSTEM_USER_ID}',
-            '{SYSTEM_USER_ID}'
-        )
-    """)
+    """
+    IMPORTANT: This migration has been made a no-op for production safety.
+
+    Creating permissions dynamically per account is dangerous and violates
+    the principle that permissions should be defined in configuration/permissions.json.
+
+    The test account, user, and permissions should be created through proper
+    application flows, not database migrations.
+
+    Original purpose: Seed data for development/testing
+    - Test account and workspace
+    - Default permissions (NOW DEFINED IN JSON CONFIG)
+    - Default roles
+    - Test user for development
+    """
+    # NO-OP: Commented out for production safety
+    # Do not create permissions in migrations
+    pass
+
+    # ORIGINAL CODE BELOW - KEPT FOR REFERENCE BUT DISABLED
+    # =========================================================
+    # # Create test user with pre-hashed password for Test@123
+    # op.execute(f"""
+    #     INSERT INTO users (id, email, password_hash, first_name, last_name, display_name,
+    #                       status, email_verified, created_by, updated_by)
+    #     VALUES (
+    #         '{TEST_USER_ID}',
+    #         'test@example.com',
+    #         '$2b$12$Oo/PBTKfglb0Ur0NyBOPuO/Y1gh2YusFwtlWZr.Q/1v41mgIl2I8y',
+    #         'Test',
+    #         'User',
+    #         'Test User',
+    #         'active',
+    #         true,
+    #         '{SYSTEM_USER_ID}',
+    #         '{SYSTEM_USER_ID}'
+    #     )
+    # """)
     
     # Create test account
     op.execute(f"""
@@ -769,45 +790,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Delete in reverse order due to foreign key constraints
-    
-    # Delete workflow definitions
-    op.execute(f"DELETE FROM workflow_definitions WHERE workspace_id = '{TEST_WORKSPACE_ID}'")
-    
-    # Delete workflow templates
-    op.execute(f"DELETE FROM workflow_templates WHERE account_id = '{TEST_ACCOUNT_ID}'")
-    
-    # Delete approval thresholds
-    op.execute(f"DELETE FROM approval_thresholds WHERE workspace_id = '{TEST_WORKSPACE_ID}'")
-    
-    # Delete user roles
-    op.execute(f"DELETE FROM user_roles WHERE user_id = '{TEST_USER_ID}'")
-    
-    # Delete memberships
-    op.execute(f"DELETE FROM workspace_memberships WHERE user_id = '{TEST_USER_ID}'")
-    op.execute(f"DELETE FROM account_memberships WHERE user_id = '{TEST_USER_ID}'")
-    
-    # Delete role permissions
-    op.execute(f"""
-        DELETE FROM role_permissions 
-        WHERE role_id IN ('{SUPER_ADMIN_ROLE_ID}', '{ACCOUNT_ADMIN_ROLE_ID}', 
-                         '{WORKSPACE_ADMIN_ROLE_ID}', '{FINANCE_MANAGER_ROLE_ID}',
-                         '{EMPLOYEE_ROLE_ID}', '{VIEWER_ROLE_ID}')
-    """)
-    
-    # Delete roles
-    op.execute(f"""
-        DELETE FROM roles 
-        WHERE id IN ('{SUPER_ADMIN_ROLE_ID}', '{ACCOUNT_ADMIN_ROLE_ID}', 
-                    '{WORKSPACE_ADMIN_ROLE_ID}', '{FINANCE_MANAGER_ROLE_ID}',
-                    '{EMPLOYEE_ROLE_ID}', '{VIEWER_ROLE_ID}')
-    """)
-    
-    # Delete permissions
-    op.execute("DELETE FROM permissions WHERE created_by = '{}'".format(SYSTEM_USER_ID))
-    
-    # Delete test data
-    op.execute(f"DELETE FROM departments WHERE id = '{TEST_DEPT_ID}'")
-    op.execute(f"DELETE FROM workspaces WHERE id = '{TEST_WORKSPACE_ID}'")
-    op.execute(f"DELETE FROM accounts WHERE id = '{TEST_ACCOUNT_ID}'")
-    op.execute(f"DELETE FROM users WHERE id = '{TEST_USER_ID}'")
+    """
+    NO-OP: Since upgrade is disabled, downgrade is also disabled.
+    """
+    # NO-OP: Migration disabled for production safety
+    pass

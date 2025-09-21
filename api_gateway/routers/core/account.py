@@ -20,7 +20,6 @@ from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.contracts.v1.core.account import (
     SignupRequest,
     SetupRequest, SetupResponse,
-    DomainEnableRequest, DomainEnableResponse,
     UpdateAccountRequest,
     AccountListRequest, AccountListResponse,
     AccountDetailResponse
@@ -117,31 +116,6 @@ async def public_signup(
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail=str(e))
 
-
-
-# ============================================================================
-# DOMAIN ENABLE (Authenticated)
-# ============================================================================
-@router.post(
-    "/domains/enable",
-    summary="Enable domain (e.g., finance) and seed RBAC",
-    description="Set domain flag and seed domain-specific roles/permissions"
-)
-async def enable_domain(
-    payload: DomainEnableRequest = Body(...),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> DomainEnableResponse:
-    handler = ServiceHandler(session, current_user)
-    result = await handler.execute_service(
-        AccountService,
-        "enable_finance_domain",
-        account_id=current_user.account_id,
-        capex_admin_emails=payload.capex_admin_emails,
-        proposal_initiator_emails=payload.proposal_initiator_emails,
-        approver_emails=payload.approver_emails,
-    ) if payload.domain == "finance" else handler.error_response("Unsupported domain", "UNSUPPORTED_DOMAIN", 400)
-    return handler.success_response(data={"domain": payload.domain, "enabled": True, "roles_seeded": result.get("roles_seeded", []), "progress": result.get("progress", [])}, message="Domain enabled")
 
 # ============================================================================
 # Get Current Account
