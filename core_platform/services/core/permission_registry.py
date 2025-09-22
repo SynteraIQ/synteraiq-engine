@@ -109,7 +109,7 @@ class PermissionRegistry(BaseService):
     def _load_from_json(self):
         """Load permissions from JSON configuration file."""
         # Get the path to the permissions.json file
-        config_path = Path(__file__).parent.parent.parent.parent / "configuration" / "permissions.json"
+        config_path = Path(__file__).parent.parent.parent / "configuration" / "permissions.json"
 
         if not config_path.exists():
             logger.error(f"Permissions configuration file not found: {config_path}")
@@ -225,6 +225,18 @@ class PermissionRegistry(BaseService):
         """
         keys = self._categories.get(category, [])
         return [self._permissions[key] for key in keys if key in self._permissions]
+
+    def list_by_level(self, level: PermissionLevel) -> List[str]:
+        """
+        List all permission keys by level.
+
+        Args:
+            level: Permission level to filter by
+
+        Returns:
+            List of permission keys for that level
+        """
+        return [perm.key for perm in self._permissions.values() if perm.level == level]
 
     def list_categories(self) -> List[str]:
         """
