@@ -20,12 +20,9 @@ from api_gateway.contracts.v1.core.workspace import (
     WorkspaceSetupRequest,
     WorkspaceUpdateRequest,
     WorkspaceMemberAddRequest,
-    WorkspaceMemberUpdateRequest,
-    IQModuleMetadata,
-    WorkspaceSettingsInfoResponse
+    WorkspaceMemberUpdateRequest
 )
 from core_platform.services.core.workspace_service import WorkspaceService
-from core_platform.services.core.account_service import AccountService
 from core_platform.exceptions.business import (
     ValidationException,
     DuplicateResourceException
@@ -39,12 +36,12 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 # ============================================================================
 # Helper Functions for Consistent Data Transformation
 # ============================================================================
-def transform_workspace_entity_to_response(workspace: Any, enhanced: bool = False) -> Dict[str, Any]:
+def transform_workspace_entity_to_response(workspace_data: Any, enhanced: bool = False) -> Dict[str, Any]:
     """
     Transform workspace entity to response with consistent enrichment.
 
     Args:
-        workspace: Workspace entity to transform
+        workspace_data: Workspace entity or enriched dict with entity and created_by_info
         enhanced: If True, use the enhanced list item response with display values
 
     Returns:
@@ -53,16 +50,18 @@ def transform_workspace_entity_to_response(workspace: Any, enhanced: bool = Fals
     if enhanced:
         # Use enhanced mapper with display values for list views
         # Extract member count if available (service may have enriched it)
+        workspace = workspace_data['entity'] if isinstance(workspace_data, dict) and 'entity' in workspace_data else workspace_data
         member_count = getattr(workspace, 'member_count', 0)
         active_projects = getattr(workspace, 'active_projects', 0)
 
         return WorkspaceMapper.to_list_item_response(
-            workspace=workspace,
+            workspace_data=workspace_data,
             member_count=member_count,
             active_projects=active_projects
         )
     else:
         # Use standard response for detail views
+        workspace = workspace_data['entity'] if isinstance(workspace_data, dict) and 'entity' in workspace_data else workspace_data
         response_model = WorkspaceMapper.to_response(workspace)
         return response_model.model_dump()
 
@@ -194,6 +193,53 @@ async def list_workspaces(
                 "has_prev": has_prev
             }
         }
+    )
+
+
+# ============================================================================
+# Available IQ Modules - MUST BE BEFORE /{workspace_id} routes
+# ============================================================================
+@router.get(
+    "/iq-modules",
+    summary="Get Available IQ Modules",
+    description="Get list of available IQ modules with their metadata."
+)
+async def get_available_iq_modules(
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get available IQ modules from centralized configuration.
+
+    Returns:
+    - List of available IQ modules with features and pricing
+    - Current workspace's enabled modules
+    """
+    from core_platform.configuration.iq_modules import get_iq_modules
+
+    handler = ServiceHandler(session, current_user)
+
+    # Get current workspace to check enabled modules
+    enabled_modules = []
+    if current_user.workspace_id:
+        workspace_service = WorkspaceService(session)
+        workspace = await workspace_service.get_workspace(current_user.workspace_id)
+
+        if workspace:
+            if hasattr(workspace, 'settings') and workspace.settings:
+                enabled_modules = workspace.settings.get('iq_modules', [])
+
+    # Get all available modules from configuration
+    available_modules = get_iq_modules()
+
+    return handler.success_response(
+        data={
+            "available_modules": available_modules,
+            "enabled_modules": enabled_modules,
+            "total_available": len(available_modules)
+        },
+        message="IQ modules retrieved successfully"
     )
 
 
@@ -333,41 +379,139 @@ async def update_workspace(
 
 
 # ============================================================================
-# Delete Workspace
+# Validate Workspace Deletion
 # ============================================================================
-@router.delete("/{workspace_id}")
-async def delete_workspace(
+@router.post("/{workspace_id}/validate-deletion")
+async def validate_workspace_deletion(
     workspace_id: UUID,
+    force: bool = Query(False, description="Skip some safety checks"),
     _: bool = Depends(PermissionChecker("workspace.delete")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Soft delete a workspace."""
+    """
+    Validate if a workspace can be safely deleted.
+
+    Returns impact analysis showing what will be affected.
+    """
+    from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService
+
+    handler = ServiceHandler(session, current_user)
+    guardrails = DeletionGuardrailsService(session)
+
+    can_delete, impact_analysis = await guardrails.validate_workspace_deletion(
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+        requesting_user_id=current_user.id,
+        force=force
+    )
+
+    # Simplify response structure for frontend
+    if not can_delete:
+        # For errors, put key info at top level
+        return handler.error_response(
+            message=impact_analysis.get("blockers", ["Cannot delete workspace"])[0] if impact_analysis.get("blockers") else "Cannot delete workspace",
+            code="DELETION_BLOCKED",
+            status_code=400,
+            details={
+                "can_delete": False,
+                "blockers": impact_analysis.get("blockers", []),
+                "warnings": impact_analysis.get("warnings", [])
+            }
+        )
+
+    # For success, return clean structure
+    return handler.success_response(
+        data={
+            "can_delete": True,
+            "warnings": impact_analysis.get("warnings", []),
+            "impact": impact_analysis.get("impact", {}),
+            "confirmation_message": impact_analysis.get("confirmation_message", "")
+        },
+        message="Workspace can be deleted"
+    )
+
+
+# ============================================================================
+# Delete Workspace (with Guardrails)
+# ============================================================================
+@router.delete("/{workspace_id}")
+async def delete_workspace(
+    workspace_id: UUID,
+    confirmation: Optional[str] = Query(None, description="Confirmation token from validation"),
+    force: bool = Query(False, description="Force deletion even with warnings"),
+    _: bool = Depends(PermissionChecker("workspace.delete")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Soft delete a workspace with safety guardrails.
+
+    First call /validate-deletion to get impact analysis.
+    Then provide confirmation token if required.
+    """
+    from core_platform.services.core.deletion_guardrails import DeletionGuardrailsService, DeletionType
 
     handler = ServiceHandler(session, current_user)
 
-    # Execute with transaction
-    async with session.begin():
-        service_result = await handler.execute_service(
-            service_class=WorkspaceService,
-            method_name="delete_workspace",
-            workspace_id=workspace_id,
-            account_id=current_user.account_id
+    # First validate deletion is allowed
+    guardrails = DeletionGuardrailsService(session)
+    can_delete, impact_analysis = await guardrails.validate_workspace_deletion(
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+        requesting_user_id=current_user.id,
+        force=force
+    )
+
+    if not can_delete:
+        return handler.error_response(
+            message="Workspace cannot be deleted",
+            code="DELETION_BLOCKED",
+            status_code=400,
+            details=impact_analysis
         )
 
-    # Handle ServiceResult - check if it was successful
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code=service_result.errors[0] if service_result.errors else "DELETE_ERROR",
-            status_code=404 if "NOT_FOUND" in str(service_result.errors) else 500
+    # Check if confirmation is required
+    if impact_analysis.get("requires_confirmation") and not confirmation and not force:
+        return handler.error_response(
+            message="Deletion requires confirmation",
+            code="CONFIRMATION_REQUIRED",
+            status_code=400,
+            details={
+                "impact_analysis": impact_analysis,
+                "confirmation_required": True,
+                "message": impact_analysis.get("confirmation_message")
+            }
         )
 
-    if not service_result.data:
-        return handler.not_found("Workspace", workspace_id)
+    # Create audit log for deletion attempt
+    await guardrails.create_deletion_audit_log(
+        deletion_type=DeletionType.WORKSPACE,
+        entity_id=workspace_id,
+        requesting_user_id=current_user.id,
+        impact_analysis=impact_analysis,
+        confirmed=True
+    )
+
+    # Execute deletion (session already has a transaction from FastAPI)
+    workspace_service = WorkspaceService(session)
+    deleted = await workspace_service.delete_workspace(workspace_id)
+
+    # Check if deletion was successful
+    if not deleted:
+        return handler.error_response(
+            message="Failed to delete workspace",
+            code="DELETE_ERROR",
+            status_code=404,
+            details={"workspace_id": str(workspace_id)}
+        )
 
     return handler.success_response(
-        message="Workspace deleted successfully"
+        message="Workspace deleted successfully",
+        data={
+            "deleted_workspace_id": str(workspace_id),
+            "impact": impact_analysis.get("impact", {})
+        }
     )
 
 
@@ -722,358 +866,4 @@ async def get_workspace_statistics(
     )
 
 
-# ============================================================================
-# Workspace Metadata
-# ============================================================================
-@router.get(
-    "/settings-info",
-    summary="Get Workspace Settings Info",
-    description="Get comprehensive settings info for workspace creation including available IQ modules, workspace types, settings schema, and limits.",
-    response_model=WorkspaceSettingsInfoResponse
-)
-async def get_workspace_settings_info(
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> WorkspaceSettingsInfoResponse:
-    """
-    Get comprehensive settings info for workspace configuration.
 
-    Returns:
-    - Available IQ modules with descriptions and pricing
-    - Workspace types and templates
-    - Settings schema for workspace configuration
-    - Limits and quotas based on account plan
-    - Statistics about current workspace usage
-    """
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get settings info from service
-    service_result = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace_settings_info",
-        account_id=current_user.account_id
-    )
-
-    if not service_result.success:
-        handler.error_response(
-            message=service_result.message,
-            code="SETTINGS_INFO_ERROR",
-            status_code=500
-        )
-
-    # Transform to response model
-    settings_info = service_result.data
-
-    # Define IQ modules metadata (this could be moved to a configuration file)
-    iq_modules = [
-        IQModuleMetadata(
-            id="knowledge_iq",
-            name="KnowledgeIQ",
-            description="Foundation intelligence layer - Transform organizational documents into searchable knowledge",
-            category="Foundation",
-            is_foundation=True,
-            dependencies=[],
-            features=[
-                "Document ingestion and processing",
-                "RAG-powered search",
-                "SME review workflows",
-                "Continuous learning"
-            ],
-            pricing_tier="enterprise",
-            monthly_price=40000,
-            status="available"
-        ),
-        IQModuleMetadata(
-            id="field_iq",
-            name="Field IQ",
-            description="Field operations intelligence - Real-time insights from field data",
-            category="Operations",
-            dependencies=["knowledge_iq"],
-            features=[
-                "Mobile field reporting",
-                "Asset tracking",
-                "Maintenance scheduling",
-                "Field analytics"
-            ],
-            pricing_tier="professional",
-            monthly_price=25000,
-            status="available"
-        ),
-        IQModuleMetadata(
-            id="capex_iq",
-            name="CapEx IQ",
-            description="Capital expenditure intelligence - Smart CapEx planning and tracking",
-            category="Finance",
-            dependencies=["knowledge_iq"],
-            features=[
-                "CapEx proposal management",
-                "Budget tracking",
-                "Approval workflows",
-                "ROI analytics"
-            ],
-            pricing_tier="professional",
-            monthly_price=30000,
-            status="available"
-        ),
-        IQModuleMetadata(
-            id="safety_iq",
-            name="Safety IQ",
-            description="Safety and compliance intelligence - Proactive safety management",
-            category="Compliance",
-            dependencies=["knowledge_iq", "field_iq"],
-            features=[
-                "Incident tracking",
-                "Safety analytics",
-                "Compliance monitoring",
-                "Risk assessment"
-            ],
-            pricing_tier="professional",
-            monthly_price=15000,
-            status="available"
-        ),
-        IQModuleMetadata(
-            id="workflow_iq",
-            name="Workflow IQ",
-            description="Intelligent workflow automation - Streamline business processes",
-            category="Automation",
-            dependencies=["knowledge_iq"],
-            features=[
-                "Process automation",
-                "Approval chains",
-                "Task management",
-                "Workflow analytics"
-            ],
-            pricing_tier="professional",
-            monthly_price=20000,
-            status="available"
-        ),
-        IQModuleMetadata(
-            id="finops_iq",
-            name="FinOps IQ",
-            description="Financial operations intelligence - Comprehensive financial insights",
-            category="Finance",
-            dependencies=["knowledge_iq", "capex_iq"],
-            features=[
-                "Financial planning",
-                "Cost optimization",
-                "Budget analytics",
-                "Spend insights"
-            ],
-            pricing_tier="enterprise",
-            monthly_price=35000,
-            status="coming_soon"
-        ),
-        IQModuleMetadata(
-            id="audit_iq",
-            name="Audit IQ",
-            description="Audit and compliance intelligence - Automated audit trails",
-            category="Compliance",
-            dependencies=["knowledge_iq"],
-            features=[
-                "Audit trail tracking",
-                "Compliance reporting",
-                "Risk management",
-                "Policy enforcement"
-            ],
-            pricing_tier="enterprise",
-            monthly_price=25000,
-            status="coming_soon"
-        ),
-        IQModuleMetadata(
-            id="resource_iq",
-            name="Resource IQ",
-            description="Resource optimization intelligence - Smart resource allocation",
-            category="Operations",
-            dependencies=["knowledge_iq", "field_iq"],
-            features=[
-                "Resource planning",
-                "Utilization tracking",
-                "Capacity planning",
-                "Performance analytics"
-            ],
-            pricing_tier="enterprise",
-            monthly_price=28000,
-            status="coming_soon"
-        ),
-        IQModuleMetadata(
-            id="compliance_iq",
-            name="Compliance IQ",
-            description="Regulatory compliance intelligence - Stay ahead of regulations",
-            category="Compliance",
-            dependencies=["knowledge_iq", "audit_iq"],
-            features=[
-                "Regulatory tracking",
-                "Compliance dashboards",
-                "Policy management",
-                "Violation detection"
-            ],
-            pricing_tier="enterprise",
-            monthly_price=32000,
-            status="coming_soon"
-        )
-    ]
-
-    # Build response
-    response = WorkspaceSettingsInfoResponse(
-        available_iq_modules=iq_modules,
-        workspace_types=settings_info.get("workspace_types", [
-            {"id": "default", "name": "Standard Workspace", "description": "General purpose workspace"},
-            {"id": "project", "name": "Project Workspace", "description": "Project-focused workspace"},
-            {"id": "department", "name": "Department Workspace", "description": "Department-specific workspace"},
-            {"id": "regional", "name": "Regional Workspace", "description": "Regional operations workspace"}
-        ]),
-        settings_schema=settings_info.get("settings_schema", {
-            "theme": {"type": "string", "enum": ["light", "dark", "auto"]},
-            "timezone": {"type": "string", "format": "timezone"},
-            "currency": {"type": "string", "enum": ["USD", "EUR", "INR", "GBP"]},
-            "fiscal_year_start": {"type": "integer", "min": 1, "max": 12},
-            "notifications": {
-                "type": "object",
-                "properties": {
-                    "email": {"type": "boolean"},
-                    "in_app": {"type": "boolean"},
-                    "sms": {"type": "boolean"}
-                }
-            }
-        }),
-        limits=settings_info.get("limits", {
-            "max_users": 1000,
-            "max_projects": 10000,
-            "max_storage_gb": 1000,
-            "max_api_calls_per_month": 1000000,
-            "max_iq_modules": 10
-        }),
-        statistics=settings_info.get("statistics", {
-            "total_workspaces": 0,
-            "active_workspaces": 0,
-            "total_users": 0,
-            "active_iq_modules": [],
-            "storage_used_gb": 0
-        })
-    )
-
-    return response
-
-
-
-# ============================================================================
-# Get Workspace Metadata
-# ============================================================================
-@router.get("/metadata")
-async def get_workspace_metadata(
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """Get workspace metadata including configuration options, available IQ modules, and workspace types."""
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get current workspace details
-    workspace = await handler.execute_service(
-        service_class=WorkspaceService,
-        method_name="get_workspace",
-        workspace_id=current_user.workspace_id
-    )
-
-    if not workspace:
-        handler.not_found("Workspace", current_user.workspace_id)
-
-    # Get account for regional settings
-    account = await handler.execute_service(
-        service_class=AccountService,
-        method_name="get_account",
-        account_id=current_user.account_id
-    )
-
-    # Build comprehensive metadata
-    metadata = {
-        "workspace": {
-            "id": str(workspace.id),
-            "name": workspace.name,
-            "slug": workspace.slug,
-            "type": workspace.type,
-            "status": workspace.status,
-            "is_default": workspace.is_default,
-            "max_users": workspace.max_users
-        },
-        "account_context": {
-            "account_id": str(current_user.account_id),
-            "account_name": account.name if account else None,
-            "country": account.country if account else None,
-            "currency": account.currency if account else None,
-            "timezone": account.timezone if account else None,
-            "language": account.language if account else None
-        },
-        "available_features": {
-            "iq_modules": [
-                {
-                    "id": "knowledge",
-                    "name": "KnowledgeIQ",
-                    "description": "Transform organizational documents into searchable knowledge",
-                    "category": "Foundation",
-                    "status": "available",
-                    "features": [
-                        "Document ingestion and processing",
-                        "AI-powered semantic search",
-                        "Knowledge graph visualization",
-                        "SME review workflows",
-                        "Auto-categorization and tagging",
-                        "Multi-format support"
-                    ]
-                },
-                {
-                    "id": "capex",
-                    "name": "CapExIQ",
-                    "description": "Streamline capital expenditure planning and approvals",
-                    "category": "Finance",
-                    "status": "available",
-                    "features": [
-                        "Multi-level approval workflows",
-                        "Budget tracking and forecasting",
-                        "ROI analysis and reporting",
-                        "Project milestone tracking",
-                        "Vendor management",
-                        "Compliance and audit trails"
-                    ]
-                },
-                {
-                    "id": "field",
-                    "name": "FieldIQ",
-                    "description": "Optimize field operations with real-time data",
-                    "category": "Operations",
-                    "status": "available",
-                    "features": [
-                        "Mobile data collection",
-                        "Offline mode support",
-                        "GPS tracking and geofencing",
-                        "Smart task assignment",
-                        "Real-time status updates",
-                        "Equipment and asset tracking"
-                    ]
-                }
-            ],
-            "workspace_types": ["default", "project", "department", "regional"],
-            "workspace_statuses": ["active", "archived", "suspended"]
-        },
-        "enabled_modules": workspace.settings.get("iq_modules", []) if workspace.settings else [],
-        "settings": workspace.settings if workspace.settings else {},
-        "limits": {
-            "max_users": workspace.max_users,
-            "max_projects": 10000,
-            "max_storage_gb": 100,
-            "max_attachments_per_item": 10,
-            "max_attachment_size_mb": 100
-        },
-        "statistics": {
-            "workspace_users": 0,  # Can be populated from service
-            "active_projects": 0,  # Can be populated from service
-            "enabled_modules": len(workspace.settings.get("iq_modules", [])) if workspace.settings else 0
-        }
-    }
-
-    return handler.success_response(
-        data=metadata,
-        message="Workspace metadata retrieved successfully"
-    )

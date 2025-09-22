@@ -102,7 +102,7 @@ class WorkspaceMapper:
 
     @staticmethod
     def to_list_item_response(
-        workspace: Workspace,
+        workspace_data: Dict[str, Any],
         member_count: int = 0,
         active_projects: int = 0,
         enabled_modules: Optional[List[str]] = None
@@ -112,7 +112,7 @@ class WorkspaceMapper:
         Similar to proposal list item response - includes both raw and display values.
 
         Args:
-            workspace: Workspace entity
+            workspace_data: Dict with 'entity' (Workspace) and 'created_by_info' (user details)
             member_count: Number of members in workspace
             active_projects: Number of active projects
             enabled_modules: List of enabled IQ module IDs
@@ -121,6 +121,10 @@ class WorkspaceMapper:
             Dictionary formatted for workspace list with raw and display values
         """
         from datetime import datetime, timezone
+
+        # Extract workspace entity and creator info from enriched data
+        workspace = workspace_data['entity'] if isinstance(workspace_data, dict) else workspace_data
+        created_by_info = workspace_data.get('created_by_info') if isinstance(workspace_data, dict) else None
 
         now = datetime.now(timezone.utc)
         created_at = workspace.created_at if workspace.created_at else now
@@ -214,6 +218,7 @@ class WorkspaceMapper:
 
             # Audit fields
             "created_by": workspace.created_by if hasattr(workspace, 'created_by') else None,
+            "created_by_display": created_by_info['full_name'] if created_by_info else 'System',
 
             # Quick status indicators for UI
             "badges": {

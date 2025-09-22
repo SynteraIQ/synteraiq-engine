@@ -159,7 +159,7 @@ class WorkspaceService(BaseService):
         logger.info(f"[WORKSPACE CREATION] Name: {name}, Slug: {slug}, Default: {is_default}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
 
             # Check for duplicate slug within account
             logger.info(f"[WORKSPACE CREATION] Checking for duplicate slug: {slug}")
@@ -248,7 +248,7 @@ class WorkspaceService(BaseService):
         logger.debug(f"Getting workspace: {workspace_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if workspace:
@@ -276,7 +276,7 @@ class WorkspaceService(BaseService):
         logger.debug(f"Getting workspace by slug: {slug} in account: {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             return await workspace_repo.get_by_slug(account_id, slug)
 
         except Exception as e:
@@ -309,7 +309,8 @@ class WorkspaceService(BaseService):
         logger.debug(f"Listing workspaces with pagination for account: {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
+            user_repo = await self._get_user_repo()
 
             # Get paginated results
             page = (offset // limit) + 1 if limit > 0 else 1
@@ -324,15 +325,42 @@ class WorkspaceService(BaseService):
             workspaces = result[0]  # items
             total = result[1]       # total count
 
+            # Collect unique creator IDs
+            creator_ids = set()
+            for workspace in workspaces:
+                if hasattr(workspace, 'created_by') and workspace.created_by:
+                    creator_ids.add(workspace.created_by)
+
+            # Fetch user details for creators
+            creator_map = {}
+            for creator_id in creator_ids:
+                user = await user_repo.get_by_id(creator_id)
+                if user:
+                    creator_map[creator_id] = {
+                        'id': user.id,
+                        'full_name': user.full_name if hasattr(user, 'full_name') else f"{user.first_name} {user.last_name}",
+                        'email': user.email
+                    }
+
+            # Enrich workspaces with creator info
+            enriched_workspaces = []
+            for workspace in workspaces:
+                # Convert to dict-like enriched object
+                workspace_data = {
+                    'entity': workspace,
+                    'created_by_info': creator_map.get(workspace.created_by) if hasattr(workspace, 'created_by') and workspace.created_by else None
+                }
+                enriched_workspaces.append(workspace_data)
+
             logger.info(f"Found {len(workspaces)} workspaces (total: {total}) for account {account_id}")
 
-            # Return entities directly - mapper will handle transformation
+            # Return enriched data
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message=f"Found {total} workspaces",
                 data={
-                    "items": workspaces,  # Return entities, not dicts
+                    "items": enriched_workspaces,  # Return enriched data
                     "total": total
                 }
             )
@@ -365,7 +393,7 @@ class WorkspaceService(BaseService):
         logger.debug(f"Getting workspace details: {workspace_id} for account: {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace:
@@ -433,7 +461,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Updating workspace: {workspace_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace:
@@ -496,7 +524,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Deleting workspace: {workspace_id} (soft_delete={soft_delete})")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
 
             success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete)
 
@@ -564,7 +592,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Setting workspace {workspace_id} as default for account {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace:
@@ -618,7 +646,7 @@ class WorkspaceService(BaseService):
         
         try:
             # Get workspace
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             
             if not workspace:
@@ -871,7 +899,7 @@ class WorkspaceService(BaseService):
 
         try:
             # Verify workspace exists
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
                 logger.warning(f"Workspace not found: {workspace_id}")
@@ -1050,7 +1078,7 @@ class WorkspaceService(BaseService):
 
             # Get workspace to access account_id
             logger.info(f"[CAPEX SETUP] Fetching workspace details")
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
                 logger.error(f"Workspace {workspace_id} not found for CapEx setup")
@@ -1178,7 +1206,7 @@ class WorkspaceService(BaseService):
         
         try:
             # Get workspace for account_id
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
                 logger.error(f"Workspace {workspace_id} not found for approval matrix setup")
@@ -1429,7 +1457,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Getting workspace metadata for account {account_id}")
         
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             
             # Get workspace statistics
             workspaces = await workspace_repo.find_by_account(account_id)
