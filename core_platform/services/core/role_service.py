@@ -1472,7 +1472,12 @@ class RoleService(BaseService):
                 member_permissions.extend(registry.list_by_category(category))
 
             # Add DOMAIN level permissions (domain-specific permissions for standard members)
-            member_permissions.extend(registry.list_by_level(PermissionLevel.DOMAIN))
+            # Note: list_by_level returns permission keys (strings), not PermissionDefinition objects
+            domain_permission_keys = registry.list_by_level(PermissionLevel.DOMAIN)
+            for perm_key in domain_permission_keys:
+                perm_def = registry.get(perm_key)
+                if perm_def:
+                    member_permissions.append(perm_def)
 
             # Remove duplicates (some permissions might be in both category and level)
             unique_permissions = list({perm.key: perm for perm in member_permissions}.values())
