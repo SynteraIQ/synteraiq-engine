@@ -495,6 +495,8 @@ class WorkspaceService(BaseService):
 
             if update_data:
                 logger.info(f"Updating workspace with data: {update_data}")
+                # Add current_user_id for audit tracking
+                update_data['current_user_id'] = self.current_user_id
                 updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
 
                 # For JSON fields, we need to explicitly mark them as modified
@@ -538,7 +540,7 @@ class WorkspaceService(BaseService):
         try:
             workspace_repo = await self._get_workspace_repo()
 
-            success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete)
+            success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete, current_user_id=current_user_id or self.current_user_id)
 
             if success:
                 await self.session.flush()
