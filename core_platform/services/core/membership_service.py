@@ -221,7 +221,8 @@ class MembershipService(BaseService):
                                 f"Added user {user_id} to workspace {default_workspace.id}"
                             )
 
-                    await self.session.commit()
+                    # Use flush instead of commit to maintain transaction boundary
+                    await self.session.flush()
 
                     logger.info(
                         f"User added to account successfully",
@@ -270,11 +271,7 @@ class MembershipService(BaseService):
             logger.info(f"Removing user {user_id} from account {account_id}")
 
             async with DatabaseContext(self.session) as db_session:
-                membership_repo = AccountMembershipRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                membership_repo = AccountMembershipRepository(db_session)
 
                 # Check if this is the last owner
                 owners = await membership_repo.get_account_members(
@@ -296,11 +293,7 @@ class MembershipService(BaseService):
 
                 # Remove from workspaces first if requested
                 if remove_from_workspaces:
-                    workspace_membership_repo = WorkspaceMembershipRepository(
-                        db_session,
-                        current_user_id=self.current_user_id,
-                        request_id=self.request_id
-                    )
+                    workspace_membership_repo = WorkspaceMembershipRepository(db_session)
 
                     # Get user's workspace memberships
                     workspace_memberships = await workspace_membership_repo.get_user_workspaces(
@@ -333,18 +326,15 @@ class MembershipService(BaseService):
                     )
 
                 # Clear user's account_id
-                user_repo = UserRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                user_repo = UserRepository(db_session)
                 await user_repo.update(
                     user_id,
                     account_id=None,
                     updated_by=self.current_user_id
                 )
 
-                await db_session.commit()
+                # Use flush instead of commit to maintain transaction boundary
+                await db_session.flush()
 
                 logger.info(f"User {user_id} removed from account {account_id}")
                 return True
@@ -378,11 +368,7 @@ class MembershipService(BaseService):
             logger.info(f"Updating role for user {user_id} in account {account_id} to {new_role}")
 
             async with DatabaseContext(self.session) as db_session:
-                membership_repo = AccountMembershipRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                membership_repo = AccountMembershipRepository(db_session)
 
                 membership = await membership_repo.update_member_role(
                     account_id=account_id,
@@ -395,7 +381,8 @@ class MembershipService(BaseService):
                         f"User {user_id} is not a member of account {account_id}"
                     )
 
-                await db_session.commit()
+                # Use flush instead of commit to maintain transaction boundary
+                await db_session.flush()
 
                 logger.info(
                     f"Member role updated successfully",
@@ -470,7 +457,8 @@ class MembershipService(BaseService):
                         added_by=self.current_user_id
                     )
 
-                    await self.session.commit()
+                    # Use flush instead of commit to maintain transaction boundary
+                    await self.session.flush()
 
                     logger.info(
                         f"User added to workspace successfully",
@@ -484,7 +472,7 @@ class MembershipService(BaseService):
                     return membership
 
                 except IntegrityError as e:
-                    await db_session.rollback()
+                    await self.session.rollback()
                     if "unique" in str(e).lower():
                         raise DuplicateResourceException(
                             f"User {user_id} is already a member of workspace {workspace_id}"
@@ -534,7 +522,8 @@ class MembershipService(BaseService):
                         f"User {user_id} is not a member of workspace {workspace_id}"
                     )
 
-                await db_session.commit()
+                # Use flush instead of commit to maintain transaction boundary
+                await db_session.flush()
 
                 logger.info(f"User {user_id} removed from workspace {workspace_id}")
                 return True
@@ -690,11 +679,7 @@ class MembershipService(BaseService):
 
                 else:
                     # Workspace ownership is handled through roles
-                    workspace_membership_repo = WorkspaceMembershipRepository(
-                        db_session,
-                        current_user_id=self.current_user_id,
-                        request_id=self.request_id
-                    )
+                    workspace_membership_repo = WorkspaceMembershipRepository(db_session)
 
                     # Update roles
                     if keep_as_member:
@@ -717,7 +702,8 @@ class MembershipService(BaseService):
                         new_role="admin"
                     )
 
-                await db_session.commit()
+                # Use flush instead of commit to maintain transaction boundary
+                await db_session.flush()
 
                 logger.info(f"Ownership transferred successfully")
                 return True
@@ -754,11 +740,7 @@ class MembershipService(BaseService):
                 account_memberships = await account_membership_repo.get_user_accounts(user_id)
 
                 # Get workspace memberships
-                workspace_membership_repo = WorkspaceMembershipRepository(
-                    db_session,
-                    current_user_id=self.current_user_id,
-                    request_id=self.request_id
-                )
+                workspace_membership_repo = WorkspaceMembershipRepository(db_session)
                 workspace_memberships = await workspace_membership_repo.get_user_workspaces(user_id)
 
                 result = {

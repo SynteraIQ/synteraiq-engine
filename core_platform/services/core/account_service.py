@@ -11,12 +11,19 @@ Uses services instead of repositories for cross-domain operations.
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories import AccountRepository
+
+if TYPE_CHECKING:
+    from core_platform.repositories.core.workspace import WorkspaceRepository
+    from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+    from core_platform.repositories.core.role import RoleRepository
+    from core_platform.repositories.core.account_membership import AccountMembershipRepository
 from core_platform.services.token_service import TokenService
 from core_platform.auth.core.token_helpers import create_refresh_token
 
@@ -44,8 +51,79 @@ logger = get_logger(__name__)
 class AccountService(BaseService):
     """Streamlined Account Service using clean architecture principles."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        # Dependency injection for repositories
+        account_repo: Optional['AccountRepository'] = None,
+        workspace_repo: Optional['WorkspaceRepository'] = None,
+        workspace_membership_repo: Optional['WorkspaceMembershipRepository'] = None,
+        role_repo: Optional['RoleRepository'] = None,
+        account_membership_repo: Optional['AccountMembershipRepository'] = None
+    ):
+        """Initialize AccountService with optional repository dependencies.
+
+        Args:
+            session: Database session
+            current_user_id: Current user ID for audit
+            request_id: Request ID for tracing
+            session_id: Session ID for tracking
+            account_repo: Injected AccountRepository (optional)
+            workspace_repo: Injected WorkspaceRepository (optional)
+            workspace_membership_repo: Injected WorkspaceMembershipRepository (optional)
+            role_repo: Injected RoleRepository (optional)
+            account_membership_repo: Injected AccountMembershipRepository (optional)
+        """
+        super().__init__(session, current_user_id, request_id, session_id)
+
+        # Store injected repositories as private members
+        self._account_repo = account_repo
+        self._workspace_repo = workspace_repo
+        self._workspace_membership_repo = workspace_membership_repo
+        self._role_repo = role_repo
+        self._account_membership_repo = account_membership_repo
+
+    async def _get_account_repo(self) -> 'AccountRepository':
+        """Get or create AccountRepository."""
+        if not self._account_repo:
+            session = await self.get_session()
+            self._account_repo = AccountRepository(session)
+        return self._account_repo
+
+    async def _get_workspace_repo(self) -> 'WorkspaceRepository':
+        """Get or create WorkspaceRepository."""
+        if not self._workspace_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            self._workspace_repo = WorkspaceRepository(session)
+        return self._workspace_repo
+
+    async def _get_workspace_membership_repo(self) -> 'WorkspaceMembershipRepository':
+        """Get or create WorkspaceMembershipRepository."""
+        if not self._workspace_membership_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+            self._workspace_membership_repo = WorkspaceMembershipRepository(session)
+        return self._workspace_membership_repo
+
+    async def _get_role_repo(self) -> 'RoleRepository':
+        """Get or create RoleRepository."""
+        if not self._role_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.role import RoleRepository
+            self._role_repo = RoleRepository(session)
+        return self._role_repo
+
+    async def _get_account_membership_repo(self) -> 'AccountMembershipRepository':
+        """Get or create AccountMembershipRepository."""
+        if not self._account_membership_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.account_membership import AccountMembershipRepository
+            self._account_membership_repo = AccountMembershipRepository(session)
+        return self._account_membership_repo
 
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
@@ -74,6 +152,7 @@ class AccountService(BaseService):
             async for fresh_session in get_async_session():
                 try:
                     # Get the account-admin role for this account
+                    from core_platform.repositories.core.role import RoleRepository
                     role_repo = RoleRepository(fresh_session)
                     admin_role = await role_repo.get_by_slug("account_admin", account_id)
                     
@@ -204,8 +283,8 @@ class AccountService(BaseService):
         try:
             logger.info(f"Checking for existing account with base slug: {base_slug}")
             session = await self.get_session()
-            account_repo = AccountRepository(session)
-            
+            account_repo = await self._get_account_repo()
+
             # Check if account already exists with this slug or similar
             existing_account = await account_repo.get_by_slug(base_slug)
             account = None
@@ -223,13 +302,8 @@ class AccountService(BaseService):
                 account = existing_account
             else:
                 # Also check for numbered variations (e.g., company-1, company-2)
-                import re
-                slug_pattern = f"{base_slug}%"
-                from sqlalchemy import select
-                from core_platform.entities.core.account import Account
-                stmt = select(Account).where(Account.slug.like(slug_pattern))
-                result = await self.session.execute(stmt)
-                similar_accounts = result.scalars().all()
+                # Use repository method to find similar accounts
+                similar_accounts = await account_repo.find_similar_slugs(base_slug)
                 
                 if similar_accounts:
                     # Use the first matching account (usually the primary one)
@@ -289,12 +363,10 @@ class AccountService(BaseService):
 
             # Get or create default workspace for the account
             from core_platform.services.core.workspace_service import WorkspaceService
-            from core_platform.repositories.core.workspace import WorkspaceRepository
-            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
 
             workspace_service = WorkspaceService(self.session)
-            workspace_repo = WorkspaceRepository(self.session)
-            membership_repo = WorkspaceMembershipRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
+            membership_repo = await self._get_workspace_membership_repo()
 
             workspace_slug = "default"
 
@@ -434,7 +506,7 @@ class AccountService(BaseService):
 
         try:
             session = await self.get_session()
-            account_repo = AccountRepository(session)
+            account_repo = await self._get_account_repo()
 
             # Import services for cross-domain operations
             from core_platform.services.core.role_service import RoleService
