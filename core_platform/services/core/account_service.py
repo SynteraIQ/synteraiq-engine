@@ -529,20 +529,30 @@ class AccountService(BaseService):
             user_role_service = UserRoleService(session)
 
             # Create or update Admin role with all permissions
-            admin_role = await role_service.create_or_update_account_admin_role(
-                account_id=account_id,
-                created_by=user_id
-            )
-
-            logger.info(f"Admin role setup complete: {admin_role.id}")
+            try:
+                admin_role = await role_service.create_or_update_account_admin_role(
+                    account_id=account_id,
+                    created_by=user_id
+                )
+                logger.info(f"Admin role setup complete: {admin_role.id}")
+            except Exception as role_error:
+                logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
+                # Rollback and re-raise
+                await self.session.rollback()
+                raise
 
             # Create or update Member role with limited permissions
-            member_role = await role_service.create_or_update_account_member_role(
-                account_id=account_id,
-                created_by=user_id
-            )
-
-            logger.info(f"Member role setup complete: {member_role.id}")
+            try:
+                member_role = await role_service.create_or_update_account_member_role(
+                    account_id=account_id,
+                    created_by=user_id
+                )
+                logger.info(f"Member role setup complete: {member_role.id}")
+            except Exception as role_error:
+                logger.error(f"Failed to create member role: {role_error}", exc_info=True)
+                # Rollback and re-raise
+                await self.session.rollback()
+                raise
 
             # Assign Admin role to the user
             admin_info = {}
@@ -588,14 +598,20 @@ class AccountService(BaseService):
             logger.info(f"Account setup completed: {setup_account_id}")
 
             # Fetch user's roles and permissions AFTER role assignment
+            # Use a new session to avoid transaction issues
             user_roles = []
             user_permissions = []
             logger.info(f"🎭 Fetching user roles and permissions for token generation")
 
             try:
+                # Create new session for fetching roles and permissions
+                new_session = await self.get_session()
+                new_role_service = RoleService(new_session)
+                new_user_role_service = UserRoleService(new_session)
+
                 # Get user's roles after admin role assignment
                 logger.info(f"📋 Getting user roles for user: {user_id}")
-                user_role_result = await user_role_service.get_user_roles(user_id)
+                user_role_result = await new_user_role_service.get_user_roles(user_id)
 
                 if user_role_result.success and user_role_result.data:
                     roles_data = user_role_result.data.get('roles', [])
@@ -610,7 +626,7 @@ class AccountService(BaseService):
                         try:
                             logger.info(f"🔐 Fetching permissions for Admin role: {admin_role.id}")
                             # Fetch the role with its permissions using get_role
-                            admin_role_full = await role_service.get_role(admin_role.id)
+                            admin_role_full = await new_role_service.get_role(admin_role.id)
 
                             if admin_role_full and hasattr(admin_role_full, 'role_permissions'):
                                 # Extract permission keys from role_permissions relationship
@@ -645,9 +661,9 @@ class AccountService(BaseService):
             except Exception as e:
                 logger.error(f"❌ Exception while fetching user roles/permissions: {e}", exc_info=True)
 
-
-            # Re-fetch account after commit to avoid lazy loading issues
-            account_fresh = await account_repo.get_by_id(setup_account_id)
+            # Re-fetch account with a new session to avoid lazy loading and transaction issues
+            new_account_repo = AccountRepository(await self.get_session())
+            account_fresh = await new_account_repo.get_by_id(setup_account_id)
 
             return {
                 "account": account_fresh,
