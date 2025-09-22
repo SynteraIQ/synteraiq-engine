@@ -1126,7 +1126,8 @@ class RoleService(BaseService):
                     data={
                         "user_id": str(user_id),
                         "role_id": str(role_id),
-                        "scope": scope,
+                        "scope_type": scope_type,
+                        "scope_id": str(scope_id),
                         "workspace_id": str(workspace_id) if workspace_id else None,
                         "assigned_by": str(assigned_by) if assigned_by else None,
                         "assigned_at": user_role.assigned_at.isoformat()
@@ -1383,27 +1384,31 @@ class RoleService(BaseService):
                 slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
                 # Get or create role with existing permissions
+                # For account-level roles (Admin, Member), workspace_id should be None
                 result = await ctx.session.execute(
                     select(Role)
                     .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
                     .where(
                         and_(
                             Role.name == role_name,
-                            Role.account_id == account_id
+                            Role.account_id == account_id,
+                            Role.workspace_id.is_(None)  # Account-level role
                         )
                     )
                 )
                 role = result.scalar_one_or_none()
 
                 if not role:
-                    # Create new role
+                    # Create new role (account-level, not workspace-specific)
                     role = Role(
                         name=role_name,
                         slug=slug,
                         account_id=account_id,
+                        workspace_id=None,  # Account-level role
                         description=description or f"{role_name} role for the account",
                         is_system=False,
-                        created_by=created_by
+                        created_by=created_by,
+                        updated_by=created_by
                     )
                     ctx.session.add(role)
                     await ctx.session.flush()
