@@ -136,10 +136,10 @@ class AccountService(BaseService):
         """
         Check if there's already an account admin for this account.
         Uses UserRoleService with a fresh database session to ensure we see committed data.
-        
+
         Args:
             account_id: The account ID to check
-            
+
         Returns:
             True if account admin already exists, False otherwise
         """
@@ -148,33 +148,33 @@ class AccountService(BaseService):
             from core_platform.db.async_session import get_async_session
             from core_platform.repositories.core.role import RoleRepository
             from core_platform.services.core.user_role_service import UserRoleService
-            
+
             async for fresh_session in get_async_session():
                 try:
                     # Get the account-admin role for this account
                     from core_platform.repositories.core.role import RoleRepository
                     role_repo = RoleRepository(fresh_session)
                     admin_role = await role_repo.get_by_slug("account_admin", account_id)
-                    
+
                     if not admin_role:
                         logger.info(f"No account-admin role found for account {account_id}")
                         return False
-                    
+
                     # Use UserRoleService to check if any users have this role
                     user_role_service = UserRoleService(fresh_session)
                     logger.info(f"Checking for users with role_id={admin_role.id} in account={account_id}")
-                    
+
                     result = await user_role_service.get_role_users(
                         role_id=admin_role.id,
                         account_id=account_id,
                         page=1,
                         page_size=1  # We just need to know if at least one exists
                     )
-                    
+
                     if result.success and result.data:
                         admin_users = result.data.get("users", [])
                         total_count = result.data.get("total", 0)
-                        
+
                         has_admin = total_count > 0
                         if has_admin:
                             logger.info(f"✅ Account {account_id} already has {total_count} account admin(s)")
@@ -182,7 +182,7 @@ class AccountService(BaseService):
                                 logger.info(f"  - Admin user: {admin_user.get('email', 'unknown')}")
                         else:
                             logger.info(f"❌ No account admins found for account {account_id}")
-                        
+
                         return has_admin
                     else:
                         logger.warning(
@@ -194,13 +194,13 @@ class AccountService(BaseService):
                             }
                         )
                         return False
-                        
+
                 finally:
                     await fresh_session.close()
-            
+
             # Should never reach here but return False as default
             return False
-            
+
         except Exception as e:
             error_metadata = get_error_metadata(
                 ErrorCode.SYSTEM_ERROR,
@@ -239,7 +239,7 @@ class AccountService(BaseService):
 
         Note: Admin role is automatically assigned to the first user in an account,
               subsequent users get member role.
-                     
+
         Returns account, user and an access token with basic claims.
         """
 
@@ -289,7 +289,7 @@ class AccountService(BaseService):
             existing_account = await account_repo.get_by_slug(base_slug)
             account = None
             similar_accounts = []
-            
+
             if existing_account:
                 logger.info(
                     "Account already exists",
@@ -304,7 +304,7 @@ class AccountService(BaseService):
                 # Also check for numbered variations (e.g., company-1, company-2)
                 # Use repository method to find similar accounts
                 similar_accounts = await account_repo.find_similar_slugs(base_slug)
-                
+
                 if similar_accounts:
                     # Use the first matching account (usually the primary one)
                     account = similar_accounts[0]
@@ -382,20 +382,7 @@ class AccountService(BaseService):
                     name="Main Workspace",
                     slug=workspace_slug,
                     description="Primary workspace for your organization",
-                    is_default=True,
-                    settings={
-                        "features": {
-                            "capex": True,
-                            "budget": True,
-                            "workflow": True
-                        },
-                        "iq_modules": {
-                            "InsightsIQ": True,
-                            "AssistIQ": True,
-                            "PredictIQ": False,
-                            "AutomateIQ": False
-                        }
-                    }
+                    is_default=True
                 )
                 logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
 
@@ -431,7 +418,7 @@ class AccountService(BaseService):
             # Roles will be assigned later through proper role management
             user_roles = []
             user_permissions = []
-                    
+
             logger.info(f"User roles for token: {user_roles}")
             logger.info(f"User permissions for token: {user_permissions[:5]}...")  # Log first 5 for brevity
 
@@ -449,7 +436,7 @@ class AccountService(BaseService):
                     "permissions": user_permissions,
                 },
             )
-            
+
             # Create refresh token
             user_email = user.email if user else ""
             refresh_token = create_refresh_token(
@@ -462,7 +449,7 @@ class AccountService(BaseService):
             logger.info(f"=== SIGNUP COMPLETED SUCCESSFULLY ===")
             logger.info(f"Account: {account.slug} (ID: {account.id})")
             logger.info(f"User: {user.email} (ID: {user.id})")
-            
+
             return {
                 "account": account,
                 "user": user,
