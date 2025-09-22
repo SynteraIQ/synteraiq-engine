@@ -507,6 +507,25 @@ class WorkspaceService(BaseService):
                 await self.session.flush()
                 logger.info(f"Updated workspace settings: {updated_workspace.settings if updated_workspace else 'None'}")
 
+                # Check if CapEx was newly enabled and set it up if needed
+                if settings and "iq_modules" in settings:
+                    new_modules = settings.get("iq_modules", [])
+                    old_modules = workspace.settings.get("iq_modules", []) if workspace.settings else []
+
+                    # Check if CapEx was newly added
+                    if "capex" in new_modules and "capex" not in old_modules:
+                        logger.info(f"CapEx module newly enabled for workspace {workspace_id}, setting up workflows...")
+                        await self._setup_capex_iq(workspace_id)
+
+                    # Check for other newly enabled modules
+                    if "knowledge" in new_modules and "knowledge" not in old_modules:
+                        logger.info(f"Knowledge module newly enabled for workspace {workspace_id}")
+                        await self._setup_knowledge_iq(workspace_id)
+
+                    if "field" in new_modules and "field" not in old_modules:
+                        logger.info(f"Field module newly enabled for workspace {workspace_id}")
+                        await self._setup_field_iq(workspace_id)
+
                 logger.info(f"Workspace updated successfully: {workspace_id}")
                 return updated_workspace
 
@@ -1097,7 +1116,25 @@ class WorkspaceService(BaseService):
             if not workspace:
                 logger.error(f"Workspace {workspace_id} not found for CapEx setup")
                 return
-                
+
+            # Check if CapEx workflows already exist for this workspace to avoid duplicates
+            from core_platform.repositories.workflow.definition import WorkflowDefinitionRepository
+            workflow_def_repo = WorkflowDefinitionRepository(self.session)
+
+            from sqlalchemy import select, and_, func
+            stmt = select(func.count()).select_from(workflow_def_repo.model_class).where(
+                and_(
+                    workflow_def_repo.model_class.workspace_id == workspace_id,
+                    workflow_def_repo.model_class.workflow_type.in_(['capex_budgeted', 'capex_unbudgeted'])
+                )
+            )
+            result = await self.session.execute(stmt)
+            existing_count = result.scalar() or 0
+
+            if existing_count > 0:
+                logger.info(f"[CAPEX SETUP] CapEx workflows already exist for workspace {workspace_id} (found {existing_count}). Skipping setup.")
+                return
+
             # 1. Create CapEx workflow templates
             logger.info(f"[CAPEX SETUP] Step 1/4: Creating workflow templates")
             await self._create_capex_workflow_templates(workspace.account_id, workspace_id)
