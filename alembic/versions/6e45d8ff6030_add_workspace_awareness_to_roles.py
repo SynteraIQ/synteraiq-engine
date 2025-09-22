@@ -50,6 +50,10 @@ def upgrade() -> None:
     op.add_column('user_roles', sa.Column('scope_type', sa.String(length=50), nullable=True))
     op.add_column('user_roles', sa.Column('scope_id', sa.UUID(), nullable=True))
 
+    # Add delegation fields to user_roles table
+    op.add_column('user_roles', sa.Column('is_delegated', sa.Boolean(), nullable=False, server_default='false'))
+    op.add_column('user_roles', sa.Column('delegation_chain', sa.String(length=500), nullable=True))
+
     # Migrate existing data
     op.execute("""
         UPDATE user_roles
@@ -73,6 +77,16 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Remove check constraints from user_roles
     op.drop_constraint('ck_user_roles_scope_type', 'user_roles', type_='check')
+
+    # Remove delegation columns from user_roles (if they exist)
+    try:
+        op.drop_column('user_roles', 'delegation_chain')
+    except:
+        pass  # Column might not exist
+    try:
+        op.drop_column('user_roles', 'is_delegated')
+    except:
+        pass  # Column might not exist
 
     # Remove scope columns from user_roles
     op.drop_column('user_roles', 'scope_id')
