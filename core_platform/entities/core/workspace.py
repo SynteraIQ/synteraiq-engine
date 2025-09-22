@@ -20,7 +20,7 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     """
     
     # Audit workspace modifications
-    __audit_fields__ = ['name', 'slug', 'is_default', 'description']
+    __audit_fields__ = ['name', 'slug', 'is_default', 'description', 'settings']
     __tablename__ = "workspaces"
 
     account_id  = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)

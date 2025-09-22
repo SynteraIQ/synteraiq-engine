@@ -486,12 +486,16 @@ class WorkspaceService(BaseService):
             # Merge settings with existing
             if settings is not None:
                 current_settings = workspace.settings or {}
+                logger.info(f"Current settings: {current_settings}, New settings: {settings}")
                 current_settings.update(settings)
                 update_data["settings"] = current_settings
+                logger.info(f"Merged settings: {update_data['settings']}")
 
             if update_data:
+                logger.info(f"Updating workspace with data: {update_data}")
                 updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
                 await self.session.flush()
+                logger.info(f"Updated workspace settings: {updated_workspace.settings if updated_workspace else 'None'}")
 
                 logger.info(f"Workspace updated successfully: {workspace_id}")
                 return updated_workspace
