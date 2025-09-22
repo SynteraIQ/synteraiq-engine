@@ -752,6 +752,11 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 file_path = knowledge_item.source_uri
                 logger.info(f"Original source_uri: {file_path}")
                 
+                # Check if source_uri is available
+                if not file_path:
+                    logger.error(f"No source_uri found for knowledge item {doc_id}")
+                    return ServiceResult.error_result("No file source URI found for document")
+                
                 # Handle different storage types
                 if file_path.startswith("s3://"):
                     # S3 URL format: s3://bucket/key

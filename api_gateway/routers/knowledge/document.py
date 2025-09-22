@@ -113,30 +113,72 @@ async def upload_document(
             "attributes": request_data.get("attributes", {})
         }
         
-        # Use KnowledgeIQ to upload document
-        result = await knowledge_iq.upload_document(
-            file=file,
-            metadata=document_metadata,
-            file_content=file_content
-        )
+        # Create document record first (without S3 upload)
+        from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
         
-        if not result.success:
+        knowledge_item_data = {
+            "workspace_id": current_workspace.id,
+            "type": KnowledgeItemType.DOCUMENT,
+            "title": document_metadata.get("title", file.filename),
+            "summary": document_metadata.get("summary", ""),
+            "status": KnowledgeItemStatus.UPLOADING,  # Start with uploading status
+            "source": KnowledgeItemSource.MANUAL_UPLOAD,
+            "source_uri": None,  # Will be set after S3 upload
+            "file_hash": None,  # Will be set after S3 upload
+            "owner_id": current_user.id,
+            "visibility": document_metadata.get("visibility", "workspace"),
+            "tags": document_metadata.get("tags", []),
+            "attributes": document_metadata.get("attributes", {})
+        }
+        
+        # Create knowledge item using repository
+        knowledge_item = await knowledge_iq.knowledge_item_repo.create_from_dict(knowledge_item_data)
+        await session.commit()
+        
+        # Generate S3 URL (without actually uploading yet)
+        storage = await knowledge_iq._get_storage_instance()
+        if not storage:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Document creation failed: {result.message}"
+                detail="Storage service not available"
             )
         
-        # Return success response
+        # Generate S3 key for the file
+        s3_key = storage.generate_s3_key(
+            filename=file.filename or "",
+            workspace_id=current_workspace.id,
+            knowledge_item_id=knowledge_item.id,
+            service_type="knowledge"
+        )
+        s3_url = f"s3://{storage.bucket_name}/{s3_key}"
+        
+        # Trigger async upload (non-blocking)
+        from core_platform.services.knowledge.async_upload_service import AsyncUploadService
+        async_upload_service = AsyncUploadService(
+            session=session,
+            current_user_id=current_user.id,
+            workspace_id=current_workspace.id
+        )
+        
+        # Trigger async upload process
+        async_upload_service.trigger_async_upload(
+            doc_id=knowledge_item.id,
+            file=file,
+            file_content=file_content,
+            metadata=document_metadata
+        )
+        
+        # Return success response immediately
         return {
             "success": True,
             "data": {
-                "doc_id": result.data.get("doc_id"),
+                "doc_id": str(knowledge_item.id),
                 "filename": file.filename,
-                "file_url": result.data.get("file_url"),
+                "s3_url": s3_url,
                 "file_size": len(file_content),
-                "status": "uploaded"
+                "status": "uploading"
             },
-            "message": "Document uploaded successfully",
+            "message": "Document upload initiated successfully",
             "timestamp": datetime.now().isoformat()
         }
         
@@ -146,6 +188,126 @@ async def upload_document(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Upload failed: {str(e)}"
+        )
+
+
+@router.get("/{doc_id}/status", response_model=Dict[str, Any])
+@limiter.limit("30 per minute")  # Allow frequent polling
+async def get_document_status(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get document upload and ingestion status.
+    
+    **Frontend Integration Guide:**
+    
+    **Purpose:** Poll this endpoint to check the status of document upload and ingestion.
+    
+    **Status Values:**
+    - `uploading`: File is being uploaded to S3
+    - `embedding`: File is being processed (chunking + embedding + vectordb)
+    - `finished`: Upload and processing complete
+    - `failed`: Upload or processing failed
+    - `draft`: Document created but not yet processed
+    
+    **Response Data:**
+    - `doc_id`: UUID of the document
+    - `status`: Current processing status
+    - `progress`: Optional progress percentage (0-100)
+    - `message`: Human-readable status message
+    - `file_url`: S3 URL (available after upload)
+    - `error`: Error message (if status is failed)
+    
+    **Frontend Flow:**
+    1. Call after receiving doc_id from upload-init
+    2. Poll every 2-3 seconds until status is "finished" or "failed"
+    3. Show progress indicators in UI
+    4. Handle errors appropriately
+    
+    **Rate Limit:** 30 requests per minute (for polling)
+    **Authentication:** Required (JWT token)
+    **Permissions:** User must own the document or have admin rights
+    """
+    try:
+        # Create KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown"),
+            workspace_id=current_workspace.id
+        )
+        
+        # Get document by ID
+        knowledge_item = await knowledge_iq.knowledge_item_repo.get_by_id(doc_id)
+        
+        if not knowledge_item:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found"
+            )
+        
+        # Check permissions
+        if knowledge_item.workspace_id != current_workspace.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to this document"
+            )
+        
+        # Determine progress percentage based on status
+        progress = 0
+        message = ""
+        
+        if knowledge_item.status == "uploading":
+            progress = 25
+            message = "Uploading file to S3..."
+        elif knowledge_item.status == "embedding":
+            progress = 75
+            message = "Processing document (chunking, embedding, indexing)..."
+        elif knowledge_item.status == "finished":
+            progress = 100
+            message = "Document processing completed successfully"
+        elif knowledge_item.status == "failed":
+            progress = 0
+            message = "Document processing failed"
+        else:
+            progress = 0
+            message = f"Document status: {knowledge_item.status}"
+        
+        # Prepare response
+        response_data = {
+            "doc_id": str(knowledge_item.id),
+            "status": knowledge_item.status,
+            "progress": progress,
+            "message": message,
+            "filename": knowledge_item.title,
+            "created_at": knowledge_item.created_at.isoformat() if knowledge_item.created_at else None,
+            "updated_at": knowledge_item.updated_at.isoformat() if knowledge_item.updated_at else None
+        }
+        
+        # Add file URL if available
+        if knowledge_item.source_uri:
+            response_data["file_url"] = knowledge_item.source_uri
+        
+        # Add error information if failed
+        if knowledge_item.status == "failed":
+            response_data["error"] = "Document processing failed. Please try uploading again."
+        
+        return {
+            "success": True,
+            "data": response_data,
+            "timestamp": datetime.now().isoformat()
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get document status: {str(e)}"
         )
 
 
