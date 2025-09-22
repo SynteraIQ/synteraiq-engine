@@ -59,6 +59,7 @@ class Workspace(BaseEntity, SoftDeleteMixin, AuditMixin):
     account     = relationship("Account", back_populates="workspaces")
     memberships = relationship("WorkspaceMembership", back_populates="workspace", cascade="all, delete-orphan")
     user_roles  = relationship("UserRole", back_populates="workspace", cascade="all, delete-orphan")
+    roles       = relationship("Role", back_populates="workspace", cascade="all, delete-orphan")
 
 
     def __repr__(self) -> Any:

@@ -205,7 +205,11 @@ class WorkspaceService(BaseService):
 
             workspace = await workspace_repo.create_entity(workspace)
             logger.info(f"[WORKSPACE CREATION] Workspace created with ID: {workspace.id}")
-            
+
+            # Create default roles for the workspace
+            logger.info(f"[WORKSPACE CREATION] Creating default workspace roles")
+            await self._create_default_workspace_roles(account_id, workspace.id, created_by)
+
             # Create templates for each IQ module
             if modules_to_enable:
                 logger.info(f"[WORKSPACE CREATION] Setting up IQ modules for workspace {workspace.id}")
@@ -573,6 +577,99 @@ class WorkspaceService(BaseService):
             logger.error(f"Error deleting workspace {workspace_id}: {e}", exc_info=True)
             await self.session.rollback()
             return False
+
+    async def _create_default_workspace_roles(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        created_by: Optional[UUID] = None
+    ) -> None:
+        """
+        Create default workspace-specific roles.
+
+        Creates standard roles like Admin, Manager, Member, and Viewer
+        for the workspace with appropriate permissions.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Workspace UUID
+            created_by: User ID creating the roles
+        """
+        try:
+            logger.info(f"[WORKSPACE ROLES] Creating default roles for workspace {workspace_id}")
+
+            role_repo = await self._get_role_repo()
+
+            # Define default workspace roles with their levels
+            default_roles = [
+                {
+                    "name": f"Workspace Admin",
+                    "slug": f"workspace-admin",
+                    "description": "Full administrative access to this workspace",
+                    "role_level": "admin",
+                    "is_system": True
+                },
+                {
+                    "name": f"Workspace Manager",
+                    "slug": f"workspace-manager",
+                    "description": "Can manage workspace resources and users",
+                    "role_level": "manager",
+                    "is_system": True
+                },
+                {
+                    "name": f"Workspace Member",
+                    "slug": f"workspace-member",
+                    "description": "Standard member access to workspace resources",
+                    "role_level": "user",
+                    "is_system": True
+                },
+                {
+                    "name": f"Workspace Viewer",
+                    "slug": f"workspace-viewer",
+                    "description": "Read-only access to workspace resources",
+                    "role_level": "viewer",
+                    "is_system": True
+                }
+            ]
+
+            # Create each role with workspace scope
+            for role_def in default_roles:
+                try:
+                    # Check if role already exists for this workspace
+                    existing = await role_repo.get_by_slug(
+                        account_id=account_id,
+                        slug=role_def["slug"],
+                        workspace_id=workspace_id
+                    )
+
+                    if not existing:
+                        from core_platform.entities.core.rbac import Role
+                        role = Role(
+                            account_id=account_id,
+                            workspace_id=workspace_id,  # Workspace-specific role
+                            name=role_def["name"],
+                            slug=role_def["slug"],
+                            description=role_def["description"],
+                            role_level=role_def["role_level"],
+                            is_system=role_def["is_system"],
+                            created_by=created_by
+                        )
+
+                        await role_repo.create_entity(role)
+                        logger.info(f"[WORKSPACE ROLES] Created role: {role_def['name']} for workspace {workspace_id}")
+                    else:
+                        logger.info(f"[WORKSPACE ROLES] Role already exists: {role_def['name']} for workspace {workspace_id}")
+
+                except Exception as role_error:
+                    logger.error(f"[WORKSPACE ROLES] Error creating role {role_def['name']}: {role_error}")
+                    # Continue with other roles even if one fails
+
+            logger.info(f"[WORKSPACE ROLES] ✅ Default roles creation completed for workspace {workspace_id}")
+
+        except Exception as e:
+            logger.error(f"[WORKSPACE ROLES] Error creating default workspace roles: {e}", exc_info=True)
+            # Don't fail workspace creation if role creation fails
+            # Roles can be created later if needed
 
     async def _unset_other_default_workspaces(
         self,

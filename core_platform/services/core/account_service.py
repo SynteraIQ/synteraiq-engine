@@ -379,9 +379,9 @@ class AccountService(BaseService):
                 logger.info(f"Creating default workspace for account {account.slug}")
                 default_workspace = await workspace_service.create_workspace(
                     account_id=account.id,
-                    name="Main Workspace",
+                    name="Knowledge",
                     slug=workspace_slug,
-                    description="Primary workspace for your organization",
+                    description="Knowledge management workspace for your organization",
                     is_default=True,
                     settings={"iq_modules": ["knowledge"]}  # Enable basic knowledge module by default
                 )
