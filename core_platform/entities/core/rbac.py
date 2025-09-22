@@ -40,10 +40,9 @@ class Role(BaseEntity, StandardEntityMixin, AuditMixin):
     role_level = Column(String(20), nullable=False, server_default="custom")
 
     __table_args__ = (
-        # Unique constraints - account+workspace scoped for multi-tenancy
-        # Using coalesce to handle NULL workspace_id in unique constraint
-        UniqueConstraint("account_id", "workspace_id", "slug", name="uq_roles_account_workspace_slug"),
-        UniqueConstraint("account_id", "workspace_id", "name", name="uq_roles_account_workspace_name"),
+        # Note: Unique constraints are implemented as partial indexes in the migration
+        # to properly handle NULL workspace_id for account-level roles.
+        # See migration 54ca7665deb8 for the actual constraint implementation.
 
         # Performance indexes
         Index("ix_roles_account_id", "account_id"),
