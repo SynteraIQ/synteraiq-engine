@@ -3,11 +3,14 @@ AWS Bedrock LLM Provider using LangChain
 """
 
 import time
-from typing import Dict, Any, Optional, AsyncGenerator
+from typing import Dict, Any, Optional, AsyncGenerator, List
 from langchain_aws import ChatBedrock
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from ..base_llm import BaseLLM, LLMRequest, LLMResponse
+
+from core_ai.llm.base_llm import BaseLLM, LLMRequest, LLMResponse
+from core_ai.embedding.base_embedding import BaseEmbedding
+from core_ai.vectordb.base_vector_db import BaseVectorDB
 
 
 class BedrockLLM(BaseLLM):
@@ -24,16 +27,44 @@ class BedrockLLM(BaseLLM):
         
         self.region_name = self.config.get("region_name", "us-east-1")
         
+        # AWS Credentials (optional - will use default credential chain if not provided)
+        self.aws_access_key_id = self.config.get("aws_access_key_id", None)
+        self.aws_secret_access_key = self.config.get("aws_secret_access_key", None)
+        self.aws_session_token = self.config.get("aws_session_token", None)
+        
         # LiteLLM server configuration
-        self.base_url = self.config.get("base_url", None) 
+        self.base_url = self.config.get("base_url", None)
+        
+        # Initialize LLM with credential configuration
+        self._initialize_llm()
+    
+    def _get_credential_kwargs(self) -> Dict[str, Any]:
+        """Get AWS credential configuration kwargs."""
+        credential_kwargs = {
+            "region_name": self.region_name
+        }
+        
+        # Add explicit credentials if provided
+        if self.aws_access_key_id:
+            credential_kwargs["aws_access_key_id"] = self.aws_access_key_id
+        if self.aws_secret_access_key:
+            credential_kwargs["aws_secret_access_key"] = self.aws_secret_access_key
+        if self.aws_session_token:
+            credential_kwargs["aws_session_token"] = self.aws_session_token
+        
+        return credential_kwargs
+    
+    def _initialize_llm(self):
+        """Initialize the ChatBedrock instance."""
+        credential_kwargs = self._get_credential_kwargs()
         
         self.llm = ChatBedrock(
             model_id=self.default_model,
-            region_name=self.region_name,
             temperature=self.default_temperature,
             max_tokens=self.default_max_tokens,
-            streaming=True,  
-            endpoint_url=self.base_url,  
+            streaming=True,
+            endpoint_url=self.base_url,
+            **credential_kwargs
         )
     
     async def generate(self, request: LLMRequest) -> LLMResponse:
@@ -41,27 +72,35 @@ class BedrockLLM(BaseLLM):
         Generate a single response from AWS Bedrock.
         """
         start_time = time.time()
+
+        if self.has_knowledge_base:
+            request = await self._get_knowledge(request)
         
         # Prepare messages
         messages = []
         if request.system_prompt:
             messages.append(SystemMessage(content=request.system_prompt))
         messages.append(HumanMessage(content=request.prompt))
+
+        if request.context:
+            messages.append(HumanMessage(content="\n\n".join(request.context)))
         
         model = request.model or self.default_model
         temperature = request.temperature if request.temperature is not None else self.default_temperature
         max_tokens = request.max_tokens or self.default_max_tokens
         
+        credential_kwargs = self._get_credential_kwargs()
         llm = ChatBedrock(
             model_id=model,
-            region_name=self.region_name,
             temperature=temperature,
             max_tokens=max_tokens,
-            streaming=False, 
-            endpoint_url=self.base_url, 
+            streaming=False,
+            endpoint_url=self.base_url,
+            **credential_kwargs
         )
         
         try:
+            print(f"Messages: {messages}")
             response = await llm.ainvoke(messages)
             
             response_time = time.time() - start_time
@@ -91,22 +130,31 @@ class BedrockLLM(BaseLLM):
         """
         Stream generate responses from AWS Bedrock.
         """
+        start_time = time.time()
+
+        if self.has_knowledge_base:
+            request = await self._get_knowledge(request)
+        
         messages = []
         if request.system_prompt:
             messages.append(SystemMessage(content=request.system_prompt))
         messages.append(HumanMessage(content=request.prompt))
         
+        if request.context:
+            messages.append(HumanMessage(content="\n\n".join(request.context)))
+        
         model = request.model or self.default_model
         temperature = request.temperature if request.temperature is not None else self.default_temperature
         max_tokens = request.max_tokens or self.default_max_tokens
         
+        credential_kwargs = self._get_credential_kwargs()
         llm = ChatBedrock(
             model_id=model,
-            region_name=self.region_name,
             temperature=temperature,
             max_tokens=max_tokens,
-            streaming=True,  
-            endpoint_url=self.base_url,  
+            streaming=True,
+            endpoint_url=self.base_url,
+            **credential_kwargs
         )
         
         try:

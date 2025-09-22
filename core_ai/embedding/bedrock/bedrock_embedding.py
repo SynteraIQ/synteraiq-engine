@@ -1,11 +1,13 @@
 """
-AWS Bedrock Embedding Provider - AWS Bedrock embedding model integration.
+AWS Bedrock Embedding Provider using LangChain.
 """
 
-import boto3
 from typing import List, Dict, Any, Optional
 import asyncio
 import logging
+import time
+
+from langchain_aws import BedrockEmbeddings
 
 from core_ai.embedding.base_embedding import BaseEmbedding
 from core_ai.model.embedding.embedding_result import EmbeddingResult
@@ -34,71 +36,51 @@ class BedrockEmbedding(BaseEmbedding):
         self.aws_secret_access_key = self.config.aws_secret_access_key
         self.aws_session_token = self.config.aws_session_token
         
-        # Initialize Bedrock client
-        self._client = None
-        self._initialize_client()
+        # Batch processing settings
+        self.max_batch_size = self.config.max_batch_size
+        self.max_concurrent_requests = self.config.max_concurrent_requests
+        
+        # Initialize LangChain BedrockEmbeddings
+        self._embeddings = None
+        self._initialize_embeddings()
     
     def _get_config_class(self):
         """Get the Bedrock-specific config class."""
         return BedrockEmbeddingConfig
     
-    def _initialize_client(self):
-        """Initialize AWS Bedrock client."""
-        try:            
-            # Create Bedrock client
-            session_kwargs = {
-                "region_name": self.region_name
+    def _initialize_embeddings(self):
+        """Initialize LangChain BedrockEmbeddings."""
+        try:
+            # Prepare credential kwargs
+            credential_kwargs = {
+                "region_name": self.region_name,
+                "model_id": self.model_id
             }
             
+            # Add explicit credentials if provided
             if self.aws_access_key_id:
-                session_kwargs["aws_access_key_id"] = self.aws_access_key_id
+                credential_kwargs["aws_access_key_id"] = self.aws_access_key_id
             if self.aws_secret_access_key:
-                session_kwargs["aws_secret_access_key"] = self.aws_secret_access_key
+                credential_kwargs["aws_secret_access_key"] = self.aws_secret_access_key
             if self.aws_session_token:
-                session_kwargs["aws_session_token"] = self.aws_session_token
+                credential_kwargs["aws_session_token"] = self.aws_session_token
             
-            session = boto3.Session(**session_kwargs)
-            self._client = session.client("bedrock-runtime")
+            # Initialize LangChain BedrockEmbeddings
+            self._embeddings = BedrockEmbeddings(**credential_kwargs)
             
-            self.logger.info(f"Initialized AWS Bedrock client with model: {self.model_id}")
+            self.logger.info(f"Initialized LangChain BedrockEmbeddings with model: {self.model_id}")
             
         except ImportError:
-            self.logger.error("boto3 not available. Install with: pip install boto3")
-            self._client = None
+            self.logger.error("langchain_aws not available. Install with: pip install langchain-aws")
+            self._embeddings = None
         except Exception as e:
-            self.logger.error(f"Failed to initialize AWS Bedrock client: {e}")
-            self._client = None
+            self.logger.error(f"Failed to initialize LangChain BedrockEmbeddings: {e}")
+            self._embeddings = None
     
-    def _get_model_dimensions(self, model_id: str) -> int:
-        """Get embedding dimensions for the model."""
-        dimension_map = {
-            "amazon.titan-embed-text-v1": 1536,
-            "amazon.titan-embed-text-v2": 1024,
-            "cohere.embed-english-v3": 1024,
-            "cohere.embed-multilingual-v3": 1024,
-        }
-        return dimension_map.get(model_id, 1536)
-    
-    def _get_model_payload(self, model_id: str, texts: List[str]) -> Dict[str, Any]:
-        """Get the payload format for the specific model."""
-        if model_id.startswith("amazon.titan"):
-            return {
-                "inputText": texts[0] if len(texts) == 1 else texts
-            }
-        elif model_id.startswith("cohere"):
-            return {
-                "texts": texts,
-                "input_type": "search_document" if len(texts) > 1 else "search_query"
-            }
-        else:
-            # Default format
-            return {
-                "inputText": texts[0] if len(texts) == 1 else texts
-            }
     
     async def embed_text(self, text: str) -> EmbeddingResult:
         """
-        Generate embedding for a single text.
+        Generate embedding for a single text using LangChain.
         
         Args:
             text: Text to embed
@@ -106,10 +88,10 @@ class BedrockEmbedding(BaseEmbedding):
         Returns:
             EmbeddingResult with embedding or error
         """
-        if not self._client:
+        if not self._embeddings:
             return EmbeddingResult(
                 success=False,
-                error="AWS Bedrock client not initialized"
+                error="LangChain BedrockEmbeddings not initialized"
             )
         
         if not self.validate_text(text):
@@ -122,32 +104,13 @@ class BedrockEmbedding(BaseEmbedding):
             # Truncate text if needed
             text = self.truncate_text(text)
             
-            # Prepare payload
-            payload = self._get_model_payload(self.model_id, [text])
-            
-            # Run in thread pool to avoid blocking
+            # Use LangChain to generate embedding
             loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
+            embedding = await loop.run_in_executor(
                 None,
-                self._client.invoke_model,
-                self.model_id,
-                payload
+                self._embeddings.embed_query,
+                text
             )
-            
-            # Parse response based on model
-            if self.model_id.startswith("amazon.titan"):
-                import json
-                response_body = json.loads(response["body"].read())
-                embedding = response_body["embedding"]
-            elif self.model_id.startswith("cohere"):
-                import json
-                response_body = json.loads(response["body"].read())
-                embedding = response_body["embeddings"][0]
-            else:
-                # Default parsing
-                import json
-                response_body = json.loads(response["body"].read())
-                embedding = response_body.get("embedding", response_body.get("embeddings", [[]])[0])
             
             return EmbeddingResult(
                 success=True,
@@ -157,15 +120,15 @@ class BedrockEmbedding(BaseEmbedding):
             )
             
         except Exception as e:
-            self.logger.error(f"AWS Bedrock embedding failed: {e}")
+            self.logger.error(f"LangChain Bedrock embedding failed: {e}")
             return EmbeddingResult(
                 success=False,
-                error=f"AWS Bedrock embedding failed: {str(e)}"
+                error=f"LangChain Bedrock embedding failed: {str(e)}"
             )
     
     async def embed_batch(self, texts: List[str]) -> EmbeddingResult:
         """
-        Generate embeddings for multiple texts.
+        Generate embeddings for multiple texts using LangChain.
         
         Args:
             texts: List of texts to embed
@@ -173,10 +136,10 @@ class BedrockEmbedding(BaseEmbedding):
         Returns:
             EmbeddingResult with embeddings or error
         """
-        if not self._client:
+        if not self._embeddings:
             return EmbeddingResult(
                 success=False,
-                error="AWS Bedrock client not initialized"
+                error="LangChain BedrockEmbeddings not initialized"
             )
         
         if not texts:
@@ -200,32 +163,19 @@ class BedrockEmbedding(BaseEmbedding):
             )
         
         try:
-            # Prepare payload
-            payload = self._get_model_payload(self.model_id, valid_texts)
+            # Split texts into batches based on max_batch_size
+            batches = self._split_into_batches(valid_texts, self.max_batch_size)
+            print(f"Starting batch processing: {len(valid_texts)} texts → {len(batches)} batches (max {self.max_batch_size} per batch, max {self.max_concurrent_requests} concurrent)")
+                        
+            # Process batches with concurrency control
+            all_embeddings = await self._process_batches_parallel(batches)
             
-            # Run in thread pool to avoid blocking
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                self._client.invoke_model,
-                self.model_id,
-                payload
-            )
+            # Flatten results
+            embeddings = []
+            for batch_embeddings in all_embeddings:
+                embeddings.extend(batch_embeddings)
             
-            # Parse response based on model
-            if self.model_id.startswith("amazon.titan"):
-                import json
-                response_body = json.loads(response["body"].read())
-                embeddings = response_body["embedding"] if isinstance(response_body["embedding"][0], list) else [response_body["embedding"]]
-            elif self.model_id.startswith("cohere"):
-                import json
-                response_body = json.loads(response["body"].read())
-                embeddings = response_body["embeddings"]
-            else:
-                # Default parsing
-                import json
-                response_body = json.loads(response["body"].read())
-                embeddings = response_body.get("embeddings", [response_body.get("embedding", [])])
+            print(f"Batch processing summary: {len(embeddings)} total embeddings generated from {len(valid_texts)} input texts")
             
             return EmbeddingResult(
                 success=True,
@@ -235,11 +185,70 @@ class BedrockEmbedding(BaseEmbedding):
             )
             
         except Exception as e:
-            self.logger.error(f"AWS Bedrock batch embedding failed: {e}")
+            self.logger.error(f"LangChain Bedrock batch embedding failed: {e}")
             return EmbeddingResult(
                 success=False,
-                error=f"AWS Bedrock batch embedding failed: {str(e)}"
+                error=f"LangChain Bedrock batch embedding failed: {str(e)}"
             )
+    
+    def _split_into_batches(self, texts: List[str], batch_size: int) -> List[List[str]]:
+        """
+        Split texts into batches of specified size.
+        
+        Args:
+            texts: List of texts to split
+            batch_size: Maximum size of each batch
+            
+        Returns:
+            List of text batches
+        """
+        batches = []
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i:i + batch_size]
+            batches.append(batch)
+        return batches
+    
+    async def _process_batches_parallel(self, batches: List[List[str]]) -> List[List[List[float]]]:
+        """
+        Process multiple batches in parallel with concurrency control.
+        
+        Args:
+            batches: List of text batches to process
+            
+        Returns:
+            List of embedding batches
+        """
+        semaphore = asyncio.Semaphore(self.max_concurrent_requests)
+        
+        async def process_single_batch(batch: List[str]) -> List[List[float]]:
+            """Process a single batch of texts."""
+            async with semaphore:
+                try:
+                    loop = asyncio.get_event_loop()
+                    embeddings = await loop.run_in_executor(
+                        None,
+                        self._embeddings.embed_documents,
+                        batch
+                    )
+                    print(f"Processed batch of {len(batch)} texts")
+                    return embeddings
+                except Exception as e:
+                    self.logger.error(f"Failed to process batch: {e}")
+                    raise
+        
+        # Process all batches concurrently
+        tasks = [process_single_batch(batch) for batch in batches]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        # Handle any exceptions
+        embeddings = []
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                self.logger.error(f"Batch {i} failed: {result}")
+                raise result
+            embeddings.append(result)
+        
+        return embeddings
     
     def get_model_info(self) -> Dict[str, Any]:
         """
@@ -252,5 +261,7 @@ class BedrockEmbedding(BaseEmbedding):
             "provider": "bedrock",
             "model_id": self.model_id,
             "region_name": self.region_name,
-            "dimensions": self.dimensions
+            "dimensions": self.dimensions,
+            "max_batch_size": self.max_batch_size,
+            "max_concurrent_requests": self.max_concurrent_requests
         }

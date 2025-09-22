@@ -59,3 +59,7 @@ class BedrockEmbeddingConfig(BaseEmbeddingConfig):
     aws_access_key_id: Optional[str] = Field(default=None, description="AWS access key ID")
     aws_secret_access_key: Optional[str] = Field(default=None, description="AWS secret access key")
     aws_session_token: Optional[str] = Field(default=None, description="AWS session token")
+    
+    # Bedrock-specific batch settings
+    max_batch_size: int = Field(default=25, ge=1, le=100, description="Maximum batch size for single API request")
+    max_concurrent_requests: int = Field(default=5, ge=1, le=20, description="Maximum concurrent API requests")
