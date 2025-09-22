@@ -485,15 +485,23 @@ class WorkspaceService(BaseService):
 
             # Merge settings with existing
             if settings is not None:
-                current_settings = workspace.settings or {}
+                # Create a new dict to ensure SQLAlchemy detects the change
+                current_settings = dict(workspace.settings) if workspace.settings else {}
                 logger.info(f"Current settings: {current_settings}, New settings: {settings}")
                 current_settings.update(settings)
+                # Assign a completely new dict to trigger change detection
                 update_data["settings"] = current_settings
                 logger.info(f"Merged settings: {update_data['settings']}")
 
             if update_data:
                 logger.info(f"Updating workspace with data: {update_data}")
                 updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
+
+                # For JSON fields, we need to explicitly mark them as modified
+                if "settings" in update_data and updated_workspace:
+                    from sqlalchemy.orm.attributes import flag_modified
+                    flag_modified(updated_workspace, "settings")
+
                 await self.session.flush()
                 logger.info(f"Updated workspace settings: {updated_workspace.settings if updated_workspace else 'None'}")
 
