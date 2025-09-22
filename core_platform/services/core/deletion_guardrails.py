@@ -108,16 +108,16 @@ class DeletionGuardrailsService:
 
             # 5. Check active projects/proposals (if CapEx module is enabled)
             if workspace.settings and "capex" in workspace.settings.get("iq_modules", []):
-                from core_platform.repositories.finance.capex.proposal import ProposalRepository
-                proposal_repo = ProposalRepository(self.session)
+                from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+                proposal_repo = CapExProposalRepository(self.session)
 
                 # Count active proposals
                 active_proposals_stmt = select(func.count()).select_from(
-                    proposal_repo.model_class
+                    proposal_repo.model
                 ).where(
                     and_(
-                        proposal_repo.model_class.workspace_id == workspace_id,
-                        proposal_repo.model_class.status.in_(['draft', 'submitted', 'in_review', 'approved'])
+                        proposal_repo.model.workspace_id == workspace_id,
+                        proposal_repo.model.status.in_(['draft', 'submitted', 'in_review', 'approved'])
                     )
                 )
                 result = await self.session.execute(active_proposals_stmt)
@@ -253,15 +253,15 @@ class DeletionGuardrailsService:
 
             for workspace in workspaces:
                 if workspace.settings and "capex" in workspace.settings.get("iq_modules", []):
-                    from core_platform.repositories.finance.capex.proposal import ProposalRepository
-                    proposal_repo = ProposalRepository(self.session)
+                    from core_platform.repositories.finance.capex.capex_proposal import CapExProposalRepository
+                    proposal_repo = CapExProposalRepository(self.session)
 
                     active_proposals_stmt = select(func.count()).select_from(
-                        proposal_repo.model_class
+                        proposal_repo.model
                     ).where(
                         and_(
-                            proposal_repo.model_class.workspace_id == workspace.id,
-                            proposal_repo.model_class.status.in_(['draft', 'submitted', 'in_review', 'approved'])
+                            proposal_repo.model.workspace_id == workspace.id,
+                            proposal_repo.model.status.in_(['draft', 'submitted', 'in_review', 'approved'])
                         )
                     )
                     result = await self.session.execute(active_proposals_stmt)

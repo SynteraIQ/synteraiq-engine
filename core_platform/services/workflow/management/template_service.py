@@ -71,7 +71,7 @@ class WorkflowTemplateService(BaseService):
 
         # Check if templates already exist for this account
         from sqlalchemy import select, and_
-        from core_platform.entities.workflow.template import WorkflowTemplate
+        from core_platform.entities.workflow.workflow_template import WorkflowTemplate
 
         # 1. Create budgeted CapEx template if it doesn't exist
         existing_budgeted = await self.session.execute(

@@ -271,10 +271,30 @@ class WorkflowDefinitionService:
             ]
         }
         
+        # Find the corresponding workflow template
+        template_query = select(WorkflowTemplate).where(
+            and_(
+                WorkflowTemplate.account_id == account_id,
+                WorkflowTemplate.name == "WF_CAPEX_BUDGETED"
+            )
+        )
+        template_result = await self.session.execute(template_query)
+        template = template_result.scalar_one_or_none()
+
+        logger.info(
+            f"🔗 Looking for budgeted template: WF_CAPEX_BUDGETED",
+            extra={
+                "account_id": str(account_id),
+                "template_found": template is not None,
+                "template_id": str(template.id) if template else None
+            }
+        )
+
         definition = WorkflowDefinition(
             id=uuid4(),
             account_id=account_id,
             workspace_id=workspace_id,
+            template_id=template.id if template else None,  # Link to template
             name="Budgeted CapEx Approval",
             description="Standard approval workflow for budgeted capital expenditure projects",
             workflow_type=WORKFLOW_TYPE_CAPEX,
@@ -468,12 +488,32 @@ class WorkflowDefinitionService:
             ]
         }
         
+        # Find the corresponding workflow template
+        template_query = select(WorkflowTemplate).where(
+            and_(
+                WorkflowTemplate.account_id == account_id,
+                WorkflowTemplate.name == "WF_CAPEX_UNBUDGETED"
+            )
+        )
+        template_result = await self.session.execute(template_query)
+        template = template_result.scalar_one_or_none()
+
+        logger.info(
+            f"🔗 Looking for unbudgeted template: WF_CAPEX_UNBUDGETED",
+            extra={
+                "account_id": str(account_id),
+                "template_found": template is not None,
+                "template_id": str(template.id) if template else None
+            }
+        )
+
         definition = WorkflowDefinition(
             id=uuid4(),
             account_id=account_id,
             workspace_id=workspace_id,
+            template_id=template.id if template else None,  # Link to template
             name="Unbudgeted CapEx Approval",
-            description="Enhanced approval workflow for unbudgeted capital expenditure projects", 
+            description="Enhanced approval workflow for unbudgeted capital expenditure projects",
             workflow_type="capex_approval",
             definition=schema,
             settings={

@@ -382,7 +382,8 @@ class AccountService(BaseService):
                     name="Main Workspace",
                     slug=workspace_slug,
                     description="Primary workspace for your organization",
-                    is_default=True
+                    is_default=True,
+                    settings={"iq_modules": ["knowledge"]}  # Enable basic knowledge module by default
                 )
                 logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
 

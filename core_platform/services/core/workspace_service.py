@@ -1122,10 +1122,10 @@ class WorkspaceService(BaseService):
             workflow_def_repo = WorkflowDefinitionRepository(self.session)
 
             from sqlalchemy import select, and_, func
-            stmt = select(func.count()).select_from(workflow_def_repo.model_class).where(
+            stmt = select(func.count()).select_from(workflow_def_repo.model).where(
                 and_(
-                    workflow_def_repo.model_class.workspace_id == workspace_id,
-                    workflow_def_repo.model_class.workflow_type.in_(['capex_budgeted', 'capex_unbudgeted'])
+                    workflow_def_repo.model.workspace_id == workspace_id,
+                    workflow_def_repo.model.workflow_type.in_(['capex_budgeted', 'capex_unbudgeted'])
                 )
             )
             result = await self.session.execute(stmt)
@@ -1196,13 +1196,16 @@ class WorkspaceService(BaseService):
             )
 
             if result.success:
-                logger.info(f"Created {len(result.data)} CapEx workflow templates for account {account_id}")
+                logger.info(f"[CAPEX WORKFLOW TEMPLATES] ✅ Successfully created {len(result.data)} workflow templates for account {account_id}")
+                for template in result.data:
+                    if isinstance(template, dict):
+                        logger.info(f"[CAPEX WORKFLOW TEMPLATES]   - Template: {template.get('name', 'Unknown')} (ID: {template.get('id', 'Unknown')})")
             else:
-                logger.error(f"Failed to create CapEx workflow templates: {result.message}")
+                logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Failed to create workflow templates: {result.message}")
                 raise DatabaseException(f"Failed to create workflow templates: {result.message}")
 
         except Exception as e:
-            logger.error(f"Failed to create CapEx workflow templates: {e}")
+            logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Exception during template creation: {e}")
             raise  # Re-raise to trigger rollback
     
     async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
@@ -1210,10 +1213,14 @@ class WorkspaceService(BaseService):
         from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
 
         try:
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Starting creation for account {account_id}, workspace {workspace_id}")
+
             # Use the workflow definition service to create default definitions
             definition_service = WorkflowDefinitionService(self.session)
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Initialized WorkflowDefinitionService")
 
             # Create default workflow definitions for the workspace
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Creating default definitions...")
             result = await definition_service.create_default_definitions(
                 account_id=account_id,
                 workspace_id=workspace_id,
