@@ -69,16 +69,22 @@ class IngestIQ(BaseIQService):
                 return IQResult.error_result(f"Parsing failed: {parse_result.message}")
             
             # Step 2: Chunk content
+            if not parse_result.data:
+                return IQResult.error_result("No parsed data available for chunking")
             chunk_result = await self._chunk_content(parse_result.data, context)
             if not chunk_result.success:
                 return IQResult.error_result(f"Chunking failed: {chunk_result.message}")
             
             # Step 3: Generate embeddings
+            if not chunk_result.data:
+                return IQResult.error_result("No chunked data available for embedding")
             embed_result = await self._generate_embeddings(chunk_result.data, context)
             if not embed_result.success:
                 return IQResult.error_result(f"Embedding failed: {embed_result.message}")
             
             # Step 4: Update search index
+            if not embed_result.data:
+                return IQResult.error_result("No embedding data available for indexing")
             index_result = await self._update_search_index(embed_result.data, context)
             if not index_result.success:
                 return IQResult.error_result(f"Indexing failed: {index_result.message}")
@@ -125,7 +131,44 @@ class IngestIQ(BaseIQService):
             logger.info(f"Parsing content from {input_data.source_uri}")
             
             # Import parsing components
-            from core_platform.services.iq_framework.components import ParserFactory
+            from core_platform.services.iq_framework.components import ParserFactory, StorageFactory
+            from core_platform.entities.knowledge.content_blob import ContentBlob
+            from core_platform.entities.enums import ContentBlobKind
+            
+            # Get storage instance and retrieve file content
+            storage = StorageFactory.create_storage("s3", {"workspace_id": context.workspace_id})
+            if not storage:
+                return IQResult.error_result("Failed to create storage instance")
+            
+            # Extract S3 key from URI
+            if not input_data.source_uri.startswith("s3://"):
+                return IQResult.error_result(f"Unsupported source URI format: {input_data.source_uri}")
+            
+            parts = input_data.source_uri.replace("s3://", "").split("/", 1)
+            if len(parts) <= 1:
+                return IQResult.error_result(f"Invalid S3 URI format: {input_data.source_uri}")
+            
+            s3_key = parts[1]
+            if not context.workspace_id:
+                return IQResult.error_result("Workspace ID is required for file retrieval")
+            
+            # Retrieve file from S3
+            storage_result = await storage.retrieve_file(s3_key, context.workspace_id)
+            if not storage_result.success:
+                return IQResult.error_result(f"Failed to retrieve file from S3: {storage_result.error}")
+            
+            # Get file content from storage result metadata
+            file_content = storage_result.metadata.get('file_content')
+            if not file_content:
+                return IQResult.error_result("Storage result does not contain file content")
+            
+            # Create ContentBlob object
+            content_blob = ContentBlob(
+                kind=ContentBlobKind.RAW,
+                mime_type=input_data.content_type,
+                bytes_size=len(file_content),
+                content_data=file_content
+            )
             
             # Determine parser type based on content type
             parser_type = self._get_parser_type(input_data.content_type)
@@ -135,15 +178,15 @@ class IngestIQ(BaseIQService):
                 return IQResult.error_result(f"No parser available for content type: {input_data.content_type}")
             
             # Parse content
-            parse_result = await parser.parse(input_data.source_uri, input_data.metadata or {})
+            parse_result = await parser.parse(content_blob, input_data.metadata or {})
             
             if not parse_result.success:
                 return IQResult.error_result(f"Parsing failed: {parse_result.error}")
             
             parsed_data = {
                 "content": parse_result.content,
-                "pages": parse_result.pages,
-                "sections": parse_result.sections,
+                "pages": parse_result.content.pages if parse_result.content else [],
+                "sections": parse_result.content.sections if parse_result.content else [],
                 "metadata": {**(input_data.metadata or {}), **parse_result.metadata}
             }
             
@@ -194,9 +237,22 @@ class IngestIQ(BaseIQService):
                 return IQResult.error_result(f"No chunker available for strategy: {self.chunking_strategy}")
             
             # Chunk content
-            chunk_result = await chunker.chunk_text(
-                text=parsed_data["content"],
-                metadata=parsed_data.get("metadata", {})
+            # Use the real document ID from context.session_id
+            from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
+            doc_id = UUID(context.session_id) if context.session_id else UUID("00000000-0000-0000-0000-000000000000")
+            
+            # Create a minimal knowledge item with the real ID for chunking
+            knowledge_item = KnowledgeItem(
+                id=doc_id,
+                workspace_id=context.workspace_id or UUID("00000000-0000-0000-0000-000000000000"),
+                title="Document",  # Will be updated later
+                type="document"
+            )
+            
+            chunk_result = await chunker.chunk(
+                knowledge_item,
+                parsed_data["content"].text,
+                None  # Use default chunking options
             )
             
             if not chunk_result.success:

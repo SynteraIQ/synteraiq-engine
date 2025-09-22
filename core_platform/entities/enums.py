@@ -138,12 +138,15 @@ class KnowledgeItemType(str, enum.Enum):
 class KnowledgeItemStatus(str, enum.Enum):
     """Knowledge item lifecycle status"""
     DRAFT = "draft"
+    UPLOADING = "uploading"  # File is being uploaded to S3
+    EMBEDDING = "embedding"  # File is being processed (chunking + embedding + vectordb)
     PARSED = "parsed"
     CHUNKED = "chunked"
     APPROVED = "approved"
     PUBLISHED = "published"
     ARCHIVED = "archived"
     FAILED = "failed"
+    FINISHED = "finished"  # Upload and processing complete
 
 
 class KnowledgeItemSource(str, enum.Enum):
