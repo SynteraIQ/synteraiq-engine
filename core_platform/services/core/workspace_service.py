@@ -6,18 +6,22 @@ simple logging like auth_service and account_service.
 """
 
 from __future__ import annotations
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
+if TYPE_CHECKING:
+    from core_platform.repositories.core.workspace import WorkspaceRepository
+    from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+    from core_platform.repositories.core.user import UserRepository
+    from core_platform.repositories.core.role import RoleRepository
+    from core_platform.repositories.core.permission import PermissionRepository
+
 from core_platform.entities.core.workspace import Workspace
 from core_platform.entities.core.memberships import WorkspaceMembership
-from core_platform.repositories import WorkspaceRepository
-from core_platform.repositories import WorkspaceMembershipRepository
-from core_platform.repositories import UserRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult
 
 from core_platform.exceptions.business import (
@@ -43,8 +47,57 @@ class WorkspaceService(BaseService):
     - Simple logging like auth_service
     """
 
-    def __init__(self, session: Optional[AsyncSession] = None):
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        # Dependency injection for repositories
+        workspace_repo: Optional['WorkspaceRepository'] = None,
+        workspace_membership_repo: Optional['WorkspaceMembershipRepository'] = None,
+        user_repo: Optional['UserRepository'] = None,
+        role_repo: Optional['RoleRepository'] = None,
+        permission_repo: Optional['PermissionRepository'] = None
+    ):
         super().__init__(session)
+        self._workspace_repo = workspace_repo
+        self._workspace_membership_repo = workspace_membership_repo
+        self._user_repo = user_repo
+        self._role_repo = role_repo
+        self._permission_repo = permission_repo
+
+    async def _get_workspace_repo(self) -> 'WorkspaceRepository':
+        """Get or create workspace repository instance."""
+        if not self._workspace_repo:
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            self._workspace_repo = WorkspaceRepository(self.session)
+        return self._workspace_repo
+
+    async def _get_workspace_membership_repo(self) -> 'WorkspaceMembershipRepository':
+        """Get or create workspace membership repository instance."""
+        if not self._workspace_membership_repo:
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+            self._workspace_membership_repo = WorkspaceMembershipRepository(self.session)
+        return self._workspace_membership_repo
+
+    async def _get_user_repo(self) -> 'UserRepository':
+        """Get or create user repository instance."""
+        if not self._user_repo:
+            from core_platform.repositories.core.user import UserRepository
+            self._user_repo = UserRepository(self.session)
+        return self._user_repo
+
+    async def _get_role_repo(self) -> 'RoleRepository':
+        """Get or create role repository instance."""
+        if not self._role_repo:
+            from core_platform.repositories.core.role import RoleRepository
+            self._role_repo = RoleRepository(self.session)
+        return self._role_repo
+
+    async def _get_permission_repo(self) -> 'PermissionRepository':
+        """Get or create permission repository instance."""
+        if not self._permission_repo:
+            from core_platform.repositories.core.permission import PermissionRepository
+            self._permission_repo = PermissionRepository(self.session)
+        return self._permission_repo
 
     def get_service_name(self) -> str:
         """Get service name for logging."""
@@ -162,7 +215,7 @@ class WorkspaceService(BaseService):
                 logger.info(f"[WORKSPACE CREATION] No IQ modules to set up")
 
             logger.info(f"[WORKSPACE CREATION] Committing transaction")
-            await self.session.commit()
+            await self.session.flush()
 
             logger.info(f"[WORKSPACE CREATION] ✅ Workspace created successfully: {workspace.id}")
             logger.info(f"[WORKSPACE CREATION] Summary: Name={name}, ID={workspace.id}, Modules={modules_to_enable}")
@@ -410,7 +463,7 @@ class WorkspaceService(BaseService):
 
             if update_data:
                 updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
-                await self.session.commit()
+                await self.session.flush()
 
                 logger.info(f"Workspace updated successfully: {workspace_id}")
                 return updated_workspace
@@ -448,7 +501,7 @@ class WorkspaceService(BaseService):
             success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete)
 
             if success:
-                await self.session.commit()
+                await self.session.flush()
                 logger.info(f"Workspace deleted successfully: {workspace_id}")
             else:
                 logger.warning(f"Workspace not found for deletion: {workspace_id}")
@@ -532,7 +585,7 @@ class WorkspaceService(BaseService):
                 is_default=True
             )
 
-            await self.session.commit()
+            await self.session.flush()
             logger.info(f"Successfully set workspace {workspace_id} as default")
 
             return workspace
@@ -740,7 +793,7 @@ class WorkspaceService(BaseService):
                 settings=current_settings
             )
             
-            await self.session.commit()
+            await self.session.flush()
             
             logger.info(f"Workspace {workspace_id} setup completed for {domain} domain")
             
@@ -833,17 +886,19 @@ class WorkspaceService(BaseService):
 
             # Add membership
             membership_repo = WorkspaceMembershipRepository(self.session)
-            membership = await membership_repo.add(  # Fixed: use 'add' not 'create'
+            # Create membership using entity
+            membership = WorkspaceMembership(
                 workspace_id=workspace_id,
                 user_id=user_id,
                 status="active",
-                meta={  # Fixed: use 'meta' parameter name
+                meta={
                     "role": role,
                     "added_by": str(added_by) if added_by else None
                 }
             )
+            self.session.add(membership)
 
-            await self.session.commit()
+            await self.session.flush()
 
             logger.info(f"User {user_id} added to workspace {workspace_id} successfully")
             return membership
@@ -880,7 +935,7 @@ class WorkspaceService(BaseService):
             success = await membership_repo.remove_member(workspace_id, user_id)
 
             if success:
-                await self.session.commit()
+                await self.session.flush()
                 logger.info(f"User removed from workspace successfully")
             else:
                 logger.warning(f"Membership not found for removal")
@@ -1416,7 +1471,7 @@ class WorkspaceService(BaseService):
             
             return ServiceResult(
                 success=True,
-                data=settings_info,
+                data=metadata,
                 message="Settings info retrieved successfully"
             )
             
