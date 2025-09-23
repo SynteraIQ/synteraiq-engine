@@ -41,6 +41,194 @@ router = APIRouter(
 # Permission Management Endpoints
 # ============================================================================
 
+@router.get("/catalog")
+async def get_permission_catalog(
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user),
+    _: bool = Depends(PermissionChecker("role.read"))
+) -> Dict[str, Any]:
+    """
+    Get the complete catalog of available permissions grouped by category.
+
+    Returns all system permissions organized by their categories with
+    metadata including risk levels, dependencies, and descriptions.
+
+    Requires: role.read permission
+    """
+    logger.info(f"User {current_user.email} requesting permission catalog")
+
+    try:
+        # Get the permission registry instance
+        permission_registry = registry
+
+        # Get all permission definitions from the registry
+        all_permissions = permission_registry.get_all()
+
+        # Group permissions by category with enhanced metadata
+        permission_groups = {
+            "account": {
+                "group": "Account Management",
+                "group_key": "account",
+                "description": "Permissions related to account operations",
+                "icon": "building",
+                "order": 1,
+                "permissions": []
+            },
+            "user": {
+                "group": "User Management",
+                "group_key": "user",
+                "description": "Permissions related to user operations",
+                "icon": "users",
+                "order": 2,
+                "permissions": []
+            },
+            "workspace": {
+                "group": "Workspace Management",
+                "group_key": "workspace",
+                "description": "Permissions related to workspace operations",
+                "icon": "briefcase",
+                "order": 3,
+                "permissions": []
+            },
+            "department": {
+                "group": "Department Management",
+                "group_key": "department",
+                "description": "Permissions related to department operations",
+                "icon": "sitemap",
+                "order": 4,
+                "permissions": []
+            },
+            "role": {
+                "group": "Role Management",
+                "group_key": "role",
+                "description": "Permissions related to role and permission management",
+                "icon": "shield",
+                "order": 5,
+                "permissions": []
+            },
+            "capex.proposal": {
+                "group": "CapEx - Proposals",
+                "group_key": "capex.proposal",
+                "description": "Permissions for CapEx proposal management",
+                "icon": "file-text",
+                "order": 6,
+                "permissions": []
+            },
+            "capex.approval": {
+                "group": "CapEx - Approvals",
+                "group_key": "capex.approval",
+                "description": "Permissions for CapEx approval workflow",
+                "icon": "check-circle",
+                "order": 7,
+                "permissions": []
+            },
+            "capex.aop": {
+                "group": "CapEx - Annual Operating Plan",
+                "group_key": "capex.aop",
+                "description": "Permissions for Annual Operating Plan management",
+                "icon": "calendar",
+                "order": 8,
+                "permissions": []
+            },
+            "knowledge": {
+                "group": "Knowledge Management",
+                "group_key": "knowledge",
+                "description": "Permissions for knowledge base and documentation",
+                "icon": "book",
+                "order": 9,
+                "permissions": []
+            },
+            "workflow": {
+                "group": "Workflow Management",
+                "group_key": "workflow",
+                "description": "Permissions for workflow operations",
+                "icon": "git-branch",
+                "order": 10,
+                "permissions": []
+            },
+            "system": {
+                "group": "System Administration",
+                "group_key": "system",
+                "description": "System-level administrative permissions",
+                "icon": "settings",
+                "order": 999,
+                "permissions": []
+            }
+        }
+
+        # Process each permission and add to appropriate group
+        for perm_def in all_permissions.values():
+            # Determine the category
+            category = perm_def.category
+
+            # Special handling for CapEx permissions
+            if category == 'capex':
+                # Check if it's proposal, approval, or AOP related
+                if 'proposal' in perm_def.key:
+                    category = 'capex.proposal'
+                elif 'approval' in perm_def.key or 'approve' in perm_def.key or 'reject' in perm_def.key:
+                    category = 'capex.approval'
+                elif 'aop' in perm_def.key:
+                    category = 'capex.aop'
+                else:
+                    category = 'capex.proposal'  # Default to proposal
+
+            # Initialize category if not exists
+            if category not in permission_groups:
+                permission_groups[category] = {
+                    "group": category.title().replace('_', ' ').replace('.', ' - '),
+                    "group_key": category,
+                    "description": f"Permissions for {category}",
+                    "icon": "folder",
+                    "order": 100,
+                    "permissions": []
+                }
+
+            # Build permission entry
+            permission_entry = {
+                "id": perm_def.key,
+                "name": perm_def.name,
+                "description": perm_def.description,
+                "dependencies": perm_def.dependencies,
+            }
+
+            # Add implies if present
+            if perm_def.implies:
+                permission_entry["implies"] = perm_def.implies
+
+            permission_groups[category]["permissions"].append(permission_entry)
+
+        # Convert to list format and sort by order
+        permissions_list = sorted(
+            [group for group in permission_groups.values() if group["permissions"]],
+            key=lambda x: x["order"]
+        )
+
+        # Calculate metadata
+        total_permissions = sum(len(group["permissions"]) for group in permissions_list)
+
+        logger.info(f"Permission catalog retrieved successfully: {total_permissions} permissions in {len(permissions_list)} groups")
+
+        return {
+            "success": True,
+            "data": {
+                "permissions": permissions_list,
+                "metadata": {
+                    "total_permissions": total_permissions,
+                    "total_groups": len(permissions_list),
+                    "version": "1.0.0",
+                    "last_updated": "2024-01-21T10:30:00Z"
+                }
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting permission catalog: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve permission catalog"
+        )
+
 @router.get("/")
 async def list_permissions(
     category: Optional[str] = Query(None, description="Filter by category"),
@@ -57,7 +245,7 @@ async def list_permissions(
 
     Requires: role.read permission
     """
-    handler = ServiceHandler(session, current_user)
+    logger.info(f"User {current_user.email} listing permissions with filters: category={category}, is_system={is_system}, search={search}")
 
     try:
         # Validate pagination parameters
@@ -109,10 +297,13 @@ async def list_permissions(
                 "updated_at": perm.get("updated_at")
             })
 
-        return handler.success_response(
-            data=permission_items,
-            message=f"Found {len(permission_items)} permissions",
-            meta={
+        logger.info(f"Successfully retrieved {len(permission_items)} permissions for user {current_user.email}")
+
+        return {
+            "success": True,
+            "data": permission_items,
+            "message": f"Found {len(permission_items)} permissions",
+            "meta": {
                 "pagination": {
                     "page": page,
                     "page_size": page_size,
@@ -122,16 +313,15 @@ async def list_permissions(
                     "has_prev": has_prev
                 }
             }
-        )
+        }
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error listing permissions: {e}", exc_info=True)
-        handler.error_response(
-            message="An unexpected error occurred while listing permissions",
-            code="PERMISSION_LIST_ERROR",
-            status_code=500
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An unexpected error occurred while listing permissions"
         )
 
 
@@ -144,9 +334,11 @@ async def get_permission_registry(
 ) -> Dict[str, Any]:
     """
     Get permissions from the registry (all available permissions).
-    
+
     Requires: role.read permission
     """
+    logger.info(f"User {current_user.email} accessing permission registry with level={level}, category={category}")
+
     try:
         # Get permissions from registry
         if level:
@@ -177,6 +369,8 @@ async def get_permission_registry(
                 "requires_context": perm.requires_context
             })
         
+        logger.info(f"Registry returned {len(permissions_data)} permissions for user {current_user.email}")
+
         return {
             "permissions": permissions_data,
             "total": len(permissions_data),
@@ -201,20 +395,24 @@ async def sync_registry_to_database(
 ) -> Dict[str, Any]:
     """
     Synchronize permission registry with database.
-    
+
     Creates missing permissions and updates existing ones.
     Requires: system.admin permission
     """
+    logger.info(f"Admin {current_user.email} initiating permission registry sync")
+
     try:
         result = await registry.sync_to_database(session)
-        
+
         if not result.success:
+            logger.error(f"Registry sync failed: {result.message}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
-        return result.data
+
+        logger.info(f"Registry sync completed successfully: {result.data}")
+        return result.data if result.data else {"message": "Registry synchronized successfully"}
         
     except HTTPException:
         raise
@@ -235,9 +433,11 @@ async def get_permission(
 ) -> Dict[str, Any]:
     """
     Get a specific permission by key.
-    
+
     Requires: role.read permission
     """
+    logger.info(f"User {current_user.email} fetching permission: {permission_key}")
+
     try:
         service = PermissionService(session)
         result = await service.get_permission_by_key(permission_key)

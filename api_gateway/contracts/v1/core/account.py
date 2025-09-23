@@ -530,16 +530,3 @@ class AccountDetailResponse(BaseModel):
         description = "Complete account details"
 
 
-# ==================== Domain Enable/Disable ====================
-
-class DomainEnableRequest(BaseRequest):
-    domain: str = Field(..., description="Domain key, e.g., 'finance'")
-    capex_admin_emails: Optional[List[str]] = None
-    proposal_initiator_emails: Optional[List[str]] = None
-    approver_emails: Optional[List[str]] = None
-
-
-class DomainEnableResponse(BaseResponse):
-    domain: str
-    enabled: bool = True
-    roles_seeded: List[str] = []

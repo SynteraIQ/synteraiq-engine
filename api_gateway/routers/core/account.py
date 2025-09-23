@@ -20,7 +20,6 @@ from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.contracts.v1.core.account import (
     SignupRequest,
     SetupRequest, SetupResponse,
-    DomainEnableRequest, DomainEnableResponse,
     UpdateAccountRequest,
     AccountListRequest, AccountListResponse,
     AccountDetailResponse
@@ -117,31 +116,6 @@ async def public_signup(
         from fastapi import HTTPException
         raise HTTPException(status_code=500, detail=str(e))
 
-
-
-# ============================================================================
-# DOMAIN ENABLE (Authenticated)
-# ============================================================================
-@router.post(
-    "/domains/enable",
-    summary="Enable domain (e.g., finance) and seed RBAC",
-    description="Set domain flag and seed domain-specific roles/permissions"
-)
-async def enable_domain(
-    payload: DomainEnableRequest = Body(...),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> DomainEnableResponse:
-    handler = ServiceHandler(session, current_user)
-    result = await handler.execute_service(
-        AccountService,
-        "enable_finance_domain",
-        account_id=current_user.account_id,
-        capex_admin_emails=payload.capex_admin_emails,
-        proposal_initiator_emails=payload.proposal_initiator_emails,
-        approver_emails=payload.approver_emails,
-    ) if payload.domain == "finance" else handler.error_response("Unsupported domain", "UNSUPPORTED_DOMAIN", 400)
-    return handler.success_response(data={"domain": payload.domain, "enabled": True, "roles_seeded": result.get("roles_seeded", []), "progress": result.get("progress", [])}, message="Domain enabled")
 
 # ============================================================================
 # Get Current Account
@@ -259,6 +233,87 @@ async def list_accounts(
             "has_prev": page > 1
         },
         message="Accounts retrieved successfully"
+    )
+
+
+# ============================================================================
+# Get Account Metadata
+# ============================================================================
+@router.get("/metadata")
+async def get_account_metadata(
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Get account metadata including configuration options, limits, and available features."""
+
+    handler = ServiceHandler(session, current_user)
+
+    # Get current account to include its settings
+    account = await handler.execute_service(
+        service_class=AccountService,
+        method_name="get_account",
+        account_id=current_user.account_id
+    )
+
+    if not account:
+        handler.not_found("Account", current_user.account_id)
+
+    # Build comprehensive metadata
+    metadata = {
+        "account": {
+            "id": str(account.id),
+            "name": account.name,
+            "slug": account.slug,
+            "type": account.type,
+            "status": account.status,
+            "subscription_tier": account.subscription_tier,
+            "max_workspaces": account.max_workspaces,
+            "max_users": account.max_users
+        },
+        "regional_settings": {
+            "country": account.country,
+            "currency": account.currency,
+            "timezone": account.timezone,
+            "language": account.language
+        },
+        "available_features": {
+            "iq_modules": [
+                {
+                    "id": "knowledge",
+                    "name": "KnowledgeIQ",
+                    "description": "Transform organizational documents into searchable knowledge",
+                    "status": "available"
+                },
+                {
+                    "id": "capex",
+                    "name": "CapExIQ",
+                    "description": "Streamline capital expenditure planning and approvals",
+                    "status": "available"
+                },
+                {
+                    "id": "field",
+                    "name": "FieldIQ",
+                    "description": "Optimize field operations with real-time data",
+                    "status": "available"
+                }
+            ],
+            "subscription_tiers": ["trial", "standard", "professional", "enterprise"],
+            "account_types": ["individual", "business", "enterprise", "demo"],
+            "account_statuses": ["trial", "active", "suspended", "inactive", "cancelled"]
+        },
+        "limits": {
+            "max_workspaces": account.max_workspaces,
+            "max_users": account.max_users,
+            "max_file_size_mb": 100,
+            "max_storage_gb": 100
+        },
+        "settings": account.settings if account.settings else {},
+        "ui_labels": account.ui_labels if account.ui_labels else {}
+    }
+
+    return handler.success_response(
+        data=metadata,
+        message="Account metadata retrieved successfully"
     )
 
 

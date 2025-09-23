@@ -18,7 +18,7 @@ from .qa import router as qa_router
 knowledge_router = APIRouter(prefix="/knowledge", tags=["KnowledgeIQ"])
 
 # Include sub-routers
-knowledge_router.include_router(document_router)
+knowledge_router.include_router(document_router)  # Document management endpoints
 knowledge_router.include_router(search_router)
 knowledge_router.include_router(review_router)
 knowledge_router.include_router(qa_router)

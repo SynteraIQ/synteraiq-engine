@@ -30,6 +30,12 @@ from core_platform.exceptions import (
     DuplicateResourceException,
     ValidationException
 )
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata,
+    get_error_message,
+    determine_severity
+)
 
 logger = get_logger(__name__)
 
@@ -64,6 +70,7 @@ class RoleService(BaseService):
             extra={
                 'role_name': data.get('name'),
                 'account_id': data.get('account_id'),
+                'workspace_id': data.get('workspace_id'),
                 'operation': 'create_role'
             }
         )
@@ -78,6 +85,9 @@ class RoleService(BaseService):
             role = await self.create_role(
                 name=data['name'],
                 account_id=data['account_id'],
+                workspace_id=data.get('workspace_id'),
+                parent_role_id=data.get('parent_role_id'),
+                role_level=data.get('role_level', 'custom'),
                 description=data.get('description'),
                 permissions=data.get('permissions', []),
                 created_by=data.get('created_by') or self.current_user_id
@@ -89,6 +99,9 @@ class RoleService(BaseService):
                 "slug": role.slug,
                 "description": role.description,
                 "account_id": str(role.account_id),
+                "workspace_id": str(role.workspace_id) if role.workspace_id else None,
+                "parent_role_id": str(role.parent_role_id) if role.parent_role_id else None,
+                "role_level": role.role_level,
                 "is_system_role": role.is_system,
                 "created_at": role.created_at.isoformat() if role.created_at else None
             }
@@ -100,27 +113,58 @@ class RoleService(BaseService):
             )
 
         except ValidationException as e:
-            logger.warning(f"Validation error: {e}")
+            error_metadata = get_error_metadata(
+                ErrorCode.VALIDATION_ERROR,
+                context={'role_name': data.get('name')},
+                details=str(e)
+            )
+            logger.warning(
+                f"Validation error creating role",
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Invalid input data",
-                errors=[str(e)],
-                metadata={"validation_error": True}
+                message=get_error_message(ErrorCode.VALIDATION_ERROR),
+                errors=[ErrorCode.VALIDATION_ERROR.value],
+                metadata=error_metadata
             )
 
         except DuplicateResourceException as e:
-            logger.warning(f"Duplicate resource error: {e}")
+            error_metadata = get_error_metadata(
+                ErrorCode.ROLE_ALREADY_EXISTS,
+                context={
+                    'role_name': data.get('name'),
+                    'account_id': str(data.get('account_id'))
+                },
+                details=str(e)
+            )
+            logger.warning(
+                f"Duplicate role error",
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message=str(e),
-                errors=["DUPLICATE_ROLE"],
-                metadata={"duplicate_error": True}
+                message=get_error_message(ErrorCode.ROLE_ALREADY_EXISTS),
+                errors=[ErrorCode.ROLE_ALREADY_EXISTS.value],
+                metadata=error_metadata
             )
 
         except Exception as e:
-            logger.error(f"Unexpected error creating role: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'create_role',
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                f"Unexpected error creating role",
+                exc_info=True,
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to create role",
-                errors=["SYSTEM_ERROR"],
-                metadata={"error_type": type(e).__name__}
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     async def get_by_id(self, role_id: UUID) -> ServiceResult[Dict[str, Any]]:
@@ -145,10 +189,14 @@ class RoleService(BaseService):
             role = await self.get_role(role_id)
 
             if not role:
+                error_metadata = get_error_metadata(
+                    ErrorCode.ROLE_NOT_FOUND,
+                    context={'role_id': str(role_id)}
+                )
                 return ServiceResult.error_result(
-                    message="Role not found",
-                    errors=["ROLE_NOT_FOUND"],
-                    metadata={"role_id": str(role_id)}
+                    message=get_error_message(ErrorCode.ROLE_NOT_FOUND),
+                    errors=[ErrorCode.ROLE_NOT_FOUND.value],
+                    metadata=error_metadata
                 )
 
             role_data = {
@@ -170,11 +218,24 @@ class RoleService(BaseService):
             )
 
         except Exception as e:
-            logger.error(f"Error retrieving role {role_id}: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'get_role_by_id',
+                    'role_id': str(role_id),
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                f"Error retrieving role",
+                exc_info=True,
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to retrieve role",
-                errors=["SYSTEM_ERROR"],
-                metadata={"role_id": str(role_id), "error_type": type(e).__name__}
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     async def list(self, filters: Optional[Dict[str, Any]] = None) -> ServiceResult[Dict[str, Any]]:
@@ -463,10 +524,18 @@ class RoleService(BaseService):
 
             # Don't allow updating system roles
             if role.is_system:
+                error_metadata = get_error_metadata(
+                    ErrorCode.SYSTEM_ROLE_IMMUTABLE,
+                    context={'role_id': str(role_id), 'role_name': role.name}
+                )
+                logger.warning(
+                    f"Attempt to modify system role",
+                    extra=error_metadata
+                )
                 return ServiceResult.error_result(
-                    message="Cannot modify system roles",
-                    errors=["ROLE_IMMUTABLE"],
-                    metadata={"role_id": str(role_id)}
+                    message=get_error_message(ErrorCode.SYSTEM_ROLE_IMMUTABLE),
+                    errors=[ErrorCode.SYSTEM_ROLE_IMMUTABLE.value],
+                    metadata=error_metadata
                 )
 
             # Update allowed fields
@@ -568,10 +637,18 @@ class RoleService(BaseService):
 
             # Don't allow deleting system roles
             if role.is_system:
+                error_metadata = get_error_metadata(
+                    ErrorCode.SYSTEM_ROLE_IMMUTABLE,
+                    context={'role_id': str(role_id), 'role_name': role.name}
+                )
+                logger.warning(
+                    f"Attempt to delete system role",
+                    extra=error_metadata
+                )
                 return ServiceResult.error_result(
-                    message="Cannot delete system roles",
-                    errors=["ROLE_IMMUTABLE"],
-                    metadata={"role_id": str(role_id)}
+                    message=get_error_message(ErrorCode.SYSTEM_ROLE_IMMUTABLE),
+                    errors=[ErrorCode.SYSTEM_ROLE_IMMUTABLE.value],
+                    metadata=error_metadata
                 )
 
             # Check if role is assigned to any users using the helper method
@@ -748,13 +825,17 @@ class RoleService(BaseService):
     async def list_roles(
         self,
         account_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        include_parent_roles: bool = True,
         include_system: bool = True,
         include_user_counts: bool = True
     ) -> List[Role]:
-        """List all roles for an account
+        """List all roles for an account or workspace
 
         Args:
             account_id: Optional account ID for filtering
+            workspace_id: Optional workspace ID for filtering
+            include_parent_roles: Whether to include account-level roles when listing workspace roles
             include_system: Whether to include system roles
             include_user_counts: Whether to fetch and attach user counts to each role
 
@@ -764,12 +845,29 @@ class RoleService(BaseService):
         try:
             async with DatabaseContext(async_session, "list_roles") as ctx:
                 query = select(Role).options(
-                    selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+                    selectinload(Role.role_permissions).selectinload(RolePermission.permission),
+                    selectinload(Role.parent_role),
+                    selectinload(Role.workspace)
                 )
 
                 if account_id:
                     # Always filter by account_id for tenant isolation
                     query = query.where(Role.account_id == account_id)
+
+                    if workspace_id:
+                        # If listing workspace roles, optionally include parent (account-level) roles
+                        if include_parent_roles:
+                            query = query.where(
+                                or_(
+                                    Role.workspace_id == workspace_id,
+                                    Role.workspace_id.is_(None)
+                                )
+                            )
+                        else:
+                            query = query.where(Role.workspace_id == workspace_id)
+                    else:
+                        # List only account-level roles if no workspace specified
+                        query = query.where(Role.workspace_id.is_(None))
 
                     if not include_system:
                         # Exclude system roles if requested
@@ -815,6 +913,9 @@ class RoleService(BaseService):
         self,
         name: str,
         account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        parent_role_id: Optional[UUID] = None,
+        role_level: str = "custom",
         description: Optional[str] = None,
         permissions: List[str] = None,
         created_by: Optional[UUID] = None
@@ -822,16 +923,22 @@ class RoleService(BaseService):
         """Create a new role with permissions"""
         try:
             async with DatabaseContext(async_session, "create_role") as ctx:
-                # Check if role name already exists for this account
-                existing = await ctx.session.execute(
-                    select(Role).where(
-                        and_(
-                            Role.name == name,
-                            Role.account_id == account_id,
-                            Role.deleted_at.is_(None)
-                        )
+                # Check if role name already exists for this account/workspace
+                existing_query = select(Role).where(
+                    and_(
+                        Role.name == name,
+                        Role.account_id == account_id,
+                        Role.deleted_at.is_(None)
                     )
                 )
+
+                # Add workspace filter if provided
+                if workspace_id:
+                    existing_query = existing_query.where(Role.workspace_id == workspace_id)
+                else:
+                    existing_query = existing_query.where(Role.workspace_id.is_(None))
+
+                existing = await ctx.session.execute(existing_query)
                 if existing.scalar_one_or_none():
                     raise DuplicateResourceException(f"Role '{name}' already exists")
 
@@ -839,15 +946,20 @@ class RoleService(BaseService):
                 slug = name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
                 # Check if slug already exists - if it does, throw error
-                slug_check = await ctx.session.execute(
-                    select(Role).where(
-                        and_(
-                            Role.slug == slug,
-                            Role.account_id == account_id,
-                            Role.deleted_at.is_(None)
-                        )
+                slug_check_query = select(Role).where(
+                    and_(
+                        Role.slug == slug,
+                        Role.account_id == account_id,
+                        Role.deleted_at.is_(None)
                     )
                 )
+
+                if workspace_id:
+                    slug_check_query = slug_check_query.where(Role.workspace_id == workspace_id)
+                else:
+                    slug_check_query = slug_check_query.where(Role.workspace_id.is_(None))
+
+                slug_check = await ctx.session.execute(slug_check_query)
                 if slug_check.scalar_one_or_none():
                     raise Exception("A role with a similar name already exists. Please choose a different name.")
 
@@ -857,6 +969,9 @@ class RoleService(BaseService):
                     slug=slug,
                     description=description,
                     account_id=account_id,
+                    workspace_id=workspace_id,
+                    parent_role_id=parent_role_id,
+                    role_level=role_level,
                     created_by=created_by,
                     updated_by=created_by
                 )
@@ -908,11 +1023,14 @@ class RoleService(BaseService):
         role_id: Optional[UUID] = None,
         role_slug: Optional[str] = None,
         account_id: Optional[UUID] = None,
-        scope: str = "account",
+        scope_type: str = "account",
+        scope_id: Optional[UUID] = None,
         workspace_id: Optional[UUID] = None,
+        resource_type: Optional[str] = None,
+        resource_id: Optional[UUID] = None,
         assigned_by: Optional[UUID] = None
     ) -> ServiceResult[Dict[str, Any]]:
-        """Assign a role to a user"""
+        """Assign a role to a user with flexible scoping"""
         try:
             async with DatabaseContext(async_session, "assign_role") as ctx:
                 # Get role_id from slug if provided
@@ -930,17 +1048,41 @@ class RoleService(BaseService):
                         message="Either role_id or role_slug must be provided",
                         errors=["MISSING_ROLE_IDENTIFIER"]
                     )
-                
+
+                # Determine scope_id if not provided
+                if not scope_id:
+                    if scope_type == "account":
+                        scope_id = account_id
+                    elif scope_type == "workspace":
+                        scope_id = workspace_id
+                    elif scope_type == "resource":
+                        scope_id = resource_id
+
+                if not scope_id:
+                    return ServiceResult.error_result(
+                        message="scope_id is required for role assignment",
+                        errors=["MISSING_SCOPE_ID"]
+                    )
+
                 # Check if assignment already exists
-                existing = await ctx.session.execute(
-                    select(UserRole).where(
-                        and_(
-                            UserRole.user_id == user_id,
-                            UserRole.role_id == role_id,
-                            UserRole.scope == scope
-                        )
+                existing_query = select(UserRole).where(
+                    and_(
+                        UserRole.user_id == user_id,
+                        UserRole.role_id == role_id,
+                        UserRole.scope_type == scope_type,
+                        UserRole.scope_id == scope_id
                     )
                 )
+
+                if resource_type and resource_id:
+                    existing_query = existing_query.where(
+                        and_(
+                            UserRole.resource_type == resource_type,
+                            UserRole.resource_id == resource_id
+                        )
+                    )
+
+                existing = await ctx.session.execute(existing_query)
                 existing_role = existing.scalar_one_or_none()
                 if existing_role:
                     return ServiceResult.success_result(
@@ -952,22 +1094,25 @@ class RoleService(BaseService):
                 user_role_data = {
                     "user_id": user_id,
                     "role_id": role_id,
-                    "scope": scope,
+                    "scope_type": scope_type,
+                    "scope_id": scope_id,
+                    "resource_type": resource_type,
+                    "resource_id": resource_id,
                     "assigned_by": assigned_by,
                     "assigned_at": datetime.utcnow()
                 }
-                
-                # Set scope-specific fields based on scope type
-                if scope == "account":
+
+                # Set legacy fields for backward compatibility
+                if scope_type == "account":
                     user_role_data["account_id"] = account_id
-                    # workspace_id should be None for account scope
-                elif scope == "workspace":
+                    user_role_data["workspace_id"] = None
+                elif scope_type == "workspace":
                     user_role_data["account_id"] = account_id
                     user_role_data["workspace_id"] = workspace_id
-                elif scope == "global":
-                    # Both account_id and workspace_id should be None for global scope
-                    pass
-                
+                elif scope_type == "resource":
+                    user_role_data["account_id"] = account_id
+                    user_role_data["workspace_id"] = workspace_id
+
                 user_role = UserRole(**user_role_data)
 
                 ctx.session.add(user_role)
@@ -981,7 +1126,8 @@ class RoleService(BaseService):
                     data={
                         "user_id": str(user_id),
                         "role_id": str(role_id),
-                        "scope": scope,
+                        "scope_type": scope_type,
+                        "scope_id": str(scope_id),
                         "workspace_id": str(workspace_id) if workspace_id else None,
                         "assigned_by": str(assigned_by) if assigned_by else None,
                         "assigned_at": user_role.assigned_at.isoformat()
@@ -1238,27 +1384,31 @@ class RoleService(BaseService):
                 slug = role_name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
                 # Get or create role with existing permissions
+                # For account-level roles (Admin, Member), workspace_id should be None
                 result = await ctx.session.execute(
                     select(Role)
                     .options(selectinload(Role.role_permissions).selectinload(RolePermission.permission))
                     .where(
                         and_(
                             Role.name == role_name,
-                            Role.account_id == account_id
+                            Role.account_id == account_id,
+                            Role.workspace_id.is_(None)  # Account-level role
                         )
                     )
                 )
                 role = result.scalar_one_or_none()
 
                 if not role:
-                    # Create new role
+                    # Create new role (account-level, not workspace-specific)
                     role = Role(
                         name=role_name,
                         slug=slug,
                         account_id=account_id,
+                        workspace_id=None,  # Account-level role
                         description=description or f"{role_name} role for the account",
                         is_system=False,
-                        created_by=created_by
+                        created_by=created_by,
+                        updated_by=created_by
                     )
                     ctx.session.add(role)
                     await ctx.session.flush()
@@ -1402,7 +1552,12 @@ class RoleService(BaseService):
                 member_permissions.extend(registry.list_by_category(category))
 
             # Add DOMAIN level permissions (domain-specific permissions for standard members)
-            member_permissions.extend(registry.list_by_level(PermissionLevel.DOMAIN))
+            # Note: list_by_level returns permission keys (strings), not PermissionDefinition objects
+            domain_permission_keys = registry.list_by_level(PermissionLevel.DOMAIN)
+            for perm_key in domain_permission_keys:
+                perm_def = registry.get(perm_key)
+                if perm_def:
+                    member_permissions.append(perm_def)
 
             # Remove duplicates (some permissions might be in both category and level)
             unique_permissions = list({perm.key: perm for perm in member_permissions}.values())

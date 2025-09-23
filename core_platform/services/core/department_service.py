@@ -129,14 +129,49 @@ class DepartmentService(BaseService):
             return ServiceResult.success_result("Operation successful", department)
 
         except ValueError as e:
-            logger.warning(f"Department creation validation error: {str(e)}")
-            return ServiceResult.error_result(str(e))
+            logger.warning(f"Department creation validation error: {str(e)}", extra={
+                "error_type": "ValidationError",
+                "account_id": str(account_id),
+                "code": code
+            })
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["VALIDATION_ERROR"],
+                metadata={"field": "code" if "code" in str(e) else "unknown"}
+            )
         except IntegrityError as e:
-            logger.error(f"Department creation integrity error: {str(e)}")
-            return ServiceResult.error_result("Department code already exists")
+            error_msg = str(e.orig) if hasattr(e, "orig") else str(e)
+            if "unique constraint" in error_msg.lower() or "duplicate key" in error_msg.lower():
+                logger.warning(f"Department code already exists: {code}", extra={
+                    "error_type": "DuplicateKey",
+                    "account_id": str(account_id),
+                    "code": code
+                })
+                return ServiceResult.error_result(
+                    message=f"Department with code '{code}' already exists",
+                    errors=["DUPLICATE_DEPARTMENT_CODE"],
+                    metadata={"code": code}
+                )
+            else:
+                logger.error(f"Department creation integrity error: {error_msg}", extra={
+                    "error_type": "IntegrityError",
+                    "account_id": str(account_id)
+                })
+                return ServiceResult.error_result(
+                    message="Database constraint violation",
+                    errors=["INTEGRITY_ERROR"],
+                    metadata={"error": error_msg[:200]}  # Truncate for security
+                )
         except Exception as e:
-            logger.error(f"Department creation failed: {str(e)}", exc_info=True)
-            return ServiceResult.error_result("Failed to create department")
+            logger.error(f"Department creation failed: {str(e)}", exc_info=True, extra={
+                "error_type": type(e).__name__,
+                "account_id": str(account_id)
+            })
+            return ServiceResult.error_result(
+                message="Failed to create department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"error_type": type(e).__name__}
+            )
 
     async def get_department(self, department_id: UUID) -> ServiceResult[Optional[Department]]:
         """
@@ -152,8 +187,15 @@ class DepartmentService(BaseService):
             department = await self._repo.get_by_id(department_id)
             return ServiceResult.success_result("Operation successful", department)
         except Exception as e:
-            logger.error(f"Failed to get department {department_id}: {str(e)}", exc_info=True)
-            return ServiceResult.error_result("Failed to get department")
+            logger.error(f"Failed to get department {department_id}: {str(e)}", exc_info=True, extra={
+                "error_type": type(e).__name__,
+                "department_id": str(department_id)
+            })
+            return ServiceResult.error_result(
+                message="Failed to retrieve department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
 
     async def get_department_by_code(self, account_id: UUID, code: str) -> ServiceResult[Optional[Department]]:
         """
@@ -170,8 +212,16 @@ class DepartmentService(BaseService):
             department = await self._repo.get_by_code(account_id, code)
             return ServiceResult.success_result("Operation successful", department)
         except Exception as e:
-            logger.error(f"Failed to get department by code {code}: {str(e)}", exc_info=True)
-            return ServiceResult.error_result("Failed to get department")
+            logger.error(f"Failed to get department by code {code}: {str(e)}", exc_info=True, extra={
+                "error_type": type(e).__name__,
+                "account_id": str(account_id),
+                "code": code
+            })
+            return ServiceResult.error_result(
+                message="Failed to retrieve department by code",
+                errors=["SYSTEM_ERROR"],
+                metadata={"code": code, "error_type": type(e).__name__}
+            )
 
     async def update_department(
         self,
@@ -239,9 +289,39 @@ class DepartmentService(BaseService):
             else:
                 return ServiceResult.error_result("Failed to update department")
 
+        except IntegrityError as e:
+            error_msg = str(e.orig) if hasattr(e, "orig") else str(e)
+            if "unique constraint" in error_msg.lower() or "duplicate key" in error_msg.lower():
+                logger.warning(f"Update would create duplicate department code", extra={
+                    "error_type": "DuplicateKey",
+                    "department_id": str(department_id)
+                })
+                return ServiceResult.error_result(
+                    message="Department code already exists",
+                    errors=["DUPLICATE_DEPARTMENT_CODE"],
+                    metadata={"department_id": str(department_id)}
+                )
+            else:
+                logger.error(f"Department update integrity error: {error_msg}", extra={
+                    "error_type": "IntegrityError",
+                    "department_id": str(department_id)
+                })
+                return ServiceResult.error_result(
+                    message="Database constraint violation",
+                    errors=["INTEGRITY_ERROR"],
+                    metadata={"department_id": str(department_id)}
+                )
         except Exception as e:
-            logger.error(f"Failed to update department {department_id}: {str(e)}", exc_info=True)
-            return ServiceResult.error_result("Failed to update department")
+            logger.error(f"Failed to update department {department_id}: {str(e)}", exc_info=True, extra={
+                "error_type": type(e).__name__,
+                "department_id": str(department_id),
+                "updated_fields": list(updates.keys())
+            })
+            return ServiceResult.error_result(
+                message="Failed to update department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
 
     async def delete_department(self, department_id: UUID, deleted_by: Optional[UUID] = None) -> ServiceResult[bool]:
         """
@@ -268,11 +348,26 @@ class DepartmentService(BaseService):
             return ServiceResult.success_result("Operation successful", True)
 
         except ValueError as e:
-            logger.warning(f"Department deletion validation error: {str(e)}")
-            return ServiceResult.error_result(str(e))
+            logger.warning(f"Department deletion validation error: {str(e)}", extra={
+                "error_type": "ValidationError",
+                "department_id": str(department_id)
+            })
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["VALIDATION_ERROR"],
+                metadata={"department_id": str(department_id)}
+            )
         except Exception as e:
-            logger.error(f"Failed to delete department {department_id}: {str(e)}", exc_info=True)
-            return ServiceResult.error_result("Failed to delete department")
+            logger.error(f"Failed to delete department {department_id}: {str(e)}", exc_info=True, extra={
+                "error_type": type(e).__name__,
+                "department_id": str(department_id),
+                "deleted_by": str(deleted_by) if deleted_by else None
+            })
+            return ServiceResult.error_result(
+                message="Failed to delete department",
+                errors=["SYSTEM_ERROR"],
+                metadata={"department_id": str(department_id), "error_type": type(e).__name__}
+            )
 
     # ========================================================================
     # List and Pagination Operations

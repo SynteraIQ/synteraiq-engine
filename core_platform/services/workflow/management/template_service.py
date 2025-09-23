@@ -63,33 +63,70 @@ class WorkflowTemplateService(BaseService):
     ) -> ServiceResult[List[WorkflowTemplate]]:
         """
         Create core workflow templates for CapEx approvals.
-        
+
         Returns:
             List of created templates
         """
         templates = []
-        
-        # 1. Create budgeted CapEx template
-        budgeted = await self.create_budgeted_capex_template(
-            account_id=account_id,
-            created_by=created_by
+
+        # Check if templates already exist for this account
+        from sqlalchemy import select, and_
+        from core_platform.entities.workflow.workflow_template import WorkflowTemplate
+
+        # 1. Create budgeted CapEx template if it doesn't exist
+        existing_budgeted = await self.session.execute(
+            select(WorkflowTemplate).where(
+                and_(
+                    WorkflowTemplate.account_id == account_id,
+                    WorkflowTemplate.slug == "wf-capex-budgeted"
+                )
+            )
         )
-        templates.append(budgeted)
-        
-        # 2. Create unbudgeted CapEx template
-        unbudgeted = await self.create_unbudgeted_capex_template(
-            account_id=account_id,
-            created_by=created_by
+        if not existing_budgeted.scalar_one_or_none():
+            budgeted = await self.create_budgeted_capex_template(
+                account_id=account_id,
+                created_by=created_by
+            )
+            templates.append(budgeted)
+        else:
+            logger.info(f"Budgeted CapEx template already exists for account {account_id}")
+
+        # 2. Create unbudgeted CapEx template if it doesn't exist
+        existing_unbudgeted = await self.session.execute(
+            select(WorkflowTemplate).where(
+                and_(
+                    WorkflowTemplate.account_id == account_id,
+                    WorkflowTemplate.slug == "wf-capex-unbudgeted"
+                )
+            )
         )
-        templates.append(unbudgeted)
-        
-        # 3. Create cross-utilization activity template
-        xutil = await self.create_cross_utilization_activity(
-            account_id=account_id,
-            created_by=created_by
+        if not existing_unbudgeted.scalar_one_or_none():
+            unbudgeted = await self.create_unbudgeted_capex_template(
+                account_id=account_id,
+                created_by=created_by
+            )
+            templates.append(unbudgeted)
+        else:
+            logger.info(f"Unbudgeted CapEx template already exists for account {account_id}")
+
+        # 3. Create cross-utilization activity template if it doesn't exist
+        existing_xutil = await self.session.execute(
+            select(WorkflowTemplate).where(
+                and_(
+                    WorkflowTemplate.account_id == account_id,
+                    WorkflowTemplate.slug == "act-xutil"
+                )
+            )
         )
-        templates.append(xutil)
-        
+        if not existing_xutil.scalar_one_or_none():
+            xutil = await self.create_cross_utilization_activity(
+                account_id=account_id,
+                created_by=created_by
+            )
+            templates.append(xutil)
+        else:
+            logger.info(f"Cross-utilization activity template already exists for account {account_id}")
+
         return ServiceResult.success_result(
             message=f"Created {len(templates)} core workflow templates",
             data=templates,

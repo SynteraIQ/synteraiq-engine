@@ -95,7 +95,7 @@ class AccountMembershipRepository(BaseRepository[AccountMembership]):
         account_id: UUID,
         user_id: UUID,
         *,
-        status: str | MembershipStatus = "ACTIVE",
+        status: str | MembershipStatus = "active",
         username: str | None = None,
         display_name_override: str | None = None,
         role_hint: str | None = None,
@@ -115,7 +115,7 @@ class AccountMembershipRepository(BaseRepository[AccountMembership]):
             if role_hint is not None:
                 patch["role_hint"] = role_hint
             if meta is not None:
-                patch["meta"] = meta
+                patch["attributes"] = meta  # Map meta to attributes field
             return await self.update_by_id(row.id, **patch)
 
         # create new
@@ -126,7 +126,7 @@ class AccountMembershipRepository(BaseRepository[AccountMembership]):
             display_name_override=display_name_override,
             role_hint=role_hint,
             status=status_val,
-            meta=meta or {},
+            attributes=meta or {},  # Map meta to attributes field
         )
 
     async def remove(self, account_id: UUID, user_id: UUID) -> bool:

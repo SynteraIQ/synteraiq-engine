@@ -18,7 +18,6 @@ class WorkspaceCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100, description="Workspace name")
     slug: str = Field(..., min_length=1, max_length=100, description="URL-friendly identifier")
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
-    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Additional metadata")
     is_default: bool = Field(default=False, description="Set as default workspace")
     settings: Optional[WorkspaceSettings] = Field(default_factory=WorkspaceSettings, description="Workspace settings")
     
@@ -61,7 +60,6 @@ class WorkspaceUpdateRequest(BaseModel):
     description: Optional[str] = Field(None, max_length=500, description="Workspace description")
     is_active: Optional[bool] = Field(None, description="Whether workspace is active")
     is_default: Optional[bool] = Field(None, description="Whether workspace is the default for the account")
-    metadata: Optional[Dict[str, Any]] = Field(None, description="Additional metadata")
     settings: Optional[Dict[str, Any]] = Field(None, description="Workspace settings")
     
     @validator('name')
@@ -148,8 +146,8 @@ class WorkspaceListResponse(BaseModel):
     count: int = Field(..., description="Number of workspaces in this response")
 
 
-class WorkspaceMetadataResponse(BaseModel):
-    """Response model for workspace metadata"""
+class WorkspaceSettingsInfoResponse(BaseModel):
+    """Response model for workspace settings info"""
     available_iq_modules: List[IQModuleMetadata] = Field(..., description="Available IQ modules")
     workspace_types: List[Dict[str, Any]] = Field(..., description="Available workspace types")
     settings_schema: Dict[str, Any] = Field(..., description="Workspace settings schema")
