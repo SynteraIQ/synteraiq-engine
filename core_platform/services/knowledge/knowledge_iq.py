@@ -2309,8 +2309,8 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             logger.error(f"Error adding tag: {e}")
             return ServiceResult.error_result("Failed to add tag")
 
-    async def remove_document_tag(self, doc_id: UUID, tag: str) -> ServiceResult[Dict[str, Any]]:
-        """Remove a tag from a document."""
+    async def remove_document_tag(self, doc_id: UUID, tag_index: int) -> ServiceResult[Dict[str, Any]]:
+        """Remove a tag from a document by index."""
         try:
             auth_result = await self.pre_call_authorization(
                 "remove_tag",
@@ -2324,33 +2324,28 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
-            # Find tag with case-insensitive matching
-            existing_tags = knowledge_item.tags or []
-            tag_to_remove = None
+            if not knowledge_item.tags:
+                return ServiceResult.error_result("No tags found for this document")
             
-            for existing_tag in existing_tags:
-                if existing_tag.lower() == tag.lower():
-                    tag_to_remove = existing_tag
-                    break
+            if tag_index < 0 or tag_index >= len(knowledge_item.tags):
+                return ServiceResult.error_result(f"Invalid tag index: {tag_index}. Valid range: 0-{len(knowledge_item.tags)-1}")
             
-            if not tag_to_remove:
-                return ServiceResult.error_result(f"Tag '{tag}' not found in document")
+            # Remove tag by index
+            remaining_tags = knowledge_item.tags.copy()
+            removed_tag = remaining_tags.pop(tag_index)
             
-            # Remove tag using the entity method
-            knowledge_item.remove_tag(tag_to_remove)
+            knowledge_item.tags = remaining_tags
             await self.session.commit()
             
-            tags = knowledge_item.tags or []
-            
-            logger.info(f"Removed tag '{tag_to_remove}' from document {doc_id}")
+            logger.info(f"Removed tag at index {tag_index} for document {doc_id}: '{removed_tag}'")
             
             return ServiceResult.success_result(
                 "Tag removed successfully",
                 data={
                     "doc_id": doc_id,
-                    "tag": tag_to_remove,
-                    "tags": tags,
-                    "message": f"Removed tag '{tag_to_remove}'. Total tags: {len(tags)}"
+                    "tag": removed_tag,
+                    "remaining_tags": remaining_tags,
+                    "message": f"Removed tag at index {tag_index}. {len(remaining_tags)} tags remaining."
                 }
             )
             
@@ -2404,3 +2399,169 @@ Format each FAQ as a complete question. Return only the questions, one per line,
         except Exception as e:
             logger.error(f"Error updating tags: {e}")
             return ServiceResult.error_result("Failed to update tags")
+
+    # Topics CRUD Methods
+    async def get_document_topics(self, doc_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """Get all topics for a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_topics",
+                self._create_auth_context("topic.read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view topics")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            topics = knowledge_item.topics or []
+            
+            logger.info(f"Retrieved {len(topics)} topics for document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "Topics retrieved successfully",
+                data={
+                    "doc_id": doc_id,
+                    "topics": topics,
+                    "message": f"Found {len(topics)} topics"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document topics: {e}")
+            return ServiceResult.error_result("Failed to get document topics")
+
+    async def add_document_topic(self, doc_id: UUID, topic: str) -> ServiceResult[Dict[str, Any]]:
+        """Add a topic to a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "add_topic",
+                self._create_auth_context("topic.create", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to add topics")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Check for case-insensitive duplicates
+            existing_topics = knowledge_item.topics or []
+            if any(existing_topic.lower() == topic.lower() for existing_topic in existing_topics):
+                return ServiceResult.error_result(f"Topic '{topic}' already exists (case-insensitive)")
+            
+            # Add topic using the entity method
+            knowledge_item.add_topic(topic)
+            await self.session.commit()
+            
+            topics = knowledge_item.topics or []
+            
+            logger.info(f"Added topic '{topic}' to document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "Topic added successfully",
+                data={
+                    "doc_id": doc_id,
+                    "topic": topic,
+                    "topics": topics,
+                    "message": f"Added topic '{topic}'. Total topics: {len(topics)}"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error adding topic: {e}")
+            return ServiceResult.error_result("Failed to add topic")
+
+    async def remove_document_topic(self, doc_id: UUID, topic_index: int) -> ServiceResult[Dict[str, Any]]:
+        """Remove a topic from a document by index."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "remove_topic",
+                self._create_auth_context("topic.delete", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to remove topics")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            if not knowledge_item.topics:
+                return ServiceResult.error_result("No topics found for this document")
+            
+            if topic_index < 0 or topic_index >= len(knowledge_item.topics):
+                return ServiceResult.error_result(f"Invalid topic index: {topic_index}. Valid range: 0-{len(knowledge_item.topics)-1}")
+            
+            # Remove topic by index
+            remaining_topics = knowledge_item.topics.copy()
+            removed_topic = remaining_topics.pop(topic_index)
+            
+            knowledge_item.topics = remaining_topics
+            await self.session.commit()
+            
+            logger.info(f"Removed topic at index {topic_index} for document {doc_id}: '{removed_topic}'")
+            
+            return ServiceResult.success_result(
+                "Topic removed successfully",
+                data={
+                    "doc_id": doc_id,
+                    "topic": removed_topic,
+                    "remaining_topics": remaining_topics,
+                    "message": f"Removed topic at index {topic_index}. {len(remaining_topics)} topics remaining."
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error removing topic: {e}")
+            return ServiceResult.error_result("Failed to remove topic")
+
+    async def update_document_topics(self, doc_id: UUID, topics: List[str]) -> ServiceResult[Dict[str, Any]]:
+        """Update all topics for a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "update_topics",
+                self._create_auth_context("topic.update", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to update topics")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Remove duplicates while preserving order (case-insensitive)
+            seen = set()
+            unique_topics = []
+            duplicates_removed = 0
+            
+            for topic in topics:
+                topic_lower = topic.lower()
+                if topic_lower not in seen:
+                    seen.add(topic_lower)
+                    unique_topics.append(topic)
+                else:
+                    duplicates_removed += 1
+            
+            # Update all topics with deduplicated list
+            knowledge_item.topics = unique_topics
+            await self.session.commit()
+            
+            logger.info(f"Updated topics for document {doc_id}: {len(unique_topics)} unique topics (removed {duplicates_removed} duplicates)")
+            
+            return ServiceResult.success_result(
+                "Topics updated successfully",
+                data={
+                    "doc_id": doc_id,
+                    "topics": unique_topics,
+                    "message": f"Updated {len(unique_topics)} unique topics" + (f" (removed {duplicates_removed} duplicates)" if duplicates_removed > 0 else "")
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error updating topics: {e}")
+            return ServiceResult.error_result("Failed to update topics")

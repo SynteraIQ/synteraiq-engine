@@ -207,7 +207,7 @@ class RemoveTagResponse(BaseModel):
     """Response for removing a tag."""
     doc_id: UUID = Field(..., description="Document ID")
     tag: str = Field(..., description="Removed tag")
-    tags: List[str] = Field(..., description="Updated list of tags")
+    remaining_tags: List[str] = Field(..., description="Updated list of tags")
     message: str = Field(..., description="Status message")
 
 
@@ -220,4 +220,45 @@ class UpdateTagsResponse(BaseModel):
     """Response for updating all tags."""
     doc_id: UUID = Field(..., description="Document ID")
     tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")
+
+
+# Topics CRUD Contracts
+class GetTopicsResponse(BaseModel):
+    """Response for getting document topics."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topics: List[str] = Field(..., description="List of topics")
+    message: str = Field(..., description="Status message")
+
+
+class AddTopicRequest(BaseModel):
+    """Request to add a topic to a document."""
+    topic: str = Field(..., min_length=1, max_length=100, description="Topic to add (duplicates are automatically prevented)")
+
+
+class AddTopicResponse(BaseModel):
+    """Response for adding a topic."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topic: str = Field(..., description="Added topic")
+    topics: List[str] = Field(..., description="Updated list of topics")
+    message: str = Field(..., description="Status message")
+
+
+class RemoveTopicResponse(BaseModel):
+    """Response for removing a topic."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topic: str = Field(..., description="Removed topic")
+    remaining_topics: List[str] = Field(..., description="Updated list of topics")
+    message: str = Field(..., description="Status message")
+
+
+class UpdateTopicsRequest(BaseModel):
+    """Request to update all topics for a document."""
+    topics: List[str] = Field(..., description="New list of topics (duplicates are automatically removed)")
+
+
+class UpdateTopicsResponse(BaseModel):
+    """Response for updating all topics."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topics: List[str] = Field(..., description="Updated list of topics")
     message: str = Field(..., description="Status message")
