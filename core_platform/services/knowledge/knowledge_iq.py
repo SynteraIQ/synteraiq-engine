@@ -1954,3 +1954,155 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error submitting review: {e}")
             return ServiceResult.error_result("Failed to submit review")
+    
+    async def get_document_faqs(self, doc_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """
+        Get FAQs for a document.
+        
+        Args:
+            doc_id: Document ID to get FAQs for
+            
+        Returns:
+            ServiceResult with document FAQs
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "get_faqs",
+                self._create_auth_context("faq.read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view FAQs")
+            
+            # Get document from database
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Get FAQs (default to empty list if None)
+            faqs = knowledge_item.faqs or []
+            
+            logger.info(f"Retrieved {len(faqs)} FAQs for document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "FAQs retrieved successfully",
+                data={
+                    "doc_id": doc_id,
+                    "faqs": faqs,
+                    "message": f"Found {len(faqs)} FAQs"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document FAQs: {e}")
+            return ServiceResult.error_result("Failed to get document FAQs")
+    
+    async def update_document_faqs(
+        self,
+        doc_id: UUID,
+        faqs: List[str]
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Update FAQs for a document.
+        
+        Args:
+            doc_id: Document ID to update FAQs for
+            faqs: New list of FAQs
+            
+        Returns:
+            ServiceResult with updated FAQs
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "update_faqs",
+                self._create_auth_context("faq.update", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to update FAQs")
+            
+            # Get document from database
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Update FAQs
+            knowledge_item.faqs = faqs
+            await self.session.commit()
+            
+            logger.info(f"Updated FAQs for document {doc_id}: {len(faqs)} FAQs")
+            
+            return ServiceResult.success_result(
+                "FAQs updated successfully",
+                data={
+                    "doc_id": doc_id,
+                    "faqs": faqs,
+                    "message": f"Updated {len(faqs)} FAQs"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error updating FAQs: {e}")
+            return ServiceResult.error_result("Failed to update FAQs")
+    
+    async def delete_document_faq(
+        self,
+        doc_id: UUID,
+        faq_index: int
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Delete a specific FAQ from a document.
+        
+        Args:
+            doc_id: Document ID to delete FAQ from
+            faq_index: Index of the FAQ to delete
+            
+        Returns:
+            ServiceResult with remaining FAQs
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "delete_faq",
+                self._create_auth_context("faq.delete", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to delete FAQ")
+            
+            # Get document from database
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Check if FAQs exist
+            if not knowledge_item.faqs:
+                return ServiceResult.error_result("No FAQs found for this document")
+            
+            # Validate index
+            if faq_index < 0 or faq_index >= len(knowledge_item.faqs):
+                return ServiceResult.error_result(f"Invalid FAQ index: {faq_index}. Valid range: 0-{len(knowledge_item.faqs)-1}")
+            
+            # Remove FAQ at index
+            remaining_faqs = knowledge_item.faqs.copy()
+            deleted_faq = remaining_faqs.pop(faq_index)
+            
+            knowledge_item.faqs = remaining_faqs
+            await self.session.commit()
+            
+            logger.info(f"Deleted FAQ at index {faq_index} for document {doc_id}: '{deleted_faq}'")
+            
+            return ServiceResult.success_result(
+                "FAQ deleted successfully",
+                data={
+                    "doc_id": doc_id,
+                    "remaining_faqs": remaining_faqs,
+                    "message": f"Deleted FAQ at index {faq_index}. {len(remaining_faqs)} FAQs remaining."
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error deleting FAQ: {e}")
+            return ServiceResult.error_result("Failed to delete FAQ")

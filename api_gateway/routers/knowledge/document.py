@@ -27,7 +27,9 @@ from api_gateway.contracts.knowledge.document import (
     DocumentIngestRequest, DocumentIngestResponse,
     DocumentResponse, DocumentListResponse,
     DocumentProcessRequest, DocumentProcessResponse,
-    DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse
+    DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse,
+    GetFAQsResponse, UpdateFAQsRequest, UpdateFAQsResponse,
+    DeleteFAQRequest, DeleteFAQResponse
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -1154,4 +1156,194 @@ async def delete_all_documents(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete all documents: {str(e)}"
+        )
+
+
+@router.get("/{doc_id}/faqs", response_model=GetFAQsResponse)
+@limiter.limit("30 per minute")
+async def get_document_faqs(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GetFAQsResponse:
+    """
+    Get FAQs for a specific document.
+    
+    Args:
+        doc_id: Document ID
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        GetFAQsResponse with document FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_faqs_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Get document FAQs
+        result = await knowledge_iq.get_document_faqs(doc_id)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        # Return FAQs response
+        return GetFAQsResponse(
+            doc_id=result.data["doc_id"],
+            faqs=result.data["faqs"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get document FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get document FAQs: {str(e)}"
+        )
+
+
+@router.put("/{doc_id}/faqs", response_model=UpdateFAQsResponse)
+@limiter.limit("10 per minute")
+async def update_document_faqs(
+    request: Request,
+    doc_id: UUID,
+    update_request: UpdateFAQsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> UpdateFAQsResponse:
+    """
+    Update FAQs for a specific document.
+    
+    Args:
+        doc_id: Document ID
+        update_request: Request containing updated FAQs
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        UpdateFAQsResponse with updated FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_faqs_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Update document FAQs
+        result = await knowledge_iq.update_document_faqs(doc_id, update_request.faqs)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        # Return updated FAQs response
+        return UpdateFAQsResponse(
+            doc_id=result.data["doc_id"],
+            faqs=result.data["faqs"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document FAQs: {str(e)}"
+        )
+
+
+@router.delete("/{doc_id}/faqs/{faq_index}", response_model=DeleteFAQResponse)
+@limiter.limit("20 per minute")
+async def delete_document_faq(
+    request: Request,
+    doc_id: UUID,
+    faq_index: int,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> DeleteFAQResponse:
+    """
+    Delete a specific FAQ from a document by index.
+    
+    Args:
+        doc_id: Document ID
+        faq_index: Index of the FAQ to delete
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        DeleteFAQResponse with remaining FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"delete_faq_{doc_id}_{faq_index}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Delete the specific FAQ
+        result = await knowledge_iq.delete_document_faq(doc_id, faq_index)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        # Return deletion response
+        return DeleteFAQResponse(
+            doc_id=result.data["doc_id"],
+            remaining_faqs=result.data["remaining_faqs"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete document FAQ: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete document FAQ: {str(e)}"
         )

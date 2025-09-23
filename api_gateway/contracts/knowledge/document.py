@@ -136,3 +136,34 @@ class DocumentDeleteAllResponse(BaseModel):
     chunks_deleted: int = Field(..., description="Number of chunks deleted from vector database")
     vector_deleted: bool = Field(..., description="Whether vectors were successfully deleted")
     message: str = Field(..., description="Deletion status message")
+
+
+class GetFAQsResponse(BaseModel):
+    """Response for getting FAQs of a document."""
+    doc_id: UUID = Field(..., description="Document ID")
+    faqs: List[str] = Field(default_factory=list, description="List of FAQs for this document")
+    message: str = Field(..., description="Response message")
+
+
+class UpdateFAQsRequest(BaseModel):
+    """Request to update FAQs for a document."""
+    faqs: List[str] = Field(..., description="Updated list of FAQs")
+
+
+class UpdateFAQsResponse(BaseModel):
+    """Response for FAQ update."""
+    doc_id: UUID = Field(..., description="Document ID")
+    faqs: List[str] = Field(..., description="Updated FAQs")
+    message: str = Field(..., description="Update status message")
+
+
+class DeleteFAQRequest(BaseModel):
+    """Request to delete a specific FAQ."""
+    faq_index: int = Field(..., ge=0, description="Index of the FAQ to delete")
+
+
+class DeleteFAQResponse(BaseModel):
+    """Response for FAQ deletion."""
+    doc_id: UUID = Field(..., description="Document ID")
+    remaining_faqs: List[str] = Field(..., description="Remaining FAQs after deletion")
+    message: str = Field(..., description="Deletion status message")
