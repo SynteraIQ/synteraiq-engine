@@ -108,7 +108,7 @@ async def get_permission_catalog(
                 "permissions": []
             },
             "capex.proposal": {
-                "group": "CapEx - Proposals",
+                "group": "CapEx",
                 "group_key": "capex.proposal",
                 "description": "Permissions for CapEx proposal management",
                 "icon": "file-text",
@@ -116,7 +116,7 @@ async def get_permission_catalog(
                 "permissions": []
             },
             "capex.approval": {
-                "group": "CapEx - Approvals",
+                "group": "CapEx",
                 "group_key": "capex.approval",
                 "description": "Permissions for CapEx approval workflow",
                 "icon": "check-circle",
@@ -124,7 +124,7 @@ async def get_permission_catalog(
                 "permissions": []
             },
             "capex.aop": {
-                "group": "CapEx - Annual Operating Plan",
+                "group": "CapEx",
                 "group_key": "capex.aop",
                 "description": "Permissions for Annual Operating Plan management",
                 "icon": "calendar",
