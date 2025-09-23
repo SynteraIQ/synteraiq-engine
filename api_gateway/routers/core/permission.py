@@ -42,6 +42,7 @@ router = APIRouter(
 # ============================================================================
 
 @router.get("/catalog")
+@router.get("/catalog/")  # Handle trailing slash
 async def get_permission_catalog(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
@@ -438,10 +439,17 @@ async def get_permission(
     """
     logger.info(f"User {current_user.email} fetching permission: {permission_key}")
 
+    # Handle edge cases where permission_key might be invalid
+    if not permission_key or permission_key in ['catalog/', 'catalog']:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Invalid permission key: '{permission_key}'. Did you mean to call /catalog endpoint?"
+        )
+
     try:
         service = PermissionService(session)
         result = await service.get_permission_by_key(permission_key)
-        
+
         if not result.success:
             if result.warnings:  # Permission not found
                 raise HTTPException(
@@ -452,8 +460,14 @@ async def get_permission(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         permission = result.data
+        if not permission:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Permission '{permission_key}' not found"
+            )
+
         return {
             "id": str(permission.id),
             "key": permission.key,
