@@ -103,7 +103,6 @@
       "ui_visible": true,
       "ui_display_name": "Remove Account"
     },
-
     {
       "key": "workspace.create",
       "name": "Create Workspace",
@@ -136,7 +135,6 @@
       "ui_visible": true,
       "ui_display_name": "Remove Workspace"
     },
-
     {
       "key": "user.create",
       "name": "Create User",
@@ -169,7 +167,6 @@
       "ui_visible": true,
       "ui_display_name": "Remove User"
     },
-
     {
       "key": "role.create",
       "name": "Create Role",
@@ -210,7 +207,6 @@
       "ui_visible": true,
       "ui_display_name": "Assign Role to Users"
     },
-
     {
       "key": "department.create",
       "name": "Create Department",
@@ -243,7 +239,6 @@
       "ui_visible": true,
       "ui_display_name": "Remove Department"
     },
-
     {
       "key": "capex.proposal.create",
       "name": "Create Proposal",
@@ -283,6 +278,14 @@
       "category": "capex",
       "ui_visible": true,
       "ui_display_name": "Submit for Approval"
+    },
+    {
+      "key": "capex.approval.read",
+      "name": "View Approvals",
+      "description": "View CapEx approval status",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "View Approval Status"
     },
     {
       "key": "capex.approval.approve",
@@ -404,7 +407,6 @@
       "ui_visible": true,
       "ui_display_name": "View CapEx Reports"
     },
-
     {
       "key": "knowledge.upload",
       "name": "Upload Documents",
@@ -453,7 +455,6 @@
       "ui_visible": true,
       "ui_display_name": "Review Content"
     },
-
     {
       "key": "workflow.create",
       "name": "Create Workflow",
@@ -494,7 +495,6 @@
       "ui_visible": true,
       "ui_display_name": "Run Workflow"
     },
-
     {
       "key": "templates.create",
       "name": "Create Templates",
@@ -527,7 +527,6 @@
       "ui_visible": true,
       "ui_display_name": "Delete Templates"
     },
-
     {
       "key": "audit.read",
       "name": "View Audit Logs",
@@ -544,7 +543,6 @@
       "ui_visible": true,
       "ui_display_name": "Export Audit Reports"
     },
-
     {
       "key": "membership.create",
       "name": "Add Members",
@@ -577,7 +575,6 @@
       "ui_visible": true,
       "ui_display_name": "Remove Members"
     },
-
     {
       "key": "telemetry.read",
       "name": "View Telemetry",
@@ -594,7 +591,6 @@
       "ui_visible": true,
       "ui_display_name": "Export Usage Reports"
     },
-
     {
       "key": "system.admin",
       "name": "System Administrator",

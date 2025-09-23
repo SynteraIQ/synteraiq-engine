@@ -391,7 +391,12 @@ class S3Storage(BaseStorage):
                         logger.warning(f"🚨 BYPASSING upload_fileobj to avoid multipart overhead")
                         
                         # Use put_object directly to guarantee single-part upload
-                        self.s3_client.put_object(**upload_args)
+                        # self.s3_client.put_object(**upload_args)
+                        self.s3_client.upload_fileobj(file_obj, self.bucket_name, s3_key, ExtraArgs={
+                            'ContentType': content_type,
+                            'Metadata': s3_metadata,
+                            'ServerSideEncryption': 'AES256'
+                        }, Config=transfer_config)
                         
                         # Call callback after successful upload
                         callback(len(file_content))  # Report full file as single chunk
@@ -739,17 +744,15 @@ class S3Storage(BaseStorage):
             # Small files: single-part upload with minimal overhead
             # Set threshold MUCH higher than file size to force single-part
             return TransferConfig(
-                multipart_threshold=500 * 1024 * 1024,  # 500MB - way higher than any small file
-                max_concurrency=1,
-                use_threads=False,
-                max_bandwidth=self.max_bandwidth
+                multipart_threshold=5 * 1024 * 1024,
+                multipart_chunksize=5 * 1024 * 1024
             )
         elif file_size_mb < 500:
             # Medium files: conservative multipart
             return TransferConfig(
                 multipart_threshold=64 * 1024 * 1024,
                 multipart_chunksize=64 * 1024 * 1024,
-                max_concurrency=5,
+                max_concurrency=10,
                 use_threads=True,
                 max_bandwidth=self.max_bandwidth
             )
@@ -762,7 +765,7 @@ class S3Storage(BaseStorage):
             return TransferConfig(
                 multipart_threshold=64 * 1024 * 1024,
                 multipart_chunksize=optimal_chunk_size,
-                max_concurrency=10,
+                max_concurrency=15,
                 use_threads=True,
                 max_bandwidth=self.max_bandwidth
             )
