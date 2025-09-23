@@ -1529,7 +1529,7 @@ class RoleService(BaseService):
     ) -> Role:
         """
         Create or update the Member role for an account with limited permissions.
-        Member role only gets specific registry query permissions.
+        Member role gets basic read and limited write permissions.
 
         Args:
             account_id: The account ID to create/update Member role for
@@ -1541,32 +1541,72 @@ class RoleService(BaseService):
         logger.info(f"Creating/updating Member role for account {account_id}")
 
         try:
-            # Get limited permissions from registry
-            from core_platform.services.core.permission_registry import registry, PermissionLevel
+            # Define specific permissions for Member role
+            # Members get read access to most resources and limited write access
+            member_permission_keys = [
+                # Account - read only
+                "account.read",
 
-            # Member role gets specific categories and levels
+                # User - read and self-update
+                "user.read",
+                "user.update",  # Can update own profile
+
+                # Workspace - read only
+                "workspace.read",
+
+                # Department - read only
+                "department.read",
+
+                # Role - read only (can see available roles)
+                "role.read",
+
+                # Knowledge management - full access for collaboration
+                "knowledge.read",
+                "knowledge.upload",
+                "knowledge.update",
+                "knowledge.review",
+
+                # CapEx - limited access
+                "capex.read",
+                "capex.proposal.read",
+                "capex.proposal.create",  # Can create proposals
+                "capex.proposal.update",  # Can update own proposals
+                "capex.project.read",
+                "capex.budget.read",
+
+                # Workflow - read and execute
+                "workflow.read",
+                "workflow.execute",
+
+                # Templates - read only
+                "templates.read",
+
+                # Telemetry - read own data
+                "telemetry.read",
+
+                # Audit - read own activities
+                "audit.read",
+
+                # Membership - read only
+                "membership.read"
+            ]
+
+            # Get permission definitions from registry
+            from core_platform.services.core.permission_registry import registry
             member_permissions = []
 
-            # Add permissions by category (user, workspace, dashboard are common read categories)
-            for category in ['user', 'workspace', 'dashboard', 'profile']:
-                member_permissions.extend(registry.list_by_category(category))
-
-            # Add DOMAIN level permissions (domain-specific permissions for standard members)
-            # Note: list_by_level returns permission keys (strings), not PermissionDefinition objects
-            domain_permission_keys = registry.list_by_level(PermissionLevel.DOMAIN)
-            for perm_key in domain_permission_keys:
+            for perm_key in member_permission_keys:
                 perm_def = registry.get(perm_key)
                 if perm_def:
                     member_permissions.append(perm_def)
-
-            # Remove duplicates (some permissions might be in both category and level)
-            unique_permissions = list({perm.key: perm for perm in member_permissions}.values())
+                else:
+                    logger.warning(f"Permission '{perm_key}' not found in registry for Member role")
 
             # Use the new generic method to create/update Member role with limited permissions
             return await self.create_or_update_role_with_populated_permissions(
                 account_id=account_id,
                 role_name="Member",
-                permissions=unique_permissions,
+                permissions=member_permissions,
                 description="Standard member access to the account",
                 created_by=created_by
             )
