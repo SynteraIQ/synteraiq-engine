@@ -2106,3 +2106,130 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         except Exception as e:
             logger.error(f"Error deleting FAQ: {e}")
             return ServiceResult.error_result("Failed to delete FAQ")
+    
+    async def generate_document_faqs(
+        self,
+        doc_id: UUID,
+        num_faqs: int = 5
+    ) -> ServiceResult[Dict[str, Any]]:
+        """
+        Generate FAQs for a document using LLM.
+        
+        Args:
+            doc_id: Document ID to generate FAQs for
+            num_faqs: Number of FAQs to generate (1-20)
+            
+        Returns:
+            ServiceResult with generated FAQs
+        """
+        try:
+            # Check permissions
+            auth_result = await self.pre_call_authorization(
+                "generate_faqs",
+                self._create_auth_context("faq.generate", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to generate FAQs")
+            
+            # Get document from database
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Check if document is processed (has chunks)
+            if knowledge_item.status not in ["finished", "published"]:
+                return ServiceResult.error_result("Document must be fully processed before generating FAQs")
+            
+            # Get document chunks for context
+            chunks = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+            if not chunks:
+                return ServiceResult.error_result("No content found for FAQ generation")
+            
+            # Prepare document context (use first 10 chunks, limit to 7000 chars)
+            document_text = "\n\n".join([chunk.text for chunk in chunks[:10]])
+            if len(document_text) > 7000:
+                document_text = document_text[:7000] + "..."
+            
+            # Create FAQ generation prompt
+            prompt = f"""Based on the following document content, generate {num_faqs} relevant and useful frequently asked questions (FAQs).
+
+Document Content:
+{document_text}
+
+Please generate FAQs that:
+1. Are commonly asked by users of this type of document
+2. Cover the most important concepts and procedures
+3. Are clear and specific
+4. Can be answered using the document content
+5. Do not include any numbering, indices, or bullet points — only the plain text of each FAQ. (This is Must). Just separate by '\n'
+for example:
+---
+What is the purpose of the SOP No: P&E/AGL/SOP/222 in Airside maintenance and engineering works?,
+Who is the owner of the SOP for Human factors in Airside maintenance and engineering works?,
+What are the roles and responsibilities of the Specialist/Sr Specialist in the recruitment process as per the SOP?,
+How is the performance of an individual monitored according to the SOP?,
+What measures are taken to manage fatigue and stress in the workplace as per the SOP?
+---
+
+Format each FAQ as a complete question. Return only the questions, one per line, without numbering or additional formatting."""
+
+            # Use AskIQ service to generate FAQs (same pattern as ask_question)
+            # Create IQ context
+            iq_context = IQContext(
+                user_id=self.current_user_id,
+                workspace_id=self.workspace_id,
+                request_id=self.request_id,
+                session=self.session
+            )
+            
+            # Create ask input for FAQ generation
+            from core_platform.services.iq_framework.base.iq_service_protocols import AskInput
+            ask_input = AskInput(
+                query=prompt,  # Use the FAQ generation prompt as the query
+                context=None,
+                max_results=1  # We only need one response
+            )
+            
+            # Get AskIQ service (same as ask_question method)
+            ask_service = self.get_service("AskIQ")
+            if not ask_service:
+                return ServiceResult.error_result("AskIQ service not available for FAQ generation")
+            
+            start_time = datetime.now()
+            
+            # Execute FAQ generation using AskIQ
+            result = await ask_service._execute_with_monitoring(ask_input, iq_context)
+            
+            generation_time = (datetime.now() - start_time).total_seconds() * 1000
+            
+            if not result.success:
+                return ServiceResult.error_result(f"Failed to generate FAQs: {result.message}")
+            
+            # Extract FAQ content from AskIQ response
+            faq_output = result.data
+            generated_text = faq_output.answer.strip()
+            faqs = [faq.strip() for faq in generated_text.split('\n') if faq.strip()]
+            
+            # Limit to requested number
+            faqs = faqs[:num_faqs]
+            
+            # Update document with generated FAQs
+            knowledge_item.faqs = faqs
+            await self.session.commit()
+            
+            logger.info(f"Generated {len(faqs)} FAQs for document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "FAQs generated successfully",
+                data={
+                    "doc_id": doc_id,
+                    "faqs": faqs,
+                    "generation_time_ms": generation_time,
+                    "message": f"Generated {len(faqs)} FAQs"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error generating FAQs: {e}")
+            return ServiceResult.error_result("Failed to generate FAQs")

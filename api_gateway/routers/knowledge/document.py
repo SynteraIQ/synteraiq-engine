@@ -29,7 +29,8 @@ from api_gateway.contracts.knowledge.document import (
     DocumentProcessRequest, DocumentProcessResponse,
     DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse,
     GetFAQsResponse, UpdateFAQsRequest, UpdateFAQsResponse,
-    DeleteFAQRequest, DeleteFAQResponse
+    DeleteFAQRequest, DeleteFAQResponse,
+    GenerateFAQsRequest, GenerateFAQsResponse
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -1346,4 +1347,69 @@ async def delete_document_faq(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete document FAQ: {str(e)}"
+        )
+
+
+@router.post("/{doc_id}/faqs/generate", response_model=GenerateFAQsResponse)
+@limiter.limit("5 per minute")
+async def generate_document_faqs(
+    request: Request,
+    doc_id: UUID,
+    generate_request: GenerateFAQsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GenerateFAQsResponse:
+    """
+    Generate FAQs for a specific document using LLM.
+    
+    Args:
+        doc_id: Document ID
+        generate_request: Request containing number of FAQs to generate
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        GenerateFAQsResponse with generated FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"generate_faqs_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Generate FAQs for the document
+        result = await knowledge_iq.generate_document_faqs(doc_id, generate_request.num_faqs)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        # Return generated FAQs response
+        return GenerateFAQsResponse(
+            doc_id=result.data["doc_id"],
+            faqs=result.data["faqs"],
+            generation_time_ms=result.data["generation_time_ms"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to generate document FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate document FAQs: {str(e)}"
         )

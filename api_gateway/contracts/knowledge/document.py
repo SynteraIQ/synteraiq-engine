@@ -167,3 +167,16 @@ class DeleteFAQResponse(BaseModel):
     doc_id: UUID = Field(..., description="Document ID")
     remaining_faqs: List[str] = Field(..., description="Remaining FAQs after deletion")
     message: str = Field(..., description="Deletion status message")
+
+
+class GenerateFAQsRequest(BaseModel):
+    """Request to generate FAQs for a document."""
+    num_faqs: Optional[int] = Field(default=5, ge=1, le=20, description="Number of FAQs to generate (1-20)")
+
+
+class GenerateFAQsResponse(BaseModel):
+    """Response for FAQ generation."""
+    doc_id: UUID = Field(..., description="Document ID")
+    faqs: List[str] = Field(..., description="Generated FAQs")
+    generation_time_ms: float = Field(..., description="Time taken to generate FAQs in milliseconds")
+    message: str = Field(..., description="Generation status message")
