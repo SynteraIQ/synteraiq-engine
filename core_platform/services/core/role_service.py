@@ -1565,14 +1565,23 @@ class RoleService(BaseService):
                 "knowledge.upload",
                 "knowledge.update",
                 "knowledge.review",
+                "knowledge.publish",
+                "knowledge.delete",  # Can manage their own content
 
-                # CapEx - limited access
+                # CapEx - full read access, limited write
                 "capex.read",
                 "capex.proposal.read",
                 "capex.proposal.create",  # Can create proposals
                 "capex.proposal.update",  # Can update own proposals
+                "capex.proposal.submit",  # Can submit proposals for approval
                 "capex.project.read",
+                "capex.project.create",  # Can create projects
+                "capex.project.update",  # Can update projects they're assigned to
+                "capex.project.upload",  # Can upload project documents
                 "capex.budget.read",
+                "capex.budget.create",  # Can create budget drafts
+                "capex.budget.update",  # Can update budget drafts
+                "capex.approval.read",  # Can view approval status
 
                 # Workflow - read and execute
                 "workflow.read",
