@@ -80,7 +80,7 @@ def transform_approval_entities_to_response(entities: List[Any]) -> List[Dict[st
 # ============================================================================
 # List All Approvals
 # ============================================================================
-@router.get("/")
+@router.get("")
 async def list_all_approvals(
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
