@@ -191,7 +191,7 @@ async def update_current_account(
 # ============================================================================
 # List Accounts (Super Admin Only)
 # ============================================================================
-@router.get("")
+@router.get("/")
 async def list_accounts(
     search: Optional[str] = Query(None, description="Search by name or slug"),
     status: Optional[str] = Query(None, description="Filter by status"),

@@ -128,7 +128,7 @@ def transform_settings_to_response(settings_data: Any) -> Dict[str, Any]:
 # ============================================================================
 # List Workspaces
 # ============================================================================
-@router.get("")
+@router.get("/")
 async def list_workspaces(
     search: Optional[str] = Query(None, description="Search by name or description"),
     status: Optional[str] = Query(None, description="Filter by status"),

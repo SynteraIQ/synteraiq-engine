@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -24,6 +25,7 @@ async def get_budget_trends(
     end_date: Optional[date] = Query(None, description="End date for trends"),
     department: Optional[str] = Query(None, description="Filter by department"),
     budget_type: Optional[str] = Query(None, description="capex | opex | all"),
+    _: bool = Depends(PermissionChecker("capex.budget.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

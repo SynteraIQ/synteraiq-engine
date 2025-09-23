@@ -129,7 +129,7 @@ def ensure_json_serializable(obj):
 # ============================================================================
 # List Proposals
 # ============================================================================
-@router.get("")
+@router.get("/")
 async def list_proposals(
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),

@@ -122,7 +122,7 @@ async def get_attachment_info(
 # ============================================================================
 # List Attachments
 # ============================================================================
-@router.get("")
+@router.get("/")
 async def list_attachments(
     entity_type: Optional[str] = Query(None, description="Filter by entity type"),
     entity_id: Optional[UUID] = Query(None, description="Filter by entity ID"),
