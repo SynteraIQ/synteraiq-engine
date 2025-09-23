@@ -218,10 +218,11 @@ async def get_user(
         method_name="get_user_by_id",
         user_id=user_id
     )
-    
+
+    # get_user_by_id returns User object directly, not ServiceResult
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data=transform_user_entity_to_response(result),
         message="User details retrieved successfully"

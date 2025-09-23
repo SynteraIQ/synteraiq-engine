@@ -185,7 +185,7 @@ async def delete_department(
     )
 
 
-@router.get("", summary="List departments")
+@router.get("/", summary="List departments")
 async def list_departments(
     filters: DepartmentFilters = Depends(),
     current_user: CurrentUser = Depends(get_current_user),
@@ -215,16 +215,20 @@ async def list_departments(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
 
-    # Transform list items
-    items = transform_department_entities_to_response(
-        service_result.data.get("items", [])
+    # Transform list items using mapper
+    mapper_result = DepartmentMapper.to_list_response_dict(
+        service_result.data.get("items", []),
+        service_result.data.get("pagination", {}).get("total_count", 0)
     )
 
+    # Merge mapper result with pagination info
+    response_data = {
+        **mapper_result,
+        "pagination": service_result.data.get("pagination", {})
+    }
+
     return handler.success_response(
-        data={
-            "items": items,
-            "pagination": service_result.data.get("pagination", {})
-        },
+        data=response_data,
         message="Departments retrieved successfully"
     )
 
