@@ -22,7 +22,7 @@ from core_platform.entities.core.workspace import Workspace
 router = APIRouter(prefix="/search", tags=["KnowledgeIQ Search"])
 
 
-@router.get("/", response_model=SearchResponse)
+@router.get("", response_model=SearchResponse)
 @limiter.limit("100 per minute")  # Higher limit for search
 async def search_knowledge(
     request: Request,
@@ -118,7 +118,7 @@ async def search_knowledge(
     )
 
 
-@router.post("/", response_model=SearchResponse)
+@router.post("", response_model=SearchResponse)
 @limiter.limit("100 per minute")  # Higher limit for search
 async def search_knowledge_advanced(
     request: Request,
