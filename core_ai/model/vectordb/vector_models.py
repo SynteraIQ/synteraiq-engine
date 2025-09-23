@@ -25,6 +25,7 @@ class VectorQuery(BaseModel):
     filter: Optional[Dict[str, Any]] = Field(default=None, description="Metadata filter for search")
     include_metadata: bool = Field(default=True, description="Whether to include metadata in results")
     include_values: bool = Field(default=False, description="Whether to include vector values in results")
+    namespace: Optional[str] = Field(default=None, description="Namespace to search in")
 
 
 class VectorSearchResult(BaseModel):
@@ -69,3 +70,12 @@ class VectorDBConfig(BaseModel):
     nlist: int = Field(default=1000, description="Number of clusters for IVF")
     nprobe: int = Field(default=10, description="Number of clusters to search for IVF")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Additional configuration metadata")
+    
+    # Pinecone-specific configurations
+    default_namespace: Optional[str] = Field(default=None, description="Default namespace for operations")
+    searchable_metadata_fields: Optional[List[str]] = Field(default_factory=list, description="List of metadata fields that can be used for filtering")
+    metadata_schema: Optional[Dict[str, str]] = Field(default=None, description="Metadata schema for validation")
+    
+    # Batch processing settings
+    max_batch_size: int = Field(default=40, ge=1, le=1000, description="Maximum batch size for single API request")
+    max_concurrent_requests: int = Field(default=5, ge=1, le=20, description="Maximum concurrent API requests")
