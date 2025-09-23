@@ -187,7 +187,7 @@ async def get_review(
     )
 
 
-@router.get("/", response_model=ReviewListResponse)
+@router.get("", response_model=ReviewListResponse)
 async def list_reviews(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size"),
