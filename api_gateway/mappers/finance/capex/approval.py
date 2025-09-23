@@ -140,7 +140,12 @@ class ApprovalMapper(BaseDisplayMapper):
         }
     
     @staticmethod
-    def to_approval_request_dict(request_data: Dict[str, Any]) -> Dict[str, Any]:
+    def to_approval_request_dict_legacy(request_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Legacy method - kept for backward compatibility. Use to_approval_request_dict instead."""
+        return ApprovalMapper.to_approval_request_dict_full(request_data)
+
+    @staticmethod
+    def to_approval_request_dict_full(request_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform approval request to response dictionary with enhanced fields and proposal details.
         
@@ -244,36 +249,37 @@ class ApprovalMapper(BaseDisplayMapper):
                     "has_attachments": False
                 }
         
+        # Return full structure for backward compatibility
         return {
             # Core identification
             "id": str(request_data.get("id")) if request_data.get("id") else None,
             "proposal_name": request_data.get("proposal_name", "Untitled Proposal"),
-            
+
             # Requester information
-            "requester_name": request_data.get("requester_name"),  # Let it be None if missing
-            "requester_email": request_data.get("requester_email"),  # Let it be None if missing
-            
+            "requester_name": request_data.get("requester_name"),
+            "requester_email": request_data.get("requester_email"),
+
             # Financial information
             "amount": ApprovalMapper._format_decimal(request_data.get("amount")),
             "amount_display": request_data.get("amount_display", "₹0.0L"),
-            
+
             # Status and priority
             "status": request_data.get("status"),
-            "status_display": request_data.get("status_display"),  # Let it be None if missing
+            "status_display": request_data.get("status_display"),
             "priority": request_data.get("priority"),
-            "priority_display": request_data.get("priority_display"),  # Let it be None if missing
-            
+            "priority_display": request_data.get("priority_display"),
+
             # Department and description
-            "department": request_data.get("department"),  # Let it be None if missing
+            "department": request_data.get("department"),
             "description": request_data.get("description"),
-            
+
             # Timestamps
             "created_at": ApprovalMapper._format_datetime(request_data.get("created_at")),
             "submitted_at": ApprovalMapper._format_datetime(request_data.get("submitted_at")),
             "requested_at": ApprovalMapper._format_datetime(request_data.get("requested_at")),
             "decided_at": ApprovalMapper._format_datetime(request_data.get("decided_at")),
             "due_by": ApprovalMapper._format_datetime(request_data.get("due_by")),
-            
+
             # Workflow information
             "workflow_run_id": str(request_data.get("workflow_run_id")) if request_data.get("workflow_run_id") else None,
             "current_step": request_data.get("current_step", 1),
@@ -281,12 +287,12 @@ class ApprovalMapper(BaseDisplayMapper):
             "current_step_name": request_data.get("current_step_name", "Pending Approval"),
             "step_run_id": str(request_data.get("step_run_id")) if request_data.get("step_run_id") else None,
             "next_approver": request_data.get("next_approver"),
-            
+
             # Nested proposal details
             "proposal_details": proposal_details,
             "tat_metrics": request_data.get("tat_metrics"),
             "tat_display": ApprovalMapper._calculate_tat_display(proposal_entity) if proposal_entity else request_data.get("tat_display"),
-            
+
             # Legacy fields for backward compatibility
             "step_id": str(request_data.get("step_id")) if request_data.get("step_id") else None,
             "approver_id": str(request_data.get("approver_id")) if request_data.get("approver_id") else None,
@@ -296,112 +302,128 @@ class ApprovalMapper(BaseDisplayMapper):
             "comments": request_data.get("comments"),
             "metadata": request_data.get("metadata", {})
         }
+
+    @staticmethod
+    def to_approval_request_dict(request_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Transform approval request data to simplified response.
+        This is the new simplified version for cleaner API responses.
+
+        Args:
+            request_data: Dictionary with approval request data from service
+
+        Returns:
+            Dictionary formatted for approval request with minimal essential fields
+        """
+        proposal = request_data.get('proposal')
+        proposal_dict = request_data.get('proposal_dict', {})
+        proposal_entity = proposal or proposal_dict
+
+        amount = request_data.get("amount", 0.0)
+        if not amount and proposal_entity:
+            amount = getattr(proposal_entity, 'amount', 0.0) if not isinstance(proposal_entity, dict) else proposal_entity.get('amount', 0.0)
+
+        # Build simplified response
+        return {
+            # Core identification
+            "id": str(request_data.get("id")) if request_data.get("id") else None,
+            "proposal_id": str(request_data.get("proposal_id")) if request_data.get("proposal_id") else None,
+            "proposal_name": request_data.get("proposal_name", "Untitled Proposal"),
+            "proposal_no": request_data.get("proposal_no"),
+
+            # Essential financial info
+            "amount": amount,
+            "amount_display": ApprovalMapper.format_currency(amount),
+
+            # Status and priority
+            "status": request_data.get("status", "pending_approval"),
+            "priority": request_data.get("priority", "normal"),
+
+            # Requester and department
+            "requester": request_data.get("requester_name", "Unknown"),
+            "department": request_data.get("department", "Unassigned"),
+
+            # Workflow progress
+            "current_step": request_data.get("current_step_name", "Pending Approval"),
+            "progress": f"{request_data.get('current_step', 1)}/{request_data.get('total_steps', 1)} steps",
+
+            # Essential proposal details (flattened)
+            "category": proposal_dict.get("category", "unbudgeted") if proposal_dict else "unbudgeted",
+            "fiscal_year": proposal_dict.get("fiscal_year", "FY2025") if proposal_dict else "FY2025",
+            "justification": proposal_dict.get("justification") if proposal_dict else None,
+            "notes_for_approval": proposal_dict.get("notes_for_approval") if proposal_dict else None,
+
+            # Timing
+            "submitted_at": ApprovalMapper.format_date_only(request_data.get("submitted_at")),
+            "tat_display": ApprovalMapper._calculate_tat_display(proposal_entity) if proposal_entity else None,
+
+            # Minimal metadata
+            "has_attachments": request_data.get("attachment_count", 0) > 0,
+            "comments": request_data.get("comments")
+        }
     
     @staticmethod
     def to_list_item_response(enriched_data: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Transform enriched approval data to list item response with dual value pattern.
-        Similar to proposal list item response - includes both raw and display values.
-        
+        Transform enriched approval data to simplified list item response.
+
         Args:
             enriched_data: Dictionary with enriched approval data from service
-            
+
         Returns:
-            Dictionary formatted for approval list with raw and display values
+            Dictionary formatted for approval list with minimal essential fields
         """
         workflow_run = enriched_data.get('workflow_run')
         proposal = enriched_data.get('proposal')
-        
+
         # Extract base values with safe defaults
         workflow_id = str(workflow_run.id) if workflow_run else None
         proposal_id = str(proposal.id) if proposal else None
         amount = enriched_data.get('amount', 0.0)
-        
-        # Build response with dual value pattern
+
+        # Calculate workflow progress
+        current_step = enriched_data.get('current_step', 1)
+        total_steps = enriched_data.get('total_steps', 1)
+        progress = f"{current_step}/{total_steps} steps"
+
+        # Build simplified response with only essential fields
         return {
             # Core identification
-            "id": workflow_id,
-            "workflow_run_id": workflow_id,
+            "id": workflow_id or proposal_id,  # Single ID field
             "proposal_id": proposal_id,
-            
-            # Proposal information
             "proposal_name": enriched_data.get('proposal_name', 'Untitled Proposal'),
             "proposal_no": proposal.proposal_no if proposal else None,
-            "description": proposal.description if proposal else None,
-            
-            # Financial - Raw values
+
+            # Financial - One display format is enough
             "amount": amount,
-            
-            # Financial - Display values
             "amount_display": ApprovalMapper.format_currency(amount),
-            "amount_display_full": ApprovalMapper.format_currency_full(amount),
-            
+
             # Status & Priority
-            # Use proposal status directly - it's already the correct approval status
-            "status": proposal.status if proposal else None,
-            "status_display": ApprovalMapper.get_status_label(proposal.status if proposal else None),
-            "priority": proposal.priority if proposal else None,
-            "priority_display": ApprovalMapper.get_status_label(proposal.priority) if proposal else None,
-            
-            # Department & Requester
-            "department": enriched_data.get('department_name'),
-            "department_id": str(proposal.department_id) if proposal and proposal.department_id else None,
-            "requester_name": enriched_data.get('requester_name'),
-            "requester_email": enriched_data.get('requester_email'),
-            "requester_id": str(proposal.submitted_by) if proposal and proposal.submitted_by else None,
-            
-            # Workflow progress
-            "current_step": 1,  # TODO: Calculate from workflow data
-            "total_steps": 1,  # TODO: Get from workflow definition
-            "current_step_name": enriched_data.get('current_step_name', 'Pending Approval'),
-            "step_run_id": None,  # TODO: Get current step run
-            "next_approver": None,  # TODO: Get from workflow
-            
-            # Attachments
-            "attachment_count": enriched_data.get('attachment_count', 0),
-            "has_attachments": enriched_data.get('attachment_count', 0) > 0,
-            
-            # Dates - Raw (ISO format)
-            "created_at": workflow_run.started_at if workflow_run else None,
-            "submitted_at": proposal.submitted_at if proposal else None,
-            "requested_at": workflow_run.started_at if workflow_run else None,
-            "decided_at": workflow_run.completed_at if workflow_run else None,
-            "due_by": None,  # TODO: Calculate from SLA
-            
-            # Dates - Display values
-            "created_at_display": ApprovalMapper.format_date_only(workflow_run.started_at) if workflow_run and workflow_run.started_at else None,
-            "created_at_relative": ApprovalMapper.format_relative_time(workflow_run.started_at) if workflow_run and workflow_run.started_at else None,
-            "submitted_at_display": ApprovalMapper.format_date_only(proposal.submitted_at) if proposal and proposal.submitted_at else None,
-            "submitted_at_relative": ApprovalMapper.format_relative_time(proposal.submitted_at) if proposal and proposal.submitted_at else None,
-            
-            # Proposal details (nested)
-            "proposal_details": {
-                "proposal_id": proposal_id,
-                "proposal_no": proposal.proposal_no if proposal else None,
-                "category": proposal.category if proposal else "unbudgeted",
-                "category_display": (proposal.category if proposal else "unbudgeted").title(),
-                "budget_available": 0.0,  # TODO: Calculate from AOP
-                "budget_available_display": ApprovalMapper.format_currency(0.0),
-                "budget_requested": amount,
-                "budget_requested_display": ApprovalMapper.format_currency(amount),
-                "fiscal_year": proposal.fiscal_year if proposal else None,
-                "justification": proposal.justification if proposal else None,
-                "payback_roi": proposal.payback_roi if proposal else None,
-                "notes_for_approval": proposal.notes_for_approval if proposal else None
-            } if proposal else None,
-            
-            # TAT metrics and display
-            "tat_metrics": None,  # Legacy field
+            "status": proposal.status if proposal else "pending_approval",
+            "priority": proposal.priority if proposal else "normal",
+
+            # Requester & Department
+            "requester": enriched_data.get('requester_name', 'Unknown'),
+            "department": enriched_data.get('department_name', 'Unassigned'),
+
+            # Workflow progress - Simplified
+            "current_step": enriched_data.get('current_step_name', 'Pending'),
+            "progress": progress,
+
+            # Essential proposal info only
+            "category": proposal.category if proposal else "unbudgeted",
+            "fiscal_year": proposal.fiscal_year if proposal else "FY2025",
+            "justification": proposal.justification if proposal else None,
+
+            # Single timestamp with display
+            "created_at": ApprovalMapper.format_date_only(proposal.created_at if proposal else None),
+            "created_at_display": ApprovalMapper.format_relative_time(proposal.created_at if proposal else None),
+
+            # TAT for urgency indication
             "tat_display": ApprovalMapper._calculate_tat_display(proposal),
-            
-            # Approval specific fields
-            "step_id": None,
-            "approver_id": None,
-            "approver_name": None,
-            "approver_role": None,
-            "decision": None,
-            "comments": None,
-            "metadata": {}
+
+            # Minimal metadata
+            "has_attachments": enriched_data.get('attachment_count', 0) > 0
         }
     
     @staticmethod
