@@ -47,7 +47,6 @@ router = APIRouter(prefix="/documents", tags=["KnowledgeIQ Documents"])
 
 
 @router.post("/upload-init", response_model=Dict[str, Any])
-@limiter.limit("5 per minute")  # Limit upload requests
 async def upload_document(
     request: Request,
     # Frontend sends data as JSON string in 'data' field
@@ -319,7 +318,6 @@ async def get_document_status(
 
 
 @router.post("/{doc_id}/ingest", response_model=DocumentIngestResponse)
-@limiter.limit("5 per minute")  # Limit ingest requests
 async def start_document_ingestion(
     request: Request,
     doc_id: UUID,
