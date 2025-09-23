@@ -42,7 +42,9 @@ router = APIRouter(
 # ============================================================================
 
 @router.get("/catalog")
+@router.get("/catalog/")  # Handle trailing slash
 async def get_permission_catalog(
+    include_system: bool = Query(False, description="Include system and telemetry permissions"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
@@ -64,94 +66,126 @@ async def get_permission_catalog(
         # Get all permission definitions from the registry
         all_permissions = permission_registry.get_all()
 
-        # Group permissions by category with enhanced metadata
+        # Group permissions by category with enhanced metadata - properly ordered
         permission_groups = {
             "account": {
-                "group": "Account Management",
+                "group": "Account",
                 "group_key": "account",
                 "description": "Permissions related to account operations",
                 "icon": "building",
                 "order": 1,
                 "permissions": []
             },
-            "user": {
-                "group": "User Management",
-                "group_key": "user",
-                "description": "Permissions related to user operations",
-                "icon": "users",
-                "order": 2,
-                "permissions": []
-            },
             "workspace": {
-                "group": "Workspace Management",
+                "group": "Workspace",
                 "group_key": "workspace",
                 "description": "Permissions related to workspace operations",
                 "icon": "briefcase",
-                "order": 3,
+                "order": 2,
                 "permissions": []
             },
             "department": {
-                "group": "Department Management",
+                "group": "Department",
                 "group_key": "department",
                 "description": "Permissions related to department operations",
                 "icon": "sitemap",
-                "order": 4,
+                "order": 3,
                 "permissions": []
             },
             "role": {
-                "group": "Role Management",
+                "group": "Roles",
                 "group_key": "role",
                 "description": "Permissions related to role and permission management",
                 "icon": "shield",
+                "order": 4,
+                "permissions": []
+            },
+            "user": {
+                "group": "User",
+                "group_key": "user",
+                "description": "Permissions related to user operations",
+                "icon": "users",
                 "order": 5,
+                "permissions": []
+            },
+            "budget": {
+                "group": "Budget",
+                "group_key": "budget",
+                "description": "Budget management and planning",
+                "icon": "dollar-sign",
+                "order": 6,
+                "permissions": []
+            },
+            "capex.aop": {
+                "group": "CapEx - AOP",
+                "group_key": "capex.aop",
+                "description": "Annual Operating Plan management",
+                "icon": "calendar",
+                "order": 7,
+                "permissions": []
+            },
+            "capex.project": {
+                "group": "CapEx - Projects",
+                "group_key": "capex.project",
+                "description": "CapEx project management",
+                "icon": "folder-open",
+                "order": 8,
                 "permissions": []
             },
             "capex.proposal": {
                 "group": "CapEx - Proposals",
                 "group_key": "capex.proposal",
-                "description": "Permissions for CapEx proposal management",
+                "description": "CapEx proposal management",
                 "icon": "file-text",
-                "order": 6,
+                "order": 9,
                 "permissions": []
             },
             "capex.approval": {
                 "group": "CapEx - Approvals",
                 "group_key": "capex.approval",
-                "description": "Permissions for CapEx approval workflow",
+                "description": "CapEx approval workflow",
                 "icon": "check-circle",
-                "order": 7,
-                "permissions": []
-            },
-            "capex.aop": {
-                "group": "CapEx - Annual Operating Plan",
-                "group_key": "capex.aop",
-                "description": "Permissions for Annual Operating Plan management",
-                "icon": "calendar",
-                "order": 8,
-                "permissions": []
-            },
-            "knowledge": {
-                "group": "Knowledge Management",
-                "group_key": "knowledge",
-                "description": "Permissions for knowledge base and documentation",
-                "icon": "book",
-                "order": 9,
-                "permissions": []
-            },
-            "workflow": {
-                "group": "Workflow Management",
-                "group_key": "workflow",
-                "description": "Permissions for workflow operations",
-                "icon": "git-branch",
                 "order": 10,
                 "permissions": []
             },
+            "templates": {
+                "group": "Templates",
+                "group_key": "templates",
+                "description": "Document and workflow templates",
+                "icon": "file-copy",
+                "order": 11,
+                "permissions": []
+            },
+            "knowledge": {
+                "group": "Knowledge",
+                "group_key": "knowledge",
+                "description": "Knowledge base and documentation",
+                "icon": "book",
+                "order": 12,
+                "permissions": []
+            },
+            "workflow": {
+                "group": "Workflow",
+                "group_key": "workflow",
+                "description": "Workflow operations",
+                "icon": "git-branch",
+                "order": 13,
+                "permissions": []
+            },
             "system": {
-                "group": "System Administration",
+                "group": "System",
                 "group_key": "system",
                 "description": "System-level administrative permissions",
                 "icon": "settings",
                 "order": 999,
+                "permissions": []
+            },
+            "telemetry": {
+                "group": "Telemetry",
+                "group_key": "telemetry",
+                "description": "System telemetry and monitoring",
+                "icon": "activity",
+                "order": 1000,
                 "permissions": []
             }
         }
@@ -161,20 +195,32 @@ async def get_permission_catalog(
             # Determine the category
             category = perm_def.category
 
+            # Skip system and telemetry permissions if not requested
+            if not include_system and category in ['system', 'telemetry']:
+                continue
+
             # Special handling for CapEx permissions
             if category == 'capex':
-                # Check if it's proposal, approval, or AOP related
-                if 'proposal' in perm_def.key:
+                # Check if it's proposal, approval, AOP, or project related
+                if 'aop' in perm_def.key:
+                    category = 'capex.aop'
+                elif 'project' in perm_def.key:
+                    category = 'capex.project'
+                elif 'proposal' in perm_def.key:
                     category = 'capex.proposal'
                 elif 'approval' in perm_def.key or 'approve' in perm_def.key or 'reject' in perm_def.key:
                     category = 'capex.approval'
-                elif 'aop' in perm_def.key:
-                    category = 'capex.aop'
                 else:
                     category = 'capex.proposal'  # Default to proposal
 
+            # Budget and Templates stay in their own categories
+            # No special handling needed as they should already be categorized correctly
+
             # Initialize category if not exists
             if category not in permission_groups:
+                # Skip unknown categories if system/telemetry are excluded
+                if not include_system and category not in permission_groups:
+                    continue
                 permission_groups[category] = {
                     "group": category.title().replace('_', ' ').replace('.', ' - '),
                     "group_key": category,
@@ -197,6 +243,11 @@ async def get_permission_catalog(
                 permission_entry["implies"] = perm_def.implies
 
             permission_groups[category]["permissions"].append(permission_entry)
+
+        # Filter out System and Telemetry if not requested
+        if not include_system:
+            permission_groups.pop('system', None)
+            permission_groups.pop('telemetry', None)
 
         # Convert to list format and sort by order
         permissions_list = sorted(
@@ -438,10 +489,17 @@ async def get_permission(
     """
     logger.info(f"User {current_user.email} fetching permission: {permission_key}")
 
+    # Handle edge cases where permission_key might be invalid
+    if not permission_key or permission_key in ['catalog/', 'catalog']:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Invalid permission key: '{permission_key}'. Did you mean to call /catalog endpoint?"
+        )
+
     try:
         service = PermissionService(session)
         result = await service.get_permission_by_key(permission_key)
-        
+
         if not result.success:
             if result.warnings:  # Permission not found
                 raise HTTPException(
@@ -452,8 +510,14 @@ async def get_permission(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=result.message
             )
-        
+
         permission = result.data
+        if not permission:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Permission '{permission_key}' not found"
+            )
+
         return {
             "id": str(permission.id),
             "key": permission.key,
