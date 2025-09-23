@@ -144,6 +144,11 @@ class KnowledgeItem(BaseEntity):
         nullable=True,
         comment="Tags for categorization and search"
     )
+    topics: Mapped[Optional[List[str]]] = mapped_column(
+        ARRAY(String(100)),
+        nullable=True,
+        comment="Topics for content classification and organization"
+    )
     attributes: Mapped[Optional[Dict[str, Any]]] = mapped_column(
         JSON,
         nullable=True,
@@ -232,3 +237,15 @@ class KnowledgeItem(BaseEntity):
         """Remove a tag from this knowledge item."""
         if self.tags and tag in self.tags:
             self.tags.remove(tag)
+
+    def add_topic(self, topic: str) -> None:
+        """Add a topic to this knowledge item."""
+        if self.topics is None:
+            self.topics = []
+        if topic not in self.topics:
+            self.topics.append(topic)
+
+    def remove_topic(self, topic: str) -> None:
+        """Remove a topic from this knowledge item."""
+        if self.topics and topic in self.topics:
+            self.topics.remove(topic)
