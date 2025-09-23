@@ -54,6 +54,7 @@ def upgrade() -> None:
         sa.Column('derived_from', postgresql.ARRAY(postgresql.UUID(as_uuid=True)), nullable=True, comment='List of items this was derived from (splits/extracts)'),
         sa.Column('tags', postgresql.ARRAY(sa.String(length=100)), nullable=True, comment='Tags for categorization and search'),
         sa.Column('attributes', sa.JSON(), nullable=True, comment='Type-specific attributes (document_type, sop_no, etc.)'),
+        sa.Column('faqs', postgresql.ARRAY(sa.Text()), nullable=True, comment='Generated or manually added FAQs for this document'),
         sa.Column('published_at', sa.DateTime(timezone=True), nullable=True, comment='When this item was published'),
         sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True, comment='Soft delete timestamp'),
         sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], ondelete='CASCADE'),

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import ValidationError
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from core_platform.services.finance.budget.budget_service import BudgetService
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -31,7 +32,8 @@ async def get_budget_overview(
     project_id: Optional[UUID] = Query(None, description="Project-specific budget"),
     cost_center: Optional[str] = Query(None, description="Cost center code", max_length=50),
     current_user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_async_session)
+    session: AsyncSession = Depends(get_async_session),
+    _: bool = Depends(PermissionChecker("capex.budget.read"))
 ) -> Dict[str, Any]:
     """
     Get comprehensive budget overview with breakdown by status and categories.

@@ -164,7 +164,7 @@ async def start_workflow_run(
 # ============================================================================
 # List Workflow Runs
 # ============================================================================
-@router.get("")
+@router.get("/")
 async def list_workflow_runs(
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     definition_id: Optional[UUID] = Query(None, description="Filter by definition ID"),
