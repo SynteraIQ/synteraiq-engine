@@ -110,6 +110,33 @@ SubscriptionTier = Literal[
 # FINANCE CONSTANTS
 # ============================================================================
 
+# Approval Permissions (Granular levels for workflow-based approvals)
+APPROVAL_PERMISSION_VIEW = "capex.approval.view"  # View approval requests
+APPROVAL_PERMISSION_LEVEL_1 = "capex.approval.level_1"  # Department level
+APPROVAL_PERMISSION_LEVEL_2 = "capex.approval.level_2"  # Division level
+APPROVAL_PERMISSION_LEVEL_3 = "capex.approval.level_3"  # GM level
+APPROVAL_PERMISSION_LEVEL_4 = "capex.approval.level_4"  # VP level
+APPROVAL_PERMISSION_LEVEL_5 = "capex.approval.level_5"  # EVP level
+APPROVAL_PERMISSION_LEVEL_6 = "capex.approval.level_6"  # Deputy CEO level
+APPROVAL_PERMISSION_LEVEL_7 = "capex.approval.level_7"  # CEO level
+APPROVAL_PERMISSION_OVERRIDE = "capex.approval.override"  # Override approval flow
+APPROVAL_PERMISSION_DELEGATE = "capex.approval.delegate"  # Delegate approval
+APPROVAL_PERMISSION_URGENT = "capex.approval.urgent"  # Handle urgent approvals
+
+ApprovalPermission = Literal[
+    "capex.approval.view",
+    "capex.approval.level_1",
+    "capex.approval.level_2",
+    "capex.approval.level_3",
+    "capex.approval.level_4",
+    "capex.approval.level_5",
+    "capex.approval.level_6",
+    "capex.approval.level_7",
+    "capex.approval.override",
+    "capex.approval.delegate",
+    "capex.approval.urgent"
+]
+
 # Proposal Status
 PROPOSAL_STATUS_DRAFT = "draft"
 PROPOSAL_STATUS_PENDING_APPROVAL = "pending_approval"
