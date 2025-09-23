@@ -15,7 +15,7 @@ from sqlalchemy import select, and_
 from sqlalchemy.exc import IntegrityError
 
 from core_platform.entities.finance.capex.approval_threshold import ApprovalThreshold
-from core_platform.repositories.base import BaseRepository
+from core_platform.repositories.base_repository import BaseRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
@@ -25,7 +25,9 @@ logger = get_logger(__name__)
 
 class ApprovalThresholdRepository(BaseRepository[ApprovalThreshold]):
     """Repository for ApprovalThreshold entity operations."""
-    pass
+
+    def __init__(self, session: AsyncSession):
+        super().__init__(ApprovalThreshold, session)
 
 
 class ApprovalThresholdService:

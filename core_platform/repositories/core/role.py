@@ -39,21 +39,29 @@ class RoleRepository(BaseRepository[Role]):
         self.current_user_id = current_user_id
         self.request_id = request_id
     
-    async def get_by_slug(self, slug: str, account_id: Optional[UUID] = None) -> Optional[Role]:
+    async def get_by_slug(self, slug: str, account_id: Optional[UUID] = None, workspace_id: Optional[UUID] = None) -> Optional[Role]:
         """
-        Get role by slug within an account.
-        
+        Get role by slug within an account or workspace.
+
         Args:
             slug: Role slug identifier
             account_id: Account ID for multi-tenancy (optional for backward compat)
-            
+            workspace_id: Workspace ID for workspace-specific roles
+
         Returns:
             Role if found, None otherwise
         """
         conditions = [self.model.slug == slug]
         if account_id:
             conditions.append(self.model.account_id == account_id)
-        
+
+        # Handle workspace scoping
+        if workspace_id:
+            conditions.append(self.model.workspace_id == workspace_id)
+        else:
+            # If no workspace specified, look for account-level roles
+            conditions.append(self.model.workspace_id.is_(None))
+
         stmt = select(self.model).where(and_(*conditions))
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -74,20 +82,37 @@ class RoleRepository(BaseRepository[Role]):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
     
-    async def find_by_account(self, account_id: UUID) -> List[Role]:
+    async def find_by_account(self, account_id: UUID, workspace_id: Optional[UUID] = None) -> List[Role]:
         """
-        Find all roles for an account.
-        
+        Find all roles for an account or workspace.
+
         Args:
             account_id: Account ID
-            
+            workspace_id: Optional workspace ID for workspace-specific roles
+
         Returns:
-            List of roles for the account
+            List of roles for the account/workspace
         """
-        stmt = select(self.model).where(
-            self.model.account_id == account_id
-        ).order_by(self.model.name)
-        
+        if workspace_id:
+            # Get both workspace-specific and account-level roles
+            stmt = select(self.model).where(
+                and_(
+                    self.model.account_id == account_id,
+                    or_(
+                        self.model.workspace_id == workspace_id,
+                        self.model.workspace_id.is_(None)
+                    )
+                )
+            ).order_by(self.model.name)
+        else:
+            # Get only account-level roles
+            stmt = select(self.model).where(
+                and_(
+                    self.model.account_id == account_id,
+                    self.model.workspace_id.is_(None)
+                )
+            ).order_by(self.model.name)
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
     
@@ -96,30 +121,39 @@ class RoleRepository(BaseRepository[Role]):
         name: str,
         slug: str,
         account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        parent_role_id: Optional[UUID] = None,
+        role_level: str = "custom",
         description: Optional[str] = None,
         permission_ids: Optional[List[UUID]] = None,
         **kwargs
     ) -> Role:
         """
         Create a role with initial permissions.
-        
+
         Args:
             name: Role display name
             slug: Role slug identifier
             account_id: Account ID for multi-tenancy
+            workspace_id: Optional workspace ID for workspace-specific roles
+            parent_role_id: Optional parent role for hierarchy
+            role_level: Role level (admin, manager, user, viewer, custom)
             description: Role description
             permission_ids: List of permission IDs to assign
             **kwargs: Additional role attributes
-            
+
         Returns:
             Created role with permissions
         """
-        # Create the role (account-scoped for multi-tenancy)
+        # Create the role with workspace and hierarchy support
         role = Role(
             name=name,
             slug=slug,
             description=description,
             account_id=account_id,
+            workspace_id=workspace_id,
+            parent_role_id=parent_role_id,
+            role_level=role_level,
             created_by=self.current_user_id,
             updated_by=self.current_user_id,
             **kwargs
@@ -237,37 +271,48 @@ class RoleRepository(BaseRepository[Role]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
     
-    async def find_by_account(
+    async def find_by_workspace(
         self,
-        account_id: Optional[UUID]
+        workspace_id: UUID
     ) -> List[Role]:
         """
-        Find roles by account (including global roles).
-        
+        Find roles specific to a workspace.
+
         Args:
-            account_id: Account ID (None for global only)
-            
+            workspace_id: Workspace ID
+
         Returns:
-            List of roles
+            List of workspace-specific roles
         """
-        if account_id:
-            # Get both global and account-specific roles
-            stmt = select(self.model).where(
-                or_(
-                    self.model.account_id.is_(None),
-                    self.model.account_id == account_id
-                )
-            ).options(
-                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-            )
-        else:
-            # Get only global roles
-            stmt = select(self.model).where(
-                self.model.account_id.is_(None)
-            ).options(
-                selectinload(Role.role_permissions).selectinload(RolePermission.permission)
-            )
-        
+        stmt = select(self.model).where(
+            self.model.workspace_id == workspace_id
+        ).options(
+            selectinload(Role.role_permissions).selectinload(RolePermission.permission),
+            selectinload(Role.parent_role)
+        ).order_by(self.model.name)
+
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def find_inherited_roles(
+        self,
+        role_id: UUID
+    ) -> List[Role]:
+        """
+        Find all child roles that inherit from a parent role.
+
+        Args:
+            role_id: Parent role ID
+
+        Returns:
+            List of child roles
+        """
+        stmt = select(self.model).where(
+            self.model.parent_role_id == role_id
+        ).options(
+            selectinload(Role.role_permissions).selectinload(RolePermission.permission)
+        ).order_by(self.model.name)
+
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
     

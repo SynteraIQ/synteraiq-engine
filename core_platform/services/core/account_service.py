@@ -11,12 +11,19 @@ Uses services instead of repositories for cross-domain operations.
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.repositories import AccountRepository
+
+if TYPE_CHECKING:
+    from core_platform.repositories.core.workspace import WorkspaceRepository
+    from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+    from core_platform.repositories.core.role import RoleRepository
+    from core_platform.repositories.core.account_membership import AccountMembershipRepository
 from core_platform.services.token_service import TokenService
 from core_platform.auth.core.token_helpers import create_refresh_token
 
@@ -30,6 +37,10 @@ from core_platform.exceptions.business import (
     ResourceNotFoundException,
     DatabaseException
 )
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata
+)
 
 from core_platform.utils.logging import get_logger
 from core_platform.services.base_service import BaseService
@@ -40,8 +51,79 @@ logger = get_logger(__name__)
 class AccountService(BaseService):
     """Streamlined Account Service using clean architecture principles."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        # Dependency injection for repositories
+        account_repo: Optional['AccountRepository'] = None,
+        workspace_repo: Optional['WorkspaceRepository'] = None,
+        workspace_membership_repo: Optional['WorkspaceMembershipRepository'] = None,
+        role_repo: Optional['RoleRepository'] = None,
+        account_membership_repo: Optional['AccountMembershipRepository'] = None
+    ):
+        """Initialize AccountService with optional repository dependencies.
+
+        Args:
+            session: Database session
+            current_user_id: Current user ID for audit
+            request_id: Request ID for tracing
+            session_id: Session ID for tracking
+            account_repo: Injected AccountRepository (optional)
+            workspace_repo: Injected WorkspaceRepository (optional)
+            workspace_membership_repo: Injected WorkspaceMembershipRepository (optional)
+            role_repo: Injected RoleRepository (optional)
+            account_membership_repo: Injected AccountMembershipRepository (optional)
+        """
+        super().__init__(session, current_user_id, request_id, session_id)
+
+        # Store injected repositories as private members
+        self._account_repo = account_repo
+        self._workspace_repo = workspace_repo
+        self._workspace_membership_repo = workspace_membership_repo
+        self._role_repo = role_repo
+        self._account_membership_repo = account_membership_repo
+
+    async def _get_account_repo(self) -> 'AccountRepository':
+        """Get or create AccountRepository."""
+        if not self._account_repo:
+            session = await self.get_session()
+            self._account_repo = AccountRepository(session)
+        return self._account_repo
+
+    async def _get_workspace_repo(self) -> 'WorkspaceRepository':
+        """Get or create WorkspaceRepository."""
+        if not self._workspace_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            self._workspace_repo = WorkspaceRepository(session)
+        return self._workspace_repo
+
+    async def _get_workspace_membership_repo(self) -> 'WorkspaceMembershipRepository':
+        """Get or create WorkspaceMembershipRepository."""
+        if not self._workspace_membership_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+            self._workspace_membership_repo = WorkspaceMembershipRepository(session)
+        return self._workspace_membership_repo
+
+    async def _get_role_repo(self) -> 'RoleRepository':
+        """Get or create RoleRepository."""
+        if not self._role_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.role import RoleRepository
+            self._role_repo = RoleRepository(session)
+        return self._role_repo
+
+    async def _get_account_membership_repo(self) -> 'AccountMembershipRepository':
+        """Get or create AccountMembershipRepository."""
+        if not self._account_membership_repo:
+            session = await self.get_session()
+            from core_platform.repositories.core.account_membership import AccountMembershipRepository
+            self._account_membership_repo = AccountMembershipRepository(session)
+        return self._account_membership_repo
 
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
@@ -54,10 +136,10 @@ class AccountService(BaseService):
         """
         Check if there's already an account admin for this account.
         Uses UserRoleService with a fresh database session to ensure we see committed data.
-        
+
         Args:
             account_id: The account ID to check
-            
+
         Returns:
             True if account admin already exists, False otherwise
         """
@@ -66,32 +148,33 @@ class AccountService(BaseService):
             from core_platform.db.async_session import get_async_session
             from core_platform.repositories.core.role import RoleRepository
             from core_platform.services.core.user_role_service import UserRoleService
-            
+
             async for fresh_session in get_async_session():
                 try:
                     # Get the account-admin role for this account
+                    from core_platform.repositories.core.role import RoleRepository
                     role_repo = RoleRepository(fresh_session)
                     admin_role = await role_repo.get_by_slug("account_admin", account_id)
-                    
+
                     if not admin_role:
                         logger.info(f"No account-admin role found for account {account_id}")
                         return False
-                    
+
                     # Use UserRoleService to check if any users have this role
                     user_role_service = UserRoleService(fresh_session)
                     logger.info(f"Checking for users with role_id={admin_role.id} in account={account_id}")
-                    
+
                     result = await user_role_service.get_role_users(
                         role_id=admin_role.id,
                         account_id=account_id,
                         page=1,
                         page_size=1  # We just need to know if at least one exists
                     )
-                    
+
                     if result.success and result.data:
                         admin_users = result.data.get("users", [])
                         total_count = result.data.get("total", 0)
-                        
+
                         has_admin = total_count > 0
                         if has_admin:
                             logger.info(f"✅ Account {account_id} already has {total_count} account admin(s)")
@@ -99,20 +182,40 @@ class AccountService(BaseService):
                                 logger.info(f"  - Admin user: {admin_user.get('email', 'unknown')}")
                         else:
                             logger.info(f"❌ No account admins found for account {account_id}")
-                        
+
                         return has_admin
                     else:
-                        logger.warning(f"Failed to get role users: {result.error}")
+                        logger.warning(
+                            "Failed to get role users",
+                            extra={
+                                'account_id': str(account_id),
+                                'role_id': str(admin_role.id) if admin_role else None,
+                                'error': result.errors if result and hasattr(result, 'errors') else 'Unknown error'
+                            }
+                        )
                         return False
-                        
+
                 finally:
                     await fresh_session.close()
-            
+
             # Should never reach here but return False as default
             return False
-            
+
         except Exception as e:
-            logger.error(f"Error checking for existing account admin: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'check_existing_account_admin',
+                    'account_id': str(account_id),
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                "Error checking for existing account admin",
+                exc_info=True,
+                extra=error_metadata
+            )
             # In case of error, assume no admin exists (safer to assign than not)
             return False
 
@@ -136,7 +239,7 @@ class AccountService(BaseService):
 
         Note: Admin role is automatically assigned to the first user in an account,
               subsequent users get member role.
-                     
+
         Returns account, user and an access token with basic claims.
         """
 
@@ -180,26 +283,28 @@ class AccountService(BaseService):
         try:
             logger.info(f"Checking for existing account with base slug: {base_slug}")
             session = await self.get_session()
-            account_repo = AccountRepository(session)
-            
+            account_repo = await self._get_account_repo()
+
             # Check if account already exists with this slug or similar
             existing_account = await account_repo.get_by_slug(base_slug)
             account = None
             similar_accounts = []
-            
+
             if existing_account:
-                logger.info(f"Account already exists with slug: {base_slug}")
+                logger.info(
+                    "Account already exists",
+                    extra={
+                        'slug': base_slug,
+                        'account_id': str(existing_account.id),
+                        'status': existing_account.status
+                    }
+                )
                 account = existing_account
             else:
                 # Also check for numbered variations (e.g., company-1, company-2)
-                import re
-                slug_pattern = f"{base_slug}%"
-                from sqlalchemy import select
-                from core_platform.entities.core.account import Account
-                stmt = select(Account).where(Account.slug.like(slug_pattern))
-                result = await self.session.execute(stmt)
-                similar_accounts = result.scalars().all()
-                
+                # Use repository method to find similar accounts
+                similar_accounts = await account_repo.find_similar_slugs(base_slug)
+
                 if similar_accounts:
                     # Use the first matching account (usually the primary one)
                     account = similar_accounts[0]
@@ -258,12 +363,10 @@ class AccountService(BaseService):
 
             # Get or create default workspace for the account
             from core_platform.services.core.workspace_service import WorkspaceService
-            from core_platform.repositories.core.workspace import WorkspaceRepository
-            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
 
             workspace_service = WorkspaceService(self.session)
-            workspace_repo = WorkspaceRepository(self.session)
-            membership_repo = WorkspaceMembershipRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
+            membership_repo = await self._get_workspace_membership_repo()
 
             workspace_slug = "default"
 
@@ -276,23 +379,11 @@ class AccountService(BaseService):
                 logger.info(f"Creating default workspace for account {account.slug}")
                 default_workspace = await workspace_service.create_workspace(
                     account_id=account.id,
-                    name="Main Workspace",
+                    name="Knowledge",
                     slug=workspace_slug,
-                    description="Primary workspace for your organization",
+                    description="Knowledge management workspace for your organization",
                     is_default=True,
-                    settings={
-                        "features": {
-                            "capex": True,
-                            "budget": True,
-                            "workflow": True
-                        },
-                        "iq_modules": {
-                            "InsightsIQ": True,
-                            "AssistIQ": True,
-                            "PredictIQ": False,
-                            "AutomateIQ": False
-                        }
-                    }
+                    settings={"iq_modules": ["knowledge"]}  # Enable basic knowledge module by default
                 )
                 logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
 
@@ -328,7 +419,7 @@ class AccountService(BaseService):
             # Roles will be assigned later through proper role management
             user_roles = []
             user_permissions = []
-                    
+
             logger.info(f"User roles for token: {user_roles}")
             logger.info(f"User permissions for token: {user_permissions[:5]}...")  # Log first 5 for brevity
 
@@ -346,7 +437,7 @@ class AccountService(BaseService):
                     "permissions": user_permissions,
                 },
             )
-            
+
             # Create refresh token
             user_email = user.email if user else ""
             refresh_token = create_refresh_token(
@@ -359,7 +450,7 @@ class AccountService(BaseService):
             logger.info(f"=== SIGNUP COMPLETED SUCCESSFULLY ===")
             logger.info(f"Account: {account.slug} (ID: {account.id})")
             logger.info(f"User: {user.email} (ID: {user.id})")
-            
+
             return {
                 "account": account,
                 "user": user,
@@ -403,7 +494,7 @@ class AccountService(BaseService):
 
         try:
             session = await self.get_session()
-            account_repo = AccountRepository(session)
+            account_repo = await self._get_account_repo()
 
             # Import services for cross-domain operations
             from core_platform.services.core.role_service import RoleService
@@ -438,20 +529,30 @@ class AccountService(BaseService):
             user_role_service = UserRoleService(session)
 
             # Create or update Admin role with all permissions
-            admin_role = await role_service.create_or_update_account_admin_role(
-                account_id=account_id,
-                created_by=user_id
-            )
-
-            logger.info(f"Admin role setup complete: {admin_role.id}")
+            try:
+                admin_role = await role_service.create_or_update_account_admin_role(
+                    account_id=account_id,
+                    created_by=user_id
+                )
+                logger.info(f"Admin role setup complete: {admin_role.id}")
+            except Exception as role_error:
+                logger.error(f"Failed to create admin role: {role_error}", exc_info=True)
+                # Rollback and re-raise
+                await self.session.rollback()
+                raise
 
             # Create or update Member role with limited permissions
-            member_role = await role_service.create_or_update_account_member_role(
-                account_id=account_id,
-                created_by=user_id
-            )
-
-            logger.info(f"Member role setup complete: {member_role.id}")
+            try:
+                member_role = await role_service.create_or_update_account_member_role(
+                    account_id=account_id,
+                    created_by=user_id
+                )
+                logger.info(f"Member role setup complete: {member_role.id}")
+            except Exception as role_error:
+                logger.error(f"Failed to create member role: {role_error}", exc_info=True)
+                # Rollback and re-raise
+                await self.session.rollback()
+                raise
 
             # Assign Admin role to the user
             admin_info = {}
@@ -497,14 +598,20 @@ class AccountService(BaseService):
             logger.info(f"Account setup completed: {setup_account_id}")
 
             # Fetch user's roles and permissions AFTER role assignment
+            # Use a new session to avoid transaction issues
             user_roles = []
             user_permissions = []
             logger.info(f"🎭 Fetching user roles and permissions for token generation")
 
             try:
+                # Create new session for fetching roles and permissions
+                new_session = await self.get_session()
+                new_role_service = RoleService(new_session)
+                new_user_role_service = UserRoleService(new_session)
+
                 # Get user's roles after admin role assignment
                 logger.info(f"📋 Getting user roles for user: {user_id}")
-                user_role_result = await user_role_service.get_user_roles(user_id)
+                user_role_result = await new_user_role_service.get_user_roles(user_id)
 
                 if user_role_result.success and user_role_result.data:
                     roles_data = user_role_result.data.get('roles', [])
@@ -519,7 +626,7 @@ class AccountService(BaseService):
                         try:
                             logger.info(f"🔐 Fetching permissions for Admin role: {admin_role.id}")
                             # Fetch the role with its permissions using get_role
-                            admin_role_full = await role_service.get_role(admin_role.id)
+                            admin_role_full = await new_role_service.get_role(admin_role.id)
 
                             if admin_role_full and hasattr(admin_role_full, 'role_permissions'):
                                 # Extract permission keys from role_permissions relationship
@@ -554,9 +661,9 @@ class AccountService(BaseService):
             except Exception as e:
                 logger.error(f"❌ Exception while fetching user roles/permissions: {e}", exc_info=True)
 
-
-            # Re-fetch account after commit to avoid lazy loading issues
-            account_fresh = await account_repo.get_by_id(setup_account_id)
+            # Re-fetch account with a new session to avoid lazy loading and transaction issues
+            new_account_repo = AccountRepository(await self.get_session())
+            account_fresh = await new_account_repo.get_by_id(setup_account_id)
 
             return {
                 "account": account_fresh,
@@ -570,176 +677,6 @@ class AccountService(BaseService):
             await self.session.rollback()
             raise
 
-    # ========================================================================
-    # DOMAIN ENABLING - Enable finance domain with RBAC seeding
-    # ========================================================================
-    async def enable_finance_domain(
-        self,
-        *,
-        account_id: UUID,
-        capex_admin_emails: Optional[List[str]] = None,
-        proposal_initiator_emails: Optional[List[str]] = None,
-        approver_emails: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
-        """Enable finance domain: seed roles/permissions and assign users."""
-
-        try:
-            session = await self.get_session()
-            account_repo = AccountRepository(session)
-
-            # Import services for cross-domain operations
-            from core_platform.services.core.permission_service import PermissionService
-            from core_platform.services.core.role_service import RoleService
-            from core_platform.services.core.user_service import UserService
-            from core_platform.services.core.user_role_service import UserRoleService
-
-            account = await account_repo.get_by_id(account_id)
-            if not account:
-                raise ResourceNotFoundException("Account not found")
-
-            progress: List[Dict[str, Any]] = []
-
-            # Enable finance domain flag
-            settings = account.settings or {}
-            domains = settings.get("domains", {})
-            domains["finance"] = True
-            settings["domains"] = domains
-            await account_repo.update_by_id(account_id, settings=settings)
-            progress.append({"step": "domain_flag_set", "status": "done", "domain": "finance"})
-
-            # Get finance permissions from the registry
-            from core_platform.services.core.permission_registry import registry
-
-            permission_service = PermissionService(self.session)
-
-            # Get all finance domain permissions from registry
-            finance_categories = ['finance.capex', 'finance.aop', 'finance.approval',
-                                 'finance.budget', 'finance.threshold', 'finance.attachment']
-
-            finance_perms = []
-            for category in finance_categories:
-                category_perms = registry.list_by_category(category)
-                for perm_def in category_perms:
-                    finance_perms.append({
-                        "key": perm_def.key,
-                        "description": perm_def.description
-                    })
-
-            logger.info(f"Loaded {len(finance_perms)} finance permissions from registry")
-
-            for perm_data in finance_perms:
-                try:
-                    await permission_service.create_permission(
-                        account_id=account_id,
-                        key=perm_data["key"],
-                        description=perm_data["description"]
-                    )
-                except Exception:
-                    # Permission already exists
-                    continue
-
-            progress.append({"step": "finance_permissions_seeded", "status": "done", "count": len(finance_perms)})
-
-            # Create finance roles using RoleService
-            role_service = RoleService(self.session)
-
-            async def _ensure_role(slug: str, name: str, perm_keys: List[str]) -> UUID:
-                try:
-                    role = await role_service.create_role(
-                        name=name,
-                        account_id=account_id,
-                        description=f"{name} role"
-                    )
-                    # Assign permissions to role
-                    # Get permissions individually since get_permissions_by_keys might not exist
-                    from core_platform.repositories.core.permission import PermissionRepository
-                    perm_repo = PermissionRepository(self.session)
-                    permissions = []
-                    for key in perm_keys:
-                        perm = await perm_repo.get_by_key(key, account_id)
-                        if perm:
-                            permissions.append(perm)
-                    for permission in permissions:
-                        await role_service.add_permission_to_role(role.id, permission.key)
-                    return role.id
-                except Exception:
-                    # Role already exists, get it
-                    from core_platform.repositories.core.role import RoleRepository
-                    role_repo = RoleRepository(self.session)
-                    role = await role_repo.get_by_slug(slug, account_id)
-                    return role.id if role else None
-
-            capex_admin_role = await _ensure_role(
-                "capex_admin", "Capex Admin",
-                ["capex.admin", "capex.read", "capex.project.create", "capex.project.read",
-                 "capex.project.update", "capex.proposal.create", "capex.proposal.read", "capex.proposal.submit",
-                 "capex.proposal.update_own"]
-            )
-            proposal_initiator_role = await _ensure_role(
-                "proposal_initiator", "Proposal Initiator",
-                ["capex.proposal.create", "capex.proposal.read", "capex.proposal.update_own", "capex.proposal.submit"]
-            )
-            approver_role = await _ensure_role(
-                "approver", "Approver",
-                ["capex.proposal.read_assigned", "capex.proposal.approve", "capex.proposal.reject"]
-            )
-
-            roles_seeded = ["capex_admin", "proposal_initiator", "approver"]
-            progress.append({"step": "finance_roles_seeded", "status": "done", "roles": roles_seeded})
-
-            # Assign users to roles using UserService and UserRoleService
-            user_service = UserService(self.session)
-            user_role_service = UserRoleService(self.session)
-
-            async def _assign_emails(emails: Optional[List[str]], role_id: UUID):
-                if not emails or not role_id:
-                    return
-                for email in emails:
-                    e = (email or "").strip().lower()
-                    if not e:
-                        continue
-                    try:
-                        from core_platform.repositories.core.user import UserRepository
-                        user_repo = UserRepository(self.session)
-                        user = await user_repo.get_by_email(e)
-                        if not user:
-                            # create_user returns tuple (user, temp_password)
-                            user, _ = await user_service.create_user(
-                                email=e,
-                                first_name=e.split("@")[0],
-                                last_name="",
-                                account_id=account_id
-                            )
-                        await user_role_service.assign_role(
-                            user_id=user.id,
-                            role_id=role_id,
-                            account_id=account_id
-                        )
-                    except Exception as ex:
-                        logger.warning(f"Failed to assign role to {e}: {ex}")
-                        continue
-
-            assigned_counts = {"capex_admin": 0, "proposal_initiator": 0, "approver": 0}
-
-            if capex_admin_emails and capex_admin_role:
-                await _assign_emails(capex_admin_emails, capex_admin_role)
-                assigned_counts["capex_admin"] = len([e for e in capex_admin_emails if (e or "").strip()])
-            if proposal_initiator_emails and proposal_initiator_role:
-                await _assign_emails(proposal_initiator_emails, proposal_initiator_role)
-                assigned_counts["proposal_initiator"] = len([e for e in proposal_initiator_emails if (e or "").strip()])
-            if approver_emails and approver_role:
-                await _assign_emails(approver_emails, approver_role)
-                assigned_counts["approver"] = len([e for e in approver_emails if (e or "").strip()])
-
-            progress.append({"step": "finance_assignments", "status": "done", "assigned": assigned_counts})
-
-            await self.session.commit()
-            return {"domain": "finance", "enabled": True, "roles_seeded": roles_seeded, "progress": progress}
-
-        except Exception as e:
-            logger.error(f"Finance domain enablement failed: {e}", exc_info=True)
-            await self.session.rollback()
-            raise
 
     # ========================================================================
     # BASIC CRUD OPERATIONS

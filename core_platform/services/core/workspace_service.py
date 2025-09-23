@@ -6,18 +6,22 @@ simple logging like auth_service and account_service.
 """
 
 from __future__ import annotations
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
+if TYPE_CHECKING:
+    from core_platform.repositories.core.workspace import WorkspaceRepository
+    from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+    from core_platform.repositories.core.user import UserRepository
+    from core_platform.repositories.core.role import RoleRepository
+    from core_platform.repositories.core.permission import PermissionRepository
+
 from core_platform.entities.core.workspace import Workspace
 from core_platform.entities.core.memberships import WorkspaceMembership
-from core_platform.repositories import WorkspaceRepository
-from core_platform.repositories import WorkspaceMembershipRepository
-from core_platform.repositories import UserRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult
 
 from core_platform.exceptions.business import (
@@ -43,8 +47,57 @@ class WorkspaceService(BaseService):
     - Simple logging like auth_service
     """
 
-    def __init__(self, session: Optional[AsyncSession] = None):
+    def __init__(
+        self,
+        session: Optional[AsyncSession] = None,
+        # Dependency injection for repositories
+        workspace_repo: Optional['WorkspaceRepository'] = None,
+        workspace_membership_repo: Optional['WorkspaceMembershipRepository'] = None,
+        user_repo: Optional['UserRepository'] = None,
+        role_repo: Optional['RoleRepository'] = None,
+        permission_repo: Optional['PermissionRepository'] = None
+    ):
         super().__init__(session)
+        self._workspace_repo = workspace_repo
+        self._workspace_membership_repo = workspace_membership_repo
+        self._user_repo = user_repo
+        self._role_repo = role_repo
+        self._permission_repo = permission_repo
+
+    async def _get_workspace_repo(self) -> 'WorkspaceRepository':
+        """Get or create workspace repository instance."""
+        if not self._workspace_repo:
+            from core_platform.repositories.core.workspace import WorkspaceRepository
+            self._workspace_repo = WorkspaceRepository(self.session)
+        return self._workspace_repo
+
+    async def _get_workspace_membership_repo(self) -> 'WorkspaceMembershipRepository':
+        """Get or create workspace membership repository instance."""
+        if not self._workspace_membership_repo:
+            from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
+            self._workspace_membership_repo = WorkspaceMembershipRepository(self.session)
+        return self._workspace_membership_repo
+
+    async def _get_user_repo(self) -> 'UserRepository':
+        """Get or create user repository instance."""
+        if not self._user_repo:
+            from core_platform.repositories.core.user import UserRepository
+            self._user_repo = UserRepository(self.session)
+        return self._user_repo
+
+    async def _get_role_repo(self) -> 'RoleRepository':
+        """Get or create role repository instance."""
+        if not self._role_repo:
+            from core_platform.repositories.core.role import RoleRepository
+            self._role_repo = RoleRepository(self.session)
+        return self._role_repo
+
+    async def _get_permission_repo(self) -> 'PermissionRepository':
+        """Get or create permission repository instance."""
+        if not self._permission_repo:
+            from core_platform.repositories.core.permission import PermissionRepository
+            self._permission_repo = PermissionRepository(self.session)
+        return self._permission_repo
 
     def get_service_name(self) -> str:
         """Get service name for logging."""
@@ -106,7 +159,7 @@ class WorkspaceService(BaseService):
         logger.info(f"[WORKSPACE CREATION] Name: {name}, Slug: {slug}, Default: {is_default}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
 
             # Check for duplicate slug within account
             logger.info(f"[WORKSPACE CREATION] Checking for duplicate slug: {slug}")
@@ -114,6 +167,7 @@ class WorkspaceService(BaseService):
             if existing:
                 logger.warning(f"Duplicate workspace slug: {slug} in account {account_id}")
                 raise DuplicateResourceException(f"Workspace with slug '{slug}' already exists in this account")
+
 
             # Extract IQ modules from settings
             modules_to_enable = []
@@ -123,12 +177,14 @@ class WorkspaceService(BaseService):
                     logger.info(f"[WORKSPACE CREATION] IQ modules to enable: {modules_to_enable}")
                 else:
                     logger.info(f"[WORKSPACE CREATION] No IQ modules requested")
-                
-            # Prepare metadata
-            metadata = {
-                'settings': settings or {},
-                'iq_modules': modules_to_enable  # Store at top level for quick access
+
+            # Build workspace settings - only store workspace-specific settings
+            # Only keep iq_modules, everything else comes from account
+            workspace_settings = {
+                'iq_modules': modules_to_enable if modules_to_enable else []
             }
+
+            logger.info(f"[WORKSPACE CREATION] Workspace settings: {workspace_settings}")
 
             # If this workspace is being set as default, unset any existing default workspace
             if is_default:
@@ -143,13 +199,17 @@ class WorkspaceService(BaseService):
                 slug=slug,
                 description=description,
                 is_default=is_default,
-                metadata=metadata,
+                settings=workspace_settings,  # Use the cleaned workspace settings
                 created_by=created_by  # Set the creator
             )
 
             workspace = await workspace_repo.create_entity(workspace)
             logger.info(f"[WORKSPACE CREATION] Workspace created with ID: {workspace.id}")
-            
+
+            # Create default roles for the workspace
+            logger.info(f"[WORKSPACE CREATION] Creating default workspace roles")
+            await self._create_default_workspace_roles(account_id, workspace.id, created_by)
+
             # Create templates for each IQ module
             if modules_to_enable:
                 logger.info(f"[WORKSPACE CREATION] Setting up IQ modules for workspace {workspace.id}")
@@ -159,7 +219,7 @@ class WorkspaceService(BaseService):
                 logger.info(f"[WORKSPACE CREATION] No IQ modules to set up")
 
             logger.info(f"[WORKSPACE CREATION] Committing transaction")
-            await self.session.commit()
+            await self.session.flush()
 
             logger.info(f"[WORKSPACE CREATION] ✅ Workspace created successfully: {workspace.id}")
             logger.info(f"[WORKSPACE CREATION] Summary: Name={name}, ID={workspace.id}, Modules={modules_to_enable}")
@@ -192,7 +252,7 @@ class WorkspaceService(BaseService):
         logger.debug(f"Getting workspace: {workspace_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if workspace:
@@ -220,7 +280,7 @@ class WorkspaceService(BaseService):
         logger.debug(f"Getting workspace by slug: {slug} in account: {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             return await workspace_repo.get_by_slug(account_id, slug)
 
         except Exception as e:
@@ -253,7 +313,8 @@ class WorkspaceService(BaseService):
         logger.debug(f"Listing workspaces with pagination for account: {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
+            user_repo = await self._get_user_repo()
 
             # Get paginated results
             page = (offset // limit) + 1 if limit > 0 else 1
@@ -268,15 +329,42 @@ class WorkspaceService(BaseService):
             workspaces = result[0]  # items
             total = result[1]       # total count
 
+            # Collect unique creator IDs
+            creator_ids = set()
+            for workspace in workspaces:
+                if hasattr(workspace, 'created_by') and workspace.created_by:
+                    creator_ids.add(workspace.created_by)
+
+            # Fetch user details for creators
+            creator_map = {}
+            for creator_id in creator_ids:
+                user = await user_repo.get_by_id(creator_id)
+                if user:
+                    creator_map[creator_id] = {
+                        'id': user.id,
+                        'full_name': user.full_name if hasattr(user, 'full_name') else f"{user.first_name} {user.last_name}",
+                        'email': user.email
+                    }
+
+            # Enrich workspaces with creator info
+            enriched_workspaces = []
+            for workspace in workspaces:
+                # Convert to dict-like enriched object
+                workspace_data = {
+                    'entity': workspace,
+                    'created_by_info': creator_map.get(workspace.created_by) if hasattr(workspace, 'created_by') and workspace.created_by else None
+                }
+                enriched_workspaces.append(workspace_data)
+
             logger.info(f"Found {len(workspaces)} workspaces (total: {total}) for account {account_id}")
 
-            # Return entities directly - mapper will handle transformation
+            # Return enriched data
             return ServiceResult(
                 success=True,
                 status=ServiceResultStatus.SUCCESS,
                 message=f"Found {total} workspaces",
                 data={
-                    "items": workspaces,  # Return entities, not dicts
+                    "items": enriched_workspaces,  # Return enriched data
                     "total": total
                 }
             )
@@ -309,7 +397,7 @@ class WorkspaceService(BaseService):
         logger.debug(f"Getting workspace details: {workspace_id} for account: {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace:
@@ -359,8 +447,7 @@ class WorkspaceService(BaseService):
         name: Optional[str] = None,
         description: Optional[str] = None,
         is_default: Optional[bool] = None,
-        settings: Optional[Dict[str, Any]] = None,
-        metadata: Optional[Dict[str, Any]] = None
+        settings: Optional[Dict[str, Any]] = None
     ) -> Optional[Workspace]:
         """
         Update workspace details.
@@ -371,7 +458,6 @@ class WorkspaceService(BaseService):
             description: New description
             is_default: Whether to set as default workspace
             settings: Updated settings (merged with existing)
-            metadata: Updated metadata (merged with existing)
 
         Returns:
             Updated workspace or None if not found
@@ -379,7 +465,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Updating workspace: {workspace_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace:
@@ -401,20 +487,48 @@ class WorkspaceService(BaseService):
                     logger.info(f"Setting workspace {workspace_id} as default, unsetting others")
                     await self._unset_other_default_workspaces(workspace.account_id, exclude_workspace_id=workspace_id)
 
-            # Merge settings and metadata with existing
+            # Merge settings with existing
             if settings is not None:
-                current_settings = workspace.settings or {}
+                # Create a new dict to ensure SQLAlchemy detects the change
+                current_settings = dict(workspace.settings) if workspace.settings else {}
+                logger.info(f"Current settings: {current_settings}, New settings: {settings}")
                 current_settings.update(settings)
+                # Assign a completely new dict to trigger change detection
                 update_data["settings"] = current_settings
-
-            if metadata is not None:
-                current_metadata = workspace.metadata or {}
-                current_metadata.update(metadata)
-                update_data["metadata"] = current_metadata
+                logger.info(f"Merged settings: {update_data['settings']}")
 
             if update_data:
+                logger.info(f"Updating workspace with data: {update_data}")
+                # Add current_user_id for audit tracking
+                update_data['current_user_id'] = self.current_user_id
                 updated_workspace = await workspace_repo.update_by_id(workspace_id, **update_data)
-                await self.session.commit()
+
+                # For JSON fields, we need to explicitly mark them as modified
+                if "settings" in update_data and updated_workspace:
+                    from sqlalchemy.orm.attributes import flag_modified
+                    flag_modified(updated_workspace, "settings")
+
+                await self.session.flush()
+                logger.info(f"Updated workspace settings: {updated_workspace.settings if updated_workspace else 'None'}")
+
+                # Check if CapEx was newly enabled and set it up if needed
+                if settings and "iq_modules" in settings:
+                    new_modules = settings.get("iq_modules", [])
+                    old_modules = workspace.settings.get("iq_modules", []) if workspace.settings else []
+
+                    # Check if CapEx was newly added
+                    if "capex" in new_modules and "capex" not in old_modules:
+                        logger.info(f"CapEx module newly enabled for workspace {workspace_id}, setting up workflows...")
+                        await self._setup_capex_iq(workspace_id)
+
+                    # Check for other newly enabled modules
+                    if "knowledge" in new_modules and "knowledge" not in old_modules:
+                        logger.info(f"Knowledge module newly enabled for workspace {workspace_id}")
+                        await self._setup_knowledge_iq(workspace_id)
+
+                    if "field" in new_modules and "field" not in old_modules:
+                        logger.info(f"Field module newly enabled for workspace {workspace_id}")
+                        await self._setup_field_iq(workspace_id)
 
                 logger.info(f"Workspace updated successfully: {workspace_id}")
                 return updated_workspace
@@ -447,12 +561,12 @@ class WorkspaceService(BaseService):
         logger.info(f"Deleting workspace: {workspace_id} (soft_delete={soft_delete})")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
 
-            success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete)
+            success = await workspace_repo.delete_by_id(workspace_id, soft=soft_delete, current_user_id=current_user_id or self.current_user_id)
 
             if success:
-                await self.session.commit()
+                await self.session.flush()
                 logger.info(f"Workspace deleted successfully: {workspace_id}")
             else:
                 logger.warning(f"Workspace not found for deletion: {workspace_id}")
@@ -463,6 +577,99 @@ class WorkspaceService(BaseService):
             logger.error(f"Error deleting workspace {workspace_id}: {e}", exc_info=True)
             await self.session.rollback()
             return False
+
+    async def _create_default_workspace_roles(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        created_by: Optional[UUID] = None
+    ) -> None:
+        """
+        Create default workspace-specific roles.
+
+        Creates standard roles like Admin, Manager, Member, and Viewer
+        for the workspace with appropriate permissions.
+
+        Args:
+            account_id: Account UUID
+            workspace_id: Workspace UUID
+            created_by: User ID creating the roles
+        """
+        try:
+            logger.info(f"[WORKSPACE ROLES] Creating default roles for workspace {workspace_id}")
+
+            role_repo = await self._get_role_repo()
+
+            # Define default workspace roles with their levels
+            default_roles = [
+                {
+                    "name": f"Workspace Admin",
+                    "slug": f"workspace-admin",
+                    "description": "Full administrative access to this workspace",
+                    "role_level": "admin",
+                    "is_system": True
+                },
+                {
+                    "name": f"Workspace Manager",
+                    "slug": f"workspace-manager",
+                    "description": "Can manage workspace resources and users",
+                    "role_level": "manager",
+                    "is_system": True
+                },
+                {
+                    "name": f"Workspace Member",
+                    "slug": f"workspace-member",
+                    "description": "Standard member access to workspace resources",
+                    "role_level": "user",
+                    "is_system": True
+                },
+                {
+                    "name": f"Workspace Viewer",
+                    "slug": f"workspace-viewer",
+                    "description": "Read-only access to workspace resources",
+                    "role_level": "viewer",
+                    "is_system": True
+                }
+            ]
+
+            # Create each role with workspace scope
+            for role_def in default_roles:
+                try:
+                    # Check if role already exists for this workspace
+                    existing = await role_repo.get_by_slug(
+                        account_id=account_id,
+                        slug=role_def["slug"],
+                        workspace_id=workspace_id
+                    )
+
+                    if not existing:
+                        from core_platform.entities.core.rbac import Role
+                        role = Role(
+                            account_id=account_id,
+                            workspace_id=workspace_id,  # Workspace-specific role
+                            name=role_def["name"],
+                            slug=role_def["slug"],
+                            description=role_def["description"],
+                            role_level=role_def["role_level"],
+                            is_system=role_def["is_system"],
+                            created_by=created_by
+                        )
+
+                        await role_repo.create_entity(role)
+                        logger.info(f"[WORKSPACE ROLES] Created role: {role_def['name']} for workspace {workspace_id}")
+                    else:
+                        logger.info(f"[WORKSPACE ROLES] Role already exists: {role_def['name']} for workspace {workspace_id}")
+
+                except Exception as role_error:
+                    logger.error(f"[WORKSPACE ROLES] Error creating role {role_def['name']}: {role_error}")
+                    # Continue with other roles even if one fails
+
+            logger.info(f"[WORKSPACE ROLES] ✅ Default roles creation completed for workspace {workspace_id}")
+
+        except Exception as e:
+            logger.error(f"[WORKSPACE ROLES] Error creating default workspace roles: {e}", exc_info=True)
+            # Don't fail workspace creation if role creation fails
+            # Roles can be created later if needed
 
     async def _unset_other_default_workspaces(
         self,
@@ -515,7 +722,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Setting workspace {workspace_id} as default for account {account_id}")
 
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
 
             if not workspace:
@@ -536,7 +743,7 @@ class WorkspaceService(BaseService):
                 is_default=True
             )
 
-            await self.session.commit()
+            await self.session.flush()
             logger.info(f"Successfully set workspace {workspace_id} as default")
 
             return workspace
@@ -569,7 +776,7 @@ class WorkspaceService(BaseService):
         
         try:
             # Get workspace
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             
             if not workspace:
@@ -725,26 +932,26 @@ class WorkspaceService(BaseService):
                 # TODO: Add IT-specific templates (access request, incident management, etc.)
                 pass
             
-            # Update workspace metadata to track enabled domains
-            current_metadata = workspace.metadata or {}
-            enabled_domains = current_metadata.get("enabled_domains", [])
+            # Update workspace settings to track enabled domains
+            current_settings = workspace.settings or {}
+            enabled_domains = current_settings.get("enabled_domains", [])
             if domain not in enabled_domains:
                 enabled_domains.append(domain)
-            current_metadata["enabled_domains"] = enabled_domains
-            
+            current_settings["enabled_domains"] = enabled_domains
+
             # Add domain-specific settings
             if settings:
-                domain_settings = current_metadata.get("domain_settings", {})
+                domain_settings = current_settings.get("domain_settings", {})
                 domain_settings[domain] = settings
-                current_metadata["domain_settings"] = domain_settings
-            
+                current_settings["domain_settings"] = domain_settings
+
             # Update workspace
             await workspace_repo.update_by_id(
                 workspace_id,
-                metadata=current_metadata
+                settings=current_settings
             )
             
-            await self.session.commit()
+            await self.session.flush()
             
             logger.info(f"Workspace {workspace_id} setup completed for {domain} domain")
             
@@ -770,11 +977,30 @@ class WorkspaceService(BaseService):
         except Exception as e:
             logger.error(f"Error setting up workspace domain: {e}", exc_info=True)
             await self.session.rollback()
-            return ServiceResult(
-                success=False,
-                message=f"Failed to setup workspace: {str(e)}",
-                errors=["SETUP_ERROR"]
-            )
+
+            # Provide more specific error messages
+            error_message = str(e)
+            if "duplicate key" in error_message.lower():
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Workspace setup already completed for this domain",
+                    errors=["DOMAIN_ALREADY_SETUP"]
+                )
+            elif "workflow" in error_message.lower() and "template" in error_message.lower():
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message="Workflow templates already exist for this workspace",
+                    errors=["TEMPLATES_ALREADY_EXIST"]
+                )
+            else:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.ERROR,
+                    message=f"Failed to setup workspace: {str(e)}",
+                    errors=["SETUP_ERROR"]
+                )
 
     # ========================================================================
     # Workspace Membership Operations
@@ -803,7 +1029,7 @@ class WorkspaceService(BaseService):
 
         try:
             # Verify workspace exists
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
                 logger.warning(f"Workspace not found: {workspace_id}")
@@ -818,17 +1044,19 @@ class WorkspaceService(BaseService):
 
             # Add membership
             membership_repo = WorkspaceMembershipRepository(self.session)
-            membership = await membership_repo.add(  # Fixed: use 'add' not 'create'
+            # Create membership using entity
+            membership = WorkspaceMembership(
                 workspace_id=workspace_id,
                 user_id=user_id,
                 status="active",
-                meta={  # Fixed: use 'meta' parameter name
+                meta={
                     "role": role,
                     "added_by": str(added_by) if added_by else None
                 }
             )
+            self.session.add(membership)
 
-            await self.session.commit()
+            await self.session.flush()
 
             logger.info(f"User {user_id} added to workspace {workspace_id} successfully")
             return membership
@@ -865,7 +1093,7 @@ class WorkspaceService(BaseService):
             success = await membership_repo.remove_member(workspace_id, user_id)
 
             if success:
-                await self.session.commit()
+                await self.session.flush()
                 logger.info(f"User removed from workspace successfully")
             else:
                 logger.warning(f"Membership not found for removal")
@@ -980,12 +1208,30 @@ class WorkspaceService(BaseService):
 
             # Get workspace to access account_id
             logger.info(f"[CAPEX SETUP] Fetching workspace details")
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
                 logger.error(f"Workspace {workspace_id} not found for CapEx setup")
                 return
-                
+
+            # Check if CapEx workflows already exist for this workspace to avoid duplicates
+            from core_platform.repositories.workflow.definition import WorkflowDefinitionRepository
+            workflow_def_repo = WorkflowDefinitionRepository(self.session)
+
+            from sqlalchemy import select, and_, func
+            stmt = select(func.count()).select_from(workflow_def_repo.model).where(
+                and_(
+                    workflow_def_repo.model.workspace_id == workspace_id,
+                    workflow_def_repo.model.workflow_type.in_(['capex_budgeted', 'capex_unbudgeted'])
+                )
+            )
+            result = await self.session.execute(stmt)
+            existing_count = result.scalar() or 0
+
+            if existing_count > 0:
+                logger.info(f"[CAPEX SETUP] CapEx workflows already exist for workspace {workspace_id} (found {existing_count}). Skipping setup.")
+                return
+
             # 1. Create CapEx workflow templates
             logger.info(f"[CAPEX SETUP] Step 1/4: Creating workflow templates")
             await self._create_capex_workflow_templates(workspace.account_id, workspace_id)
@@ -1047,13 +1293,16 @@ class WorkspaceService(BaseService):
             )
 
             if result.success:
-                logger.info(f"Created {len(result.data)} CapEx workflow templates for account {account_id}")
+                logger.info(f"[CAPEX WORKFLOW TEMPLATES] ✅ Successfully created {len(result.data)} workflow templates for account {account_id}")
+                for template in result.data:
+                    if isinstance(template, dict):
+                        logger.info(f"[CAPEX WORKFLOW TEMPLATES]   - Template: {template.get('name', 'Unknown')} (ID: {template.get('id', 'Unknown')})")
             else:
-                logger.error(f"Failed to create CapEx workflow templates: {result.message}")
+                logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Failed to create workflow templates: {result.message}")
                 raise DatabaseException(f"Failed to create workflow templates: {result.message}")
 
         except Exception as e:
-            logger.error(f"Failed to create CapEx workflow templates: {e}")
+            logger.error(f"[CAPEX WORKFLOW TEMPLATES] ❌ Exception during template creation: {e}")
             raise  # Re-raise to trigger rollback
     
     async def _create_capex_workflow_definitions(self, account_id: UUID, workspace_id: UUID) -> None:
@@ -1061,10 +1310,14 @@ class WorkspaceService(BaseService):
         from core_platform.services.workflow.management.definition_service import WorkflowDefinitionService
 
         try:
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Starting creation for account {account_id}, workspace {workspace_id}")
+
             # Use the workflow definition service to create default definitions
             definition_service = WorkflowDefinitionService(self.session)
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Initialized WorkflowDefinitionService")
 
             # Create default workflow definitions for the workspace
+            logger.info(f"[CAPEX WORKFLOW DEFINITIONS] Creating default definitions...")
             result = await definition_service.create_default_definitions(
                 account_id=account_id,
                 workspace_id=workspace_id,
@@ -1108,7 +1361,7 @@ class WorkspaceService(BaseService):
         
         try:
             # Get workspace for account_id
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             workspace = await workspace_repo.get_by_id(workspace_id)
             if not workspace:
                 logger.error(f"Workspace {workspace_id} not found for approval matrix setup")
@@ -1317,7 +1570,7 @@ class WorkspaceService(BaseService):
             logger.error(f"Failed to create approval thresholds: {result.errors}")
             raise Exception(f"Failed to create approval thresholds: {result.errors[0] if result.errors else 'Unknown error'}")
 
-        logger.info(f"✅ Created {result.metadata.get('thresholds_created', 0)} approval thresholds for workspace")
+        logger.info(f"✅ Created approval thresholds for workspace")
     
     async def _setup_audit_iq(self, workspace_id: UUID) -> None:
         """Set up Audit IQ module."""
@@ -1359,7 +1612,7 @@ class WorkspaceService(BaseService):
         logger.info(f"Getting workspace metadata for account {account_id}")
         
         try:
-            workspace_repo = WorkspaceRepository(self.session)
+            workspace_repo = await self._get_workspace_repo()
             
             # Get workspace statistics
             workspaces = await workspace_repo.find_by_account(account_id)
@@ -1402,13 +1655,13 @@ class WorkspaceService(BaseService):
             return ServiceResult(
                 success=True,
                 data=metadata,
-                message="Metadata retrieved successfully"
+                message="Settings info retrieved successfully"
             )
             
         except Exception as e:
-            logger.error(f"Error getting workspace metadata: {e}", exc_info=True)
+            logger.error(f"Error getting workspace settings info: {e}", exc_info=True)
             return ServiceResult(
                 success=False,
-                message=f"Failed to get workspace metadata: {str(e)}",
-                errors=["METADATA_ERROR"]
+                message=f"Failed to get workspace settings info: {str(e)}",
+                errors=["SETTINGS_ERROR"]
             )

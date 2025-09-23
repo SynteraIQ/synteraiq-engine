@@ -19,6 +19,12 @@ from core_platform.repositories import UserRoleRepository, PermissionRepository
 from core_platform.entities.core.rbac import Permission
 from core_platform.utils.logging import get_logger, log_timing
 from core_platform.exceptions.business import ValidationException, DuplicateResourceException, ResourceNotFoundException
+from core_platform.services.error_codes import (
+    ErrorCode,
+    get_error_metadata,
+    get_error_message,
+    determine_severity
+)
 
 logger = get_logger(__name__)
 
@@ -104,15 +110,22 @@ class PermissionService(BaseService):
             if use_cache:
                 self._cache_result(cache_key, has_permission)
 
-            # Log critical permission checks
+            # Log critical permission checks with severity
             if self._is_critical_permission(permission_key):
-                logger.warning(
+                severity = determine_severity(
+                    ErrorCode.INSUFFICIENT_PERMISSIONS if not has_permission
+                    else ErrorCode.AUTHORIZATION_FAILED
+                )
+                log_level = logger.critical if severity.value == "critical" else logger.warning
+                log_level(
                     f"Critical permission check: {permission_key}",
                     extra={
                         "user_id": str(user_id),
                         "permission": permission_key,
                         "granted": has_permission,
-                        "context": f"account:{account_id}, workspace:{workspace_id}"
+                        "account_id": str(account_id) if account_id else None,
+                        "workspace_id": str(workspace_id) if workspace_id else None,
+                        "severity": severity.value
                     }
                 )
 
@@ -126,12 +139,41 @@ class PermissionService(BaseService):
                 }
             )
 
-        except Exception as e:
-            logger.error(f"Error checking permission: {e}", exc_info=True)
+        except ValidationException as e:
+            error_metadata = get_error_metadata(
+                ErrorCode.VALIDATION_ERROR,
+                context={'permission_key': permission_key, 'user_id': str(user_id)},
+                details=str(e)
+            )
+            logger.warning(
+                "Invalid permission check request",
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to check permission",
-                errors=[str(e)],
-                metadata={"permission": permission_key}
+                message=get_error_message(ErrorCode.VALIDATION_ERROR),
+                errors=[ErrorCode.VALIDATION_ERROR.value],
+                metadata=error_metadata
+            )
+        except Exception as e:
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'check_permission',
+                    'permission_key': permission_key,
+                    'user_id': str(user_id),
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                "Error checking permission",
+                exc_info=True,
+                extra=error_metadata
+            )
+            return ServiceResult.error_result(
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     async def check_permissions_batch(
@@ -177,10 +219,25 @@ class PermissionService(BaseService):
             )
 
         except Exception as e:
-            logger.error(f"Error checking permissions batch: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'check_permissions_batch',
+                    'user_id': str(user_id),
+                    'permission_count': len(permission_keys),
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                "Error checking permissions batch",
+                exc_info=True,
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to check permissions",
-                errors=[str(e)]
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     async def get_user_permissions(
@@ -215,10 +272,26 @@ class PermissionService(BaseService):
             )
 
         except Exception as e:
-            logger.error(f"Error getting user permissions: {e}", exc_info=True)
+            error_metadata = get_error_metadata(
+                ErrorCode.SYSTEM_ERROR,
+                context={
+                    'operation': 'get_user_permissions',
+                    'user_id': str(user_id),
+                    'account_id': str(account_id) if account_id else None,
+                    'workspace_id': str(workspace_id) if workspace_id else None,
+                    'exception_type': type(e).__name__
+                },
+                details=str(e)
+            )
+            logger.error(
+                "Error getting user permissions",
+                exc_info=True,
+                extra=error_metadata
+            )
             return ServiceResult.error_result(
-                message="Failed to get user permissions",
-                errors=[str(e)]
+                message=get_error_message(ErrorCode.SYSTEM_ERROR),
+                errors=[ErrorCode.SYSTEM_ERROR.value],
+                metadata=error_metadata
             )
 
     # ---------- Permission Resolution ----------

@@ -116,3 +116,60 @@ class WorkspaceMembership(Base):
 
     workspace = relationship("Workspace", back_populates="memberships", foreign_keys=[workspace_id])
     user      = relationship("User", back_populates="workspace_memberships", foreign_keys=[user_id])
+
+
+class DepartmentMembership(Base):
+    """User-Department membership tracking.
+    Pure association table for many-to-many relationship between users and departments.
+
+    Production Features:
+    - Composite primary key for unique membership
+    - Cascade delete from parent entities
+    - Role tracking within department (member, lead, etc.)
+    - Status tracking for active/inactive members
+    - Audit fields for tracking changes
+    - JSONB metadata for flexible attributes
+    """
+    __tablename__ = "department_memberships"
+
+    # Composite PK (pure association table)
+    department_id = Column(UUID(as_uuid=True), ForeignKey("departments.id", ondelete="CASCADE"), primary_key=True)
+    user_id       = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+
+    # Timestamps & audit (explicit here since no BaseEntity)
+    created_at = Column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+    joined_at  = Column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+
+    created_by = Column(UUID(as_uuid=True), nullable=True, index=True,
+                        comment="User ID who created this record (no FK constraint)")
+    updated_by = Column(UUID(as_uuid=True), nullable=True, index=True,
+                        comment="User ID who updated this record (no FK constraint)")
+
+    # Department-specific fields
+    role = Column(String(50), nullable=False, server_default=text("'member'"),
+                  comment="Role within department (member, lead, coordinator)")
+    status = Column(String(32), nullable=False, server_default=text("'active'"))
+    attributes = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (
+        # Performance indexes
+        Index("ix_dept_memberships_department_id", "department_id"),
+        Index("ix_dept_memberships_user_id", "user_id"),
+        Index("ix_dept_memberships_status", "status"),
+        Index("ix_dept_memberships_role", "role"),
+        Index("ix_dept_memberships_joined_at", "joined_at"),
+
+        # Regular index for active memberships
+        Index("ix_dept_memberships_active", "department_id", "status"),
+
+        # Check constraints
+        CheckConstraint("status in ('active','inactive','suspended')", name="ck_dept_memberships_status_known"),
+        CheckConstraint("role in ('member','lead','coordinator','viewer')", name="ck_dept_memberships_role_known"),
+
+        # Table comment
+        {'comment': 'Maps users to departments for many-to-many relationship'},
+    )
+
+    department = relationship("Department", back_populates="memberships", foreign_keys=[department_id])
+    user       = relationship("User", back_populates="department_memberships", foreign_keys=[user_id])

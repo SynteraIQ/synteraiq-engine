@@ -106,13 +106,45 @@ class WorkspaceRepository(BaseRepository[Workspace]):
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
     
+    async def get_default_workspace(self, account_id: UUID) -> Optional[Workspace]:
+        """
+        Get the default workspace for an account.
+
+        Tries to find a workspace marked as default first, then falls back to any workspace.
+
+        Args:
+            account_id: Account ID
+
+        Returns:
+            Default workspace or None
+        """
+        # Try to find a workspace marked as default
+        stmt = select(Workspace).where(
+            and_(
+                Workspace.account_id == account_id,
+                Workspace.is_default == True
+            )
+        ).limit(1)
+        result = await self.session.execute(stmt)
+        workspace = result.scalar_one_or_none()
+
+        if workspace:
+            return workspace
+
+        # Fallback to any workspace for the account
+        stmt = select(Workspace).where(
+            Workspace.account_id == account_id
+        ).limit(1)
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_hierarchy(self, workspace_id: UUID) -> Dict[str, Any]:
         """
         Get the full hierarchy of a workspace (parents and children).
-        
+
         Args:
             workspace_id: Workspace ID
-            
+
         Returns:
             Dictionary with workspace hierarchy
         """

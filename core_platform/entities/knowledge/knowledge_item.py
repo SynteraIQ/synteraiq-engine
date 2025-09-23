@@ -150,6 +150,13 @@ class KnowledgeItem(BaseEntity):
         comment="Type-specific attributes (document_type, sop_no, etc.)"
     )
     
+    # FAQ content
+    faqs: Mapped[Optional[List[str]]] = mapped_column(
+        ARRAY(Text),
+        nullable=True,
+        comment="Generated or manually added FAQs for this document"
+    )
+    
     # Publication tracking
     published_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),

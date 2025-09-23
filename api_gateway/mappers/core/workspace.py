@@ -49,8 +49,8 @@ class WorkspaceMapper:
             # Active status (derived from soft delete)
             'is_active': workspace.deleted_at is None if hasattr(workspace, 'deleted_at') else True,
 
-            # Settings - check for metadata field if it exists
-            'settings': {},  # Default empty, will be populated if metadata exists
+            # Settings from dedicated field
+            'settings': workspace.settings if hasattr(workspace, 'settings') and workspace.settings else {},
 
             # Member count - will be enriched by service
             'member_count': 0,
@@ -63,10 +63,6 @@ class WorkspaceMapper:
             'created_by': workspace.created_by if hasattr(workspace, 'created_by') and workspace.created_by else None
         }
 
-        # Try to extract settings from metadata if it exists
-        if hasattr(workspace, 'metadata') and workspace.metadata:
-            if isinstance(workspace.metadata, dict):
-                workspace_dict['settings'] = workspace.metadata.get('settings', {})
 
         return WorkspaceResponse.model_validate(workspace_dict)
 
@@ -103,6 +99,134 @@ class WorkspaceMapper:
             detail_dict['member_count'] = len(members)
 
         return WorkspaceDetailResponse.model_validate(detail_dict)
+
+    @staticmethod
+    def to_list_item_response(
+        workspace_data: Dict[str, Any],
+        member_count: int = 0,
+        active_projects: int = 0,
+        enabled_modules: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """
+        Transform workspace entity to enhanced list item response with display values.
+        Similar to proposal list item response - includes both raw and display values.
+
+        Args:
+            workspace_data: Dict with 'entity' (Workspace) and 'created_by_info' (user details)
+            member_count: Number of members in workspace
+            active_projects: Number of active projects
+            enabled_modules: List of enabled IQ module IDs
+
+        Returns:
+            Dictionary formatted for workspace list with raw and display values
+        """
+        from datetime import datetime, timezone
+
+        # Extract workspace entity and creator info from enriched data
+        workspace = workspace_data['entity'] if isinstance(workspace_data, dict) else workspace_data
+        created_by_info = workspace_data.get('created_by_info') if isinstance(workspace_data, dict) else None
+
+        now = datetime.now(timezone.utc)
+        created_at = workspace.created_at if workspace.created_at else now
+        updated_at = workspace.updated_at if workspace.updated_at else now
+
+        # Calculate relative times
+        created_diff = now - created_at
+        updated_diff = now - updated_at
+
+        def format_relative_time(diff):
+            days = diff.days
+            hours = diff.seconds // 3600
+            if days > 365:
+                years = days // 365
+                return f"{years} year{'s' if years > 1 else ''} ago"
+            elif days > 30:
+                months = days // 30
+                return f"{months} month{'s' if months > 1 else ''} ago"
+            elif days > 0:
+                return f"{days} day{'s' if days > 1 else ''} ago"
+            elif hours > 0:
+                return f"{hours} hour{'s' if hours > 1 else ''} ago"
+            else:
+                return "Just now"
+
+        # Format workspace type and status labels
+        type_labels = {
+            'default': 'Default',
+            'project': 'Project',
+            'department': 'Department',
+            'regional': 'Regional'
+        }
+
+        status_labels = {
+            'active': 'Active',
+            'archived': 'Archived',
+            'suspended': 'Suspended'
+        }
+
+        # Map IQ modules to display names
+        module_display_names = {
+            'knowledge': 'KnowledgeIQ',
+            'capex': 'CapExIQ',
+            'field': 'FieldIQ'
+        }
+
+        enabled_modules = enabled_modules or []
+        if workspace.settings and isinstance(workspace.settings, dict):
+            enabled_modules = workspace.settings.get('iq_modules', [])
+
+        # Build response with dual value pattern
+        return {
+            # Core Identification
+            "id": str(workspace.id),
+            "name": workspace.name,
+            "slug": workspace.slug,
+            "description": workspace.description or '',
+            "is_default": workspace.is_default,
+            "account_id": str(workspace.account_id),
+
+            # Type with display value
+            "type": getattr(workspace, 'type', 'default'),
+            "type_display": type_labels.get(getattr(workspace, 'type', 'default'), 'Default'),
+
+            # Status with display value
+            "status": getattr(workspace, 'status', 'active'),
+            "status_display": status_labels.get(getattr(workspace, 'status', 'active'), 'Active'),
+            "is_active": workspace.deleted_at is None if hasattr(workspace, 'deleted_at') else True,
+
+            # Metrics
+            "member_count": member_count,
+            "member_count_display": f"{member_count} member{'s' if member_count != 1 else ''}",
+            "active_projects": active_projects,
+            "active_projects_display": f"{active_projects} project{'s' if active_projects != 1 else ''}",
+
+            # IQ Modules
+            "enabled_modules": enabled_modules,
+            "enabled_modules_display": [module_display_names.get(m, m) for m in enabled_modules],
+            "module_count": len(enabled_modules),
+            "module_summary": f"{len(enabled_modules)} module{'s' if len(enabled_modules) != 1 else ''} enabled",
+
+            # Settings
+            "settings": workspace.settings if hasattr(workspace, 'settings') else {},
+            "max_users": getattr(workspace, 'max_users', 100),
+
+            # Timestamps with relative display
+            "created_at": created_at.isoformat() if created_at else None,
+            "created_at_display": format_relative_time(created_diff),
+            "updated_at": updated_at.isoformat() if updated_at else None,
+            "updated_at_display": format_relative_time(updated_diff),
+
+            # Audit fields
+            "created_by": workspace.created_by if hasattr(workspace, 'created_by') else None,
+            "created_by_display": created_by_info['full_name'] if created_by_info else 'System',
+
+            # Quick status indicators for UI
+            "badges": {
+                "is_default": workspace.is_default,
+                "has_modules": len(enabled_modules) > 0,
+                "is_active": workspace.deleted_at is None if hasattr(workspace, 'deleted_at') else True
+            }
+        }
 
     @staticmethod
     def to_list_response(

@@ -25,6 +25,7 @@ from core_platform.repositories import UserRepository
 from core_platform.repositories import AccountMembershipRepository
 from core_platform.repositories import WorkspaceMembershipRepository
 from core_platform.repositories import UserRoleRepository
+from core_platform.repositories import DepartmentMembershipRepository
 
 from core_platform.entities.core.user import User
 from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
@@ -159,10 +160,15 @@ class UserService(BaseService):
                         password=data.get('password'),
                         account_id=data.get('account_id'),
                         workspace_ids=data.get('workspace_ids'),
-                        role_slug=data.get('role_slug'),
+                        role_ids=data.get('role_ids'),  # Support multiple roles
+                        department_ids=data.get('department_ids'),  # Support multiple departments
+                        role_slug=data.get('role_slug'),  # Backward compatibility
                         send_welcome_email=data.get('send_welcome_email', True),
                         current_user_id=data.get('current_user_id') or self.current_user_id,
-                        request_id=data.get('request_id') or self.request_id
+                        request_id=data.get('request_id') or self.request_id,
+                        phone=data.get('phone'),
+                        timezone=data.get('timezone'),
+                        language=data.get('language')
                     )
                     await ctx.commit()
             else:
@@ -174,10 +180,15 @@ class UserService(BaseService):
                     password=data.get('password'),
                     account_id=data.get('account_id'),
                     workspace_ids=data.get('workspace_ids'),
-                    role_slug=data.get('role_slug'),
+                    role_ids=data.get('role_ids'),  # Support multiple roles
+                    department_ids=data.get('department_ids'),  # Support multiple departments
+                    role_slug=data.get('role_slug'),  # Backward compatibility
                     send_welcome_email=data.get('send_welcome_email', True),
                     current_user_id=data.get('current_user_id') or self.current_user_id,
-                    request_id=data.get('request_id') or self.request_id
+                    request_id=data.get('request_id') or self.request_id,
+                    phone=data.get('phone'),
+                    timezone=data.get('timezone'),
+                    language=data.get('language')
                 )
             
             user_data = {
@@ -608,51 +619,7 @@ class UserService(BaseService):
         return password
     
     # ---------- User Creation ----------
-    
-    # # Removed log_timing decorator
-    async def create_user_simple(
-        self,
-        *,
-        email: str,
-        first_name: str,
-        last_name: str,
-        password: str,
-        account_id: UUID,
-        created_by: UUID,
-        is_active: bool = True,
-        request_id: Optional[str] = None,
-    ) -> User:
-        """
-        Simple user creation that manages its own session.
-        
-        Args:
-            email: User email
-            first_name: First name
-            last_name: Last name
-            password: Password
-            account_id: Account ID
-            created_by: User creating this user
-            is_active: Whether user is active
-            request_id: Request ID for tracing
-            
-        Returns:
-            Created user
-        """
-        async with DatabaseContext(async_session, "create_user_simple") as ctx:
-            user, _ = await self.create_user(
-                ctx.session,
-                email=email,
-                first_name=first_name,
-                last_name=last_name,
-                password=password,
-                account_id=account_id,
-                current_user_id=created_by,
-                send_welcome_email=False,
-                request_id=request_id
-            )
-            await ctx.commit()
-            return user
-    
+
     # # Removed log_timing decorator
     async def create_user(
         self,
@@ -664,14 +631,19 @@ class UserService(BaseService):
         password: Optional[str] = None,
         account_id: Optional[UUID] = None,
         workspace_ids: Optional[List[UUID]] = None,
-        role_slug: Optional[str] = None,
+        role_ids: Optional[List[UUID]] = None,  # Support multiple roles
+        department_ids: Optional[List[UUID]] = None,  # Support multiple departments
+        role_slug: Optional[str] = None,  # Deprecated - kept for backward compatibility
         send_welcome_email: bool = True,
         current_user_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
+        phone: Optional[str] = None,
+        timezone: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> Tuple[User, Optional[str]]:
         """
         Create a new user with optional account/workspace memberships.
-        
+
         Args:
             email: User email (must be unique)
             first_name: User first name
@@ -679,11 +651,16 @@ class UserService(BaseService):
             password: Optional password (generates temp if not provided)
             account_id: Account to add user to
             workspace_ids: Workspaces to add user to
-            role_slug: Role to assign (defaults to 'user')
+            role_ids: List of role IDs to assign (many-to-many)
+            department_ids: List of department IDs to assign (many-to-many)
+            role_slug: Role to assign (deprecated - use role_ids)
             send_welcome_email: Send welcome email with credentials
             current_user_id: User creating this user
             request_id: Request ID for tracing
-            
+            phone: Optional phone number
+            timezone: Optional timezone
+            language: Optional language preference
+
         Returns:
             Tuple of (created user, temporary password if generated)
         """
@@ -739,6 +716,7 @@ class UserService(BaseService):
             user_repo = UserRepository(session)
             account_membership_repo = AccountMembershipRepository(session)
             workspace_membership_repo = WorkspaceMembershipRepository(session)
+            department_membership_repo = DepartmentMembershipRepository(session)
             user_role_repo = UserRoleRepository(
                 session,
                 current_user_id=current_user_id,
@@ -785,6 +763,22 @@ class UserService(BaseService):
                     raise DatabaseException("Failed to process password")
                 
                 # Create user directly (transaction handled externally)
+                # Note: phone, timezone, language fields are not in User entity - store in metadata if needed
+                user_metadata = {
+                    'created_via': 'UserService',
+                    'temp_password': temp_password is not None,
+                    'initial_roles_count': len(role_ids) if role_ids else 0,
+                    'initial_departments_count': len(department_ids) if department_ids else 0
+                }
+
+                # Add optional fields to metadata if provided
+                if phone:
+                    user_metadata['phone'] = phone
+                if timezone:
+                    user_metadata['timezone'] = timezone
+                if language:
+                    user_metadata['language'] = language
+
                 user = await user_repo.create(
                     email=email.lower(),
                     first_name=first_name,
@@ -795,11 +789,7 @@ class UserService(BaseService):
                     email_verified=False,
                     created_by=current_user_id,
                     updated_by=current_user_id,
-                    metadata={
-                        'created_via': 'UserService',
-                        'temp_password': temp_password is not None,
-                        'initial_role': role_slug or 'user'
-                    }
+                    metadata=user_metadata
                 )
                 
                 # Create audit log for user creation (async, non-blocking)
@@ -871,18 +861,35 @@ class UserService(BaseService):
                         )
                         raise DatabaseException(f"Failed to add user to account: {str(e)}")
                 
-                # Assign role if specified
-                if role_slug:
+                # Assign roles if specified (multiple roles support)
+                if role_ids:
+                    for role_id in role_ids:
+                        try:
+                            # Create UserRole entry for each role
+                            await user_role_repo.create(
+                                user_id=user.id,
+                                role_id=role_id,
+                                account_id=account_id,
+                                scope="account",  # Default to account scope
+                                assigned_by=current_user_id,
+                                created_by=current_user_id,
+                                updated_by=current_user_id
+                            )
+                            logger.debug(f"Assigned role {role_id} to user {user.id}")
+                        except Exception as e:
+                            logger.warning(f"Failed to assign role {role_id}: {e}")
+
+                # Handle backward compatibility - if role_slug provided but not role_ids
+                elif role_slug:
                     from core_platform.services.core.role_service import RoleService
                     role_service = RoleService(session)
-
                     try:
                         result = await role_service.assign_role_to_user(
                             user_id=user.id,
                             role_slug=role_slug,
                             account_id=account_id,
-                            workspace_id=workspace_id,
-                            assigned_by=created_by
+                            workspace_id=None,  # Account-level role
+                            assigned_by=current_user_id
                         )
                         if result.success:
                             logger.debug(f"Assigned role {role_slug} to user")
@@ -890,6 +897,21 @@ class UserService(BaseService):
                             logger.warning(f"Failed to assign role: {result.message}")
                     except Exception as e:
                         logger.warning(f"Failed to assign role: {e}")
+
+                # Assign departments if specified (many-to-many relationship)
+                if department_ids:
+                    for department_id in department_ids:
+                        try:
+                            # Create DepartmentMembership entry for each department
+                            await department_membership_repo.add_user_to_department(
+                                department_id=department_id,
+                                user_id=user.id,
+                                role='member',  # Default role
+                                created_by=current_user_id
+                            )
+                            logger.debug(f"Added user {user.id} to department {department_id}")
+                        except Exception as e:
+                            logger.warning(f"Failed to add user to department {department_id}: {e}")
                 
                 # Add workspace memberships
                 if workspace_ids:
@@ -1661,6 +1683,8 @@ class UserService(BaseService):
                     return True
     
     # # Removed log_timing decorator
+    # Deprecated: create_user_simple removed - use create_user directly with session management
+
     async def update_user_simple(
         self,
         user_id: UUID,
@@ -1713,6 +1737,8 @@ class UserService(BaseService):
                     return user
     
     # # Removed log_timing decorator
+    # Note: Simple methods below can be refactored to use main methods with session management
+
     async def change_password_simple(
         self,
         user_id: UUID,

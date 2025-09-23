@@ -516,14 +516,32 @@ class AccountRepository(AuditedRepository[Account]):
             "total": total
         }
     
+    async def find_similar_slugs(self, base_slug: str) -> List[Account]:
+        """
+        Find accounts with similar slugs to the base slug.
+
+        This method looks for slugs that start with the base slug or have numbered variations.
+        For example, if base_slug is "company", it will find "company", "company-1", "company-2", etc.
+
+        Args:
+            base_slug: Base slug to search for
+
+        Returns:
+            List of accounts with similar slugs
+        """
+        slug_pattern = f"{base_slug}%"
+        stmt = select(Account).where(Account.slug.like(slug_pattern))
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
     async def generate_unique_slug(self, base_slug: str, max_attempts: int = 10) -> str:
         """
         Generate a unique slug for an account.
-        
+
         Args:
             base_slug: Base slug to start with
             max_attempts: Maximum attempts to find unique slug
-            
+
         Returns:
             Unique slug
         """

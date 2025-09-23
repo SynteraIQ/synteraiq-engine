@@ -1,0 +1,619 @@
+{
+  "version": "1.0.0",
+  "last_updated": "2025-09-21",
+  "description": "System-wide permission definitions",
+  "categories": [
+    {
+      "key": "account",
+      "name": "Account Management",
+      "description": "Account-level operations",
+      "ui_order": 1
+    },
+    {
+      "key": "workspace",
+      "name": "Workspace Management",
+      "description": "Workspace operations",
+      "ui_order": 2
+    },
+    {
+      "key": "user",
+      "name": "User Management",
+      "description": "User operations",
+      "ui_order": 3
+    },
+    {
+      "key": "role",
+      "name": "Role Management",
+      "description": "Role and permission management",
+      "ui_order": 4
+    },
+    {
+      "key": "department",
+      "name": "Department Management",
+      "description": "Department operations",
+      "ui_order": 5
+    },
+    {
+      "key": "capex",
+      "name": "Capital Expenditure",
+      "description": "CapEx and finance operations",
+      "ui_order": 6
+    },
+    {
+      "key": "document",
+      "name": "Document Management",
+      "description": "File and document operations",
+      "ui_order": 7
+    },
+    {
+      "key": "knowledge",
+      "name": "Knowledge Base",
+      "description": "Knowledge management",
+      "ui_order": 8
+    },
+    {
+      "key": "workflow",
+      "name": "Workflow Engine",
+      "description": "Workflow operations",
+      "ui_order": 9
+    },
+    {
+      "key": "audit",
+      "name": "Audit & Compliance",
+      "description": "Audit trail and compliance",
+      "ui_order": 10
+    },
+    {
+      "key": "system",
+      "name": "System Administration",
+      "description": "System-level operations",
+      "ui_order": 999
+    }
+  ],
+  "permissions": [
+    {
+      "key": "account.create",
+      "name": "Create Account",
+      "description": "Create new accounts",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "Create New Account"
+    },
+    {
+      "key": "account.read",
+      "name": "View Account",
+      "description": "View account information",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "View Account Details"
+    },
+    {
+      "key": "account.update",
+      "name": "Update Account",
+      "description": "Update account settings",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "Edit Account Settings"
+    },
+    {
+      "key": "account.delete",
+      "name": "Delete Account",
+      "description": "Delete accounts",
+      "category": "account",
+      "ui_visible": true,
+      "ui_display_name": "Remove Account"
+    },
+    {
+      "key": "workspace.create",
+      "name": "Create Workspace",
+      "description": "Create new workspaces",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "Create New Workspace"
+    },
+    {
+      "key": "workspace.read",
+      "name": "View Workspace",
+      "description": "View workspace information",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "View Workspace Details"
+    },
+    {
+      "key": "workspace.update",
+      "name": "Update Workspace",
+      "description": "Update workspace settings",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "Edit Workspace Settings"
+    },
+    {
+      "key": "workspace.delete",
+      "name": "Delete Workspace",
+      "description": "Delete workspaces",
+      "category": "workspace",
+      "ui_visible": true,
+      "ui_display_name": "Remove Workspace"
+    },
+    {
+      "key": "user.create",
+      "name": "Create User",
+      "description": "Create new users",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "Add New User"
+    },
+    {
+      "key": "user.read",
+      "name": "View Users",
+      "description": "View user information",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "View User Details"
+    },
+    {
+      "key": "user.update",
+      "name": "Update User",
+      "description": "Update user information",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "Edit User"
+    },
+    {
+      "key": "user.delete",
+      "name": "Delete User",
+      "description": "Delete users",
+      "category": "user",
+      "ui_visible": true,
+      "ui_display_name": "Remove User"
+    },
+    {
+      "key": "role.create",
+      "name": "Create Role",
+      "description": "Create new roles",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Create New Role"
+    },
+    {
+      "key": "role.read",
+      "name": "View Roles",
+      "description": "View role information",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "View Role Details"
+    },
+    {
+      "key": "role.update",
+      "name": "Update Role",
+      "description": "Update role settings and permissions",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Edit Role"
+    },
+    {
+      "key": "role.delete",
+      "name": "Delete Role",
+      "description": "Delete roles",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Remove Role"
+    },
+    {
+      "key": "role.assign",
+      "name": "Assign Role",
+      "description": "Assign roles to users",
+      "category": "role",
+      "ui_visible": true,
+      "ui_display_name": "Assign Role to Users"
+    },
+    {
+      "key": "department.create",
+      "name": "Create Department",
+      "description": "Create new departments",
+      "category": "department",
+      "ui_visible": true,
+      "ui_display_name": "Create New Department"
+    },
+    {
+      "key": "department.read",
+      "name": "View Departments",
+      "description": "View department information",
+      "category": "department",
+      "ui_visible": true,
+      "ui_display_name": "View Department Details"
+    },
+    {
+      "key": "department.update",
+      "name": "Update Department",
+      "description": "Update department information",
+      "category": "department",
+      "ui_visible": true,
+      "ui_display_name": "Edit Department"
+    },
+    {
+      "key": "department.delete",
+      "name": "Delete Department",
+      "description": "Delete departments",
+      "category": "department",
+      "ui_visible": true,
+      "ui_display_name": "Remove Department"
+    },
+    {
+      "key": "capex.proposal.create",
+      "name": "Create Proposal",
+      "description": "Create CapEx proposals",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Create CapEx Proposal"
+    },
+    {
+      "key": "capex.proposal.read",
+      "name": "View Proposals",
+      "description": "View CapEx proposals",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "View CapEx Proposals"
+    },
+    {
+      "key": "capex.proposal.update",
+      "name": "Update Proposal",
+      "description": "Edit CapEx proposals",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Edit CapEx Proposal"
+    },
+    {
+      "key": "capex.proposal.delete",
+      "name": "Delete Proposal",
+      "description": "Delete CapEx proposals",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Remove CapEx Proposal"
+    },
+    {
+      "key": "capex.proposal.submit",
+      "name": "Submit Proposal",
+      "description": "Submit CapEx proposals for approval",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Submit for Approval"
+    },
+    {
+      "key": "capex.approval.read",
+      "name": "View Approvals",
+      "description": "View CapEx approval status",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "View Approval Status"
+    },
+    {
+      "key": "capex.approval.approve",
+      "name": "Approve Proposal",
+      "description": "Approve CapEx proposals",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Approve CapEx Request"
+    },
+    {
+      "key": "capex.approval.reject",
+      "name": "Reject Proposal",
+      "description": "Reject CapEx proposals",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Reject CapEx Request"
+    },
+    {
+      "key": "capex.approval.hold",
+      "name": "Hold Approval",
+      "description": "Put CapEx approval on hold",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Put on Hold"
+    },
+    {
+      "key": "capex.approval.release",
+      "name": "Release Approval",
+      "description": "Release CapEx proposals from hold",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Release from Hold"
+    },
+    {
+      "key": "capex.project.create",
+      "name": "Create AOP Project",
+      "description": "Create Annual Operating Plan projects",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Create AOP Project"
+    },
+    {
+      "key": "capex.project.read",
+      "name": "View AOP",
+      "description": "View Annual Operating Plan data",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "View AOP Data"
+    },
+    {
+      "key": "capex.project.update",
+      "name": "Update AOP",
+      "description": "Modify Annual Operating Plan data",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Edit AOP"
+    },
+    {
+      "key": "capex.project.delete",
+      "name": "Delete AOP",
+      "description": "Delete Annual Operating Plan data",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Remove AOP Project"
+    },
+    {
+      "key": "capex.project.upload",
+      "name": "Upload AOP",
+      "description": "Bulk upload Annual Operating Plan data",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Bulk Upload AOP"
+    },
+    {
+      "key": "capex.budget.create",
+      "name": "Create Budget",
+      "description": "Create budget allocations",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Create Budget"
+    },
+    {
+      "key": "capex.budget.read",
+      "name": "View Budget",
+      "description": "View budget information",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "View Budget"
+    },
+    {
+      "key": "capex.budget.update",
+      "name": "Update Budget",
+      "description": "Modify budget allocations",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Edit Budget"
+    },
+    {
+      "key": "capex.budget.delete",
+      "name": "Delete Budget",
+      "description": "Remove budget allocations",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Remove Budget"
+    },
+    {
+      "key": "capex.budget.approve",
+      "name": "Approve Budget",
+      "description": "Approve budget changes",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "Approve Budget Changes"
+    },
+    {
+      "key": "capex.read",
+      "name": "View CapEx Data",
+      "description": "View general CapEx data and reports",
+      "category": "capex",
+      "ui_visible": true,
+      "ui_display_name": "View CapEx Reports"
+    },
+    {
+      "key": "knowledge.upload",
+      "name": "Upload Documents",
+      "description": "Upload documents to knowledge base",
+      "category": "knowledge",
+      "ui_visible": true,
+      "ui_display_name": "Upload Documents"
+    },
+    {
+      "key": "knowledge.read",
+      "name": "View Knowledge Base",
+      "description": "View documents and articles",
+      "category": "knowledge",
+      "ui_visible": true,
+      "ui_display_name": "View Knowledge Base"
+    },
+    {
+      "key": "knowledge.update",
+      "name": "Update Knowledge",
+      "description": "Edit documents and articles",
+      "category": "knowledge",
+      "ui_visible": true,
+      "ui_display_name": "Edit Knowledge"
+    },
+    {
+      "key": "knowledge.delete",
+      "name": "Delete Knowledge",
+      "description": "Remove documents and articles",
+      "category": "knowledge",
+      "ui_visible": true,
+      "ui_display_name": "Remove Knowledge"
+    },
+    {
+      "key": "knowledge.publish",
+      "name": "Publish Knowledge",
+      "description": "Publish content to knowledge base",
+      "category": "knowledge",
+      "ui_visible": true,
+      "ui_display_name": "Publish to Knowledge Base"
+    },
+    {
+      "key": "knowledge.review",
+      "name": "Review Knowledge",
+      "description": "Review and approve content",
+      "category": "knowledge",
+      "ui_visible": true,
+      "ui_display_name": "Review Content"
+    },
+    {
+      "key": "workflow.create",
+      "name": "Create Workflow",
+      "description": "Create workflow definitions",
+      "category": "workflow",
+      "ui_visible": true,
+      "ui_display_name": "Create Workflow"
+    },
+    {
+      "key": "workflow.read",
+      "name": "View Workflows",
+      "description": "View workflow definitions and instances",
+      "category": "workflow",
+      "ui_visible": true,
+      "ui_display_name": "View Workflows"
+    },
+    {
+      "key": "workflow.update",
+      "name": "Update Workflow",
+      "description": "Modify workflow definitions",
+      "category": "workflow",
+      "ui_visible": true,
+      "ui_display_name": "Edit Workflow"
+    },
+    {
+      "key": "workflow.delete",
+      "name": "Delete Workflow",
+      "description": "Remove workflow definitions",
+      "category": "workflow",
+      "ui_visible": true,
+      "ui_display_name": "Delete Workflow"
+    },
+    {
+      "key": "workflow.execute",
+      "name": "Execute Workflow",
+      "description": "Start workflow instances",
+      "category": "workflow",
+      "ui_visible": true,
+      "ui_display_name": "Run Workflow"
+    },
+    {
+      "key": "templates.create",
+      "name": "Create Templates",
+      "description": "Create workflow and document templates",
+      "category": "templates",
+      "ui_visible": true,
+      "ui_display_name": "Create Templates"
+    },
+    {
+      "key": "templates.read",
+      "name": "View Templates",
+      "description": "View available templates",
+      "category": "templates",
+      "ui_visible": true,
+      "ui_display_name": "View Templates"
+    },
+    {
+      "key": "templates.update",
+      "name": "Update Templates",
+      "description": "Modify existing templates",
+      "category": "templates",
+      "ui_visible": true,
+      "ui_display_name": "Edit Templates"
+    },
+    {
+      "key": "templates.delete",
+      "name": "Delete Templates",
+      "description": "Remove templates",
+      "category": "templates",
+      "ui_visible": true,
+      "ui_display_name": "Delete Templates"
+    },
+    {
+      "key": "audit.read",
+      "name": "View Audit Logs",
+      "description": "View audit trail and logs",
+      "category": "audit",
+      "ui_visible": true,
+      "ui_display_name": "View Audit Trail"
+    },
+    {
+      "key": "audit.export",
+      "name": "Export Audit Data",
+      "description": "Export audit logs and reports",
+      "category": "audit",
+      "ui_visible": true,
+      "ui_display_name": "Export Audit Reports"
+    },
+    {
+      "key": "membership.create",
+      "name": "Add Members",
+      "description": "Add users to account or workspace",
+      "category": "membership",
+      "ui_visible": true,
+      "ui_display_name": "Add Members"
+    },
+    {
+      "key": "membership.read",
+      "name": "View Memberships",
+      "description": "View membership information",
+      "category": "membership",
+      "ui_visible": true,
+      "ui_display_name": "View Memberships"
+    },
+    {
+      "key": "membership.update",
+      "name": "Update Memberships",
+      "description": "Modify membership roles",
+      "category": "membership",
+      "ui_visible": true,
+      "ui_display_name": "Edit Memberships"
+    },
+    {
+      "key": "membership.delete",
+      "name": "Remove Members",
+      "description": "Remove users from account or workspace",
+      "category": "membership",
+      "ui_visible": true,
+      "ui_display_name": "Remove Members"
+    },
+    {
+      "key": "telemetry.read",
+      "name": "View Telemetry",
+      "description": "View usage data and metrics",
+      "category": "telemetry",
+      "ui_visible": true,
+      "ui_display_name": "View Usage Metrics"
+    },
+    {
+      "key": "telemetry.export",
+      "name": "Export Telemetry",
+      "description": "Export usage metrics",
+      "category": "telemetry",
+      "ui_visible": true,
+      "ui_display_name": "Export Usage Reports"
+    },
+    {
+      "key": "system.admin",
+      "name": "System Administrator",
+      "description": "Full system administration access",
+      "category": "system",
+      "ui_visible": false,
+      "ui_display_name": null
+    },
+    {
+      "key": "system.config",
+      "name": "System Configuration",
+      "description": "Manage system configuration",
+      "category": "system",
+      "ui_visible": false,
+      "ui_display_name": null
+    },
+    {
+      "key": "system.audit",
+      "name": "System Audit",
+      "description": "Access system-level audit logs",
+      "category": "system",
+      "ui_visible": false,
+      "ui_display_name": null
+    }
+  ]
+}

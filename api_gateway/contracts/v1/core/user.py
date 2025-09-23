@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, validator, field_validator
 class UserCreateRequest(BaseModel):
     """Request model for creating a user"""
     email: str = Field(..., description="User's email address")
-    
+
     @field_validator('email')
     @classmethod
     def validate_email(cls, v: str) -> str:
@@ -25,7 +25,17 @@ class UserCreateRequest(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=100, description="User's first name")
     last_name: str = Field(..., min_length=1, max_length=100, description="User's last name")
     password: str = Field(..., min_length=8, max_length=128, description="User's password")
-    
+
+    # Organizational assignments (all many-to-many relationships)
+    role_ids: Optional[List[UUID]] = Field(None, description="List of role IDs to assign to the user")
+    department_ids: Optional[List[UUID]] = Field(None, description="List of department IDs to assign to the user")
+    workspace_ids: Optional[List[UUID]] = Field(None, description="List of workspace IDs to add the user to")
+
+    # Additional optional fields
+    phone: Optional[str] = Field(None, max_length=20, description="User's phone number")
+    timezone: Optional[str] = Field(None, description="User's timezone")
+    language: Optional[str] = Field(None, description="User's preferred language")
+
     @validator('password')
     def validate_password(cls, v) -> Any:
         """Ensure password meets requirements"""
@@ -43,7 +53,7 @@ class UserCreateRequest(BaseModel):
 class UserUpdateRequest(BaseModel):
     """Request model for updating a user"""
     email: Optional[str] = Field(None, description="User's email address")
-    
+
     @field_validator('email')
     @classmethod
     def validate_email_update(cls, v: Optional[str]) -> Optional[str]:
@@ -57,6 +67,13 @@ class UserUpdateRequest(BaseModel):
     first_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's first name")
     last_name: Optional[str] = Field(None, min_length=1, max_length=100, description="User's last name")
     is_active: Optional[bool] = Field(None, description="Whether user is active")
+
+    # Organizational assignment updates (all many-to-many relationships)
+    role_ids: Optional[List[UUID]] = Field(None, description="List of role IDs to update for the user")
+    department_ids: Optional[List[UUID]] = Field(None, description="List of department IDs to update for the user")
+    workspace_ids: Optional[List[UUID]] = Field(None, description="List of workspace IDs to update for the user")
+
+    # Additional fields
     phone: Optional[str] = Field(None, max_length=20, description="User's phone number")
     timezone: Optional[str] = Field(None, description="User's timezone")
     language: Optional[str] = Field(None, description="User's preferred language")

@@ -70,7 +70,7 @@ class WorkspaceMembershipRepository:
         workspace_id: UUID,
         user_id: UUID,
         *,
-        status: str | MembershipStatus = "ACTIVE",
+        status: str | MembershipStatus = "active",
         meta: Dict[str, Any]| None = None,
         created_by: Optional[UUID] = None,
     ) -> WorkspaceMembership:

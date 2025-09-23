@@ -113,11 +113,12 @@ class UserRoleService(BaseService):
                     f"User already has role {role.name} in this context"
                 )
             
-            # Create assignment
+            # Create assignment with proper scope fields
             user_role = UserRole(
                 user_id=user_id,
                 role_id=role_id,
-                scope=scope,
+                scope_type=scope,  # Use scope_type field
+                scope_id=account_id if scope == "account" else workspace_id if scope == "workspace" else resource_id,
                 account_id=account_id,
                 workspace_id=workspace_id,
                 resource_type=resource_type,
@@ -125,7 +126,8 @@ class UserRoleService(BaseService):
                 assigned_by=assigned_by,
                 assigned_at=datetime.utcnow(),
                 expires_at=expires_at,
-                created_by=assigned_by  # Also set created_by for audit trail
+                created_by=assigned_by,  # Also set created_by for audit trail
+                updated_by=assigned_by  # Set updated_by for audit trail
             )
             
             self.session.add(user_role)

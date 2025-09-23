@@ -9,10 +9,12 @@ from ..mixins import StandardEntityMixin, SoftDeleteMixin, AuditMixin
 from typing import Any, List
 
 class Role(BaseEntity, StandardEntityMixin, AuditMixin):
-    """Role definition with soft delete support for safe role management.
+    """Role definition with workspace support and hierarchy.
     Full audit trail for security and compliance.
 
     Production Features:
+    - Support for both account-wide and workspace-specific roles
+    - Role hierarchy with parent_role_id for inheritance
     - Unique role slug with case-insensitive index
     - Cascade delete to role permissions and user roles
     - Soft delete for role recovery
@@ -20,34 +22,51 @@ class Role(BaseEntity, StandardEntityMixin, AuditMixin):
     """
 
     # Audit role changes for security
-    __audit_fields__ = ['name', 'slug', 'description']
+    __audit_fields__ = ['name', 'slug', 'description', 'workspace_id', 'parent_role_id']
     __tablename__ = "roles"
 
-    name        = Column(String(64), nullable=False)   # display
+    name        = Column(String(64), nullable=False)   # display name
     slug        = Column(String(64), nullable=False)   # stable code key
     description = Column(String(255))
     is_system   = Column(Boolean, nullable=False, server_default=text('false'))
 
+    # Workspace support: NULL = account-wide role, UUID = workspace-specific
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+
+    # Role hierarchy: NULL = no parent, UUID = inherits from parent role
+    parent_role_id = Column(UUID(as_uuid=True), ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
+
+    # Role level for hierarchy ordering (lower = more permissions)
+    role_level = Column(String(20), nullable=False, server_default="custom")
+
     __table_args__ = (
-        # Unique constraints (scoped per account for multi-tenancy)
-        UniqueConstraint("account_id", "slug", name="uq_roles_account_slug"),
-        UniqueConstraint("account_id", "name", name="uq_roles_account_name"),
-        Index("ux_roles_account_lower_slug", "account_id", func.lower(slug), unique=True),
+        # Note: Unique constraints are implemented as partial indexes in the migration
+        # to properly handle NULL workspace_id for account-level roles.
+        # See migration 54ca7665deb8 for the actual constraint implementation.
 
         # Performance indexes
         Index("ix_roles_account_id", "account_id"),
+        Index("ix_roles_workspace_id", "workspace_id"),
+        Index("ix_roles_parent_role_id", "parent_role_id"),
         Index("ix_roles_created_at", "created_at"),
+        Index("ix_roles_role_level", "role_level"),
 
         # Check constraints
         CheckConstraint("length(slug) >= 2", name="ck_roles_slug_min_length"),
         CheckConstraint("length(name) >= 2", name="ck_roles_name_min_length"),
+        CheckConstraint("role_level IN ('admin', 'manager', 'user', 'viewer', 'custom')", name="ck_roles_valid_level"),
+        # Prevent self-referencing in hierarchy
+        CheckConstraint("parent_role_id != id", name="ck_roles_no_self_parent"),
 
         # Table comment
-        {'comment': 'Role definitions for RBAC system (account-scoped)'},
+        {'comment': 'Role definitions for RBAC system (account and workspace scoped)'},
     )
 
     role_permissions = relationship("RolePermission", back_populates="role", cascade="all, delete-orphan")
     user_roles       = relationship("UserRole", back_populates="role", cascade="all, delete-orphan")
+    workspace        = relationship("Workspace", back_populates="roles", foreign_keys=[workspace_id])
+    parent_role      = relationship("Role", remote_side="Role.id", foreign_keys=[parent_role_id])
+    child_roles      = relationship("Role", back_populates="parent_role", foreign_keys=[parent_role_id])
 
     # Convenience property to access permissions directly
     @property
@@ -131,53 +150,73 @@ class RolePermission(Base):
 
 
 class UserRole(BaseEntity, SoftDeleteMixin, AuditMixin):
-    """User-Role assignment with scope support.
-    Tracks role assignments at global, account, or workspace level.
+    """User-Role assignment with improved scope semantics.
+    Tracks role assignments at account, workspace, or resource level.
     Full audit trail for security compliance.
 
     Production Features:
-    - Flexible scoping (global, account, workspace)
-    - Unique constraints per scope level
-    - Check constraint prevents dual scoping
-    - Soft delete for role recovery
+    - Clear scope type enumeration (account/workspace/resource)
+    - Unified scope_id field with proper constraints
+    - Support for resource-level permissions
+    - Temporal role assignments with expiration
     - Full audit trail for compliance
-    - Optimized partial indexes for each scope
+    - Optimized indexes for each scope type
     """
 
     # Audit critical security fields
-    __audit_fields__ = ['role_id', 'account_id', 'workspace_id']
+    __audit_fields__ = ['role_id', 'scope_type', 'scope_id', 'resource_type', 'resource_id']
     __tablename__ = "user_roles"
 
     user_id      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     role_id      = Column(UUID(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), nullable=False)
-    account_id   = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=True)   # NULL => global/workspace scope
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True) # NULL => global/account scope
 
-    # Extended fields for comprehensive RBAC
-    scope = Column(String(50), nullable=False, default="account")  # account/workspace/resource
-    resource_type = Column(String(100), nullable=True)  # For resource-level permissions
+    # Clear scope semantics
+    scope_type = Column(String(50), nullable=False, default="account")  # account/workspace/resource
+    scope_id = Column(UUID(as_uuid=True), nullable=False)  # ID of the scoped entity (account_id, workspace_id, or resource_id)
+
+    # Legacy fields for backward compatibility (will be deprecated)
+    account_id   = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=True)
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+
+    # Resource-level permissions
+    resource_type = Column(String(100), nullable=True)  # e.g., 'proposal', 'project', 'budget'
     resource_id = Column(UUID(as_uuid=True), nullable=True)  # Specific resource ID
+
+    # Assignment metadata
     assigned_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     assigned_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.utcnow())
     expires_at = Column(DateTime(timezone=True), nullable=True)  # Optional expiration
 
+    # Permission modifiers
+    is_delegated = Column(Boolean, nullable=False, server_default=text('false'))  # Delegated from another user
+    delegation_chain = Column(String(500), nullable=True)  # Track delegation chain for audit
+
     __table_args__ = (
-        # Check constraints
-        CheckConstraint("(account_id IS NULL) OR (workspace_id IS NULL)", name="ck_user_roles_single_scope"),
+        # Check constraints for proper scope validation
+        CheckConstraint(
+            "(scope_type = 'account' AND account_id IS NOT NULL AND workspace_id IS NULL) OR "
+            "(scope_type = 'workspace' AND workspace_id IS NOT NULL) OR "
+            "(scope_type = 'resource' AND resource_type IS NOT NULL AND resource_id IS NOT NULL)",
+            name="ck_user_roles_valid_scope"
+        ),
+        CheckConstraint(
+            "scope_type IN ('account', 'workspace', 'resource')",
+            name="ck_user_roles_scope_type"
+        ),
 
         # Performance indexes
         Index("ix_user_roles_user_id", "user_id"),
         Index("ix_user_roles_role_id", "role_id"),
+        Index("ix_user_roles_scope_type_id", "scope_type", "scope_id"),
         Index("ix_user_roles_account_id", "account_id"),
         Index("ix_user_roles_workspace_id", "workspace_id"),
+        Index("ix_user_roles_expires_at", "expires_at"),
         Index("ix_user_roles_created_at", "created_at"),
 
-        # Regular unique indexes (simplified - removed partial constraints)
-        # Note: Application logic should handle NULL checks
-        Index(
-            "uq_user_roles_complete",
-            "user_id", "role_id", "account_id", "workspace_id", "deleted_at",
-            unique=True,
+        # Unique constraint to prevent duplicate role assignments
+        UniqueConstraint(
+            "user_id", "role_id", "scope_type", "scope_id", "resource_type", "resource_id",
+            name="uq_user_roles_assignment"
         ),
 
         # Table comment
@@ -188,3 +227,31 @@ class UserRole(BaseEntity, SoftDeleteMixin, AuditMixin):
     role      = relationship("Role", back_populates="user_roles", foreign_keys=[role_id])
     account   = relationship("Account", foreign_keys=[account_id])
     workspace = relationship("Workspace", foreign_keys=[workspace_id])
+
+    # Helper methods for scope management
+    def is_expired(self) -> bool:
+        """Check if the role assignment has expired."""
+        if not self.expires_at:
+            return False
+        return datetime.utcnow() > self.expires_at
+
+    def set_scope(self, scope_type: str, scope_id: UUID):
+        """Set the scope type and ID, updating legacy fields for compatibility."""
+        self.scope_type = scope_type
+        self.scope_id = scope_id
+
+        # Update legacy fields for backward compatibility
+        if scope_type == "account":
+            self.account_id = scope_id
+            self.workspace_id = None
+        elif scope_type == "workspace":
+            # Note: You'll need to fetch the workspace to get account_id
+            self.workspace_id = scope_id
+        elif scope_type == "resource":
+            # Resource-level permissions don't use legacy fields
+            pass
+
+    @property
+    def is_active(self) -> bool:
+        """Check if the role assignment is currently active."""
+        return not self.deleted_at and not self.is_expired()

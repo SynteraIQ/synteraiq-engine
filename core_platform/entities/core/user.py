@@ -90,6 +90,7 @@ class User(BaseEntity, SoftDeleteMixin, AuditMixin):
     # Relationships (scoped via association tables)
     account_memberships   = relationship("AccountMembership", back_populates="user", cascade="all, delete-orphan", foreign_keys="AccountMembership.user_id")
     workspace_memberships = relationship("WorkspaceMembership", back_populates="user", cascade="all, delete-orphan", foreign_keys="WorkspaceMembership.user_id")
+    department_memberships = relationship("DepartmentMembership", back_populates="user", cascade="all, delete-orphan", foreign_keys="DepartmentMembership.user_id")
     user_roles            = relationship("UserRole", back_populates="user", cascade="all, delete-orphan", foreign_keys="UserRole.user_id")
 
     @property

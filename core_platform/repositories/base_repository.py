@@ -219,13 +219,20 @@ class BaseRepository(Generic[T]):
         if not entity:
             return None
 
+        # Extract audit fields from kwargs if provided
+        current_user_id = kwargs.pop('current_user_id', None)
+
         for key, value in kwargs.items():
             if not self._has_attr(key):
                 continue  # or raise ValueError to be stricter
             setattr(entity, key, value)
 
+        # Set audit fields
         if self._has_attr("updated_at"):
             setattr(entity, "updated_at", _utcnow())
+        if self._has_attr("updated_by") and current_user_id:
+            setattr(entity, "updated_by", current_user_id)
+
         await self.flush()
         return entity
 
@@ -244,7 +251,7 @@ class BaseRepository(Generic[T]):
 
     # ========= Delete =========
 
-    async def delete_by_id(self, id: UUID, soft: bool = True) -> bool:
+    async def delete_by_id(self, id: UUID, soft: bool = True, current_user_id: Optional[UUID] = None) -> bool:
         if soft and self._has_attr("deleted_at"):
             entity = await self.get_by_id(id)
             if not entity:
@@ -252,6 +259,11 @@ class BaseRepository(Generic[T]):
             setattr(entity, "deleted_at", _utcnow())
             if self._has_attr("updated_at"):
                 setattr(entity, "updated_at", _utcnow())
+            # Set deleted_by if the field exists and user ID is provided
+            if self._has_attr("deleted_by") and current_user_id:
+                setattr(entity, "deleted_by", current_user_id)
+            if self._has_attr("updated_by") and current_user_id:
+                setattr(entity, "updated_by", current_user_id)
             await self.flush()
             return True
         else:
