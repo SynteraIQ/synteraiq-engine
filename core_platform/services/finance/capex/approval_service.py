@@ -736,41 +736,47 @@ class ApprovalService:
             # Get proposal amount to determine approval level required
             proposal_amount = float(proposal.amount) * AMOUNT_CONVERSION_FACTOR  # Convert from Lacs to actual amount
             
-            # Map current step name to required role
-            step_to_role_mapping = {
-                "GM Approval": "gm",
-                "General Manager Approval": "gm", 
-                "VP Approval": "vp",
-                "Vice President Approval": "vp",
-                "EVP Approval": "evp", 
-                "Executive Vice President Approval": "evp",
-                "Deputy CEO Approval": "deputy_ceo",
-                "CEO Approval": "ceo",
-                "Final Approval": "ceo" if proposal_amount > CEO_APPROVAL_THRESHOLD else "deputy_ceo"  # Use configuration constant
+            # Map current step name to required permission level
+            from core_platform.constants import (
+                APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
+                APPROVAL_PERMISSION_LEVEL_5, APPROVAL_PERMISSION_LEVEL_6,
+                APPROVAL_PERMISSION_LEVEL_7
+            )
+
+            step_to_permission_mapping = {
+                "GM Approval": APPROVAL_PERMISSION_LEVEL_3,
+                "General Manager Approval": APPROVAL_PERMISSION_LEVEL_3,
+                "VP Approval": APPROVAL_PERMISSION_LEVEL_4,
+                "Vice President Approval": APPROVAL_PERMISSION_LEVEL_4,
+                "EVP Approval": APPROVAL_PERMISSION_LEVEL_5,
+                "Executive Vice President Approval": APPROVAL_PERMISSION_LEVEL_5,
+                "Deputy CEO Approval": APPROVAL_PERMISSION_LEVEL_6,
+                "CEO Approval": APPROVAL_PERMISSION_LEVEL_7,
+                "Final Approval": APPROVAL_PERMISSION_LEVEL_7 if proposal_amount > CEO_APPROVAL_THRESHOLD else APPROVAL_PERMISSION_LEVEL_6
             }
-            
-            # Check if the current step matches any of the user's roles
-            required_role = None
-            for step_pattern, role in step_to_role_mapping.items():
+
+            # Check if the current step matches any permission level
+            required_permission = None
+            for step_pattern, permission in step_to_permission_mapping.items():
                 if step_pattern.lower() in current_step_name.lower():
-                    required_role = role
+                    required_permission = permission
                     break
-            
-            # If we found a matching role requirement
-            if required_role:
-                if required_role in user_roles:
-                    logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
+
+            # If we found a matching permission requirement
+            if required_permission:
+                if required_permission in user_permissions:
+                    logger.info(f"User {user_id} has permission {required_permission} to see proposal {proposal.id} at step '{current_step_name}'")
                     return True
                 else:
-                    logger.debug(f"User {user_id} ({user_roles}) cannot see proposal {proposal.id} at step '{current_step_name}' (requires {required_role})")
+                    logger.debug(f"User {user_id} lacks permission {required_permission} to see proposal {proposal.id} at step '{current_step_name}'")
                     return False
             
-            # For proposals at stages we don't recognize, check general approval authority
-            approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
-            if any(role in approver_roles for role in user_roles):
-                # Show to approvers if it's in a pending state
+            # For proposals at stages we don't recognize, check general approval permissions
+            from core_platform.constants import APPROVAL_PERMISSION_VIEW
+            if APPROVAL_PERMISSION_VIEW in user_permissions:
+                # Show to users with view permission if it's in a pending state
                 if proposal.status in ["submitted", "pending_approval"]:
-                    logger.info(f"User {user_id} ({user_roles}) can see proposal {proposal.id} - general approver authority")
+                    logger.info(f"User {user_id} has permission to view proposal {proposal.id} - general approval authority")
                     return True
             
             # For initiators, only show if they created the proposal (for tracking purposes)
@@ -1127,10 +1133,34 @@ class ApprovalService:
             user_roles = await self.user_service.get_user_roles(user_id, account_id)
             user_role_slugs = [role.slug for role in user_roles] if user_roles else []
 
-            # Check if user has any approver role
-            approver_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'finance-manager', 'approver']
-            if any(role in approver_roles for role in user_role_slugs):
-                return True
+            # Check if user has any approval permission level
+            from core_platform.constants import (
+                APPROVAL_PERMISSION_LEVEL_1, APPROVAL_PERMISSION_LEVEL_2,
+                APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
+                APPROVAL_PERMISSION_LEVEL_5, APPROVAL_PERMISSION_LEVEL_6,
+                APPROVAL_PERMISSION_LEVEL_7, APPROVAL_PERMISSION_OVERRIDE
+            )
+
+            approval_permissions = [
+                APPROVAL_PERMISSION_LEVEL_1, APPROVAL_PERMISSION_LEVEL_2,
+                APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
+                APPROVAL_PERMISSION_LEVEL_5, APPROVAL_PERMISSION_LEVEL_6,
+                APPROVAL_PERMISSION_LEVEL_7, APPROVAL_PERMISSION_OVERRIDE
+            ]
+
+            # Check user permissions
+            from core_platform.services.core.permission_service import PermissionService
+            permission_service = PermissionService(self.session)
+
+            for permission in approval_permissions:
+                result = await permission_service.check_permission(
+                    user_id=user_id,
+                    permission_key=permission,
+                    account_id=account_id
+                )
+                if result.success and result.data:
+                    logger.info(f"User {user_id} has approval permission {permission}")
+                    return True
 
             logger.warning(f"User {user_id} lacks permission to approve step {step_id}")
             return False
@@ -1949,13 +1979,31 @@ class ApprovalService:
     ) -> ServiceResult[Dict[str, Any]]:
         """Escalate an approval to a higher authority."""
         try:
-            # Validate escalation role
-            valid_roles = ['gm', 'vp', 'evp', 'deputy_ceo', 'ceo', 'cfo', 'board']
-            if escalate_to_role.lower() not in valid_roles:
+            # Validate escalation permission level
+            from core_platform.constants import (
+                APPROVAL_PERMISSION_LEVEL_3, APPROVAL_PERMISSION_LEVEL_4,
+                APPROVAL_PERMISSION_LEVEL_5, APPROVAL_PERMISSION_LEVEL_6,
+                APPROVAL_PERMISSION_LEVEL_7
+            )
+
+            # Map escalation role to permission level for backward compatibility
+            escalation_mapping = {
+                'gm': APPROVAL_PERMISSION_LEVEL_3,
+                'vp': APPROVAL_PERMISSION_LEVEL_4,
+                'evp': APPROVAL_PERMISSION_LEVEL_5,
+                'deputy_ceo': APPROVAL_PERMISSION_LEVEL_6,
+                'ceo': APPROVAL_PERMISSION_LEVEL_7,
+                'cfo': APPROVAL_PERMISSION_LEVEL_7,
+                'board': APPROVAL_PERMISSION_LEVEL_7
+            }
+
+            if escalate_to_role.lower() not in escalation_mapping:
                 return ServiceResult.error_result(
-                    message=f"Invalid escalation role. Must be one of: {', '.join(valid_roles)}",
-                    errors=["INVALID_ROLE"]
+                    message=f"Invalid escalation level. Must be one of: {', '.join(escalation_mapping.keys())}",
+                    errors=["INVALID_ESCALATION_LEVEL"]
                 )
+
+            escalation_permission = escalation_mapping[escalate_to_role.lower()]
             
             # Get the proposal
             proposal = await self.proposal_service.get_proposal_by_id(proposal_id)

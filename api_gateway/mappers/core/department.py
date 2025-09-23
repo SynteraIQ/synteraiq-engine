@@ -10,28 +10,30 @@ Clean architecture implementation:
 from typing import Any, Dict, List, Optional
 from datetime import datetime
 from uuid import UUID
+from ..base_display_mapper import BaseDisplayMapper
 
 
-class DepartmentMapper:
+class DepartmentMapper(BaseDisplayMapper):
     """Maps department entities to response dictionaries"""
 
-    @staticmethod
-    def to_response_dict(department: Any) -> Dict[str, Any]:
+    @classmethod
+    def to_response_dict(cls, department: Any, include_display: bool = True) -> Dict[str, Any]:
         """
-        Transform department entity to response dictionary.
+        Transform department entity to response dictionary with display fields.
 
         Args:
             department: Department entity or dict with department data
+            include_display: Whether to include _display fields
 
         Returns:
-            Dictionary formatted for API response
+            Dictionary formatted for API response with display fields
         """
         if not department:
             return None
 
         if isinstance(department, dict):
             # Handle dictionary input
-            return {
+            base_data = {
                 "id": str(department.get("id")) if department.get("id") else None,
                 "account_id": str(department.get("account_id")) if department.get("account_id") else None,
                 "code": department.get("code"),
@@ -41,13 +43,13 @@ class DepartmentMapper:
                 "manager_id": str(department.get("manager_id")) if department.get("manager_id") else None,
                 "cost_center": department.get("cost_center"),
                 "annual_budget": department.get("annual_budget"),
-                "currency": department.get("currency", "USD"),
+                "currency": department.get("currency", "INR"),
                 "is_active": department.get("is_active", True),
                 "email": department.get("email"),
                 "phone": department.get("phone"),
                 "location": department.get("location"),
-                "created_at": DepartmentMapper._format_datetime(department.get("created_at")),
-                "updated_at": DepartmentMapper._format_datetime(department.get("updated_at")),
+                "created_at": cls._format_datetime(department.get("created_at")),
+                "updated_at": cls._format_datetime(department.get("updated_at")),
                 "created_by": str(department.get("created_by")) if department.get("created_by") else None,
                 "updated_by": str(department.get("updated_by")) if department.get("updated_by") else None,
                 # Computed fields
@@ -55,11 +57,24 @@ class DepartmentMapper:
                 "level": department.get("level", 0),
                 "parent_name": department.get("parent_name"),
                 "manager_name": department.get("manager_name"),
-                "children_count": department.get("children_count", 0)
+                "children_count": department.get("children_count", 0),
+                "member_count": department.get("member_count", 0)
             }
+
+            # Add display fields if requested
+            if include_display:
+                base_data = cls.add_standard_display_fields(base_data)
+                base_data["status_display"] = "Active" if department.get("is_active", True) else "Inactive"
+                base_data["budget_display"] = cls.format_currency(
+                    department.get("annual_budget"),
+                    department.get("currency", "INR")
+                ) if department.get("annual_budget") else None
+                base_data["hierarchy_display"] = department.get("full_path")
+
+            return base_data
         else:
             # Handle entity object
-            return {
+            base_data = {
                 "id": str(department.id) if hasattr(department, 'id') else None,
                 "account_id": str(department.account_id) if hasattr(department, 'account_id') and department.account_id else None,
                 "code": department.code if hasattr(department, 'code') else None,
@@ -68,28 +83,41 @@ class DepartmentMapper:
                 "parent_id": str(department.parent_id) if hasattr(department, 'parent_id') and department.parent_id else None,
                 "manager_id": str(department.manager_id) if hasattr(department, 'manager_id') and department.manager_id else None,
                 "cost_center": department.cost_center if hasattr(department, 'cost_center') else None,
-                "annual_budget": department.annual_budget if hasattr(department, 'annual_budget') else None,
-                "currency": department.currency if hasattr(department, 'currency') else "USD",
+                "annual_budget": float(department.annual_budget) if hasattr(department, 'annual_budget') and department.annual_budget else None,
+                "currency": department.currency if hasattr(department, 'currency') else "INR",
                 "is_active": department.is_active if hasattr(department, 'is_active') else True,
                 "email": department.email if hasattr(department, 'email') else None,
                 "phone": department.phone if hasattr(department, 'phone') else None,
                 "location": department.location if hasattr(department, 'location') else None,
-                "created_at": DepartmentMapper._format_datetime(department.created_at if hasattr(department, 'created_at') else None),
-                "updated_at": DepartmentMapper._format_datetime(department.updated_at if hasattr(department, 'updated_at') else None),
+                "created_at": cls._format_datetime(department.created_at if hasattr(department, 'created_at') else None),
+                "updated_at": cls._format_datetime(department.updated_at if hasattr(department, 'updated_at') else None),
                 "created_by": str(department.created_by) if hasattr(department, 'created_by') and department.created_by else None,
                 "updated_by": str(department.updated_by) if hasattr(department, 'updated_by') and department.updated_by else None,
                 # Computed fields - safely access relationships
-                "full_path": DepartmentMapper._get_full_path(department),
-                "level": DepartmentMapper._get_level(department),
-                "parent_name": DepartmentMapper._get_parent_name(department),
-                "manager_name": DepartmentMapper._get_manager_name(department),
-                "children_count": DepartmentMapper._get_children_count(department)
+                "full_path": cls._get_full_path(department),
+                "level": cls._get_level(department),
+                "parent_name": cls._get_parent_name(department),
+                "manager_name": cls._get_manager_name(department),
+                "children_count": cls._get_children_count(department),
+                "member_count": cls._get_member_count(department)
             }
 
-    @staticmethod
-    def to_list_response_dict(departments: List[Any], total: int = 0) -> Dict[str, Any]:
+            # Add display fields if requested
+            if include_display:
+                base_data = cls.add_standard_display_fields(base_data, department)
+                base_data["status_display"] = "Active" if base_data["is_active"] else "Inactive"
+                base_data["budget_display"] = cls.format_currency(
+                    base_data["annual_budget"],
+                    base_data["currency"]
+                ) if base_data["annual_budget"] else None
+                base_data["hierarchy_display"] = base_data["full_path"]
+
+            return base_data
+
+    @classmethod
+    def to_list_response_dict(cls, departments: List[Any], total: int = 0) -> Dict[str, Any]:
         """
-        Transform list of departments to list response dictionary.
+        Transform list of departments to list response dictionary with display fields.
 
         Args:
             departments: List of department entities or dicts
@@ -99,13 +127,13 @@ class DepartmentMapper:
             Dictionary with departments list and metadata
         """
         return {
-            "items": [DepartmentMapper.to_response_dict(department) for department in departments],
+            "items": [cls.to_response_dict(department, include_display=True) for department in departments if department],
             "total": total,
             "count": len(departments)
         }
 
-    @staticmethod
-    def to_hierarchy_response_dict(departments: List[Any]) -> Dict[str, Any]:
+    @classmethod
+    def to_hierarchy_response_dict(cls, departments: List[Any]) -> Dict[str, Any]:
         """
         Transform list of departments to hierarchy response.
 
@@ -116,7 +144,7 @@ class DepartmentMapper:
             Dictionary with departments hierarchy
         """
         return {
-            "departments": [DepartmentMapper.to_response_dict(department) for department in departments],
+            "departments": [cls.to_response_dict(department, include_display=True) for department in departments],
             "total": len(departments)
         }
 
@@ -208,6 +236,23 @@ class DepartmentMapper:
                 return len(department.children) if department.children else 0
             else:
                 # Children not loaded
+                return 0
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _get_member_count(department: Any) -> int:
+        """Safely get member count"""
+        try:
+            # Check if memberships relationship is loaded
+            if hasattr(department, '__dict__') and 'memberships' in department.__dict__:
+                # Members is loaded, safe to access
+                return len(department.memberships) if department.memberships else 0
+            elif hasattr(department, 'member_count'):
+                # Member count might be pre-calculated
+                return department.member_count
+            else:
+                # Members not loaded
                 return 0
         except Exception:
             return 0

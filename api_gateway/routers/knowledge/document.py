@@ -552,7 +552,7 @@ async def get_document(
         )
 
 
-@router.get("/", response_model=DocumentListResponse)
+@router.get("", response_model=DocumentListResponse)
 async def list_documents(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size"),
@@ -1116,7 +1116,7 @@ async def delete_document(
         )
 
 
-@router.delete("/", response_model=DocumentDeleteAllResponse)
+@router.delete("", response_model=DocumentDeleteAllResponse)
 @limiter.limit("2 per minute")  # Very restrictive for bulk delete
 async def delete_all_documents(
     request: Request,

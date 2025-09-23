@@ -44,7 +44,7 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 # Endpoints
 # ============================================================================
 
-@router.get("/")
+@router.get("")
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
@@ -147,7 +147,7 @@ async def get_role(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/", status_code=201)
+@router.post("", status_code=201)
 @limiter.limit("20 per minute")  # Role creation
 async def create_role(
     request: Request,

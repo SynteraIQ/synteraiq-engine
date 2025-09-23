@@ -284,7 +284,7 @@ async def get_workspace(
 # ============================================================================
 # Create Workspace
 # ============================================================================
-@router.post("")
+@router.post("/")
 async def create_workspace(
     request_data: WorkspaceCreateRequest,
     _: bool = Depends(PermissionChecker("workspace.create")),

@@ -218,10 +218,11 @@ async def get_user(
         method_name="get_user_by_id",
         user_id=user_id
     )
-    
+
+    # get_user_by_id returns User object directly, not ServiceResult
     if not result:
         handler.not_found("User", user_id)
-    
+
     return handler.success_response(
         data=transform_user_entity_to_response(result),
         message="User details retrieved successfully"
@@ -231,7 +232,7 @@ async def get_user(
 # ============================================================================
 # Create User
 # ============================================================================
-@router.post("")
+@router.post("/")
 async def create_user(
     request_data: UserCreateRequest,
     _: bool = Depends(PermissionChecker("user.create")),
@@ -421,7 +422,7 @@ async def change_own_password(
 @router.get("/{user_id}/roles")
 async def get_user_roles(
     user_id: UUID,
-    # _: bool = Depends(PermissionChecker("user.roles.read")),
+    _: bool = Depends(PermissionChecker("user.roles.read")),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:

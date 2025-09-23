@@ -5,7 +5,7 @@ Provides centralized display formatting utilities for all mappers.
 This ensures consistent UI-friendly formatting across all API responses.
 """
 
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Union
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -53,19 +53,27 @@ class BaseDisplayMapper:
         return f"{size_bytes:.1f} PB"
     
     @staticmethod
-    def format_relative_time(dt: Optional[datetime]) -> str:
+    def format_relative_time(dt: Optional[Union[datetime, str]]) -> str:
         """
         Format datetime as relative time.
-        
+
         Args:
-            dt: Datetime to format
-            
+            dt: Datetime to format (can be datetime object or ISO string)
+
         Returns:
             Relative time string like "2 hours ago" or "Just now"
         """
         if not dt:
             return ""
-            
+
+        # Parse string to datetime if needed
+        if isinstance(dt, str):
+            try:
+                from dateutil import parser
+                dt = parser.parse(dt)
+            except:
+                return ""
+
         if not isinstance(dt, datetime):
             return str(dt)
         
@@ -94,20 +102,28 @@ class BaseDisplayMapper:
             return dt.strftime("%b %d, %Y")
     
     @staticmethod
-    def format_display_date(dt: Optional[datetime], format_style: str = "indian") -> str:
+    def format_display_date(dt: Optional[Union[datetime, str]], format_style: str = "indian") -> str:
         """
         Format datetime for display based on locale preference.
-        
+
         Args:
-            dt: Datetime to format
+            dt: Datetime to format (can be datetime object or ISO string)
             format_style: "indian" (DD/MM/YYYY) or "us" (MM/DD/YYYY)
-            
+
         Returns:
             Formatted date string
         """
         if not dt:
             return ""
-            
+
+        # Parse string to datetime if needed
+        if isinstance(dt, str):
+            try:
+                from dateutil import parser
+                dt = parser.parse(dt)
+            except:
+                return str(dt)
+
         if not isinstance(dt, datetime):
             return str(dt)
         
@@ -370,6 +386,128 @@ class BaseDisplayMapper:
         # Default: just capitalize first letter
         return status.capitalize()
     
+    @staticmethod
+    def get_account_display(account: Any) -> Optional[str]:
+        """
+        Get account display name.
+
+        Args:
+            account: Account entity, dict, or account_id with lookup
+
+        Returns:
+            Account name for display or None
+        """
+        if not account:
+            return None
+
+        # Handle dict format
+        if isinstance(account, dict):
+            return account.get("name") or account.get("account_name")
+
+        # Handle entity object
+        if hasattr(account, 'name'):
+            return account.name
+        elif hasattr(account, 'account_name'):
+            return account.account_name
+
+        return None
+
+    @staticmethod
+    def get_workspace_display(workspace: Any) -> Optional[str]:
+        """
+        Get workspace display name.
+
+        Args:
+            workspace: Workspace entity, dict, or workspace_id with lookup
+
+        Returns:
+            Workspace name for display or None
+        """
+        if not workspace:
+            return None
+
+        # Handle dict format
+        if isinstance(workspace, dict):
+            return workspace.get("name") or workspace.get("workspace_name")
+
+        # Handle entity object
+        if hasattr(workspace, 'name'):
+            return workspace.name
+        elif hasattr(workspace, 'workspace_name'):
+            return workspace.workspace_name
+
+        return None
+
+    @classmethod
+    def add_standard_display_fields(cls, data: Dict[str, Any], entity: Any = None) -> Dict[str, Any]:
+        """
+        Add standard display fields to response data.
+
+        This method adds commonly used display fields like timestamps,
+        account, and workspace displays to the response data.
+
+        Args:
+            data: Base response data dictionary
+            entity: Optional entity object for extracting additional data
+
+        Returns:
+            Enhanced data dictionary with display fields
+        """
+        # Add timestamp displays
+        if "created_at" in data:
+            data["created_at_display"] = cls.format_relative_time(data.get("created_at"))
+
+        if "updated_at" in data:
+            data["updated_at_display"] = cls.format_relative_time(data.get("updated_at"))
+
+        if "deleted_at" in data and data.get("deleted_at"):
+            data["deleted_at_display"] = cls.format_relative_time(data.get("deleted_at"))
+
+        if "last_login_at" in data:
+            data["last_login_at_display"] = cls.format_relative_time(data.get("last_login_at"))
+
+        # Add account display
+        if "account_id" in data and data.get("account_id"):
+            if entity:
+                # Try to get account from entity relationships
+                if hasattr(entity, 'account'):
+                    data["account_display"] = cls.get_account_display(entity.account)
+                elif hasattr(entity, 'account_memberships') and entity.account_memberships:
+                    # For users, get from membership (check if account is loaded)
+                    try:
+                        membership = entity.account_memberships[0]
+                        if hasattr(membership, 'account') and membership.account:
+                            data["account_display"] = cls.get_account_display(membership.account)
+                    except Exception:
+                        pass
+
+            # If no display name yet, keep it null (will be populated by service if needed)
+            if "account_display" not in data:
+                data["account_display"] = None
+
+        # Add workspace display
+        if "workspace_id" in data and data.get("workspace_id"):
+            if entity:
+                # Try to get workspace from entity relationships
+                if hasattr(entity, 'workspace'):
+                    data["workspace_display"] = cls.get_workspace_display(entity.workspace)
+                elif hasattr(entity, 'workspace_memberships') and entity.workspace_memberships:
+                    # For users, get from membership (check if workspace is loaded)
+                    try:
+                        for membership in entity.workspace_memberships:
+                            if str(membership.workspace_id) == data.get("workspace_id"):
+                                if hasattr(membership, 'workspace') and membership.workspace:
+                                    data["workspace_display"] = cls.get_workspace_display(membership.workspace)
+                                    break
+                    except Exception:
+                        pass
+
+            # If no display name yet, keep it null
+            if "workspace_display" not in data:
+                data["workspace_display"] = None
+
+        return data
+
     @staticmethod
     def format_percentage(value: Optional[float], decimal_places: int = 1) -> str:
         """
