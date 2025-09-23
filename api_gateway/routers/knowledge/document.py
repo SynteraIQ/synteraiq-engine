@@ -30,7 +30,9 @@ from api_gateway.contracts.knowledge.document import (
     DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse,
     GetFAQsResponse, UpdateFAQsRequest, UpdateFAQsResponse,
     DeleteFAQRequest, DeleteFAQResponse,
-    GenerateFAQsRequest, GenerateFAQsResponse
+    GenerateFAQsRequest, GenerateFAQsResponse,
+    GetTagsResponse, AddTagRequest, AddTagResponse,
+    RemoveTagResponse, UpdateTagsRequest, UpdateTagsResponse
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -1412,4 +1414,202 @@ async def generate_document_faqs(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate document FAQs: {str(e)}"
+        )
+
+
+# Tags CRUD Endpoints
+@router.get("/{doc_id}/tags", response_model=GetTagsResponse)
+@limiter.limit("30 per minute")
+async def get_document_tags(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GetTagsResponse:
+    """Get all tags for a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_tags_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.get_document_tags(doc_id)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return GetTagsResponse(
+            doc_id=result.data["doc_id"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get document tags: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get document tags: {str(e)}"
+        )
+
+
+@router.post("/{doc_id}/tags", response_model=AddTagResponse)
+@limiter.limit("20 per minute")
+async def add_document_tag(
+    request: Request,
+    doc_id: UUID,
+    add_request: AddTagRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> AddTagResponse:
+    """Add a tag to a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"add_tag_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.add_document_tag(doc_id, add_request.tag)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return AddTagResponse(
+            doc_id=result.data["doc_id"],
+            tag=result.data["tag"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to add document tag: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to add document tag: {str(e)}"
+        )
+
+
+@router.delete("/{doc_id}/tags/{tag}", response_model=RemoveTagResponse)
+@limiter.limit("20 per minute")
+async def remove_document_tag(
+    request: Request,
+    doc_id: UUID,
+    tag: str,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> RemoveTagResponse:
+    """Remove a tag from a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"remove_tag_{doc_id}_{tag}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.remove_document_tag(doc_id, tag)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        return RemoveTagResponse(
+            doc_id=result.data["doc_id"],
+            tag=result.data["tag"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to remove document tag: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to remove document tag: {str(e)}"
+        )
+
+
+@router.put("/{doc_id}/tags", response_model=UpdateTagsResponse)
+@limiter.limit("10 per minute")
+async def update_document_tags(
+    request: Request,
+    doc_id: UUID,
+    update_request: UpdateTagsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> UpdateTagsResponse:
+    """Update all tags for a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_tags_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.update_document_tags(doc_id, update_request.tags)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return UpdateTagsResponse(
+            doc_id=result.data["doc_id"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document tags: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document tags: {str(e)}"
         )

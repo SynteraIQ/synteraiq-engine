@@ -180,3 +180,44 @@ class GenerateFAQsResponse(BaseModel):
     faqs: List[str] = Field(..., description="Generated FAQs")
     generation_time_ms: float = Field(..., description="Time taken to generate FAQs in milliseconds")
     message: str = Field(..., description="Generation status message")
+
+
+# Tags CRUD Contracts
+class GetTagsResponse(BaseModel):
+    """Response for getting document tags."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tags: List[str] = Field(..., description="List of tags")
+    message: str = Field(..., description="Status message")
+
+
+class AddTagRequest(BaseModel):
+    """Request to add a tag to a document."""
+    tag: str = Field(..., min_length=1, max_length=100, description="Tag to add (duplicates are automatically prevented)")
+
+
+class AddTagResponse(BaseModel):
+    """Response for adding a tag."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tag: str = Field(..., description="Added tag")
+    tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")
+
+
+class RemoveTagResponse(BaseModel):
+    """Response for removing a tag."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tag: str = Field(..., description="Removed tag")
+    tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")
+
+
+class UpdateTagsRequest(BaseModel):
+    """Request to update all tags for a document."""
+    tags: List[str] = Field(..., description="New list of tags (duplicates are automatically removed)")
+
+
+class UpdateTagsResponse(BaseModel):
+    """Response for updating all tags."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")

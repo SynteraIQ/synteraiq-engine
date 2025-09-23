@@ -2233,3 +2233,174 @@ Format each FAQ as a complete question. Return only the questions, one per line,
         except Exception as e:
             logger.error(f"Error generating FAQs: {e}")
             return ServiceResult.error_result("Failed to generate FAQs")
+
+    # Tags CRUD Methods
+    async def get_document_tags(self, doc_id: UUID) -> ServiceResult[Dict[str, Any]]:
+        """Get all tags for a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_tags",
+                self._create_auth_context("tag.read", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view tags")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            tags = knowledge_item.tags or []
+            
+            logger.info(f"Retrieved {len(tags)} tags for document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "Tags retrieved successfully",
+                data={
+                    "doc_id": doc_id,
+                    "tags": tags,
+                    "message": f"Found {len(tags)} tags"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting document tags: {e}")
+            return ServiceResult.error_result("Failed to get document tags")
+
+    async def add_document_tag(self, doc_id: UUID, tag: str) -> ServiceResult[Dict[str, Any]]:
+        """Add a tag to a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "add_tag",
+                self._create_auth_context("tag.create", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to add tags")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Check for case-insensitive duplicates
+            existing_tags = knowledge_item.tags or []
+            if any(existing_tag.lower() == tag.lower() for existing_tag in existing_tags):
+                return ServiceResult.error_result(f"Tag '{tag}' already exists (case-insensitive)")
+            
+            # Add tag using the entity method
+            knowledge_item.add_tag(tag)
+            await self.session.commit()
+            
+            tags = knowledge_item.tags or []
+            
+            logger.info(f"Added tag '{tag}' to document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "Tag added successfully",
+                data={
+                    "doc_id": doc_id,
+                    "tag": tag,
+                    "tags": tags,
+                    "message": f"Added tag '{tag}'. Total tags: {len(tags)}"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error adding tag: {e}")
+            return ServiceResult.error_result("Failed to add tag")
+
+    async def remove_document_tag(self, doc_id: UUID, tag: str) -> ServiceResult[Dict[str, Any]]:
+        """Remove a tag from a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "remove_tag",
+                self._create_auth_context("tag.delete", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to remove tags")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Find tag with case-insensitive matching
+            existing_tags = knowledge_item.tags or []
+            tag_to_remove = None
+            
+            for existing_tag in existing_tags:
+                if existing_tag.lower() == tag.lower():
+                    tag_to_remove = existing_tag
+                    break
+            
+            if not tag_to_remove:
+                return ServiceResult.error_result(f"Tag '{tag}' not found in document")
+            
+            # Remove tag using the entity method
+            knowledge_item.remove_tag(tag_to_remove)
+            await self.session.commit()
+            
+            tags = knowledge_item.tags or []
+            
+            logger.info(f"Removed tag '{tag_to_remove}' from document {doc_id}")
+            
+            return ServiceResult.success_result(
+                "Tag removed successfully",
+                data={
+                    "doc_id": doc_id,
+                    "tag": tag_to_remove,
+                    "tags": tags,
+                    "message": f"Removed tag '{tag_to_remove}'. Total tags: {len(tags)}"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error removing tag: {e}")
+            return ServiceResult.error_result("Failed to remove tag")
+
+    async def update_document_tags(self, doc_id: UUID, tags: List[str]) -> ServiceResult[Dict[str, Any]]:
+        """Update all tags for a document."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "update_tags",
+                self._create_auth_context("tag.update", resource_id=doc_id, workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to update tags")
+            
+            knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
+            
+            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+                return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            # Remove duplicates while preserving order (case-insensitive)
+            seen = set()
+            unique_tags = []
+            duplicates_removed = 0
+            
+            for tag in tags:
+                tag_lower = tag.lower()
+                if tag_lower not in seen:
+                    seen.add(tag_lower)
+                    unique_tags.append(tag)
+                else:
+                    duplicates_removed += 1
+            
+            # Update all tags with deduplicated list
+            knowledge_item.tags = unique_tags
+            await self.session.commit()
+            
+            logger.info(f"Updated tags for document {doc_id}: {len(unique_tags)} unique tags (removed {duplicates_removed} duplicates)")
+            
+            return ServiceResult.success_result(
+                "Tags updated successfully",
+                data={
+                    "doc_id": doc_id,
+                    "tags": unique_tags,
+                    "message": f"Updated {len(unique_tags)} unique tags" + (f" (removed {duplicates_removed} duplicates)" if duplicates_removed > 0 else "")
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error updating tags: {e}")
+            return ServiceResult.error_result("Failed to update tags")
