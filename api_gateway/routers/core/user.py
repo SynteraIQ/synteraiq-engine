@@ -231,7 +231,7 @@ async def get_user(
 # ============================================================================
 # Create User
 # ============================================================================
-@router.post("")
+@router.post("/")
 async def create_user(
     request_data: UserCreateRequest,
     _: bool = Depends(PermissionChecker("user.create")),

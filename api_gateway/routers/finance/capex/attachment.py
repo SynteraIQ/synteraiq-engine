@@ -192,7 +192,7 @@ async def list_attachments(
 # ============================================================================
 # Upload Attachment
 # ============================================================================
-@router.post("")
+@router.post("/")
 async def upload_attachment(
     file: UploadFile = File(...),
     entity_type: str = Form(...),
