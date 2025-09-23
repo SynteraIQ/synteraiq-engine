@@ -108,12 +108,20 @@ async def get_permission_catalog(
                 "order": 5,
                 "permissions": []
             },
+            "budget": {
+                "group": "Budget",
+                "group_key": "budget",
+                "description": "Budget management and planning",
+                "icon": "dollar-sign",
+                "order": 6,
+                "permissions": []
+            },
             "capex.aop": {
                 "group": "CapEx - AOP",
                 "group_key": "capex.aop",
                 "description": "Annual Operating Plan management",
                 "icon": "calendar",
-                "order": 6,
+                "order": 7,
                 "permissions": []
             },
             "capex.project": {
@@ -121,7 +129,7 @@ async def get_permission_catalog(
                 "group_key": "capex.project",
                 "description": "CapEx project management",
                 "icon": "folder-open",
-                "order": 7,
+                "order": 8,
                 "permissions": []
             },
             "capex.proposal": {
@@ -129,7 +137,7 @@ async def get_permission_catalog(
                 "group_key": "capex.proposal",
                 "description": "CapEx proposal management",
                 "icon": "file-text",
-                "order": 8,
+                "order": 9,
                 "permissions": []
             },
             "capex.approval": {
@@ -137,7 +145,15 @@ async def get_permission_catalog(
                 "group_key": "capex.approval",
                 "description": "CapEx approval workflow",
                 "icon": "check-circle",
-                "order": 9,
+                "order": 10,
+                "permissions": []
+            },
+            "templates": {
+                "group": "Templates",
+                "group_key": "templates",
+                "description": "Document and workflow templates",
+                "icon": "file-copy",
+                "order": 11,
                 "permissions": []
             },
             "knowledge": {
@@ -145,7 +161,7 @@ async def get_permission_catalog(
                 "group_key": "knowledge",
                 "description": "Knowledge base and documentation",
                 "icon": "book",
-                "order": 10,
+                "order": 12,
                 "permissions": []
             },
             "workflow": {
@@ -153,7 +169,7 @@ async def get_permission_catalog(
                 "group_key": "workflow",
                 "description": "Workflow operations",
                 "icon": "git-branch",
-                "order": 11,
+                "order": 13,
                 "permissions": []
             },
             "system": {
@@ -196,6 +212,9 @@ async def get_permission_catalog(
                     category = 'capex.approval'
                 else:
                     category = 'capex.proposal'  # Default to proposal
+
+            # Budget and Templates stay in their own categories
+            # No special handling needed as they should already be categorized correctly
 
             # Initialize category if not exists
             if category not in permission_groups:
