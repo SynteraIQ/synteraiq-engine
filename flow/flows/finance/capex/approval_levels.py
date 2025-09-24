@@ -267,11 +267,12 @@ def get_approvers_with_permission(
     level: ApprovalLevel,
     account_id: str,
     workspace_id: Optional[str] = None
-) -> List[str]:
+) -> List[Dict[str, str]]:
     """
     Get list of users with the required permission for a given level.
 
-    In production, this queries users who have the permission.
+    NOTE: This is a helper function that returns the permission requirement.
+    The actual user lookup should be done in the service layer with database access.
 
     Args:
         level: Approval level
@@ -279,10 +280,15 @@ def get_approvers_with_permission(
         workspace_id: Optional workspace ID
 
     Returns:
-        List of user IDs with the required permission
+        List containing permission requirement info for service layer to query
     """
-    # This would query the database for users with the permission
-    # For now, return empty list - will be implemented in service layer
     permission = get_approval_permission(level)
-    # TODO: Query users with permission from database
-    return []
+
+    # Return permission requirement for service layer to process
+    # The service layer will query users with this permission
+    return [{
+        "required_permission": permission,
+        "account_id": account_id,
+        "workspace_id": workspace_id,
+        "level": level.value
+    }]
