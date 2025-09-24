@@ -208,7 +208,7 @@ class WorkspaceService(BaseService):
 
             # Create default roles for the workspace
             logger.info(f"[WORKSPACE CREATION] Creating default workspace roles")
-            await self._create_default_workspace_roles(account_id, workspace.id, created_by)
+            await self._create_default_workspace_roles(account_id, workspace.id, workspace.name, created_by)
 
             # Create templates for each IQ module
             if modules_to_enable:
@@ -582,6 +582,7 @@ class WorkspaceService(BaseService):
         self,
         account_id: UUID,
         workspace_id: UUID,
+        workspace_name: str,
         created_by: Optional[UUID] = None
     ) -> None:
         """
@@ -593,6 +594,7 @@ class WorkspaceService(BaseService):
         Args:
             account_id: Account UUID
             workspace_id: Workspace UUID
+            workspace_name: Name of the workspace
             created_by: User ID creating the roles
         """
         try:
@@ -600,35 +602,83 @@ class WorkspaceService(BaseService):
 
             role_repo = await self._get_role_repo()
 
-            # Define default workspace roles with their levels
+            # Create only Workspace Admin role with full permissions
             default_roles = [
                 {
-                    "name": f"Workspace Admin",
-                    "slug": f"workspace-admin",
-                    "description": "Full administrative access to this workspace",
+                    "name": f"{workspace_name} Workspace Admin",
+                    "slug": f"{workspace_name.lower().replace(' ', '-')}-workspace-admin",
+                    "description": f"Full administrative access to {workspace_name} workspace with all permissions",
                     "role_level": "admin",
-                    "is_system": True
-                },
-                {
-                    "name": f"Workspace Manager",
-                    "slug": f"workspace-manager",
-                    "description": "Can manage workspace resources and users",
-                    "role_level": "manager",
-                    "is_system": True
-                },
-                {
-                    "name": f"Workspace Member",
-                    "slug": f"workspace-member",
-                    "description": "Standard member access to workspace resources",
-                    "role_level": "user",
-                    "is_system": True
-                },
-                {
-                    "name": f"Workspace Viewer",
-                    "slug": f"workspace-viewer",
-                    "description": "Read-only access to workspace resources",
-                    "role_level": "viewer",
-                    "is_system": True
+                    "is_system": False,  # Custom role, not system
+                    "permissions": [
+                        # Workspace permissions
+                        "workspace.read",
+                        "workspace.create",
+                        "workspace.update",
+                        "workspace.delete",
+                        "workspace.manage",
+                        "workspace.admin",
+                        "workspace.members.read",
+                        "workspace.members.create",
+                        "workspace.members.update",
+                        "workspace.members.delete",
+
+                        # Department permissions
+                        "department.read",
+                        "department.create",
+                        "department.update",
+                        "department.delete",
+
+                        # User management
+                        "user.read",
+                        "user.create",
+                        "user.update",
+                        "user.delete",
+
+                        # Role management
+                        "role.read",
+                        "role.create",
+                        "role.update",
+                        "role.delete",
+                        "role.assign",
+
+                        # CapEx permissions
+                        "capex.proposal.read",
+                        "capex.proposal.create",
+                        "capex.proposal.update",
+                        "capex.proposal.delete",
+                        "capex.proposal.submit",
+                        "capex.proposal.approve",
+                        "capex.proposal.reject",
+                        "capex.proposal.delegate",
+
+                        # Project permissions
+                        "capex.project.read",
+                        "capex.project.create",
+                        "capex.project.update",
+                        "capex.project.delete",
+                        "capex.project.import",
+                        "capex.project.export",
+
+                        # Budget permissions
+                        "capex.budget.read",
+                        "capex.budget.create",
+                        "capex.budget.update",
+                        "capex.budget.delete",
+
+                        # Approval permissions
+                        "capex.approval.read",
+                        "capex.approval.admin",
+                        "capex.approval.analytics",
+
+                        # Workflow permissions
+                        "workflow.read",
+                        "workflow.create",
+                        "workflow.update",
+                        "workflow.delete",
+                        "workflow.execute",
+                        "workflow.manage"
+                    ]
                 }
             ]
 
@@ -643,7 +693,9 @@ class WorkspaceService(BaseService):
                     )
 
                     if not existing:
-                        from core_platform.entities.core.rbac import Role
+                        from core_platform.entities.core.rbac import Role, Permission, RolePermission
+                        from core_platform.repositories.core.permission import PermissionRepository
+
                         role = Role(
                             account_id=account_id,
                             workspace_id=workspace_id,  # Workspace-specific role
@@ -657,6 +709,51 @@ class WorkspaceService(BaseService):
 
                         await role_repo.create_entity(role)
                         logger.info(f"[WORKSPACE ROLES] Created role: {role_def['name']} for workspace {workspace_id}")
+
+                        # Attach permissions to the role
+                        if "permissions" in role_def:
+                            permission_repo = PermissionRepository(self.session)
+                            for perm_key in role_def["permissions"]:
+                                try:
+                                    # Get or create the permission
+                                    permission = await permission_repo.get_by_key(perm_key, account_id)
+                                    if not permission:
+                                        # Create the permission if it doesn't exist
+                                        permission = Permission(
+                                            account_id=account_id,
+                                            name=perm_key.replace(".", " ").title(),
+                                            key=perm_key,
+                                            description=f"Permission for {perm_key}",
+                                            resource=perm_key.split(".")[0] if "." in perm_key else "general",
+                                            action=perm_key.split(".")[-1] if "." in perm_key else perm_key,
+                                            is_system=True,
+                                            created_by=created_by
+                                        )
+                                        await permission_repo.create_entity(permission)
+                                        logger.debug(f"[WORKSPACE ROLES] Created permission: {perm_key}")
+
+                                    # Check if assignment already exists
+                                    from sqlalchemy import select, text
+                                    stmt = text(
+                                        "SELECT 1 FROM role_permissions WHERE role_id = :role_id AND permission_id = :perm_id"
+                                    )
+                                    result = await self.session.execute(
+                                        stmt, {"role_id": str(role.id), "perm_id": str(permission.id)}
+                                    )
+                                    if not result.scalar():
+                                        # Attach permission to role
+                                        role_permission = RolePermission(
+                                            role_id=role.id,
+                                            permission_id=permission.id
+                                        )
+                                        self.session.add(role_permission)
+                                        logger.debug(f"[WORKSPACE ROLES] Assigned {perm_key} to {role_def['name']}")
+                                except Exception as perm_error:
+                                    logger.warning(f"[WORKSPACE ROLES] Could not attach permission {perm_key}: {perm_error}")
+
+                            # Flush to ensure all permissions are attached
+                            await self.session.flush()
+                            logger.info(f"[WORKSPACE ROLES] Attached {len(role_def['permissions'])} permissions to {role_def['name']}")
                     else:
                         logger.info(f"[WORKSPACE ROLES] Role already exists: {role_def['name']} for workspace {workspace_id}")
 

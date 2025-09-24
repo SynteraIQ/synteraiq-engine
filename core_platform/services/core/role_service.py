@@ -1361,7 +1361,8 @@ class RoleService(BaseService):
         role_name: str,
         permissions: List[Any],  # Can be PermissionDefinition objects or permission keys
         description: Optional[str] = None,
-        created_by: Optional[UUID] = None
+        created_by: Optional[UUID] = None,
+        is_system: bool = True
     ) -> Role:
         """
         Create or update a role with specific permissions populated from the registry.
@@ -1406,7 +1407,7 @@ class RoleService(BaseService):
                         account_id=account_id,
                         workspace_id=None,  # Account-level role
                         description=description or f"{role_name} role for the account",
-                        is_system=False,
+                        is_system=is_system,
                         created_by=created_by,
                         updated_by=created_by
                     )
@@ -1512,24 +1513,25 @@ class RoleService(BaseService):
             # Use the new generic method to create/update Admin role with all permissions
             return await self.create_or_update_role_with_populated_permissions(
                 account_id=account_id,
-                role_name="Admin",
+                role_name="Account Admin",
                 permissions=all_registry_permissions,
                 description="Full administrative access to the account",
-                created_by=created_by
+                created_by=created_by,
+                is_system=False  # Custom role
             )
 
         except Exception as e:
             logger.error(f"Error creating/updating Admin role: {e}", exc_info=True)
             raise
 
-    async def create_or_update_account_member_role(
+    async def create_or_update_account_viewer_role(
         self,
         account_id: UUID,
         created_by: Optional[UUID] = None
     ) -> Role:
         """
-        Create or update the Member role for an account with limited permissions.
-        Member role gets basic read and limited write permissions.
+        Create or update the Account Viewer role for an account with limited permissions.
+        Viewer role gets primarily read access to resources.
 
         Args:
             account_id: The account ID to create/update Member role for
@@ -1538,11 +1540,11 @@ class RoleService(BaseService):
         Returns:
             The Member role with limited permissions assigned
         """
-        logger.info(f"Creating/updating Member role for account {account_id}")
+        logger.info(f"Creating/updating Account Viewer role for account {account_id}")
 
         try:
-            # Define specific permissions for Member role
-            # Members get read access to most resources and limited write access
+            # Define specific permissions for Account Viewer role
+            # Viewers get primarily read access to resources
             member_permission_keys = [
                 # Account - read only
                 "account.read",
@@ -1614,10 +1616,11 @@ class RoleService(BaseService):
             # Use the new generic method to create/update Member role with limited permissions
             return await self.create_or_update_role_with_populated_permissions(
                 account_id=account_id,
-                role_name="Member",
+                role_name="Account Viewer",
                 permissions=member_permissions,
-                description="Standard member access to the account",
-                created_by=created_by
+                description="Read-only access to account resources",
+                created_by=created_by,
+                is_system=False  # Custom role
             )
 
         except Exception as e:

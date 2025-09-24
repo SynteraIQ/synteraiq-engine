@@ -541,15 +541,15 @@ class AccountService(BaseService):
                 await self.session.rollback()
                 raise
 
-            # Create or update Member role with limited permissions
+            # Create or update Account Viewer role with limited permissions
             try:
-                member_role = await role_service.create_or_update_account_member_role(
+                viewer_role = await role_service.create_or_update_account_viewer_role(
                     account_id=account_id,
                     created_by=user_id
                 )
-                logger.info(f"Member role setup complete: {member_role.id}")
+                logger.info(f"Account Viewer role setup complete: {viewer_role.id}")
             except Exception as role_error:
-                logger.error(f"Failed to create member role: {role_error}", exc_info=True)
+                logger.error(f"Failed to create Account Viewer role: {role_error}", exc_info=True)
                 # Rollback and re-raise
                 await self.session.rollback()
                 raise
