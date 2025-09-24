@@ -190,7 +190,7 @@ async def delete_department(
     )
 
 
-@router.get("/", summary="List departments")
+@router.get("", summary="List departments")
 async def list_departments(
     filters: DepartmentFilters = Depends(),
     _: bool = Depends(PermissionChecker("department.read")),

@@ -125,7 +125,7 @@ async def update_current_user_profile(
 # ============================================================================
 # List Users
 # ============================================================================
-@router.get("/")
+@router.get("")
 async def list_users(
     search: Optional[str] = Query(None, description="Search by name or email"),
     role: Optional[str] = Query(None, description="Filter by role"),
@@ -232,7 +232,7 @@ async def get_user(
 # ============================================================================
 # Create User
 # ============================================================================
-@router.post("/")
+@router.post("")
 async def create_user(
     request_data: UserCreateRequest,
     _: bool = Depends(PermissionChecker("user.create")),

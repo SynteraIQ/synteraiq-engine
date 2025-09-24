@@ -283,7 +283,7 @@ async def get_permission_catalog(
             detail="Failed to retrieve permission catalog"
         )
 
-@router.get("/")
+@router.get("")
 async def list_permissions(
     category: Optional[str] = Query(None, description="Filter by category"),
     is_system: Optional[bool] = Query(None, description="Filter system permissions"),
@@ -540,7 +540,7 @@ async def get_permission(
         )
 
 
-@router.post("/")
+@router.post("")
 async def create_permission(
     request_body: CreatePermissionRequest,
     session: AsyncSession = Depends(get_async_session),
