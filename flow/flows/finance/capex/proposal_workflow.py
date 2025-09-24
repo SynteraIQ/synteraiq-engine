@@ -109,7 +109,7 @@ def get_capex_proposal_workflow() -> WorkflowDefinition:
                         type="approval",
                         agent_type="approval",
                         inputs={
-                            "approval_level": "department_head",
+                            "approval_level": "level_1",  # Department level
                             "auto_approve_threshold": 50000,
                             "timeout_hours": 48
                         },
@@ -178,7 +178,7 @@ def get_capex_proposal_workflow() -> WorkflowDefinition:
                         type="approval",
                         agent_type="approval",
                         inputs={
-                            "approval_level": "finance",
+                            "approval_level": "level_2",  # Division level
                             "auto_approve_threshold": 25000
                         },
                         rules=[
@@ -211,7 +211,7 @@ def get_capex_proposal_workflow() -> WorkflowDefinition:
                         type="approval",
                         agent_type="approval",
                         inputs={
-                            "approval_level": "cfo",
+                            "approval_level": "level_6",  # Deputy CEO level (CFO)
                             "auto_approve": False
                         },
                         rules=[
@@ -247,7 +247,7 @@ def get_capex_proposal_workflow() -> WorkflowDefinition:
                         type="approval",
                         agent_type="approval",
                         inputs={
-                            "approval_level": "ceo",
+                            "approval_level": "level_7",  # CEO level
                             "auto_approve": False
                         },
                         rules=[

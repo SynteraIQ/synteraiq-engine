@@ -129,7 +129,7 @@ def ensure_json_serializable(obj):
 # ============================================================================
 # List Proposals
 # ============================================================================
-@router.get("/")
+@router.get("")
 async def list_proposals(
     pagination: PaginationParams = Depends(),
     search: SearchParams = Depends(),
@@ -440,7 +440,7 @@ async def get_proposal(
 # ============================================================================
 # Create Proposal (Multipart Form Data)
 # ============================================================================
-@router.post("/")
+@router.post("")
 async def create_proposal(
     # Frontend sends data as JSON string in 'data' field
     data: Optional[str] = Form(default=None),

@@ -122,7 +122,7 @@ async def create_workflow_definition(
 # ============================================================================
 # List Workflow Definitions
 # ============================================================================
-@router.get("/")
+@router.get("")
 async def list_workflow_definitions(
     status: Optional[str] = Query(None, description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category"),

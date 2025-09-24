@@ -48,24 +48,58 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace ID (optional)"),
     include_system: bool = Query(True, description="Include system roles"),
+    include_parent_roles: bool = Query(True, description="Include account-level roles when filtering by workspace"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
-    """List all roles available to the current account with pagination.
+    """List roles based on user's permissions.
+
+    - Account Admins: See all roles across all workspaces
+    - Workspace Admins: See roles for their workspace(s)
+    - Others: See roles they have access to
 
     Requires: role.read permission"""
     handler = ServiceHandler(session, current_user)
 
     try:
-        service = RoleService()
+        service = RoleService(session)
 
-        # Get all roles with user counts (we'll handle pagination manually for now)
+        # Check if user has account-level admin role
+        from core_platform.services.core.user_role_service import UserRoleService
+        user_role_service = UserRoleService(session)
+        user_roles_result = await user_role_service.get_user_roles(
+            user_id=current_user.id,
+            account_id=current_user.account_id
+        )
+
+        # Check if user has account_admin role or similar high-level role
+        is_account_admin = False
+        if user_roles_result.success and user_roles_result.data:
+            roles = user_roles_result.data.get('roles', [])
+            is_account_admin = any(
+                role.get('role_slug') in ['account_admin', 'super_admin', 'owner']
+                for role in roles
+            )
+
+        # Determine filtering based on user's role
+        filter_workspace_id = None
+        if not is_account_admin:
+            # Non-account admins see only their workspace roles
+            filter_workspace_id = workspace_id or current_user.workspace_id
+        elif workspace_id:
+            # Account admin can optionally filter by workspace
+            filter_workspace_id = workspace_id
+
+        # Get all roles with user counts
         roles = await service.list_roles(
             account_id=current_user.account_id,
+            workspace_id=filter_workspace_id,
+            include_parent_roles=include_parent_roles if filter_workspace_id else True,
             include_system=include_system,
             include_user_counts=True  # Include user count for each role
         )
@@ -109,6 +143,7 @@ async def list_roles(
 async def get_role(
     request: Request,
     role_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
@@ -116,7 +151,7 @@ async def get_role(
 
     Requires: role.read permission"""
     try:
-        service = RoleService()
+        service = RoleService(session)
         role = await service.get_role(role_id)
         
         if not role:
@@ -152,6 +187,7 @@ async def get_role(
 async def create_role(
     request: Request,
     request_body: CreateRoleRequest,
+    session: AsyncSession = Depends(get_async_session),
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
@@ -179,7 +215,7 @@ async def create_role(
                 detail=f"Validation error: {error_msg}"
             )
         
-        service = RoleService()
+        service = RoleService(session)
         
         role = await service.create_role(
             name=validated_data["name"],
@@ -422,6 +458,7 @@ async def delete_role(
 async def assign_role_to_user(
     request: Request,
     request_body: AssignRoleRequest,
+    session: AsyncSession = Depends(get_async_session),
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
@@ -440,7 +477,7 @@ async def assign_role_to_user(
                 detail=f"Validation error: {error_msg}"
             )
         
-        service = RoleService()
+        service = RoleService(session)
         
         # Get role name for response
         role = await service.get_role(UUID(validated_data["role_id"]))
@@ -534,6 +571,7 @@ async def remove_role_from_user(
     request: Request,
     user_id: UUID,
     role_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
     request_id: str = Depends(get_request_id),
     client_ip: str = Depends(get_client_ip),
     user_agent: str = Depends(get_user_agent),
@@ -541,7 +579,7 @@ async def remove_role_from_user(
 ) -> Dict[str, Any]:
     """Remove a role from a user."""
     try:
-        service = RoleService()
+        service = RoleService(session)
         
         # Get role info before removal for audit
         role = await service.get_role(role_id)
@@ -591,11 +629,12 @@ async def remove_role_from_user(
 async def get_user_roles(
     request: Request,
     user_id: UUID,
+    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Get all roles assigned to a user."""
     try:
-        service = RoleService()
+        service = RoleService(session)
         roles = await service.get_user_roles(user_id)
         
         # Add cache headers for user roles
@@ -622,6 +661,7 @@ async def get_user_roles(
 async def check_permission(
     request: Request,
     request_body: PermissionCheckRequest,
+    session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
     """
@@ -645,7 +685,7 @@ async def check_permission(
         user_id = UUID(validated_data["user_id"]) if validated_data.get("user_id") else current_user.id
         
         # Initialize Role service
-        service = RoleService()
+        service = RoleService(session)
         
         # Check permission
         has_permission, role_names, message = await service.check_user_permission(
