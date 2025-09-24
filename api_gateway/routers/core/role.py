@@ -48,7 +48,7 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
-    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace ID"),
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace ID (optional)"),
     include_system: bool = Query(True, description="Include system roles"),
     include_parent_roles: bool = Query(True, description="Include account-level roles when filtering by workspace"),
     page: int = Query(1, ge=1, description="Page number"),
@@ -57,19 +57,37 @@ async def list_roles(
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
-    """List all roles available to the current account or workspace with pagination.
+    """List roles based on user's permissions.
+
+    - Account Admins: See all roles across all workspaces
+    - Workspace Admins: See roles for their workspace(s)
+    - Others: See roles they have access to
 
     Requires: role.read permission"""
     handler = ServiceHandler(session, current_user)
 
     try:
-        service = RoleService()
+        service = RoleService(session)
 
-        # Get all roles with user counts (we'll handle pagination manually for now)
+        # Check if user is Account Admin
+        from core_platform.services.core.rbac_service import RbacService
+        rbac_service = RbacService(session, current_user.id)
+        is_account_admin = await rbac_service.check_permission("account.admin")
+
+        # Determine filtering based on user's role
+        filter_workspace_id = None
+        if not is_account_admin:
+            # If workspace_id provided, use it; otherwise use current user's workspace
+            filter_workspace_id = workspace_id or current_user.workspace_id
+        elif workspace_id:
+            # Account admin can optionally filter by workspace
+            filter_workspace_id = workspace_id
+
+        # Get all roles with user counts
         roles = await service.list_roles(
             account_id=current_user.account_id,
-            workspace_id=workspace_id,
-            include_parent_roles=include_parent_roles,
+            workspace_id=filter_workspace_id,
+            include_parent_roles=include_parent_roles if filter_workspace_id else True,
             include_system=include_system,
             include_user_counts=True  # Include user count for each role
         )
