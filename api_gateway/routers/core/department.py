@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.core.department import DepartmentMapper
 from core_platform.services.core.department_service import DepartmentService
@@ -48,6 +49,7 @@ def transform_department_entities_to_response(departments: List[Any]) -> List[Di
 @router.post("", summary="Create department")
 async def create_department(
     request_body: DepartmentCreateRequest,
+    _: bool = Depends(PermissionChecker("department.create")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -82,6 +84,7 @@ async def create_department(
 @router.get("/{department_id}", summary="Get department by ID")
 async def get_department(
     department_id: UUID,
+    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -115,6 +118,7 @@ async def get_department(
 async def update_department(
     department_id: UUID,
     request_body: DepartmentUpdateRequest,
+    _: bool = Depends(PermissionChecker("department.update")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -156,6 +160,7 @@ async def update_department(
 @router.delete("/{department_id}", summary="Delete department")
 async def delete_department(
     department_id: UUID,
+    _: bool = Depends(PermissionChecker("department.delete")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -185,9 +190,10 @@ async def delete_department(
     )
 
 
-@router.get("", summary="List departments")
+@router.get("/", summary="List departments")
 async def list_departments(
     filters: DepartmentFilters = Depends(),
+    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -215,16 +221,20 @@ async def list_departments(
             code=service_result.errors[0] if service_result.errors else "LIST_ERROR"
         )
 
-    # Transform list items
-    items = transform_department_entities_to_response(
-        service_result.data.get("items", [])
+    # Transform list items using mapper
+    mapper_result = DepartmentMapper.to_list_response_dict(
+        service_result.data.get("items", []),
+        service_result.data.get("pagination", {}).get("total_count", 0)
     )
 
+    # Merge mapper result with pagination info
+    response_data = {
+        **mapper_result,
+        "pagination": service_result.data.get("pagination", {})
+    }
+
     return handler.success_response(
-        data={
-            "items": items,
-            "pagination": service_result.data.get("pagination", {})
-        },
+        data=response_data,
         message="Departments retrieved successfully"
     )
 
@@ -233,6 +243,7 @@ async def list_departments(
 
 @router.get("/hierarchy", summary="Get department hierarchy")
 async def get_department_hierarchy(
+    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
@@ -265,6 +276,7 @@ async def get_department_hierarchy(
 @router.get("/by-code/{code}", summary="Get department by code")
 async def get_department_by_code(
     code: str,
+    _: bool = Depends(PermissionChecker("department.read")),
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:

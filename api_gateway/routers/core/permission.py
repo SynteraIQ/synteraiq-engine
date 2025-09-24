@@ -201,8 +201,11 @@ async def get_permission_catalog(
 
             # Special handling for CapEx permissions
             if category == 'capex':
+                # First check if it's budget related - should go to budget category
+                if 'budget' in perm_def.key:
+                    category = 'budget'
                 # Check if it's proposal, approval, AOP, or project related
-                if 'aop' in perm_def.key:
+                elif 'aop' in perm_def.key:
                     category = 'capex.aop'
                 elif 'project' in perm_def.key:
                     category = 'capex.project'

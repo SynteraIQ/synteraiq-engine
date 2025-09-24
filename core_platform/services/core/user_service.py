@@ -1599,9 +1599,48 @@ class UserService(BaseService):
                     # Use workspace_id from filter if provided, otherwise use current user's workspace
                     display_workspace_id = workspace_id or current_workspace_id
 
+                    # Get role service to fetch user roles
+                    from .user_role_service import UserRoleService
+                    from .department_service import DepartmentService
+                    user_role_service = UserRoleService(ctx.session)
+                    department_service = DepartmentService(ctx.session)
+
                     user_list = []
                     for user in users:
-                        user_list.append({
+                        # Get user's roles
+                        user_roles_result = await user_role_service.get_user_roles(
+                            user_id=user.id,
+                            account_id=account_id
+                        )
+
+                        roles = []
+                        if user_roles_result.success and user_roles_result.data and isinstance(user_roles_result.data, dict):
+                            # Extract roles array from the data dictionary
+                            roles_list = user_roles_result.data.get("roles", [])
+                            for role_data in roles_list:
+                                # Handle both dict and string formats
+                                if isinstance(role_data, dict):
+                                    roles.append({
+                                        "id": str(role_data.get("role_id", "")),
+                                        "name": role_data.get("role_name", ""),
+                                        "description": role_data.get("role_description", ""),
+                                        "assigned_at": role_data.get("assigned_at")
+                                    })
+                                elif isinstance(role_data, str):
+                                    # If it's just a role name string
+                                    roles.append({
+                                        "id": "",
+                                        "name": role_data,
+                                        "description": "",
+                                        "assigned_at": None
+                                    })
+
+                        # Get user's departments (if any)
+                        departments = []
+                        # Note: Department memberships may need to be fetched separately
+                        # depending on your implementation
+
+                        user_data = {
                             "id": str(user.id),
                             "email": user.email,
                             "first_name": user.first_name,
@@ -1610,12 +1649,17 @@ class UserService(BaseService):
                             "status": user.status,
                             "email_verified": user.email_verified,
                             "avatar_url": user.avatar_url,
-                            "account_id": str(account_id),  # Include the account_id we know
-                            "workspace_id": str(display_workspace_id) if display_workspace_id else None,  # Include workspace_id
+                            "is_active": user.status == "active",
+                            "is_verified": user.email_verified,
+                            "account_id": str(account_id),
+                            "workspace_id": str(display_workspace_id) if display_workspace_id else None,
+                            "roles": roles,
+                            "departments": departments,
                             "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
                             "created_at": user.created_at.isoformat() if user.created_at else None,
                             "updated_at": user.updated_at.isoformat() if user.updated_at else None
-                        })
+                        }
+                        user_list.append(user_data)
                     
                     return ServiceResult.success_result(
                         message=f"Found {len(user_list)} users",

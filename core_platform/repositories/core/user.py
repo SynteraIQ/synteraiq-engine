@@ -15,6 +15,11 @@ from core_platform.constants import USER_STATUS_ACTIVE, UserStatus
 from core_platform.entities.core.rbac import UserRole
 from core_platform.entities.core.account import Account
 from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.core.memberships import (
+    DepartmentMembership,
+    AccountMembership,
+    WorkspaceMembership
+)
 from core_platform.repositories.base_repository import BaseRepository
 
 class UserRepository(BaseRepository[User]):
@@ -37,7 +42,12 @@ class UserRepository(BaseRepository[User]):
             and_(
                 User.id == user_id
             )
-        ).options(selectinload(User.user_roles))
+        ).options(
+            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
+            selectinload(User.account_memberships).selectinload(AccountMembership.account),
+            selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace)
+        )
         
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
@@ -56,7 +66,12 @@ class UserRepository(BaseRepository[User]):
             and_(
                 User.email == email.lower()
             )
-        ).options(selectinload(User.user_roles))
+        ).options(
+            selectinload(User.user_roles).selectinload(UserRole.role),
+            selectinload(User.department_memberships).selectinload(DepartmentMembership.department),
+            selectinload(User.account_memberships).selectinload(AccountMembership.account),
+            selectinload(User.workspace_memberships).selectinload(WorkspaceMembership.workspace)
+        )
         
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()

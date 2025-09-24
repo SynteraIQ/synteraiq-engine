@@ -131,7 +131,9 @@ class DepartmentRepository(BaseRepository[Department]):
         # Get paginated results with relationships
         data_stmt = base_stmt.options(
             selectinload(Department.parent),
-            selectinload(Department.manager)
+            selectinload(Department.manager),
+            selectinload(Department.children),
+            selectinload(Department.memberships)
         ).order_by(
             Department.parent_id.nulls_first(),  # Root departments first
             Department.name

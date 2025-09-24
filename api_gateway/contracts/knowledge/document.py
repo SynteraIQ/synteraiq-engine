@@ -136,3 +136,129 @@ class DocumentDeleteAllResponse(BaseModel):
     chunks_deleted: int = Field(..., description="Number of chunks deleted from vector database")
     vector_deleted: bool = Field(..., description="Whether vectors were successfully deleted")
     message: str = Field(..., description="Deletion status message")
+
+
+class GetFAQsResponse(BaseModel):
+    """Response for getting FAQs of a document."""
+    doc_id: UUID = Field(..., description="Document ID")
+    faqs: List[str] = Field(default_factory=list, description="List of FAQs for this document")
+    message: str = Field(..., description="Response message")
+
+
+class UpdateFAQsRequest(BaseModel):
+    """Request to update FAQs for a document."""
+    faqs: List[str] = Field(..., description="Updated list of FAQs")
+
+
+class UpdateFAQsResponse(BaseModel):
+    """Response for FAQ update."""
+    doc_id: UUID = Field(..., description="Document ID")
+    faqs: List[str] = Field(..., description="Updated FAQs")
+    message: str = Field(..., description="Update status message")
+
+
+class DeleteFAQRequest(BaseModel):
+    """Request to delete a specific FAQ."""
+    faq_index: int = Field(..., ge=0, description="Index of the FAQ to delete")
+
+
+class DeleteFAQResponse(BaseModel):
+    """Response for FAQ deletion."""
+    doc_id: UUID = Field(..., description="Document ID")
+    remaining_faqs: List[str] = Field(..., description="Remaining FAQs after deletion")
+    message: str = Field(..., description="Deletion status message")
+
+
+class GenerateFAQsRequest(BaseModel):
+    """Request to generate FAQs for a document."""
+    num_faqs: Optional[int] = Field(default=5, ge=1, le=20, description="Number of FAQs to generate (1-20)")
+
+
+class GenerateFAQsResponse(BaseModel):
+    """Response for FAQ generation."""
+    doc_id: UUID = Field(..., description="Document ID")
+    faqs: List[str] = Field(..., description="Generated FAQs")
+    generation_time_ms: float = Field(..., description="Time taken to generate FAQs in milliseconds")
+    message: str = Field(..., description="Generation status message")
+
+
+# Tags CRUD Contracts
+class GetTagsResponse(BaseModel):
+    """Response for getting document tags."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tags: List[str] = Field(..., description="List of tags")
+    message: str = Field(..., description="Status message")
+
+
+class AddTagRequest(BaseModel):
+    """Request to add a tag to a document."""
+    tag: str = Field(..., min_length=1, max_length=100, description="Tag to add (duplicates are automatically prevented)")
+
+
+class AddTagResponse(BaseModel):
+    """Response for adding a tag."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tag: str = Field(..., description="Added tag")
+    tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")
+
+
+class RemoveTagResponse(BaseModel):
+    """Response for removing a tag."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tag: str = Field(..., description="Removed tag")
+    remaining_tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")
+
+
+class UpdateTagsRequest(BaseModel):
+    """Request to update all tags for a document."""
+    tags: List[str] = Field(..., description="New list of tags (duplicates are automatically removed)")
+
+
+class UpdateTagsResponse(BaseModel):
+    """Response for updating all tags."""
+    doc_id: UUID = Field(..., description="Document ID")
+    tags: List[str] = Field(..., description="Updated list of tags")
+    message: str = Field(..., description="Status message")
+
+
+# Topics CRUD Contracts
+class GetTopicsResponse(BaseModel):
+    """Response for getting document topics."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topics: List[str] = Field(..., description="List of topics")
+    message: str = Field(..., description="Status message")
+
+
+class AddTopicRequest(BaseModel):
+    """Request to add a topic to a document."""
+    topic: str = Field(..., min_length=1, max_length=100, description="Topic to add (duplicates are automatically prevented)")
+
+
+class AddTopicResponse(BaseModel):
+    """Response for adding a topic."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topic: str = Field(..., description="Added topic")
+    topics: List[str] = Field(..., description="Updated list of topics")
+    message: str = Field(..., description="Status message")
+
+
+class RemoveTopicResponse(BaseModel):
+    """Response for removing a topic."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topic: str = Field(..., description="Removed topic")
+    remaining_topics: List[str] = Field(..., description="Updated list of topics")
+    message: str = Field(..., description="Status message")
+
+
+class UpdateTopicsRequest(BaseModel):
+    """Request to update all topics for a document."""
+    topics: List[str] = Field(..., description="New list of topics (duplicates are automatically removed)")
+
+
+class UpdateTopicsResponse(BaseModel):
+    """Response for updating all topics."""
+    doc_id: UUID = Field(..., description="Document ID")
+    topics: List[str] = Field(..., description="Updated list of topics")
+    message: str = Field(..., description="Status message")

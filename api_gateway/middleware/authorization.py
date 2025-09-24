@@ -76,15 +76,14 @@ class PermissionChecker:
             HTTPException: If not authorized
         """
         permission_service = PermissionService(session)
-        
+
         # Check permissions in batch
-        # Note: workspace_id is None since middleware doesn't have workspace context
-        # Workspace-specific permissions should be checked in the endpoint handlers
+        # Use the current user's workspace context for workspace-aware permissions
         permissions_result = await permission_service.check_permissions_batch(
             user_id=current_user.id,
             permission_keys=self.permission_keys,
             account_id=current_user.account_id,
-            workspace_id=None
+            workspace_id=current_user.workspace_id  # Pass user's current workspace
         )
         
         if not permissions_result.success:
@@ -265,11 +264,12 @@ class ResourceOwnerChecker:
         # Check override permission first
         if self.override_permission:
             permission_service = PermissionService(session)
-            
+
             override_result = await permission_service.check_permission(
                 user_id=current_user.id,
                 permission_key=self.override_permission,
-                account_id=current_user.account_id
+                account_id=current_user.account_id,
+                workspace_id=current_user.workspace_id  # Include workspace context
             )
             
             if override_result.success and override_result.data:

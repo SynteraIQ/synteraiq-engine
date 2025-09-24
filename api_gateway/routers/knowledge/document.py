@@ -27,7 +27,14 @@ from api_gateway.contracts.knowledge.document import (
     DocumentIngestRequest, DocumentIngestResponse,
     DocumentResponse, DocumentListResponse,
     DocumentProcessRequest, DocumentProcessResponse,
-    DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse
+    DocumentStatusResponse, DocumentDeleteResponse, DocumentDeleteAllResponse,
+    GetFAQsResponse, UpdateFAQsRequest, UpdateFAQsResponse,
+    DeleteFAQRequest, DeleteFAQResponse,
+    GenerateFAQsRequest, GenerateFAQsResponse,
+    GetTagsResponse, AddTagRequest, AddTagResponse,
+    RemoveTagResponse, UpdateTagsRequest, UpdateTagsResponse,
+    GetTopicsResponse, AddTopicRequest, AddTopicResponse,
+    RemoveTopicResponse, UpdateTopicsRequest, UpdateTopicsResponse
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -40,7 +47,7 @@ router = APIRouter(prefix="/documents", tags=["KnowledgeIQ Documents"])
 
 
 @router.post("/upload-init", response_model=Dict[str, Any])
-@limiter.limit("5 per minute")  # Limit upload requests
+@limiter.limit("20 per minute")  # Limit upload requests
 async def upload_document(
     request: Request,
     # Frontend sends data as JSON string in 'data' field
@@ -192,7 +199,7 @@ async def upload_document(
 
 
 @router.get("/{doc_id}/status", response_model=Dict[str, Any])
-@limiter.limit("30 per minute")  # Allow frequent polling
+@limiter.limit("60 per minute")  # Allow frequent polling
 async def get_document_status(
     request: Request,
     doc_id: UUID,
@@ -312,7 +319,7 @@ async def get_document_status(
 
 
 @router.post("/{doc_id}/ingest", response_model=DocumentIngestResponse)
-@limiter.limit("5 per minute")  # Limit ingest requests
+@limiter.limit("20 per minute")  # Limit upload requests
 async def start_document_ingestion(
     request: Request,
     doc_id: UUID,
@@ -545,7 +552,7 @@ async def get_document(
         )
 
 
-@router.get("/", response_model=DocumentListResponse)
+@router.get("", response_model=DocumentListResponse)
 async def list_documents(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size"),
@@ -1109,7 +1116,7 @@ async def delete_document(
         )
 
 
-@router.delete("/", response_model=DocumentDeleteAllResponse)
+@router.delete("", response_model=DocumentDeleteAllResponse)
 @limiter.limit("2 per minute")  # Very restrictive for bulk delete
 async def delete_all_documents(
     request: Request,
@@ -1154,4 +1161,655 @@ async def delete_all_documents(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to delete all documents: {str(e)}"
+        )
+
+
+@router.get("/{doc_id}/faqs", response_model=GetFAQsResponse)
+@limiter.limit("30 per minute")
+async def get_document_faqs(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GetFAQsResponse:
+    """
+    Get FAQs for a specific document.
+    
+    Args:
+        doc_id: Document ID
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        GetFAQsResponse with document FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_faqs_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Get document FAQs
+        result = await knowledge_iq.get_document_faqs(doc_id)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        # Return FAQs response
+        return GetFAQsResponse(
+            doc_id=result.data["doc_id"],
+            faqs=result.data["faqs"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get document FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get document FAQs: {str(e)}"
+        )
+
+
+@router.put("/{doc_id}/faqs", response_model=UpdateFAQsResponse)
+@limiter.limit("10 per minute")
+async def update_document_faqs(
+    request: Request,
+    doc_id: UUID,
+    update_request: UpdateFAQsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> UpdateFAQsResponse:
+    """
+    Update FAQs for a specific document.
+    
+    Args:
+        doc_id: Document ID
+        update_request: Request containing updated FAQs
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        UpdateFAQsResponse with updated FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_faqs_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Update document FAQs
+        result = await knowledge_iq.update_document_faqs(doc_id, update_request.faqs)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        # Return updated FAQs response
+        return UpdateFAQsResponse(
+            doc_id=result.data["doc_id"],
+            faqs=result.data["faqs"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document FAQs: {str(e)}"
+        )
+
+
+@router.delete("/{doc_id}/faqs/{faq_index}", response_model=DeleteFAQResponse)
+@limiter.limit("20 per minute")
+async def delete_document_faq(
+    request: Request,
+    doc_id: UUID,
+    faq_index: int,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> DeleteFAQResponse:
+    """
+    Delete a specific FAQ from a document by index.
+    
+    Args:
+        doc_id: Document ID
+        faq_index: Index of the FAQ to delete
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        DeleteFAQResponse with remaining FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"delete_faq_{doc_id}_{faq_index}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Delete the specific FAQ
+        result = await knowledge_iq.delete_document_faq(doc_id, faq_index)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        # Return deletion response
+        return DeleteFAQResponse(
+            doc_id=result.data["doc_id"],
+            remaining_faqs=result.data["remaining_faqs"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to delete document FAQ: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete document FAQ: {str(e)}"
+        )
+
+
+@router.post("/{doc_id}/faqs/generate", response_model=GenerateFAQsResponse)
+@limiter.limit("5 per minute")
+async def generate_document_faqs(
+    request: Request,
+    doc_id: UUID,
+    generate_request: GenerateFAQsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GenerateFAQsResponse:
+    """
+    Generate FAQs for a specific document using LLM.
+    
+    Args:
+        doc_id: Document ID
+        generate_request: Request containing number of FAQs to generate
+        current_user: Current authenticated user
+        current_workspace: Current workspace
+        session: Database session
+        
+    Returns:
+        GenerateFAQsResponse with generated FAQs
+    """
+    try:
+        # Initialize KnowledgeIQ service
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"generate_faqs_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        # Generate FAQs for the document
+        result = await knowledge_iq.generate_document_faqs(doc_id, generate_request.num_faqs)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        # Return generated FAQs response
+        return GenerateFAQsResponse(
+            doc_id=result.data["doc_id"],
+            faqs=result.data["faqs"],
+            generation_time_ms=result.data["generation_time_ms"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to generate document FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate document FAQs: {str(e)}"
+        )
+
+
+# Tags CRUD Endpoints
+@router.get("/{doc_id}/tags", response_model=GetTagsResponse)
+@limiter.limit("30 per minute")
+async def get_document_tags(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GetTagsResponse:
+    """Get all tags for a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_tags_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.get_document_tags(doc_id)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return GetTagsResponse(
+            doc_id=result.data["doc_id"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get document tags: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get document tags: {str(e)}"
+        )
+
+
+@router.post("/{doc_id}/tags", response_model=AddTagResponse)
+@limiter.limit("20 per minute")
+async def add_document_tag(
+    request: Request,
+    doc_id: UUID,
+    add_request: AddTagRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> AddTagResponse:
+    """Add a tag to a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"add_tag_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.add_document_tag(doc_id, add_request.tag)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return AddTagResponse(
+            doc_id=result.data["doc_id"],
+            tag=result.data["tag"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to add document tag: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to add document tag: {str(e)}"
+        )
+
+
+@router.delete("/{doc_id}/tags/{tag_index}", response_model=RemoveTagResponse)
+@limiter.limit("20 per minute")
+async def remove_document_tag(
+    request: Request,
+    doc_id: UUID,
+    tag_index: int,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> RemoveTagResponse:
+    """Remove a tag from a document by index."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"remove_tag_{doc_id}_{tag_index}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.remove_document_tag(doc_id, tag_index)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        return RemoveTagResponse(
+            doc_id=result.data["doc_id"],
+            tag=result.data["tag"],
+            remaining_tags=result.data["remaining_tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to remove document tag: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to remove document tag: {str(e)}"
+        )
+
+
+@router.put("/{doc_id}/tags", response_model=UpdateTagsResponse)
+@limiter.limit("10 per minute")
+async def update_document_tags(
+    request: Request,
+    doc_id: UUID,
+    update_request: UpdateTagsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> UpdateTagsResponse:
+    """Update all tags for a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_tags_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.update_document_tags(doc_id, update_request.tags)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return UpdateTagsResponse(
+            doc_id=result.data["doc_id"],
+            tags=result.data["tags"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document tags: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document tags: {str(e)}"
+        )
+
+
+# Topics CRUD Endpoints
+@router.get("/{doc_id}/topics", response_model=GetTopicsResponse)
+@limiter.limit("30 per minute")
+async def get_document_topics(
+    request: Request,
+    doc_id: UUID,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GetTopicsResponse:
+    """Get all topics for a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_topics_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.get_document_topics(doc_id)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return GetTopicsResponse(
+            doc_id=result.data["doc_id"],
+            topics=result.data["topics"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get document topics: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get document topics: {str(e)}"
+        )
+
+
+@router.post("/{doc_id}/topics", response_model=AddTopicResponse)
+@limiter.limit("20 per minute")
+async def add_document_topic(
+    request: Request,
+    doc_id: UUID,
+    add_request: AddTopicRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> AddTopicResponse:
+    """Add a topic to a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"add_topic_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.add_document_topic(doc_id, add_request.topic)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return AddTopicResponse(
+            doc_id=result.data["doc_id"],
+            topic=result.data["topic"],
+            topics=result.data["topics"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to add document topic: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to add document topic: {str(e)}"
+        )
+
+
+@router.delete("/{doc_id}/topics/{topic_index}", response_model=RemoveTopicResponse)
+@limiter.limit("20 per minute")
+async def remove_document_topic(
+    request: Request,
+    doc_id: UUID,
+    topic_index: int,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> RemoveTopicResponse:
+    """Remove a topic from a document by index."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"remove_topic_{doc_id}_{topic_index}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.remove_document_topic(doc_id, topic_index)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=result.message
+                )
+        
+        return RemoveTopicResponse(
+            doc_id=result.data["doc_id"],
+            topic=result.data["topic"],
+            remaining_topics=result.data["remaining_topics"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to remove document topic: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to remove document topic: {str(e)}"
+        )
+
+
+@router.put("/{doc_id}/topics", response_model=UpdateTopicsResponse)
+@limiter.limit("10 per minute")
+async def update_document_topics(
+    request: Request,
+    doc_id: UUID,
+    update_request: UpdateTopicsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> UpdateTopicsResponse:
+    """Update all topics for a document."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"update_topics_{doc_id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.update_document_topics(doc_id, update_request.topics)
+        
+        if not result.success:
+            if result.status == ServiceResultStatus.NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=result.message
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=result.message
+                )
+        
+        return UpdateTopicsResponse(
+            doc_id=result.data["doc_id"],
+            topics=result.data["topics"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update document topics: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update document topics: {str(e)}"
         )
