@@ -230,7 +230,8 @@ class KnowledgeItem(BaseEntity):
         """Add a tag to this knowledge item."""
         if self.tags is None:
             self.tags = []
-        if tag not in self.tags:
+        # Check for case-insensitive duplicates
+        if not any(existing_tag.lower() == tag.lower() for existing_tag in self.tags):
             self.tags.append(tag)
 
     def remove_tag(self, tag: str) -> None:
@@ -242,7 +243,8 @@ class KnowledgeItem(BaseEntity):
         """Add a topic to this knowledge item."""
         if self.topics is None:
             self.topics = []
-        if topic not in self.topics:
+        # Check for case-insensitive duplicates
+        if not any(existing_topic.lower() == topic.lower() for existing_topic in self.topics):
             self.topics.append(topic)
 
     def remove_topic(self, topic: str) -> None:

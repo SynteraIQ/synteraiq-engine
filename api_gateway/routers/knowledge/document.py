@@ -34,7 +34,10 @@ from api_gateway.contracts.knowledge.document import (
     GetTagsResponse, AddTagRequest, AddTagResponse,
     RemoveTagResponse, UpdateTagsRequest, UpdateTagsResponse,
     GetTopicsResponse, AddTopicRequest, AddTopicResponse,
-    RemoveTopicResponse, UpdateTopicsRequest, UpdateTopicsResponse
+    RemoveTopicResponse, UpdateTopicsRequest, UpdateTopicsResponse,
+    GlobalTagsRequest, GlobalTagsResponse,
+    GlobalTopicsRequest, GlobalTopicsResponse,
+    GlobalFAQsRequest, GlobalFAQsResponse
 )
 from api_gateway.middleware.rate_limit import limiter
 from core_platform.entities.core.user import User
@@ -1812,4 +1815,141 @@ async def update_document_topics(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to update document topics: {str(e)}"
+        )
+
+
+# Global Tags/Topics/FAQs Endpoints
+@router.post("/tags/all", response_model=GlobalTagsResponse)
+@limiter.limit("30 per minute")
+async def get_all_tags(
+    request: Request,
+    filter_request: GlobalTagsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GlobalTagsResponse:
+    """Get all unique tags across user's documents with optional filtering."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_all_tags_{current_workspace.id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.get_all_tags(
+            filter_topics=filter_request.filter_topics
+        )
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=result.message
+            )
+        
+        return GlobalTagsResponse(
+            tags=result.data["tags"],
+            total_documents=result.data["total_documents"],
+            filtered_documents=result.data["filtered_documents"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get all tags: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get all tags: {str(e)}"
+        )
+
+
+@router.post("/topics/all", response_model=GlobalTopicsResponse)
+@limiter.limit("30 per minute")
+async def get_all_topics(
+    request: Request,
+    filter_request: GlobalTopicsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GlobalTopicsResponse:
+    """Get all unique topics across user's documents with optional filtering."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_all_topics_{current_workspace.id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.get_all_topics(
+            filter_tags=filter_request.filter_tags
+        )
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=result.message
+            )
+        
+        return GlobalTopicsResponse(
+            topics=result.data["topics"],
+            total_documents=result.data["total_documents"],
+            filtered_documents=result.data["filtered_documents"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get all topics: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get all topics: {str(e)}"
+        )
+
+
+@router.post("/faqs/all", response_model=GlobalFAQsResponse)
+@limiter.limit("30 per minute")
+async def get_all_faqs(
+    request: Request,
+    filter_request: GlobalFAQsRequest,
+    current_user: User = Depends(get_current_user),
+    current_workspace: Workspace = Depends(get_current_workspace),
+    session: AsyncSession = Depends(get_async_session)
+) -> GlobalFAQsResponse:
+    """Get all unique FAQs across user's documents with optional filtering."""
+    try:
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=f"get_all_faqs_{current_workspace.id}",
+            workspace_id=current_workspace.id
+        )
+        
+        result = await knowledge_iq.get_all_faqs(
+            filter_tags=filter_request.filter_tags,
+            filter_topics=filter_request.filter_topics
+        )
+        
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=result.message
+            )
+        
+        return GlobalFAQsResponse(
+            faqs=result.data["faqs"],
+            total_documents=result.data["total_documents"],
+            filtered_documents=result.data["filtered_documents"],
+            message=result.data["message"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get all FAQs: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get all FAQs: {str(e)}"
         )

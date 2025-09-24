@@ -2567,3 +2567,197 @@ Format each FAQ as a complete question. Return only the questions, one per line,
         except Exception as e:
             logger.error(f"Error updating topics: {e}")
             return ServiceResult.error_result("Failed to update topics")
+
+    # Global Tags/Topics/FAQs Methods
+    async def get_all_tags(
+        self, 
+        filter_topics: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get all unique tags across user's documents with optional topic filtering."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_all_tags",
+                self._create_auth_context("tag.read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view tags")
+            
+            # Get all documents for the user with optional filtering
+            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    "No documents found",
+                    data={
+                        "tags": [],
+                        "total_documents": 0,
+                        "filtered_documents": 0,
+                        "message": "No documents found for this workspace"
+                    }
+                )
+            
+            # Apply topic filter (filter tags by topics)
+            filtered_documents = []
+            for doc in documents:
+                # Check topic filter
+                if filter_topics:
+                    doc_topics = [topic.lower() for topic in (doc.topics or [])]
+                    if not any(topic.lower() in doc_topics for topic in filter_topics):
+                        continue
+                
+                filtered_documents.append(doc)
+            
+            # Collect all unique tags
+            all_tags = set()
+            for doc in filtered_documents:
+                if doc.tags:
+                    all_tags.update(doc.tags)
+            
+            unique_tags = sorted(list(all_tags))
+            
+            logger.info(f"Retrieved {len(unique_tags)} unique tags from {len(filtered_documents)} documents")
+            
+            return ServiceResult.success_result(
+                "Tags retrieved successfully",
+                data={
+                    "tags": unique_tags,
+                    "total_documents": len(documents),
+                    "filtered_documents": len(filtered_documents),
+                    "message": f"Found {len(unique_tags)} unique tags from {len(filtered_documents)} documents"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting all tags: {e}")
+            return ServiceResult.error_result("Failed to get all tags")
+
+    async def get_all_topics(
+        self, 
+        filter_tags: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get all unique topics across user's documents with optional tag filtering."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_all_topics",
+                self._create_auth_context("topic.read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view topics")
+            
+            # Get all documents for the user with optional filtering
+            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    "No documents found",
+                    data={
+                        "topics": [],
+                        "total_documents": 0,
+                        "filtered_documents": 0,
+                        "message": "No documents found for this workspace"
+                    }
+                )
+            
+            # Apply tag filter (filter topics by tags)
+            filtered_documents = []
+            for doc in documents:
+                # Check tag filter
+                if filter_tags:
+                    doc_tags = [tag.lower() for tag in (doc.tags or [])]
+                    if not any(tag.lower() in doc_tags for tag in filter_tags):
+                        continue
+                
+                filtered_documents.append(doc)
+            
+            # Collect all unique topics
+            all_topics = set()
+            for doc in filtered_documents:
+                if doc.topics:
+                    all_topics.update(doc.topics)
+            
+            unique_topics = sorted(list(all_topics))
+            
+            logger.info(f"Retrieved {len(unique_topics)} unique topics from {len(filtered_documents)} documents")
+            
+            return ServiceResult.success_result(
+                "Topics retrieved successfully",
+                data={
+                    "topics": unique_topics,
+                    "total_documents": len(documents),
+                    "filtered_documents": len(filtered_documents),
+                    "message": f"Found {len(unique_topics)} unique topics from {len(filtered_documents)} documents"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting all topics: {e}")
+            return ServiceResult.error_result("Failed to get all topics")
+
+    async def get_all_faqs(
+        self, 
+        filter_tags: Optional[List[str]] = None, 
+        filter_topics: Optional[List[str]] = None
+    ) -> ServiceResult[Dict[str, Any]]:
+        """Get all unique FAQs across user's documents with optional filtering."""
+        try:
+            auth_result = await self.pre_call_authorization(
+                "get_all_faqs",
+                self._create_auth_context("faq.read", workspace_id=self.workspace_id)
+            )
+            if not auth_result.success:
+                return ServiceResult.error_result("Insufficient permissions to view FAQs")
+            
+            # Get all documents for the user with optional filtering
+            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            
+            if not documents:
+                return ServiceResult.success_result(
+                    "No documents found",
+                    data={
+                        "faqs": [],
+                        "total_documents": 0,
+                        "filtered_documents": 0,
+                        "message": "No documents found for this workspace"
+                    }
+                )
+            
+            # Apply filters
+            filtered_documents = []
+            for doc in documents:
+                # Check tag filter
+                if filter_tags:
+                    doc_tags = [tag.lower() for tag in (doc.tags or [])]
+                    if not any(tag.lower() in doc_tags for tag in filter_tags):
+                        continue
+                
+                # Check topic filter
+                if filter_topics:
+                    doc_topics = [topic.lower() for topic in (doc.topics or [])]
+                    if not any(topic.lower() in doc_topics for topic in filter_topics):
+                        continue
+                
+                filtered_documents.append(doc)
+            
+            # Collect all unique FAQs
+            all_faqs = set()
+            for doc in filtered_documents:
+                if doc.faqs:
+                    all_faqs.update(doc.faqs)
+            
+            unique_faqs = sorted(list(all_faqs))
+            
+            logger.info(f"Retrieved {len(unique_faqs)} unique FAQs from {len(filtered_documents)} documents")
+            
+            return ServiceResult.success_result(
+                "FAQs retrieved successfully",
+                data={
+                    "faqs": unique_faqs,
+                    "total_documents": len(documents),
+                    "filtered_documents": len(filtered_documents),
+                    "message": f"Found {len(unique_faqs)} unique FAQs from {len(filtered_documents)} documents"
+                }
+            )
+            
+        except Exception as e:
+            logger.error(f"Error getting all FAQs: {e}")
+            return ServiceResult.error_result("Failed to get all FAQs")
