@@ -69,15 +69,21 @@ async def list_roles(
     try:
         service = RoleService(session)
 
-        # Check if user is Account Admin
-        from core_platform.services.core.rbac_service import RbacService
-        rbac_service = RbacService(session, current_user.id)
-        is_account_admin = await rbac_service.check_permission("account.admin")
+        # Check if user has account-level admin role
+        from core_platform.services.core.user_service import UserService
+        user_service = UserService(session)
+        user_roles = await user_service.get_user_roles(current_user.id)
+
+        # Check if user has account_admin role or similar high-level role
+        is_account_admin = any(
+            role.slug in ['account_admin', 'super_admin', 'owner']
+            for role in user_roles
+        )
 
         # Determine filtering based on user's role
         filter_workspace_id = None
         if not is_account_admin:
-            # If workspace_id provided, use it; otherwise use current user's workspace
+            # Non-account admins see only their workspace roles
             filter_workspace_id = workspace_id or current_user.workspace_id
         elif workspace_id:
             # Account admin can optionally filter by workspace
