@@ -227,6 +227,7 @@ API_VERSION = os.getenv("API_VERSION", "1.0.0")
 app = FastAPI(
     title=PROJECT_NAME,
     version=API_VERSION,
+    redirect_slashes=False,  # Disable automatic trailing slash redirects
     description="SynteraIQ Enterprise Platform API",
     lifespan=lifespan  # Add lifespan handler
 )
