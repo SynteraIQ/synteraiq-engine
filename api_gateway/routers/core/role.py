@@ -44,7 +44,7 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 # Endpoints
 # ============================================================================
 
-@router.get("/")
+@router.get("")
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
