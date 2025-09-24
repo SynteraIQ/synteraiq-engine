@@ -411,7 +411,7 @@ class WorkspaceService(BaseService):
                 )
 
             # Ensure workspace belongs to the account (security check)
-            if workspace.account_id != account_id:
+            if str(workspace.account_id) != str(account_id):
                 logger.warning(f"Workspace {workspace_id} does not belong to account {account_id}")
                 return ServiceResult(
                     success=False,
