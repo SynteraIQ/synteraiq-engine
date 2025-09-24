@@ -48,14 +48,16 @@ router = APIRouter(prefix="/roles", tags=["Roles"])
 @limiter.limit("60 per minute")  # Read operations
 async def list_roles(
     request: Request,
+    workspace_id: Optional[UUID] = Query(None, description="Filter by workspace ID"),
     include_system: bool = Query(True, description="Include system roles"),
+    include_parent_roles: bool = Query(True, description="Include account-level roles when filtering by workspace"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
     _: bool = Depends(PermissionChecker("role.read"))
 ) -> Dict[str, Any]:
-    """List all roles available to the current account with pagination.
+    """List all roles available to the current account or workspace with pagination.
 
     Requires: role.read permission"""
     handler = ServiceHandler(session, current_user)
@@ -66,6 +68,8 @@ async def list_roles(
         # Get all roles with user counts (we'll handle pagination manually for now)
         roles = await service.list_roles(
             account_id=current_user.account_id,
+            workspace_id=workspace_id,
+            include_parent_roles=include_parent_roles,
             include_system=include_system,
             include_user_counts=True  # Include user count for each role
         )
