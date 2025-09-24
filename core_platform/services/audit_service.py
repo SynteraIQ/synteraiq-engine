@@ -149,8 +149,17 @@ class AuditService(BaseService):
                     await audit_session.commit()
                 except Exception as e:
                     await audit_session.rollback()
-                    logger.error(f"Failed to commit audit log: {e}")
-                    raise
+                    logger.error(
+                        f"Failed to commit audit log for {entity_type} {entity_id}: {e}",
+                        extra={
+                            "entity_type": entity_type,
+                            "entity_id": str(entity_id),
+                            "action": action,
+                            "error": str(e)
+                        }
+                    )
+                    # Don't raise - audit logs should never block main operations
+                    return
             
             logger.debug(
                 f"Audit logged for {entity_type} {entity_id}: {action}",
