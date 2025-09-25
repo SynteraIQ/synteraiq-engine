@@ -1617,7 +1617,8 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         page: int = 1,
         limit: int = 20,
         status_filter: Optional[str] = None,
-        tags_filter: Optional[List[str]] = None
+        tags_filter: Optional[List[str]] = None,
+        topics_filter: Optional[List[str]] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List documents with filtering and pagination.
@@ -1627,60 +1628,36 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             limit: Results per page
             status_filter: Filter by status
             tags_filter: Filter by tags
+            topics_filter: Filter by topics
             
         Returns:
             ServiceResult with document list
         """
         try:
-            # Skip permission check since ENFORCE_AUTHORIZATION is False
-            # auth_result = await self.pre_call_authorization(
-            #     "list_documents",
-            #     self._create_auth_context("read", workspace_id=self.workspace_id)
-            # )
-            # if not auth_result.success:
-            #     return ServiceResult.error_result("Insufficient permissions to list documents")
-            
             # Use repository to list documents with filters
             from core_platform.entities.enums import KnowledgeItemStatus
             
-            # Build filters
-            filters = {"workspace_id": self.workspace_id}
+            # Convert status filter to enum if provided
             status_enum = None
             if status_filter:
-                # Map common status aliases to actual enum values
-                status_mapping = {
-                    "ready": KnowledgeItemStatus.PUBLISHED,  # 'ready' means published
-                    "processing": KnowledgeItemStatus.PARSED,
-                    "error": KnowledgeItemStatus.FAILED
-                }
-                
-                # Use mapping or try to parse directly
-                if status_filter in status_mapping:
-                    status_enum = status_mapping[status_filter]
-                else:
-                    # Try to create enum, but catch error if invalid
-                    try:
-                        status_enum = KnowledgeItemStatus(status_filter)
-                    except ValueError:
-                        logger.warning(f"Invalid status filter: {status_filter}, ignoring")
-                        # Don't add status filter if invalid
-                
-                if status_enum:
-                    filters["status"] = status_enum
+                try:
+                    status_enum = KnowledgeItemStatus(status_filter)
+                except ValueError:
+                    return ServiceResult.error_result(f"Invalid status filter: {status_filter}")
             
-            # Get documents using repository
-            # Use find_with_pagination from base repository with proper parameters
-            # Get paginated results
-            knowledge_items, total_count, total_pages = await self.knowledge_item_repo.find_with_pagination(
+            # Get documents from repository with topics filtering
+            result = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
                 page=page,
-                page_size=limit,
-                filters=filters,
-                order_by=["-created_at"]  # Order by creation date, newest first
+                limit=limit,
+                status_filter=status_enum,
+                tags_filter=tags_filter,
+                topics_filter=topics_filter
             )
             
             # Format results - include all required fields for DocumentResponse
             documents = []
-            for item in knowledge_items:
+            for item in result.items:
                 # Handle status as either string or enum
                 status = item.status.value if hasattr(item.status, 'value') else item.status
                 documents.append({
@@ -1707,10 +1684,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             
             list_data = {
                 "documents": documents,
-                "total_count": total_count,
+                "total_count": result.total_count,
                 "page": page,
                 "limit": limit,
-                "total_pages": total_pages  # Use the value from repository
+                "total_pages": result.total_pages  # Use the value from repository
             }
             
             return ServiceResult.success_result(

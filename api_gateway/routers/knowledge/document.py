@@ -45,6 +45,7 @@ from core_platform.entities.core.workspace import Workspace
 from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
 from core_platform.services.iq_framework.components import StorageFactory
 from core_platform.services.interfaces.service_protocols import ServiceResultStatus
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/documents", tags=["KnowledgeIQ Documents"])
 
@@ -555,91 +556,47 @@ async def get_document(
         )
 
 
-@router.get("", response_model=DocumentListResponse)
+class DocumentListRequest(BaseModel):
+    """Request to list documents with filtering."""
+    page: int = Field(1, ge=1, description="Page number")
+    page_size: int = Field(20, ge=1, le=100, description="Page size")
+    status_filter: Optional[str] = Field(None, description="Filter by status")
+    type_filter: Optional[str] = Field(None, description="Filter by type")
+    search_query: Optional[str] = Field(None, description="Search in title and summary")
+    topics: Optional[List[str]] = Field(None, description="Filter by topics")
+    tags: Optional[List[str]] = Field(None, description="Filter by tags")
+
+
+@router.post("/list", response_model=DocumentListResponse)
 async def list_documents(
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Page size"),
-    status_filter: Optional[str] = Query(None, description="Filter by status"),
-    type_filter: Optional[str] = Query(None, description="Filter by type"),
-    search_query: Optional[str] = Query(None, description="Search in title and summary"),
+    request_data: DocumentListRequest,
     current_user: User = Depends(get_current_user),
     current_workspace: Workspace = Depends(get_current_workspace),
     session = Depends(get_async_session)
 ) -> DocumentListResponse:
     """
     List documents in workspace.
-    
-    **Frontend Integration Guide:**
-    
-    **Purpose:** Returns paginated list of documents with optional filtering.
-    
-    **Query Parameters:**
-    - `page`: Page number (default: 1)
-    - `page_size`: Items per page (default: 20, max: 100)
-    - `status_filter`: Filter by status ("draft", "parsing", "chunking", "embedding", "indexing", "ready", "error")
-    - `type_filter`: Filter by type ("document", "faq", "procedure", "asset", "workflow", "image", "video", "policy")
-    - `search_query`: Search in title and summary (partial match)
-    
-    **Response Data:**
-    - `documents`: Array of document objects with:
-      - `id`: Document UUID
-      - `title`: Document title
-      - `status`: Current status
-      - `type`: Document type
-      - `summary`: Document summary
-      - `tags`: Array of tags
-      - `attributes`: Document-specific attributes
-      - `created_at`: Creation timestamp
-      - `updated_at`: Last update timestamp
-    - `total_count`: Total number of documents
-    - `page`: Current page number
-    - `page_size`: Page size
-    - `has_next`: Whether there are more pages
-    
-    **Frontend Flow:**
-    1. Call with pagination parameters
-    2. Display documents in table/list view
-    3. Show status badges and tags
-    4. Implement pagination controls
-    5. Add filtering UI for status and type
-    
-    **Example Usage:**
-    ```
-    GET /api/v1/knowledge/documents?page=1&page_size=20&status_filter=ready&search_query=SOP
-    ```
-    
-    **Authentication:** Required (JWT token)
-    **Permissions:** User must have access to workspace documents
     """
     try:
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
-            request_id="unknown",  # No request object available
+            request_id="unknown",
             workspace_id=current_workspace.id
         )
         
-        # List documents using KnowledgeIQ
+        # Get documents using KnowledgeIQ with topics filter
         result = await knowledge_iq.list_documents(
-            page=page,
-            limit=page_size,
-            status_filter=status_filter,
-            tags_filter=None  # TODO: Add tags filter support
+            page=request_data.page,
+            limit=request_data.page_size,
+            status_filter=request_data.status_filter,
+            tags_filter=request_data.tags,
+            topics_filter=request_data.topics
         )
         
         if result.success:
-            # Calculate has_next based on total pages
-            total_pages = result.data.get("total_pages", 1)
-            has_next = page < total_pages
-            
-            return DocumentListResponse(
-                documents=result.data.get("documents", []),
-                total_count=result.data.get("total_count", 0),
-                page=result.data.get("page", page),
-                page_size=result.data.get("limit", page_size),  # Map 'limit' to 'page_size'
-                has_next=has_next
-            )
+            return DocumentListResponse(**result.data)
         else:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

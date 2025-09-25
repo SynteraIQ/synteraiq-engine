@@ -303,3 +303,14 @@ class GlobalFAQsResponse(BaseModel):
     total_documents: int = Field(..., description="Total number of documents")
     filtered_documents: int = Field(..., description="Number of documents matching filters")
     message: str = Field(..., description="Status message")
+
+
+class DocumentListRequest(BaseModel):
+    """Request to list documents with filtering."""
+    page: int = Field(1, ge=1, description="Page number")
+    page_size: int = Field(20, ge=1, le=100, description="Page size")
+    status_filter: Optional[str] = Field(None, description="Filter by status")
+    type_filter: Optional[str] = Field(None, description="Filter by type")
+    search_query: Optional[str] = Field(None, description="Search in title and summary")
+    topics: Optional[List[str]] = Field(None, description="Filter by topics")
+    tags: Optional[List[str]] = Field(None, description="Filter by tags")
