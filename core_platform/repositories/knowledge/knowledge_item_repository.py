@@ -58,6 +58,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         status_filter: Optional[KnowledgeItemStatus] = None,
         type_filter: Optional[KnowledgeItemType] = None,
         source_filter: Optional[KnowledgeItemSource] = None,
+        tags_filter: Optional[List[str]] = None,
+        topics_filter: Optional[List[str]] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[KnowledgeItem]:
@@ -69,6 +71,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             status_filter: Optional status filter
             type_filter: Optional type filter
             source_filter: Optional source filter
+            tags_filter: Optional tags filter (array of tag strings)
+            topics_filter: Optional topics filter (array of topic strings)
             limit: Maximum results
             offset: Result offset
             
@@ -88,6 +92,28 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             stmt = stmt.where(KnowledgeItem.type == type_filter)
         if source_filter:
             stmt = stmt.where(KnowledgeItem.source == source_filter)
+        
+        # Add tags filtering
+        if tags_filter:
+            # Filter by tags using PostgreSQL array operations
+            tag_conditions = []
+            for tag in tags_filter:
+                tag_conditions.append(
+                    func.array_to_string(KnowledgeItem.tags, ',').ilike(f'%{tag}%')
+                )
+            if tag_conditions:
+                stmt = stmt.where(or_(*tag_conditions))
+        
+        # Add topics filtering
+        if topics_filter:
+            # Filter by topics using PostgreSQL array operations
+            topic_conditions = []
+            for topic in topics_filter:
+                topic_conditions.append(
+                    func.array_to_string(KnowledgeItem.topics, ',').ilike(f'%{topic}%')
+                )
+            if topic_conditions:
+                stmt = stmt.where(or_(*topic_conditions))
         
         stmt = stmt.order_by(desc(KnowledgeItem.created_at))
         stmt = stmt.limit(limit).offset(offset)
