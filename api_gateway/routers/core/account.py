@@ -7,25 +7,26 @@ Simplified account management with essential operations:
 - Account deletion (admin only)
 """
 
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, Depends
 
+from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.service_handler import ServiceHandler
-from api_gateway.dependencies.auth import CurrentUser, get_current_user
-from core_platform.db.async_session import get_async_session
-from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.contracts.v1.core.account import (
+    AccountDetailResponse,
+    AccountListRequest,
+    AccountListResponse,
+    SetupRequest,
+    SetupResponse,
     SignupRequest,
-    SetupRequest, SetupResponse,
     UpdateAccountRequest,
-    AccountListRequest, AccountListResponse,
-    AccountDetailResponse
 )
+from api_gateway.dependencies.auth import CurrentUser, get_current_user
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.mappers.core.account import AccountMapper
 from api_gateway.middleware.authorization import PermissionChecker
-
+from core_platform.db.async_session import get_async_session
 from core_platform.services.core.account_service import AccountService
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -237,152 +238,6 @@ async def list_accounts(
 
 
 # ============================================================================
-# Available IQ Modules Catalog
-# ============================================================================
-@router.get(
-    "/iq-modules",
-    summary="Get IQ Modules Catalog",
-    description="Get comprehensive catalog of available IQ modules with metadata, permissions, and quick actions."
-)
-async def get_iq_modules_catalog(
-    _: bool = Depends(PermissionChecker("account.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get the complete IQ modules catalog from centralized configuration.
-
-    Returns:
-    - Complete catalog of IQ modules with detailed metadata
-    - Module categories (product/platform)
-    - Required permissions for each module
-    - Quick actions available for each module
-    - Workspace requirements and setup status
-    - Which workspaces have each module enabled
-
-    Note: The full catalog is returned without filtering by user permissions.
-    Frontend handles filtering based on required_permissions field.
-    """
-    from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
-    from core_platform.services.core.workspace_service import WorkspaceService
-    from core_platform.repositories.core.workspace import WorkspaceRepository
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get all workspaces for this account to check module deployment
-    workspace_repo = WorkspaceRepository(session)
-    all_workspaces, _, _ = await workspace_repo.find_by_account_with_pagination(
-        current_user.account_id,
-        page=1,
-        page_size=100  # Get up to 100 workspaces
-    )
-
-    # Track module deployment across workspaces
-    module_deployments = {}  # module_id -> list of workspace info
-    workspace_exists = len(all_workspaces) > 0
-
-    # Get current workspace details if user is in a workspace context
-    current_workspace = None
-    workspace_enabled_modules = []
-    workspace_settings = {}
-
-    if current_user.workspace_id:
-        workspace_service = WorkspaceService(session)
-        current_workspace = await workspace_service.get_workspace(current_user.workspace_id)
-        if current_workspace:
-            if hasattr(current_workspace, 'settings') and current_workspace.settings:
-                workspace_enabled_modules = current_workspace.settings.get('iq_modules', [])
-                workspace_settings = dict(current_workspace.settings)
-
-    # Check all workspaces for module deployments
-    for workspace in all_workspaces:
-        if hasattr(workspace, 'settings') and workspace.settings:
-            enabled_modules = workspace.settings.get('iq_modules', [])
-            for module_id in enabled_modules:
-                if module_id not in module_deployments:
-                    module_deployments[module_id] = []
-
-                # Get setup status for this module in this workspace
-                from core_platform.configuration.module_setup_tracking import get_module_setup_status
-                setup_status = get_module_setup_status(workspace.settings, module_id)
-
-                module_deployments[module_id].append({
-                    "workspace_id": str(workspace.id),
-                    "workspace_name": workspace.name,
-                    "workspace_slug": workspace.slug,
-                    "is_current": workspace.id == current_user.workspace_id,
-                    "setup_complete": setup_status.get("is_complete", False),
-                    "setup_progress": setup_status.get("progress_percentage", 0),
-                    "next_step": setup_status.get("next_step")  # Include next step info
-                })
-
-    # Get user permissions from current_user
-    user_permissions = getattr(current_user, 'permissions', [])
-
-    # Debug level logging
-    from core_platform.utils.logging import get_logger
-    logger = get_logger(__name__)
-    logger.debug(f"[IQ MODULES API] User: {current_user.email}")
-    logger.debug(f"[IQ MODULES API] Account ID: {current_user.account_id}")
-    logger.debug(f"[IQ MODULES API] Workspace ID: {current_user.workspace_id}")
-    logger.debug(f"[IQ MODULES API] User permissions count: {len(user_permissions)}")
-    logger.debug(f"[IQ MODULES API] User permissions: {user_permissions}")
-    logger.debug(f"[IQ MODULES API] Has workspace.create: {'workspace.create' in user_permissions}")
-    logger.debug(f"[IQ MODULES API] Has workspace.update: {'workspace.update' in user_permissions}")
-
-    # Get the complete modules catalog with access control fields
-    catalog = get_iq_modules_catalog(
-        user_permissions=user_permissions,
-        workspace_settings=workspace_settings
-    )
-
-    # Enhance catalog with deployment information
-    for module in catalog["modules"]:
-        module_id = module["id"]
-
-        # Add workspace requirement for product modules
-        if module["category"] == "product":
-            module["requires_workspace"] = True
-            module["workspace_prerequisite"] = {
-                "required": True,
-                "exists": workspace_exists,
-                "message": "Workspace required for Product IQ modules" if not workspace_exists else None
-            }
-        else:
-            module["requires_workspace"] = False
-            module["workspace_prerequisite"] = None
-
-        # Add deployment information
-        module["deployments"] = module_deployments.get(module_id, [])
-        module["deployment_count"] = len(module["deployments"])
-        module["is_deployed"] = module_id in module_deployments
-
-        # For current workspace context, show if enabled here
-        if current_workspace:
-            module["enabled_in_current_workspace"] = module_id in workspace_enabled_modules
-
-    # Add comprehensive workspace context
-    catalog["workspace_context"] = {
-        "account_has_workspaces": workspace_exists,
-        "total_workspaces": len(all_workspaces),
-        "current_workspace": {
-            "id": str(current_user.workspace_id) if current_user.workspace_id else None,
-            "name": current_workspace.name if current_workspace else None,
-            "slug": current_workspace.slug if current_workspace else None,
-            "enabled_modules": workspace_enabled_modules
-        } if current_workspace else None,
-        "account_slug": current_user.account_slug if hasattr(current_user, 'account_slug') else None
-    }
-
-    # User context is already added by the catalog function
-
-    return handler.success_response(
-        data=catalog,
-        message="IQ modules catalog retrieved successfully"
-    )
-
-
-# ============================================================================
 # Get Account Metadata
 # ============================================================================
 @router.get("/metadata")
@@ -494,5 +349,3 @@ async def get_account(
         data=account_data,
         message="Account details retrieved successfully"
     )
-
-

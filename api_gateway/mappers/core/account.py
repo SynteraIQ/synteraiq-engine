@@ -274,12 +274,12 @@ class AccountMapper:
     def to_signup_min_response(result: Dict[str, Any]) -> Dict[str, Any]:
         """Transform minimal signup result to response format"""
         from api_gateway.contracts.v1.core.account import AccountResponse, UserResponse
-        
+
         account = result.get("account")
         user = result.get("user")
         access_token = result.get("access_token")
         refresh_token = result.get("refresh_token")
-        
+
         # Get roles and permissions from the result (already included by service)
         roles = result.get("roles", [])
         permissions = result.get("permissions", [])
@@ -374,7 +374,7 @@ class AccountMapper:
             out["progress"] = result["progress"]
 
         # Include IQ modules catalog
-        from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+        # from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
 
         # Get user permissions from result if available
         user_permissions = result.get("user_permissions", [])
@@ -384,49 +384,33 @@ class AccountMapper:
         workspace_enabled_modules = []
         if workspace and hasattr(workspace, 'settings') and workspace.settings:
             workspace_settings = workspace.settings
-            workspace_enabled_modules = workspace_settings.get('iq_modules', [])
         elif workspace and isinstance(workspace, dict) and workspace.get('settings'):
             workspace_settings = workspace.get('settings', {})
-            workspace_enabled_modules = workspace_settings.get('iq_modules', [])
 
-        # Get catalog with access control fields
-        catalog = get_iq_modules_catalog(
-            user_permissions=user_permissions,
-            workspace_settings=workspace_settings
-        )
-
-        # Add workspace context
-        catalog["workspace_context"] = {
-            "workspace_id": str(workspace.id) if hasattr(workspace, 'id') else str(workspace.get('id', '')) if workspace else None,
-            "enabled_modules": workspace_enabled_modules,
-            "account_slug": acc.get("slug", "")
-        }
-
-        out["iq_modules"] = catalog
 
         return out
 
     # ==================== List & Detail Mappers ====================
-    
+
     @staticmethod
     def to_list_item_response(
-        account: Account, 
-        user_count: int = 0, 
+        account: Account,
+        user_count: int = 0,
         workspace_count: int = 0,
         admin_user_name: Optional[str] = None,
         admin_user_email: Optional[str] = None
     ) -> Dict[str, Any]:
         """Transform account entity to list item response"""
         from datetime import datetime, timezone
-        
+
         now = datetime.now(timezone.utc)
         created_at = account.created_at if account.created_at else now
         updated_at = account.updated_at if account.updated_at else now
-        
+
         # Calculate relative times
         created_diff = now - created_at
         updated_diff = now - updated_at
-        
+
         def format_relative_time(diff):
             days = diff.days
             hours = diff.seconds // 3600
@@ -436,30 +420,30 @@ class AccountMapper:
                 return f"{hours} hour{'s' if hours > 1 else ''} ago"
             else:
                 return "Just now"
-        
+
         # Format display labels
         status = getattr(account, 'status', 'active')
         status_labels = {
             'trial': 'Trial',
-            'active': 'Active', 
+            'active': 'Active',
             'inactive': 'Inactive',
             'suspended': 'Suspended'
         }
-        
+
         status_semantics = {
             'trial': 'warning',
             'active': 'success',
             'inactive': 'secondary',
             'suspended': 'error'
         }
-        
+
         subscription_tier = getattr(account, 'subscription_tier', 'trial')
         tier_labels = {
             'trial': 'Trial',
             'professional': 'Professional',
             'enterprise': 'Enterprise'
         }
-        
+
         country = getattr(account, 'country', 'IND')
         country_labels = {
             'IND': 'India',
@@ -468,7 +452,7 @@ class AccountMapper:
             'CAN': 'Canada',
             'AUS': 'Australia'
         }
-        
+
         return {
             # Core Fields
             "id": str(account.id),
@@ -476,7 +460,7 @@ class AccountMapper:
             "slug": account.slug,
             "display_name": getattr(account, 'display_name', account.name),
             "description": account.description,
-            
+
             # Status & Type
             "status": status,
             "status_label": status_labels.get(status, status.title()),
@@ -484,18 +468,18 @@ class AccountMapper:
             "type": getattr(account, 'type', 'business'),
             "subscription_tier": subscription_tier,
             "subscription_tier_label": tier_labels.get(subscription_tier, subscription_tier.title()),
-            
+
             # Regional Info
             "country": country,
             "country_label": country_labels.get(country, country),
             "currency": getattr(account, 'currency', 'INR'),
             "timezone": getattr(account, 'timezone', 'Asia/Kolkata'),
             "language": getattr(account, 'language', 'en-IN'),
-            
+
             # Stats
             "user_count": user_count,
             "workspace_count": workspace_count,
-            
+
             # Dates
             "created_at": created_at,
             "updated_at": updated_at,
@@ -503,16 +487,16 @@ class AccountMapper:
             "created_at_relative": format_relative_time(created_diff),
             "updated_at_display": updated_at.strftime("%d/%m/%Y"),
             "updated_at_relative": format_relative_time(updated_diff),
-            
+
             # Admin User Info
             "admin_user_name": admin_user_name,
             "admin_user_email": admin_user_email,
-            
+
             # Flags
             "is_active": status == 'active',
             "has_workspaces": workspace_count > 0
         }
-    
+
     @staticmethod
     def to_paginated_list_response(
         accounts_data: List[Dict[str, Any]],
@@ -522,7 +506,7 @@ class AccountMapper:
     ) -> Dict[str, Any]:
         """Transform paginated accounts data to list response"""
         total_pages = (total + page_size - 1) // page_size  # Ceiling division
-        
+
         return {
             "success": True,
             "data": {
@@ -535,12 +519,12 @@ class AccountMapper:
                 "has_prev": page > 1
             }
         }
-    
+
     @staticmethod
     def to_detail_response(account: Account, user_count: int = 0, workspace_count: int = 0) -> Dict[str, Any]:
         """Transform account entity to detail response"""
         from api_gateway.contracts.v1.core.account import AccountResponse
-        
+
         account_response = AccountResponse(
             id=account.id,
             name=account.name,
@@ -559,7 +543,7 @@ class AccountMapper:
             user_count=user_count,
             workspace_count=workspace_count
         )
-        
+
         return {
             "success": True,
             "data": account_response.model_dump()

@@ -308,27 +308,36 @@ async def get_user_default_workspace(
     session: AsyncSession
 ) -> Optional[UUID]:
     """
-    Get the user's default/primary workspace.
-    For now, just returns the first workspace they have access to.
-    
+    Get the user's default/primary workspace using smart selection logic.
+
+    Selection priority:
+    1. User's stored default workspace preference
+    2. User's last used workspace
+    3. Account's default workspace
+    4. First workspace alphabetically
+
     Args:
         current_user: Current authenticated user
         session: Database session
-        
+
     Returns:
         UUID of default workspace or None if user has no workspace access
     """
     from core_platform.utils.logging import get_logger
+    from core_platform.services.core.workspace_management_service import WorkspaceManagementService
+
     logger = get_logger(__name__)
-    
-    stmt = select(WorkspaceMembership.workspace_id).where(
-        WorkspaceMembership.user_id == current_user.id
-    ).limit(1)
-    result = await session.execute(stmt)
-    first_result = result.first()
-    workspace_id = first_result[0] if first_result else None
-    
-    logger.info(f"get_user_default_workspace for {current_user.email}: found {workspace_id}")
+
+    # Use workspace management service for intelligent selection
+    workspace_service = WorkspaceManagementService(session)
+    result = await workspace_service.select_default_workspace(
+        user_id=current_user.id,
+        account_id=current_user.account_id
+    )
+
+    workspace_id = result.data if result.success else None
+    logger.info(f"get_user_default_workspace for {current_user.email}: selected {workspace_id}")
+
     return workspace_id
 
 

@@ -1,148 +1,52 @@
 """
-Auth Router - Clean Architecture
+Auth Router
 
 Uses Pydantic models for request validation to generate proper Swagger documentation.
 All database operations through service layer.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status, Body, Request
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
+from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api_gateway.dependencies.auth import get_current_user, CurrentUser, get_user_default_workspace
-from api_gateway.dependencies.common import get_request_id, get_client_ip, get_user_agent
+from api_gateway.contracts.v1.core.auth import (
+    DirectPasswordResetRequest,
+    LoginRequest,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
+    RefreshTokenRequest,
+)
+from api_gateway.dependencies.auth import (
+    CurrentUser,
+    get_current_user,
+    get_user_default_workspace,
+)
+from api_gateway.dependencies.common import (
+    get_client_ip,
+    get_request_id,
+    get_user_agent,
+)
 from api_gateway.dependencies.service_handler import ServiceHandler
-from core_platform.db.async_session import get_async_session
-from api_gateway.validators.core import AuthValidator
 from api_gateway.mappers.core.auth import AuthMapper
-from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.middleware.rate_limit import limiter
-from core_platform.services.auth_service import AuthService
-from core_platform.services.core.user_service import UserService
+from api_gateway.utils.audit import AuditAction, audit_logger
+from api_gateway.validators.core import AuthValidator
+from core_platform.db.async_session import get_async_session
 from core_platform.exceptions.business import (
     AuthenticationException,
-    ValidationException
+    ValidationException,
 )
-from api_gateway.contracts.v1.core.auth import (
-    LoginRequest,
-    RefreshTokenRequest,
-    PasswordResetRequest,
-    PasswordResetConfirmRequest,
-    DirectPasswordResetRequest
-)
+from core_platform.services.auth_service import AuthService
+from core_platform.services.core.user_service import UserService
+from core_platform.services.token_service import decode_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 security = HTTPBearer()
-
-
-# ============================================================================
-# Helper Functions
-# ============================================================================
-
-async def get_iq_modules_with_deployments(
-    session: AsyncSession,
-    account_id: str,
-    workspace_id: Optional[str],
-    user_permissions: list
-) -> Dict[str, Any]:
-    """
-    Helper function to fetch IQ modules catalog with deployment information.
-    Used by login and /me endpoints.
-    """
-    from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
-    from core_platform.configuration.module_setup_tracking import get_module_setup_status
-    from core_platform.repositories.core.workspace import WorkspaceRepository
-
-    # Fetch all workspaces for the account to track module deployments
-    workspace_repo = WorkspaceRepository(session)
-    all_workspaces, _, _ = await workspace_repo.find_by_account_with_pagination(
-        account_id,
-        page=1,
-        page_size=100  # Get up to 100 workspaces
-    )
-
-    # Get current workspace settings if user is in a workspace context
-    workspace_settings = {}
-    current_workspace_name = None
-    current_workspace_slug = None
-
-    if workspace_id:
-        for workspace in all_workspaces:
-            if str(workspace.id) == str(workspace_id):
-                current_workspace_name = workspace.name
-                current_workspace_slug = workspace.slug
-                if hasattr(workspace, 'settings') and workspace.settings:
-                    workspace_settings = dict(workspace.settings)
-                break
-
-    # Get IQ modules catalog with access control
-    catalog = get_iq_modules_catalog(
-        user_permissions=user_permissions,
-        workspace_settings=workspace_settings
-    )
-
-    # Build module deployments across all workspaces
-    module_deployments = {}  # module_id -> list of workspace info
-
-    for workspace in all_workspaces:
-        if hasattr(workspace, 'settings') and workspace.settings:
-            enabled_modules = workspace.settings.get('iq_modules', [])
-            for module_id in enabled_modules:
-                if module_id not in module_deployments:
-                    module_deployments[module_id] = []
-
-                # Get setup status for this module in this workspace
-                setup_status = get_module_setup_status(workspace.settings, module_id)
-
-                module_deployments[module_id].append({
-                    "workspace_id": str(workspace.id),
-                    "workspace_name": workspace.name,
-                    "workspace_slug": workspace.slug,
-                    "is_current": str(workspace.id) == str(workspace_id) if workspace_id else False,
-                    "setup_complete": setup_status.get("is_complete", False),
-                    "setup_progress": setup_status.get("progress_percentage", 0),
-                    "next_step": setup_status.get("next_step")  # Include next step info
-                })
-
-    # Enhance catalog modules with deployment information
-    for module in catalog["modules"]:
-        module_id = module["id"]
-
-        # Add workspace requirement for product modules
-        if module["category"] == "product":
-            module["requires_workspace"] = True
-        else:
-            module["requires_workspace"] = False
-
-        # Add deployment information
-        module["deployments"] = module_deployments.get(module_id, [])
-        module["deployment_count"] = len(module["deployments"])
-        module["is_deployed"] = module_id in module_deployments
-
-        # Mark module as enabled if it's deployed in ANY workspace
-        # This fixes the issue where Account Admin without current workspace sees modules as not enabled
-        if module["is_deployed"]:
-            module["enabled"] = True
-
-    # Add workspace context
-    catalog["workspace_context"] = {
-        "account_has_workspaces": len(all_workspaces) > 0,
-        "total_workspaces": len(all_workspaces),
-        "current_workspace": {
-            "id": str(workspace_id) if workspace_id else None,
-            "name": current_workspace_name,
-            "slug": current_workspace_slug,
-            "enabled_modules": workspace_settings.get('iq_modules', [])
-        } if workspace_id else None,
-        "account_slug": None  # Will be set by caller if available
-    }
-
-    return catalog
-
 
 # ============================================================================
 # Auth Endpoints
@@ -240,22 +144,8 @@ async def login(
             }
         )
 
-        # Get IQ modules with deployment information
         # Extract user permissions from the auth result
-        from core_platform.services.token_service import decode_token
         token_payload = decode_token(auth_result["access_token"])
-        user_permissions = token_payload.get("permissions", []) if token_payload else []
-
-        iq_modules = await get_iq_modules_with_deployments(
-            session=session,
-            account_id=str(auth_result["account"]["id"]),
-            workspace_id=str(auth_result["workspace"]["id"]) if auth_result.get("workspace") else None,
-            user_permissions=user_permissions
-        )
-
-        # Set account slug in workspace context
-        if iq_modules.get("workspace_context"):
-            iq_modules["workspace_context"]["account_slug"] = auth_result["account"].get("slug")
 
         # Transform to response using mapper with IQ modules
         return AuthMapper.to_login_response(
@@ -265,7 +155,6 @@ async def login(
             account_data=auth_result["account"],
             workspace_data=auth_result["workspace"],
             account_status=auth_result.get("account_status"),
-            iq_modules_data=iq_modules
         )
 
     except HTTPException:
@@ -369,7 +258,7 @@ async def get_current_user_info(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get current user information with IQ modules.
+    Get current user information
 
     Returns user profile, account memberships, and IQ modules catalog.
     """
@@ -395,22 +284,6 @@ async def get_current_user_info(
         roles=roles,
         account_info=account_info
     )
-
-    # Get IQ modules with deployment information
-    user_permissions = getattr(current_user, 'permissions', [])
-    iq_modules = await get_iq_modules_with_deployments(
-        session=session,
-        account_id=str(current_user.account_id),
-        workspace_id=str(current_user.workspace_id) if current_user.workspace_id else None,
-        user_permissions=user_permissions
-    )
-
-    # Set account slug in workspace context
-    if iq_modules.get("workspace_context"):
-        iq_modules["workspace_context"]["account_slug"] = current_user.account_slug if hasattr(current_user, 'account_slug') else None
-
-    # Include IQ modules in response
-    response_data["iq_modules"] = iq_modules
 
     return handler.success_response(
         data=response_data,
@@ -489,7 +362,6 @@ async def request_password_reset(
     try:
         # Get email from validated request
         email = request_body.email
-
         logger.info(
             f"Password reset requested",
             extra={"email": email, "request_id": request_id, "ip": client_ip}
@@ -658,32 +530,14 @@ async def direct_password_reset(
         result = await user_service.direct_password_reset(email, new_password)
 
         if result["success"]:
-            # Log successful password reset
-            audit_logger.log(
-                action=AuditAction.AUTH_LOGIN,  # Use existing auth action
-                user_id=result.get("user_id"),
-                account_id=None,
-                ip_address=client_ip,
-                request_id=request_id,
-                details={"method": "direct_password_reset", "email": email, "success": True}
-            )
-
+            # TODO: AuditLog successful password reset
             return {
                 "success": True,
                 "message": result["message"],
                 "login_required": True
             }
         else:
-            # Log failed attempt
-            audit_logger.log(
-                action=AuditAction.AUTH_FAILED,  # Use existing auth failed action
-                user_id=None,
-                account_id=None,
-                ip_address=client_ip,
-                request_id=request_id,
-                details={"method": "direct_password_reset", "email": email, "error": result["message"]}
-            )
-
+            # TODO: AuditLog failed attempt
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -704,5 +558,3 @@ async def direct_password_reset(
                 "code": "RESET_ERROR"
             }
         )
-
-

@@ -179,38 +179,107 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "validation": {}
         }
     ],
-    "integrations_insights": [
+    # Extend Layer Modules
+    "integrations": [
+        {
+            "id": "api_credentials",
+            "name": "Configure API Access",
+            "description": "Set up API keys and webhook endpoints",
+            "type": SetupStepType.INTEGRATION,
+            "required": True,
+            "config_keys": ["api_keys", "webhook_urls", "rate_limits"],
+            "validation": {
+                "min_connectors": 1
+            },
+            "next_step_hint": "Generate API keys for external systems to integrate with your platform"
+        },
+        {
+            "id": "connectors",
+            "name": "Configure Connectors",
+            "description": "Set up third-party system connectors (ERP, CRM, cloud services)",
+            "type": SetupStepType.INTEGRATION,
+            "required": False,
+            "config_keys": ["connector_types", "connection_settings", "sync_schedules"],
+            "validation": {},
+            "next_step_hint": "Configure connectors for your enterprise systems like SAP, Salesforce, or Azure"
+        },
+        {
+            "id": "data_pipelines",
+            "name": "Set Up Data Pipelines",
+            "description": "Configure ETL/ELT pipelines for data synchronization",
+            "type": SetupStepType.INTEGRATION,
+            "required": False,
+            "config_keys": ["pipeline_definitions", "transformation_rules", "scheduling"],
+            "validation": {},
+            "next_step_hint": "Define data transformation and synchronization pipelines"
+        }
+    ],
+    "insights": [
         {
             "id": "data_sources",
             "name": "Connect Data Sources",
-            "description": "Configure connections to data sources for analytics",
+            "description": "Configure data sources for analytics and reporting",
             "type": SetupStepType.INTEGRATION,
             "required": True,
             "config_keys": ["source_connections", "refresh_schedule"],
             "validation": {
                 "min_data_sources": 1
             },
-            "next_step_hint": "Connect your primary data sources (ERP, CRM, databases) to enable analytics"
-        },
-        {
-            "id": "api_credentials",
-            "name": "Configure API Access",
-            "description": "Set up API keys and webhook endpoints",
-            "type": SetupStepType.INTEGRATION,
-            "required": False,
-            "config_keys": ["api_keys", "webhook_urls", "rate_limits"],
-            "validation": {},
-            "next_step_hint": "Generate API keys for external systems to integrate with your platform"
+            "next_step_hint": "Connect your data sources to enable business intelligence and analytics"
         },
         {
             "id": "dashboard_templates",
-            "name": "Select Dashboard Templates",
-            "description": "Choose and customize dashboard templates",
+            "name": "Configure Dashboards",
+            "description": "Set up dashboards and visualization templates",
             "type": SetupStepType.CONFIGURATION,
             "required": False,
-            "config_keys": ["selected_templates", "customizations"],
+            "config_keys": ["selected_templates", "customizations", "kpi_definitions"],
             "validation": {},
             "next_step_hint": "Select pre-built dashboard templates or create custom ones for your KPIs"
+        },
+        {
+            "id": "report_schedules",
+            "name": "Schedule Reports",
+            "description": "Set up automated report generation and distribution",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["report_types", "schedules", "distribution_lists"],
+            "validation": {},
+            "next_step_hint": "Configure automated reports to be generated and sent to stakeholders"
+        }
+    ],
+    "notifications": [
+        {
+            "id": "channels",
+            "name": "Configure Notification Channels",
+            "description": "Set up email, SMS, and push notification channels",
+            "type": SetupStepType.INTEGRATION,
+            "required": True,
+            "config_keys": ["email_settings", "sms_provider", "push_config"],
+            "validation": {
+                "min_channels": 1
+            },
+            "next_step_hint": "Configure at least one notification channel (email is recommended)"
+        },
+        {
+            "id": "templates",
+            "name": "Create Notification Templates",
+            "description": "Design templates for different notification types",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["template_library", "personalization_rules", "branding"],
+            "validation": {},
+            "next_step_hint": "Create reusable templates for common notifications"
+        },
+        {
+            "id": "collaboration",
+            "name": "Connect Team Collaboration",
+            "description": "Integrate with Slack, Microsoft Teams, or other platforms",
+            "type": SetupStepType.INTEGRATION,
+            "required": False,
+            "config_keys": ["slack_webhook", "teams_connector", "collaboration_rules"],
+            "validation": {},
+            "next_step_hint": "Connect team collaboration tools for real-time notifications"
         }
     ],
     "trust": [

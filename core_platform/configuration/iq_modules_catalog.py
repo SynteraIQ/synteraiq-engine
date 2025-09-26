@@ -28,7 +28,7 @@ class PlatformLayer(str, Enum):
     """Platform feature layers"""
     ESSENTIALS = "essentials"
     PRODUCTIVITY = "productivity"
-    INTEGRATIONS = "integrations"
+    EXTEND = "extend"
 
 
 # Complete IQ Modules Catalog
@@ -386,44 +386,142 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
             }
         ]
     },
-    # Platform Modules - Extensions
+    # Platform Modules - Extend Layer
     {
-        "id": "integrations_insights",
-        "name": "Integrations & Insights",
-        "description": "External connections, analytics, and business intelligence",
+        "id": "integrations",
+        "name": "Integrations",
+        "description": "Connect with external systems, APIs, and third-party services",
         "slug": "integrations",
-        "icon": "trending-up",
+        "icon": "link",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
-        "layer": PlatformLayer.INTEGRATIONS,
+        "layer": PlatformLayer.EXTEND,
         "features": [
             "API management and webhooks",
-            "Third-party connectors",
-            "Data synchronization",
-            "Custom dashboards and analytics",
-            "Real-time metrics and KPIs",
-            "Report builder and visualization",
-            "Business intelligence tools",
-            "Export and scheduled reports"
+            "Third-party connectors (ERP, CRM, cloud)",
+            "Real-time data synchronization",
+            "OAuth and authentication management",
+            "Event-driven integrations",
+            "ETL/ELT pipelines",
+            "API rate limiting and monitoring"
         ],
         "required_permissions": [
             "system.config",
-            "telemetry.read"
+            "integration.read"
         ],
         "quick_actions": [
             {
-                "id": "view-dashboards",
-                "label": "Dashboards",
-                "icon": "grid",
-                "href": "/{slug}/insights/dashboards",
+                "id": "manage-integrations",
+                "label": "API Integrations",
+                "icon": "link",
+                "href": "/{slug}/account/integrations",
+                "required_permission": "system.config"
+            },
+            {
+                "id": "webhooks",
+                "label": "Webhooks",
+                "icon": "git-pull-request",
+                "href": "/{slug}/integrations/webhooks",
+                "required_permission": "integration.read"
+            },
+            {
+                "id": "connectors",
+                "label": "Connectors",
+                "icon": "plug",
+                "href": "/{slug}/integrations/connectors",
+                "required_permission": "integration.read"
+            }
+        ]
+    },
+    {
+        "id": "insights",
+        "name": "Insights",
+        "description": "Business intelligence, analytics, and data visualization",
+        "slug": "insights",
+        "icon": "trending-up",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.EXTEND,
+        "features": [
+            "Custom dashboards and KPIs",
+            "Real-time business metrics",
+            "Predictive analytics and trends",
+            "Report builder and scheduling",
+            "Data visualization tools",
+            "Cross-module analytics",
+            "Export and API access"
+        ],
+        "required_permissions": [
+            "telemetry.read",
+            "analytics.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "analytics-dashboard",
+                "label": "Analytics Dashboard",
+                "icon": "chart-bar",
+                "href": "/{slug}/insights/dashboard",
                 "required_permission": "telemetry.read"
             },
             {
-                "id": "manage-integrations",
-                "label": "Integrations",
-                "icon": "plug",
-                "href": "/{slug}/integrations",
-                "required_permission": "system.config"
+                "id": "create-report",
+                "label": "Create Report",
+                "icon": "file-text",
+                "href": "/{slug}/insights/reports/new",
+                "required_permission": "analytics.read"
+            },
+            {
+                "id": "kpi-metrics",
+                "label": "KPI Metrics",
+                "icon": "target",
+                "href": "/{slug}/insights/kpis",
+                "required_permission": "telemetry.read"
+            }
+        ]
+    },
+    {
+        "id": "notifications",
+        "name": "Notifications",
+        "description": "Multi-channel communication and alert management",
+        "slug": "notifications",
+        "icon": "bell",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.EXTEND,
+        "features": [
+            "Multi-channel delivery (email, SMS, push)",
+            "Notification templates and personalization",
+            "Event-triggered alerts",
+            "Subscription management",
+            "Delivery tracking and analytics",
+            "Team collaboration (Slack, Teams)",
+            "Scheduled notifications"
+        ],
+        "required_permissions": [
+            "notification.read",
+            "notification.send"
+        ],
+        "quick_actions": [
+            {
+                "id": "notification-center",
+                "label": "Notification Center",
+                "icon": "bell",
+                "href": "/{slug}/notifications",
+                "required_permission": "notification.read"
+            },
+            {
+                "id": "manage-templates",
+                "label": "Templates",
+                "icon": "mail",
+                "href": "/{slug}/notifications/templates",
+                "required_permission": "notification.read"
+            },
+            {
+                "id": "subscriptions",
+                "label": "Subscriptions",
+                "icon": "rss",
+                "href": "/{slug}/notifications/subscriptions",
+                "required_permission": "notification.read"
             }
         ]
     },
