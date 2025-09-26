@@ -34,25 +34,26 @@ class PlatformLayer(str, Enum):
 # Complete IQ Modules Catalog
 IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
-        "id": "essentials",
-        "name": "Essentials",
-        "description": "Core account, workspace, and department management",
-        "slug": "account/essentials",
-        "icon": "home",
+        "id": "foundation",
+        "name": "Foundation",
+        "description": "Tenant isolation, organizational structure, and user management",
+        "slug": "account/foundation",
+        "icon": "building",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
-            "Account management and settings",
-            "Workspace creation and configuration",
-            "Department structure and hierarchy",
-            "User management and invitations",
-            "Basic role assignments"
+            "Account (tenant) isolation and settings",
+            "Workspace creation and management",
+            "Department hierarchy and structure",
+            "User invitations and onboarding",
+            "Organizational structure management"
         ],
         "required_permissions": [
             "account.read",
             "workspace.read",
-            "department.read"
+            "department.read",
+            "user.read"
         ],
         "quick_actions": [
             {
@@ -161,19 +162,19 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "governance",
         "name": "Governance",
-        "description": "RBAC, policies, and audit",
+        "description": "Roles, permissions, policies, and compliance",
         "slug": "account/governance",
         "icon": "shield-check",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.ESSENTIALS,
         "features": [
-            "Role-based access control",
+            "Role definitions and assignments",
+            "Permission management",
             "Policy configuration",
-            "Audit trail logging",
+            "Audit trail and activity logs",
             "Compliance reporting",
-            "User activity monitoring",
-            "Security settings management"
+            "Security controls"
         ],
         "required_permissions": [
             "role.read",
