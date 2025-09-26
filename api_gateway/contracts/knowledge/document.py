@@ -118,6 +118,7 @@ class DocumentListResponse(BaseModel):
     total_count: int = Field(..., description="Total number of documents")
     page: int = Field(..., description="Current page number")
     page_size: int = Field(..., description="Page size")
+    total_pages: int = Field(..., description="Total number of pages")
     has_next: bool = Field(..., description="Whether there are more pages")
 
 

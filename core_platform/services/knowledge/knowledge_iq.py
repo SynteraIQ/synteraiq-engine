@@ -1702,6 +1702,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 "total_count": total_count,
                 "page": page,
                 "page_size": limit,  # Use page_size instead of limit
+                "total_pages": total_pages,
                 "has_next": has_next
             }
             
