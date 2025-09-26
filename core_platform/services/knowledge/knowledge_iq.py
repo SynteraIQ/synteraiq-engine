@@ -221,7 +221,6 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "answer": ask_output.answer,
                     "citations": ask_output.citations,
                     "confidence": ask_output.confidence,
-                    "follow_up_questions": ask_output.follow_up_questions or [],
                     "processing_time_ms": ask_output.processing_time_ms,
                     "context_chunks_used": len(ask_output.citations),
                     "total_chunks_retrieved": len(ask_output.citations)

@@ -46,7 +46,6 @@ class QuestionResponse(BaseModel):
     context_chunks_used: int = Field(..., description="Number of chunks used for context")
     total_chunks_retrieved: int = Field(..., description="Total chunks retrieved")
     query_type: str = Field(..., description="Type of query (global or document-specific)")
-    follow_up_questions: List[str] = Field(default=[], description="Suggested follow-up questions")
 
 
 @router.post("/ask", response_model=QuestionResponse)
@@ -101,17 +100,6 @@ async def ask_question(
         
         if result.success:
             answer_data = result.data
-            if not answer_data:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="No answer data returned"
-                )
-            
-            # Debug logging for follow-up questions
-            follow_up_questions = answer_data.get("follow_up_questions", [])
-            print(f"DEBUG: Follow-up questions in API: {len(follow_up_questions)} questions")
-            if follow_up_questions:
-                print(f"DEBUG: Sample follow-up questions: {follow_up_questions[:2]}")
             
             return QuestionResponse(
                 answer=answer_data["answer"],
@@ -120,8 +108,7 @@ async def ask_question(
                 processing_time_ms=answer_data["processing_time_ms"],
                 context_chunks_used=answer_data.get("context_chunks_used", 0),
                 total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
-                query_type="global",
-                follow_up_questions=follow_up_questions
+                query_type="global"
             )
         else:
             # Check for specific error cases and return appropriate status codes
@@ -213,17 +200,6 @@ async def ask_question_to_documents(
         
         if result.success:
             answer_data = result.data
-            if not answer_data:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="No answer data returned"
-                )
-            
-            # Debug logging for follow-up questions
-            follow_up_questions = answer_data.get("follow_up_questions", [])
-            print(f"DEBUG: Follow-up questions in document API: {len(follow_up_questions)} questions")
-            if follow_up_questions:
-                print(f"DEBUG: Sample follow-up questions: {follow_up_questions[:2]}")
             
             return QuestionResponse(
                 answer=answer_data["answer"],
@@ -232,8 +208,7 @@ async def ask_question_to_documents(
                 processing_time_ms=answer_data["processing_time_ms"],
                 context_chunks_used=answer_data.get("context_chunks_used", 0),
                 total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
-                query_type="document-specific",
-                follow_up_questions=follow_up_questions
+                query_type="document-specific"
             )
         else:
             # Check for specific error cases and return appropriate status codes
