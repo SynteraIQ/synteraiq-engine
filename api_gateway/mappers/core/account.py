@@ -347,13 +347,14 @@ class AccountMapper:
         """Transform account setup result to response format"""
         account = result.get("account")
         admin_info = result.get("admin_info", {})
-        
+        workspace = result.get("workspace")  # Get workspace if available
+
         # Convert account entity to full dict if needed
         if hasattr(account, 'id'):  # It's an entity
             acc = AccountMapper.to_response_dict(account)
         else:
             acc = account
-        
+
         # Build response with full account details
         out = {
             "account": acc  # Return full account details, not just subset
@@ -368,9 +369,41 @@ class AccountMapper:
             out["user_roles"] = result["user_roles"]
         if "user_permissions" in result:
             out["user_permissions"] = result["user_permissions"]
-            
+
         if "progress" in result:
             out["progress"] = result["progress"]
+
+        # Include IQ modules catalog
+        from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+
+        # Get user permissions from result if available
+        user_permissions = result.get("user_permissions", [])
+
+        # Prepare workspace settings
+        workspace_settings = {}
+        workspace_enabled_modules = []
+        if workspace and hasattr(workspace, 'settings') and workspace.settings:
+            workspace_settings = workspace.settings
+            workspace_enabled_modules = workspace_settings.get('iq_modules', [])
+        elif workspace and isinstance(workspace, dict) and workspace.get('settings'):
+            workspace_settings = workspace.get('settings', {})
+            workspace_enabled_modules = workspace_settings.get('iq_modules', [])
+
+        # Get catalog with access control fields
+        catalog = get_iq_modules_catalog(
+            user_permissions=user_permissions,
+            workspace_settings=workspace_settings
+        )
+
+        # Add workspace context
+        catalog["workspace_context"] = {
+            "workspace_id": str(workspace.id) if hasattr(workspace, 'id') else str(workspace.get('id', '')) if workspace else None,
+            "enabled_modules": workspace_enabled_modules,
+            "account_slug": acc.get("slug", "")
+        }
+
+        out["iq_modules"] = catalog
+
         return out
 
     # ==================== List & Detail Mappers ====================

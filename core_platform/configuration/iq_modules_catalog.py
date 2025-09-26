@@ -1,0 +1,415 @@
+"""
+IQ Modules Catalog Configuration
+
+Enhanced catalog with detailed module information, permissions, and quick actions
+for the SynteraIQ platform.
+"""
+
+from typing import List, Dict, Any, Optional
+from datetime import datetime, timezone
+from enum import Enum
+from core_platform.configuration.module_setup_tracking import get_module_setup_status
+
+
+class ModuleStatus(str, Enum):
+    """Module availability status"""
+    ACTIVE = "active"
+    IN_DEVELOPMENT = "in_development"
+    COMING_SOON = "coming_soon"
+
+
+class ModuleCategory(str, Enum):
+    """Module category"""
+    PRODUCT = "product"
+    PLATFORM = "platform"
+
+
+class PlatformLayer(str, Enum):
+    """Platform feature layers"""
+    ESSENTIALS = "essentials"
+    PRODUCTIVITY = "productivity"
+    INTEGRATIONS = "integrations"
+
+
+# Complete IQ Modules Catalog
+IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "capex",
+        "name": "CapExIQ",
+        "description": "AI CapexEx Approvals",
+        "slug": "finance/capex",
+        "icon": "trending-up",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PRODUCT,
+        "layer": None,
+        "features": [
+            "AOP",
+            "Projects",
+            "Proposals",
+            "Approvals"
+        ],
+        "required_permissions": [
+            "capex.proposal.read",
+            "capex.proposal.create",
+            "capex.approval.read",
+            "capex.project.upload"
+        ],
+        "quick_actions": [
+            {
+                "id": "create-proposal",
+                "label": "Create Proposal",
+                "icon": "plus",
+                "href": "/{slug}/finance/capex/proposals/new",
+                "required_permission": "capex.proposal.create"
+            },
+            {
+                "id": "upload-aop",
+                "label": "Upload AOP",
+                "icon": "upload",
+                "href": "/{slug}/finance/capex/aop",
+                "required_permission": "capex.project.upload"
+            },
+            {
+                "id": "view-dashboard",
+                "label": "View Dashboard",
+                "icon": "bar-chart",
+                "href": "/{slug}/finance/capex/dashboard",
+                "required_permission": "capex.proposal.read"
+            }
+        ]
+    },
+    {
+        "id": "field",
+        "name": "FieldIQ",
+        "description": "AI Field Engineer",
+        "slug": "knowledge/ask",
+        "icon": "map-pin",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PRODUCT,
+        "layer": None,
+        "features": [
+            "Real-time troubleshooting",
+            "Field operations guidance",
+            "Equipment diagnostics",
+            "Safety protocol assistance",
+            "Offline mode support",
+            "Voice-enabled queries"
+        ],
+        "required_permissions": [],  # Available to all users
+        "quick_actions": [
+            {
+                "id": "ask-ai",
+                "label": "Ask AI Assistant",
+                "icon": "message-square",
+                "href": "/{slug}/knowledge/ask",
+                "required_permission": None  # No permission required
+            }
+        ]
+    },
+    {
+        "id": "governance",
+        "name": "Governance",
+        "description": "RBAC, policies, and audit",
+        "slug": "account/governance",
+        "icon": "shield-check",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "Role-based access control",
+            "Policy configuration",
+            "Audit trail logging",
+            "Compliance reporting",
+            "User activity monitoring",
+            "Security settings management"
+        ],
+        "required_permissions": [
+            "role.read",
+            "audit.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "manage-roles",
+                "label": "Manage Roles",
+                "icon": "crown",
+                "href": "/{slug}/account/roles",
+                "required_permission": "role.read"
+            },
+            {
+                "id": "view-audit-logs",
+                "label": "Audit Logs",
+                "icon": "eye",
+                "href": "/{slug}/account/audit",
+                "required_permission": "audit.read"
+            }
+        ]
+    },
+    {
+        "id": "workflows",
+        "name": "Workflows",
+        "description": "Orchestrate tasks & approvals",
+        "slug": "workflows",
+        "icon": "workflow",
+        "status": ModuleStatus.COMING_SOON,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.PRODUCTIVITY,
+        "features": [
+            "Visual workflow designer",
+            "Automated task routing",
+            "Multi-level approvals",
+            "SLA management",
+            "Email notifications",
+            "Workflow analytics"
+        ],
+        "required_permissions": [],
+        "quick_actions": []
+    },
+    {
+        "id": "integrations",
+        "name": "Integrations",
+        "description": "Connect with external systems",
+        "slug": "integrations",
+        "icon": "plug",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.INTEGRATIONS,
+        "features": [
+            "API management",
+            "Webhook configuration",
+            "Data synchronization",
+            "Third-party connectors",
+            "OAuth management",
+            "Integration monitoring"
+        ],
+        "required_permissions": [
+            "system.config"
+        ],
+        "quick_actions": []
+    },
+    {
+        "id": "analytics",
+        "name": "Analytics",
+        "description": "Business intelligence and reporting",
+        "slug": "analytics",
+        "icon": "bar-chart",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.PRODUCTIVITY,
+        "features": [
+            "Custom dashboards",
+            "Real-time metrics",
+            "Report builder",
+            "Data visualization",
+            "Export capabilities",
+            "Scheduled reports"
+        ],
+        "required_permissions": [
+            "telemetry.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "view-dashboards",
+                "label": "View Dashboards",
+                "icon": "grid",
+                "href": "/{slug}/analytics/dashboards",
+                "required_permission": "telemetry.read"
+            }
+        ]
+    }
+]
+
+
+def get_iq_modules_catalog(
+    user_permissions: Optional[List[str]] = None,
+    workspace_settings: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Get the complete IQ modules catalog with metadata and access control fields.
+
+    Args:
+        user_permissions: List of permission keys the user has
+        workspace_settings: Current workspace settings including enabled modules
+
+    Returns:
+        Dictionary containing modules array with access control fields and metadata
+    """
+    # Default values if not provided
+    user_permissions = user_permissions or []
+    workspace_settings = workspace_settings or {}
+    enabled_modules = workspace_settings.get("iq_modules", [])
+
+    # Check if user is an admin (has workspace management permissions)
+    is_admin = any(perm in user_permissions for perm in [
+        "workspace.create", "workspace.update", "account.admin"
+    ])
+
+    # Debug level logging
+    from core_platform.utils.logging import get_logger
+    logger = get_logger(__name__)
+    logger.debug(f"[IQ MODULES CATALOG] Processing catalog for {len(user_permissions)} permissions")
+    logger.debug(f"[IQ MODULES CATALOG] Is admin: {is_admin}")
+    logger.debug(f"[IQ MODULES CATALOG] Workspace settings provided: {bool(workspace_settings)}")
+    logger.debug(f"[IQ MODULES CATALOG] Enabled modules in workspace: {enabled_modules}")
+
+    modules_with_access = []
+    for module in IQ_MODULES_CATALOG:
+        # Check if user can access this module (has ANY required permission)
+        can_access = False
+        if not module["required_permissions"]:
+            # No permissions required - everyone can access
+            can_access = True
+        else:
+            # User needs ANY ONE of the required permissions (OR logic)
+            can_access = any(
+                perm in user_permissions
+                for perm in module["required_permissions"]
+            )
+
+        # Check if module is enabled in workspace
+        is_enabled = module["id"] in enabled_modules
+
+        # Get detailed setup status for enabled modules
+        setup_status = None
+        setup_required = False
+
+        if is_enabled:
+            setup_status_data = get_module_setup_status(workspace_settings, module["id"])
+            setup_required = setup_status_data["setup_required"]
+
+            # Build detailed setup status
+            setup_status = {
+                "is_complete": setup_status_data["is_complete"],
+                "progress_percentage": setup_status_data["progress_percentage"],
+                "total_steps": setup_status_data.get("total_steps", 0),
+                "completed_steps_count": len(setup_status_data.get("completed_steps", [])),
+                "pending_steps_count": len(setup_status_data.get("pending_steps", [])),
+                "missing_required_steps": [
+                    {"id": step["id"], "name": step["name"]}
+                    for step in setup_status_data.get("missing_required_steps", [])
+                ]
+            }
+
+        # Build module response with access control fields
+        module_response = {
+            "id": module["id"],
+            "name": module["name"],
+            "description": module["description"],
+            "slug": module["slug"],
+            "icon": module["icon"],
+            "status": module["status"],
+            "enabled": is_enabled,
+            "category": module["category"],
+            "layer": module["layer"],
+            "features": module["features"],
+            "required_permissions": module["required_permissions"],
+            "quick_actions": module["quick_actions"],
+
+            # Access control fields
+            "can_access": can_access,
+            "can_setup": is_admin,  # Admins can configure modules
+            "can_activate": is_admin,  # Admins can enable/disable modules
+            "setup_required": setup_required,
+
+            # Setup status (detailed info for enabled modules)
+            "setup_status": setup_status
+        }
+
+        # Log module access control for each module
+        logger.debug(f"[IQ MODULES CATALOG] Module: {module['name']} - enabled: {is_enabled}, can_access: {can_access}, can_setup: {is_admin}, can_activate: {is_admin}")
+
+        modules_with_access.append(module_response)
+
+    return {
+        "modules": modules_with_access,
+        "platform_features": [],  # Can be extended for platform-specific features
+        "metadata": {
+            "version": "1.0.0",
+            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "total_modules": len(IQ_MODULES_CATALOG),
+            "active_modules": len([m for m in IQ_MODULES_CATALOG if m["status"] == ModuleStatus.ACTIVE]),
+            "categories": {
+                "product": len([m for m in IQ_MODULES_CATALOG if m["category"] == ModuleCategory.PRODUCT]),
+                "platform": len([m for m in IQ_MODULES_CATALOG if m["category"] == ModuleCategory.PLATFORM])
+            },
+            "user_context": {
+                "is_admin": is_admin,
+                "permission_count": len(user_permissions)
+            }
+        }
+    }
+
+
+def get_module_by_id(module_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Get a specific module by its ID.
+
+    Args:
+        module_id: The module identifier
+
+    Returns:
+        Module dictionary or None if not found
+    """
+    for module in IQ_MODULES_CATALOG:
+        if module["id"] == module_id:
+            return module
+    return None
+
+
+def get_modules_by_category(category: ModuleCategory) -> List[Dict[str, Any]]:
+    """
+    Get all modules in a specific category.
+
+    Args:
+        category: The module category (product or platform)
+
+    Returns:
+        List of modules in the specified category
+    """
+    return [
+        module for module in IQ_MODULES_CATALOG
+        if module["category"] == category
+    ]
+
+
+def get_modules_by_status(status: ModuleStatus) -> List[Dict[str, Any]]:
+    """
+    Get all modules with a specific status.
+
+    Args:
+        status: The module status
+
+    Returns:
+        List of modules with the specified status
+    """
+    return [
+        module for module in IQ_MODULES_CATALOG
+        if module["status"] == status
+    ]
+
+
+def get_available_quick_actions(user_permissions: List[str]) -> List[Dict[str, Any]]:
+    """
+    Get all quick actions available to a user based on their permissions.
+    Note: This is for backend reference only. Frontend handles filtering.
+
+    Args:
+        user_permissions: List of permission keys the user has
+
+    Returns:
+        List of available quick actions
+    """
+    actions = []
+    for module in IQ_MODULES_CATALOG:
+        if not module["enabled"] or module["status"] != ModuleStatus.ACTIVE:
+            continue
+
+        for action in module["quick_actions"]:
+            # If no permission required or user has the required permission
+            if not action.get("required_permission") or action["required_permission"] in user_permissions:
+                actions.append({
+                    "module_id": module["id"],
+                    "module_name": module["name"],
+                    **action
+                })
+
+    return actions

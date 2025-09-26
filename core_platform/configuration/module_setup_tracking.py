@@ -1,0 +1,333 @@
+"""
+Module Setup Tracking Configuration
+
+Defines the setup requirements and tracking for each IQ module.
+This configuration is used to determine what setup steps are required
+for each module and track their completion status.
+"""
+
+from typing import Dict, List, Any
+from enum import Enum
+
+
+class SetupStepStatus(str, Enum):
+    """Setup step completion status"""
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    SKIPPED = "skipped"
+
+
+class SetupStepType(str, Enum):
+    """Types of setup steps"""
+    CONFIGURATION = "configuration"
+    WORKFLOW = "workflow"
+    PERMISSIONS = "permissions"
+    INTEGRATION = "integration"
+    DATA_IMPORT = "data_import"
+    TRAINING = "training"
+
+
+# Module setup requirements definition
+MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
+    "capex": [
+        {
+            "id": "approval_workflow",
+            "name": "Configure Approval Workflow",
+            "description": "Set up multi-level approval chains and routing rules",
+            "type": SetupStepType.WORKFLOW,
+            "required": True,
+            "config_keys": ["approval_levels", "routing_rules", "escalation_policy"],
+            "validation": {
+                "min_approval_levels": 1,
+                "max_approval_levels": 10
+            }
+        },
+        {
+            "id": "budget_categories",
+            "name": "Define Budget Categories",
+            "description": "Set up capital expenditure budget categories and limits",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["categories", "budget_limits", "fiscal_year"],
+            "validation": {
+                "min_categories": 1
+            }
+        },
+        {
+            "id": "department_mapping",
+            "name": "Map Departments",
+            "description": "Link departments to budget allocation and approval routing",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["department_budgets", "approver_mapping"],
+            "validation": {
+                "all_departments_mapped": True
+            }
+        },
+        {
+            "id": "aop_import",
+            "name": "Import AOP Data",
+            "description": "Import Annual Operating Plan data for the current fiscal year",
+            "type": SetupStepType.DATA_IMPORT,
+            "required": False,
+            "config_keys": ["aop_file_id", "import_date", "fiscal_year"],
+            "validation": {}
+        },
+        {
+            "id": "notification_settings",
+            "name": "Configure Notifications",
+            "description": "Set up email and in-app notification rules",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["notification_channels", "approval_reminders", "escalation_alerts"],
+            "validation": {}
+        }
+    ],
+    "field": [
+        {
+            "id": "knowledge_base",
+            "name": "Upload Knowledge Base",
+            "description": "Upload technical documentation and field manuals",
+            "type": SetupStepType.DATA_IMPORT,
+            "required": True,
+            "config_keys": ["document_ids", "categories", "access_levels"],
+            "validation": {
+                "min_documents": 1
+            }
+        },
+        {
+            "id": "field_permissions",
+            "name": "Set Field Access Levels",
+            "description": "Configure who can access field engineering features",
+            "type": SetupStepType.PERMISSIONS,
+            "required": True,
+            "config_keys": ["role_access", "department_access"],
+            "validation": {}
+        }
+    ],
+    "governance": [
+        {
+            "id": "rbac_structure",
+            "name": "Define RBAC Structure",
+            "description": "Set up role hierarchy and permission inheritance",
+            "type": SetupStepType.PERMISSIONS,
+            "required": True,
+            "config_keys": ["role_hierarchy", "permission_inheritance", "delegation_rules"],
+            "validation": {
+                "has_admin_role": True
+            }
+        },
+        {
+            "id": "audit_retention",
+            "name": "Configure Audit Retention",
+            "description": "Set audit log retention policies and export schedules",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["retention_days", "export_schedule", "archive_location"],
+            "validation": {
+                "min_retention_days": 30
+            }
+        },
+        {
+            "id": "compliance_policies",
+            "name": "Set Compliance Policies",
+            "description": "Configure compliance rules and monitoring",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["policy_rules", "monitoring_frequency", "alert_thresholds"],
+            "validation": {}
+        }
+    ],
+    "analytics": [
+        {
+            "id": "data_sources",
+            "name": "Connect Data Sources",
+            "description": "Configure connections to data sources for analytics",
+            "type": SetupStepType.INTEGRATION,
+            "required": True,
+            "config_keys": ["source_connections", "refresh_schedule"],
+            "validation": {
+                "min_data_sources": 1
+            }
+        },
+        {
+            "id": "dashboard_templates",
+            "name": "Select Dashboard Templates",
+            "description": "Choose and customize dashboard templates",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["selected_templates", "customizations"],
+            "validation": {}
+        }
+    ],
+    "integrations": [
+        {
+            "id": "api_credentials",
+            "name": "Configure API Access",
+            "description": "Set up API keys and webhook endpoints",
+            "type": SetupStepType.INTEGRATION,
+            "required": True,
+            "config_keys": ["api_keys", "webhook_urls", "rate_limits"],
+            "validation": {}
+        },
+        {
+            "id": "external_systems",
+            "name": "Connect External Systems",
+            "description": "Configure connections to ERP, CRM, and other systems",
+            "type": SetupStepType.INTEGRATION,
+            "required": False,
+            "config_keys": ["system_connections", "sync_settings"],
+            "validation": {}
+        }
+    ],
+    "workflows": []  # Coming soon - no setup steps yet
+}
+
+
+def get_module_setup_status(workspace_settings: Dict[str, Any], module_id: str) -> Dict[str, Any]:
+    """
+    Get the setup status for a specific module based on workspace settings.
+
+    Args:
+        workspace_settings: The workspace settings JSON field
+        module_id: The ID of the module to check
+
+    Returns:
+        Dictionary containing setup status information
+    """
+    # Get module configuration from workspace settings
+    module_config = workspace_settings.get("module_configs", {}).get(module_id, {})
+
+    # Get setup requirements for this module
+    requirements = MODULE_SETUP_REQUIREMENTS.get(module_id, [])
+
+    if not requirements:
+        # Module has no setup requirements
+        return {
+            "setup_required": False,
+            "is_complete": True,
+            "progress_percentage": 100,
+            "completed_steps": [],
+            "pending_steps": [],
+            "missing_required_steps": []
+        }
+
+    completed_steps = []
+    pending_steps = []
+    missing_required_steps = []
+
+    for step in requirements:
+        step_config = module_config.get(step["id"], {})
+        step_status = step_config.get("status", SetupStepStatus.NOT_STARTED)
+
+        step_info = {
+            "id": step["id"],
+            "name": step["name"],
+            "required": step["required"],
+            "status": step_status
+        }
+
+        if step_status == SetupStepStatus.COMPLETED:
+            completed_steps.append(step_info)
+        elif step_status == SetupStepStatus.SKIPPED and not step["required"]:
+            # Optional step that was skipped counts as complete
+            completed_steps.append(step_info)
+        else:
+            pending_steps.append(step_info)
+            if step["required"]:
+                missing_required_steps.append(step_info)
+
+    total_steps = len(requirements)
+    required_steps = [s for s in requirements if s["required"]]
+    completed_required = len([s for s in completed_steps if s["required"]])
+
+    # Setup is complete if all required steps are done
+    is_complete = len(missing_required_steps) == 0
+
+    # Calculate progress based on all steps (not just required)
+    progress_percentage = int((len(completed_steps) / total_steps * 100)) if total_steps > 0 else 0
+
+    return {
+        "setup_required": not is_complete,
+        "is_complete": is_complete,
+        "progress_percentage": progress_percentage,
+        "total_steps": total_steps,
+        "required_steps_count": len(required_steps),
+        "completed_steps": completed_steps,
+        "pending_steps": pending_steps,
+        "missing_required_steps": missing_required_steps
+    }
+
+
+def validate_module_config(module_id: str, config: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Validate module configuration against requirements.
+
+    Args:
+        module_id: The ID of the module
+        config: The configuration to validate
+
+    Returns:
+        Dictionary with validation results
+    """
+    requirements = MODULE_SETUP_REQUIREMENTS.get(module_id, [])
+    errors = []
+    warnings = []
+
+    for step in requirements:
+        step_config = config.get(step["id"], {})
+
+        # Check required fields
+        for key in step.get("config_keys", []):
+            if key not in step_config:
+                if step["required"]:
+                    errors.append(f"Missing required config key '{key}' for step '{step['id']}'")
+                else:
+                    warnings.append(f"Missing optional config key '{key}' for step '{step['id']}'")
+
+        # Run validation rules
+        validation = step.get("validation", {})
+        for rule, expected in validation.items():
+            if rule == "min_approval_levels":
+                levels = step_config.get("approval_levels", [])
+                if len(levels) < expected:
+                    errors.append(f"Minimum {expected} approval levels required")
+            elif rule == "max_approval_levels":
+                levels = step_config.get("approval_levels", [])
+                if len(levels) > expected:
+                    warnings.append(f"Maximum {expected} approval levels recommended")
+            # Add more validation rules as needed
+
+    return {
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings
+    }
+
+
+def get_setup_checklist(module_id: str) -> List[Dict[str, Any]]:
+    """
+    Get the setup checklist for a module.
+
+    Args:
+        module_id: The ID of the module
+
+    Returns:
+        List of setup steps with details
+    """
+    requirements = MODULE_SETUP_REQUIREMENTS.get(module_id, [])
+
+    checklist = []
+    for step in requirements:
+        checklist.append({
+            "id": step["id"],
+            "name": step["name"],
+            "description": step["description"],
+            "type": step["type"],
+            "required": step["required"],
+            "config_keys": step.get("config_keys", []),
+            "validation": step.get("validation", {})
+        })
+
+    return checklist

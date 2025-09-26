@@ -197,53 +197,6 @@ async def list_workspaces(
 
 
 # ============================================================================
-# Available IQ Modules - MUST BE BEFORE /{workspace_id} routes
-# ============================================================================
-@router.get(
-    "/iq-modules",
-    summary="Get Available IQ Modules",
-    description="Get list of available IQ modules with their metadata."
-)
-async def get_available_iq_modules(
-    _: bool = Depends(PermissionChecker("workspace.read")),
-    session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
-) -> Dict[str, Any]:
-    """
-    Get available IQ modules from centralized configuration.
-
-    Returns:
-    - List of available IQ modules with features and pricing
-    - Current workspace's enabled modules
-    """
-    from core_platform.configuration.iq_modules import get_iq_modules
-
-    handler = ServiceHandler(session, current_user)
-
-    # Get current workspace to check enabled modules
-    enabled_modules = []
-    if current_user.workspace_id:
-        workspace_service = WorkspaceService(session)
-        workspace = await workspace_service.get_workspace(current_user.workspace_id)
-
-        if workspace:
-            if hasattr(workspace, 'settings') and workspace.settings:
-                enabled_modules = workspace.settings.get('iq_modules', [])
-
-    # Get all available modules from configuration
-    available_modules = get_iq_modules()
-
-    return handler.success_response(
-        data={
-            "available_modules": available_modules,
-            "enabled_modules": enabled_modules,
-            "total_available": len(available_modules)
-        },
-        message="IQ modules retrieved successfully"
-    )
-
-
-# ============================================================================
 # Get Workspace Details
 # ============================================================================
 @router.get("/{workspace_id}")
@@ -863,6 +816,211 @@ async def get_workspace_statistics(
     return handler.success_response(
         data=service_result.data,
         message="Statistics retrieved successfully"
+    )
+
+
+# ============================================================================
+# IQ Module Management Endpoints
+# ============================================================================
+
+@router.post("/{workspace_id}/modules/{module_id}/enable")
+async def enable_module(
+    workspace_id: UUID,
+    module_id: str,
+    _: bool = Depends(PermissionChecker("workspace.update")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Enable an IQ module for a workspace.
+
+    Requires workspace.update permission.
+    """
+    from core_platform.services.core.workspace_module_service import WorkspaceModuleService
+
+    handler = ServiceHandler(session, current_user)
+    module_service = WorkspaceModuleService(session)
+
+    result = await module_service.enable_module(
+        workspace_id=workspace_id,
+        module_id=module_id,
+        current_user_id=current_user.id
+    )
+
+    if not result.success:
+        handler.validation_error(result.errors[0] if result.errors else "Failed to enable module")
+
+    return handler.success_response(
+        data=result.data,
+        message=result.data.get("message", "Module enabled successfully")
+    )
+
+
+@router.post("/{workspace_id}/modules/{module_id}/disable")
+async def disable_module(
+    workspace_id: UUID,
+    module_id: str,
+    _: bool = Depends(PermissionChecker("workspace.update")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Disable an IQ module for a workspace.
+
+    Requires workspace.update permission.
+    """
+    from core_platform.services.core.workspace_module_service import WorkspaceModuleService
+
+    handler = ServiceHandler(session, current_user)
+    module_service = WorkspaceModuleService(session)
+
+    result = await module_service.disable_module(
+        workspace_id=workspace_id,
+        module_id=module_id,
+        current_user_id=current_user.id
+    )
+
+    if not result.success:
+        handler.validation_error(result.errors[0] if result.errors else "Failed to disable module")
+
+    return handler.success_response(
+        data=result.data,
+        message=result.data.get("message", "Module disabled successfully")
+    )
+
+
+@router.get("/{workspace_id}/modules")
+async def list_workspace_modules(
+    workspace_id: UUID,
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    List enabled modules for a workspace with their setup status.
+
+    Requires workspace.read permission.
+    """
+    from core_platform.services.core.workspace_module_service import WorkspaceModuleService
+
+    handler = ServiceHandler(session, current_user)
+    module_service = WorkspaceModuleService(session)
+
+    result = await module_service.list_enabled_modules(workspace_id=workspace_id)
+
+    if not result.success:
+        handler.not_found("Workspace", workspace_id)
+
+    return handler.success_response(
+        data=result.data,
+        message="Modules retrieved successfully"
+    )
+
+
+@router.get("/{workspace_id}/modules/{module_id}/setup")
+async def get_module_setup_status(
+    workspace_id: UUID,
+    module_id: str,
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get setup status for a specific module in a workspace.
+
+    Requires workspace.read permission.
+    """
+    from core_platform.services.core.workspace_module_service import WorkspaceModuleService
+
+    handler = ServiceHandler(session, current_user)
+    module_service = WorkspaceModuleService(session)
+
+    result = await module_service.get_module_setup_status(
+        workspace_id=workspace_id,
+        module_id=module_id
+    )
+
+    if not result.success:
+        handler.validation_error(result.errors[0] if result.errors else "Failed to get setup status")
+
+    return handler.success_response(
+        data=result.data,
+        message="Setup status retrieved successfully"
+    )
+
+
+@router.post("/{workspace_id}/modules/{module_id}/setup/{step_id}")
+async def update_module_setup(
+    workspace_id: UUID,
+    module_id: str,
+    step_id: str,
+    config_data: Dict[str, Any] = Body(...),
+    _: bool = Depends(PermissionChecker("workspace.update")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Update module setup configuration for a specific step.
+
+    Requires workspace.update permission.
+    """
+    from core_platform.services.core.workspace_module_service import WorkspaceModuleService
+
+    handler = ServiceHandler(session, current_user)
+    module_service = WorkspaceModuleService(session)
+
+    # Extract status if provided, default to completed
+    status = config_data.pop("status", "completed")
+
+    result = await module_service.update_module_setup(
+        workspace_id=workspace_id,
+        module_id=module_id,
+        step_id=step_id,
+        config_data=config_data,
+        status=status,
+        current_user_id=current_user.id
+    )
+
+    if not result.success:
+        handler.validation_error(
+            result.errors[0] if result.errors else "Failed to update setup",
+            result.data.get("errors", []) if result.data else []
+        )
+
+    return handler.success_response(
+        data=result.data,
+        message=result.data.get("message", "Setup updated successfully")
+    )
+
+
+@router.get("/modules/{module_id}/setup-checklist")
+async def get_module_setup_checklist(
+    module_id: str,
+    _: bool = Depends(PermissionChecker("workspace.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """
+    Get the setup checklist for a module.
+
+    Returns the list of setup requirements for a module.
+    Requires workspace.read permission.
+    """
+    from core_platform.configuration.module_setup_tracking import get_setup_checklist
+
+    handler = ServiceHandler(session, current_user)
+
+    checklist = get_setup_checklist(module_id)
+
+    if not checklist:
+        handler.not_found("Module", module_id)
+
+    return handler.success_response(
+        data={
+            "module_id": module_id,
+            "checklist": checklist
+        },
+        message="Setup checklist retrieved successfully"
     )
 
 

@@ -361,55 +361,66 @@ class AccountService(BaseService):
             )
             logger.info(f"✅ User created successfully: ID={user.id}, email={user.email}")
 
-            # Get or create default workspace for the account
-            from core_platform.services.core.workspace_service import WorkspaceService
+            # Conditionally create workspace based on account type
+            default_workspace = None
+            membership_repo = None
 
-            workspace_service = WorkspaceService(self.session)
-            workspace_repo = await self._get_workspace_repo()
-            membership_repo = await self._get_workspace_membership_repo()
+            if account.type == "individual":
+                # For individual accounts: auto-create Personal workspace
+                logger.info(f"Individual account detected, creating Personal workspace for {account.slug}")
 
-            workspace_slug = "default"
+                from core_platform.services.core.workspace_service import WorkspaceService
+                workspace_service = WorkspaceService(self.session)
+                workspace_repo = await self._get_workspace_repo()
+                membership_repo = await self._get_workspace_membership_repo()
 
-            # Check if default workspace already exists for this account (using repository)
-            default_workspace = await workspace_repo.get_by_slug(workspace_slug, account.id)
+                workspace_slug = "personal"
 
-            if default_workspace:
-                logger.info(f"Default workspace already exists for account {account.slug}: ID={default_workspace.id}")
+                # Check if personal workspace already exists for this account (using repository)
+                default_workspace = await workspace_repo.get_by_slug(workspace_slug, account.id)
+
+                if default_workspace:
+                    logger.info(f"Personal workspace already exists for account {account.slug}: ID={default_workspace.id}")
+                else:
+                    logger.info(f"Creating Personal workspace for individual account {account.slug}")
+                    default_workspace = await workspace_service.create_workspace(
+                        account_id=account.id,
+                        name="Personal",
+                        slug=workspace_slug,
+                        description="Your personal workspace",
+                        is_default=True,
+                        settings={"iq_modules": ["knowledge"]}  # Enable KnowledgeIQ for starter experience
+                    )
+                    logger.info(f"✅ Personal workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
             else:
-                logger.info(f"Creating default workspace for account {account.slug}")
-                default_workspace = await workspace_service.create_workspace(
-                    account_id=account.id,
-                    name="Knowledge",
-                    slug=workspace_slug,
-                    description="Knowledge management workspace for your organization",
-                    is_default=True,
-                    settings={"iq_modules": ["knowledge"]}  # Enable basic knowledge module by default
-                )
-                logger.info(f"✅ Default workspace created: ID={default_workspace.id}, slug={default_workspace.slug}")
+                # Enterprise/Business accounts: no default workspace
+                logger.info(f"Enterprise account detected ({account.type}), skipping default workspace creation")
 
-            # Check if user is already a member of the workspace (using repository)
-            is_member = await membership_repo.exists(default_workspace.id, user.id)
+            # Only add membership if workspace was created
+            if default_workspace and membership_repo:
+                # Check if user is already a member of the workspace (using repository)
+                is_member = await membership_repo.exists(default_workspace.id, user.id)
 
-            if not is_member:
-                # Determine role: First user in account gets admin, others get member
-                # Check if there are existing members in this workspace BEFORE adding this user
-                existing_members_count = await membership_repo.count_users(default_workspace.id, active_only=False)
+                if not is_member:
+                    # Determine role: First user in account gets admin, others get member
+                    # Check if there are existing members in this workspace BEFORE adding this user
+                    existing_members_count = await membership_repo.count_users(default_workspace.id, active_only=False)
 
-                # If no existing members, this is the first user - make them admin
-                # Otherwise, make them a regular member
-                user_role = "admin" if existing_members_count == 0 else "member"
+                    # If no existing members, this is the first user - make them admin
+                    # Otherwise, make them a regular member
+                    user_role = "admin" if existing_members_count == 0 else "member"
 
-                # Add user to the default workspace (using repository)
-                await membership_repo.add(
-                    workspace_id=default_workspace.id,
-                    user_id=user.id,
-                    status="active",
-                    meta={"role": user_role},
-                    created_by=user.id
-                )
-                logger.info(f"✅ User added to default workspace with role: {user_role} (existing members before: {existing_members_count})")
-            else:
-                logger.info(f"User already a member of default workspace")
+                    # Add user to the default workspace (using repository)
+                    await membership_repo.add(
+                        workspace_id=default_workspace.id,
+                        user_id=user.id,
+                        status="active",
+                        meta={"role": user_role},
+                        created_by=user.id
+                    )
+                    logger.info(f"✅ User added to workspace with role: {user_role} (existing members before: {existing_members_count})")
+                else:
+                    logger.info(f"User already a member of workspace")
 
 
             await self.session.commit()
@@ -424,18 +435,25 @@ class AccountService(BaseService):
             logger.info(f"User permissions for token: {user_permissions[:5]}...")  # Log first 5 for brevity
 
             token_service = TokenService()
+
+            # Build claims based on whether workspace was created
+            token_claims = {
+                "email": user.email,
+                "account_id": str(account.id),
+                "account_slug": account.slug,
+                "account_status": account.status,
+                "roles": user_roles,
+                "permissions": user_permissions,
+            }
+
+            # Only include workspace info if one was created
+            if default_workspace:
+                token_claims["workspace_id"] = str(default_workspace.id)
+                token_claims["workspace_slug"] = default_workspace.slug
+
             access_token = token_service.create_token(
                 user_id=str(user.id),
-                claims={
-                    "email": user.email,
-                    "account_id": str(account.id),
-                    "account_slug": account.slug,
-                    "account_status": account.status,
-                    "workspace_id": str(default_workspace.id),  # Include default workspace
-                    "workspace_slug": default_workspace.slug,
-                    "roles": user_roles,
-                    "permissions": user_permissions,
-                },
+                claims=token_claims,
             )
 
             # Create refresh token

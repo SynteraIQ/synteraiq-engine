@@ -8,6 +8,7 @@ simple logging like auth_service and account_service.
 from __future__ import annotations
 from typing import Optional, List, Dict, Any, TYPE_CHECKING
 from uuid import UUID
+from datetime import datetime, timezone
 
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -181,8 +182,23 @@ class WorkspaceService(BaseService):
             # Build workspace settings - only store workspace-specific settings
             # Only keep iq_modules, everything else comes from account
             workspace_settings = {
-                'iq_modules': modules_to_enable if modules_to_enable else []
+                'iq_modules': modules_to_enable if modules_to_enable else [],
+                'module_configs': {}  # Initialize empty module configs for setup tracking
             }
+
+            # Initialize module configuration structure for enabled modules
+            if modules_to_enable:
+                from core_platform.configuration.module_setup_tracking import MODULE_SETUP_REQUIREMENTS
+
+                for module_id in modules_to_enable:
+                    if module_id in MODULE_SETUP_REQUIREMENTS:
+                        # Initialize each module's config with setup steps marked as not_started
+                        workspace_settings['module_configs'][module_id] = {}
+                        for step in MODULE_SETUP_REQUIREMENTS[module_id]:
+                            workspace_settings['module_configs'][module_id][step['id']] = {
+                                'status': 'not_started',
+                                'created_at': datetime.now(timezone.utc).isoformat()
+                            }
 
             logger.info(f"[WORKSPACE CREATION] Workspace settings: {workspace_settings}")
 

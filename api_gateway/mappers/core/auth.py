@@ -22,7 +22,8 @@ class AuthMapper:
         user_data: Dict[str, Any],
         account_data: Dict[str, Any],
         workspace_data: Optional[Dict[str, Any]],
-        account_status: Optional[str] = None
+        account_status: Optional[str] = None,
+        include_iq_modules: bool = True
     ) -> Dict[str, Any]:
         """
         Transform login result to response dictionary
@@ -33,6 +34,8 @@ class AuthMapper:
             user_data: User information
             account_data: Account information
             workspace_data: Workspace information (optional - can be None)
+            account_status: Account status
+            include_iq_modules: Whether to include IQ modules catalog
 
         Returns:
             Dictionary with login response data
@@ -41,7 +44,7 @@ class AuthMapper:
         from core_platform.services.token_service import decode_token
         token_payload = decode_token(access_token)
 
-        return {
+        response = {
             "access_token": access_token,
             "refresh_token": refresh_token,
             "token_type": "bearer",
@@ -65,6 +68,37 @@ class AuthMapper:
                 "name": workspace_data.get("name")
             } if workspace_data else None
         }
+
+        # Include IQ modules catalog if requested
+        if include_iq_modules:
+            from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+
+            # Get user permissions from token payload
+            user_permissions = token_payload.get("permissions", []) if token_payload else []
+
+            # Prepare workspace settings
+            workspace_settings = {}
+            workspace_enabled_modules = []
+            if workspace_data and workspace_data.get("settings"):
+                workspace_settings = workspace_data.get("settings", {})
+                workspace_enabled_modules = workspace_settings.get("iq_modules", [])
+
+            # Get catalog with access control fields
+            catalog = get_iq_modules_catalog(
+                user_permissions=user_permissions,
+                workspace_settings=workspace_settings
+            )
+
+            # Add workspace context
+            catalog["workspace_context"] = {
+                "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
+                "enabled_modules": workspace_enabled_modules,
+                "account_slug": account_data.get("slug", "")
+            }
+
+            response["iq_modules"] = catalog
+
+        return response
 
     @staticmethod
     def to_refresh_response(

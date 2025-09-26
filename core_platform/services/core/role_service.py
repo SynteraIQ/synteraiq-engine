@@ -1494,28 +1494,68 @@ class RoleService(BaseService):
         created_by: Optional[UUID] = None
     ) -> Role:
         """
-        Create or update the Admin role for an account with all platform and system permissions.
+        Create or update the Admin role for an account with administrative permissions.
+        Account Admin has access to account settings, workspace management, user management,
+        role management, departments, memberships, and audit logs.
 
         Args:
             account_id: The account ID to create/update Admin role for
             created_by: The user ID creating/updating the role
 
         Returns:
-            The Admin role with all permissions assigned
+            The Admin role with administrative permissions assigned
         """
         logger.info(f"Creating/updating Admin role for account {account_id}")
 
         try:
-            # Get all permissions from registry
-            from core_platform.services.core.permission_registry import registry
-            all_registry_permissions = registry.list_all()
+            # Define specific administrative permissions for Account Admin
+            account_admin_permissions = [
+                # Account Management - can view and update account settings
+                "account.read",      # View account details
+                "account.update",    # Update account settings
 
-            # Use the new generic method to create/update Admin role with all permissions
+                # Workspace Management - full control
+                "workspace.create",  # Create new workspaces
+                "workspace.read",    # View all workspaces
+                "workspace.update",  # Configure workspace settings
+                "workspace.delete",  # Remove workspaces
+
+                # User Management - full control
+                "user.create",       # Invite new users
+                "user.read",         # View user profiles
+                "user.update",       # Modify user details
+                "user.delete",       # Remove users
+
+                # Role Management - full control
+                "role.create",       # Create custom roles
+                "role.read",         # View available roles
+                "role.update",       # Modify role permissions
+                "role.delete",       # Remove custom roles
+                "role.assign",       # Assign roles to users
+
+                # Department Management - full control
+                "department.create", # Create departments
+                "department.read",   # View departments
+                "department.update", # Modify departments
+                "department.delete", # Remove departments
+
+                # Membership Management - full control
+                "membership.create", # Add workspace members
+                "membership.read",   # View memberships
+                "membership.update", # Modify memberships
+                "membership.delete", # Remove members
+
+                # Audit & Compliance - read and export
+                "audit.read",        # View audit logs
+                "audit.export"       # Export audit reports
+            ]
+
+            # Use the new generic method to create/update Admin role with specific permissions
             return await self.create_or_update_role_with_populated_permissions(
                 account_id=account_id,
                 role_name="Account Admin",
-                permissions=all_registry_permissions,
-                description="Full administrative access to the account",
+                permissions=account_admin_permissions,
+                description="Administrative access to manage account, workspaces, users, and roles",
                 created_by=created_by,
                 is_system=False  # Custom role
             )
