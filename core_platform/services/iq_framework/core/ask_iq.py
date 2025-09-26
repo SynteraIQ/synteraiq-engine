@@ -97,7 +97,8 @@ class AskIQ(BaseIQService):
                 answer=generation_result.data["answer"],
                 citations=generation_result.data["citations"],
                 confidence=generation_result.data["confidence"],
-                processing_time_ms=self._calculate_processing_time()
+                processing_time_ms=self._calculate_processing_time(),
+                follow_up_questions=generation_result.data.get("follow_up_questions", [])
             )
 
             logger.info(f"Generated answer with {len(output.citations)} citations")
@@ -362,11 +363,64 @@ class AskIQ(BaseIQService):
                 for i, chunk in enumerate(chunks[:self.max_final_results])
             ])
 
-            # Create RAG prompt
+            # Step 1: Collect unique knowledge_item_ids from chunks
+            unique_knowledge_item_ids = set()
+            for chunk in chunks[:self.max_final_results]:
+                knowledge_item_id = chunk["metadata"].get("knowledge_item_id")
+                if knowledge_item_id:
+                    unique_knowledge_item_ids.add(knowledge_item_id)
+
+            # Step 2: Batch fetch source titles from database
+            knowledge_item_titles = {}
+            if unique_knowledge_item_ids:
+                try:
+                    from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
+                    from sqlalchemy import select
+                    
+                    # Batch query to get all knowledge items at once
+                    stmt = select(KnowledgeItem).where(KnowledgeItem.id.in_(unique_knowledge_item_ids))
+                    result = await self.session.execute(stmt)
+                    knowledge_items = result.scalars().all()
+                    
+                    # Map knowledge_item_id to title
+                    for item in knowledge_items:
+                        knowledge_item_titles[str(item.id)] = item.title
+                        
+                    # Add fallback for any missing items
+                    for knowledge_item_id in unique_knowledge_item_ids:
+                        if str(knowledge_item_id) not in knowledge_item_titles:
+                            knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
+                            
+                except Exception as e:
+                    logger.error(f"Failed to batch fetch knowledge item titles: {e}")
+                    # Fallback to generic names
+                    for knowledge_item_id in unique_knowledge_item_ids:
+                        knowledge_item_titles[str(knowledge_item_id)] = f"Document_{knowledge_item_id}"
+
+            # Step 3: Build actual_filenames list with real titles
+            actual_filenames = [knowledge_item_titles.get(str(kid), f"Document_{kid}") for kid in unique_knowledge_item_ids]
+
+            # Step 4: Create source information for the prompt
+            source_info = "\n".join([
+                f"- {filename}" for filename in actual_filenames
+            ])
+
+            print("------------------Source Info-------------------")
+            print(source_info)
+            print(f"Found {len(actual_filenames)} unique documents: {actual_filenames}")
+
+            print("------------------context info-------------------")
+            print(context_text)
+
+            # Replace the prompt section with a reasoning-based approach:
+
             prompt = f"""You are a helpful AI assistant that answers questions based on the provided context from documents.
 
 Context from documents:
 {context_text}
+
+Available Source Documents:
+{source_info}
 
 Question: {query}
 
@@ -376,22 +430,89 @@ Instructions:
 3. Be concise but comprehensive
 4. If you quote directly from the context, use quotation marks
 
-Answer:"""
+FOLLOW-UP QUESTIONS GENERATION:
+After providing your answer, analyze each document from the "Available Source Documents" list and think about what unique aspects, details, or perspectives that document offers that weren't fully covered in your main answer.
 
-            # Create LLM request
+For each document, create TWO OR THREE follow-up question that:
+- Related to the original query
+- Focuses on a specific aspect, methodology, or detail that document covers
+- Helps users understand that document's unique contribution to the topic
+- Encourages exploration of content that wasn't fully addressed in your main answer
+- Uses the exact document name from the list above
+
+THINKING PROCESS:
+1. Review your answer and identify what aspects were covered
+2. For each document, think: "What specific details or approaches does this document offer that I didn't fully explore in my answer?"
+3. Create questions that help users dive deeper into those unexplored aspects
+
+Examples of the TYPE of questions to create (but make them specific to the actual documents and content):
+- "What specific procedures does [DOCUMENT_NAME] outline for [specific process mentioned in that document]?"
+- "How does [DOCUMENT_NAME] define [specific term/concept] and what examples does it provide?"
+- "What are the key differences in [DOCUMENT_NAME]'s approach to [specific topic] compared to what was covered in the main answer?"
+- "What detailed steps does [DOCUMENT_NAME] provide for [specific workflow or process]?"
+- "What specific requirements or criteria does [DOCUMENT_NAME] establish for [specific situation]?"
+
+CRITICAL: The follow_up_questions array must contain ONLY STRINGS, not objects or dictionaries.
+Document name should be in the format of [DOCUMENT_NAME], bracketed.
+
+Respond in the following JSON format:
+{{
+    "answer": "Your comprehensive answer here",
+    "follow_up_questions": [
+        "questoin 1",
+        "question 2",
+        "question 3"
+        ...
+    ]
+}}
+
+IMPORTANT: 
+- Each item in follow_up_questions must be a STRING (not a dictionary)
+- Use the exact document names from the "Available Source Documents" list
+- Create 2-3 questions per document
+- Make questions specific to each document's content and the original query"""
+
+            # Update LLM request with higher max_tokens for structured output
             llm_request = LLMRequest(
                 messages=[
                     LLMMessage(role="user", content=prompt)
                 ],
                 model=self.llm_model,
-                max_tokens=1000,
+                max_tokens=2000,  # Increased for structured output
                 temperature=0.1
             )
 
-            # Generate answer using LLM
+            # Generate answer using LLM with JSON parsing
             try:
                 llm_response = await llm_provider.complete(llm_request)
-                answer = llm_response.content
+                response_text = llm_response.content
+                
+                # Parse JSON response
+                import json
+                try:
+                    parsed_response = json.loads(response_text)
+                    answer = parsed_response.get("answer", response_text)
+                    follow_up_questions = parsed_response.get("follow_up_questions", [])
+                    
+                    # Ensure we have follow-up questions for each unique source
+                    num_unique_sources = len(actual_filenames)
+                    if len(follow_up_questions) < num_unique_sources:
+                        # Generate source-specific fallback questions using actual filenames
+                        fallback_questions = []
+                        for filename in actual_filenames:
+                            if len(follow_up_questions) + len(fallback_questions) < num_unique_sources:
+                                fallback_questions.append(f"What specific details does {filename} provide about {query}?")
+                        
+                        # Fill remaining slots with fallback questions
+                        follow_up_questions.extend(fallback_questions[:num_unique_sources - len(follow_up_questions)])
+                    
+                except json.JSONDecodeError:
+                    # Fallback if JSON parsing fails
+                    answer = response_text
+                    follow_up_questions = []
+                    for filename in actual_filenames:
+                        follow_up_questions.append(f"What specific details does {filename} provide about {query}?")
+                    
             except Exception as e:
                 return IQResult.error_result(f"LLM generation failed: {str(e)}")
 
@@ -433,12 +554,14 @@ Answer:"""
             avg_similarity = sum(chunk["score"] for chunk in chunks[:self.max_final_results]) / len(chunks[:self.max_final_results])
             confidence = min(0.95, max(0.1, avg_similarity * 0.8 + 0.2))  # Scale and bound confidence
 
+            # Update generation_data to include follow_up_questions
             generation_data = {
                 "answer": answer,
                 "citations": citations,
                 "confidence": confidence,
                 "context_chunks_used": len(chunks[:self.max_final_results]),
-                "total_chunks_retrieved": len(chunks)
+                "total_chunks_retrieved": len(chunks),
+                "follow_up_questions": follow_up_questions
             }
 
             logger.info(f"Generated answer with {len(citations)} citations, confidence: {confidence:.2f}")
