@@ -213,7 +213,236 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "next_step_hint": "Select pre-built dashboard templates or create custom ones for your KPIs"
         }
     ],
-    "automation": []  # Coming soon - no setup steps yet
+    "trust": [
+        {
+            "id": "ai_safety",
+            "name": "Configure AI Safety",
+            "description": "Set up hallucination detection and confidence thresholds",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["confidence_threshold", "hallucination_detection"],
+            "validation": {
+                "min_confidence_threshold": 0.7
+            },
+            "next_step_hint": "Set minimum confidence levels for AI responses and enable hallucination detection"
+        },
+        {
+            "id": "bias_monitoring",
+            "name": "Enable Bias Monitoring",
+            "description": "Configure bias detection for fairness",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["bias_categories", "monitoring_enabled"],
+            "validation": {},
+            "next_step_hint": "Select bias categories to monitor (gender, race, age) and enable monitoring"
+        },
+        {
+            "id": "security_compliance",
+            "name": "Set Security Policies",
+            "description": "Configure basic security and compliance settings",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["security_level", "compliance_framework"],
+            "validation": {},
+            "next_step_hint": "Choose security level and compliance framework if applicable"
+        }
+    ],
+    "monitor": [
+        {
+            "id": "ai_metrics",
+            "name": "Configure AI Metrics",
+            "description": "Set up AI performance and usage tracking",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["response_time_threshold", "token_limits", "quality_metrics"],
+            "validation": {
+                "max_response_time_ms": 5000
+            },
+            "next_step_hint": "Define acceptable response times, token usage limits, and quality score thresholds"
+        },
+        {
+            "id": "usage_tracking",
+            "name": "Enable Usage Analytics",
+            "description": "Track user interactions and patterns",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["tracking_enabled", "anonymization", "retention_days"],
+            "validation": {},
+            "next_step_hint": "Enable usage tracking with appropriate privacy settings and data retention"
+        },
+        {
+            "id": "cost_monitoring",
+            "name": "Set Cost Alerts",
+            "description": "Configure AI usage cost monitoring and alerts",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["budget_limits", "alert_thresholds"],
+            "validation": {},
+            "next_step_hint": "Set monthly budget limits and configure alerts for cost overruns"
+        }
+    ],
+    "training": [
+        {
+            "id": "feedback_system",
+            "name": "Configure Feedback System",
+            "description": "Set up user feedback collection and review process",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["feedback_types", "review_workflow", "approval_process"],
+            "validation": {},
+            "next_step_hint": "Define feedback categories (helpful/not helpful, correct/incorrect) and review workflow"
+        },
+        {
+            "id": "training_pipeline",
+            "name": "Set Training Pipeline",
+            "description": "Configure how feedback improves AI models",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["auto_training", "review_threshold", "training_frequency"],
+            "validation": {},
+            "next_step_hint": "Set up automatic training triggers and human review thresholds"
+        },
+        {
+            "id": "quality_criteria",
+            "name": "Define Quality Criteria",
+            "description": "Set standards for AI response quality",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["quality_metrics", "acceptance_criteria"],
+            "validation": {},
+            "next_step_hint": "Define what constitutes a high-quality AI response for your use cases"
+        }
+    ],
+    "knowledge": [
+        {
+            "id": "knowledge_sources",
+            "name": "Configure Knowledge Sources",
+            "description": "Set up document sources and ingestion rules",
+            "type": SetupStepType.DATA_IMPORT,
+            "required": True,
+            "config_keys": ["source_types", "ingestion_schedule", "format_support"],
+            "validation": {},
+            "next_step_hint": "Define which document types to accept (PDF, Word, HTML) and ingestion frequency"
+        },
+        {
+            "id": "search_settings",
+            "name": "Configure Search Settings",
+            "description": "Set up semantic search and retrieval preferences",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["search_algorithm", "relevance_threshold", "citation_style"],
+            "validation": {},
+            "next_step_hint": "Configure search sensitivity, relevance scoring, and how sources are cited"
+        },
+        {
+            "id": "access_controls",
+            "name": "Set Knowledge Access Controls",
+            "description": "Define who can access different knowledge categories",
+            "type": SetupStepType.PERMISSIONS,
+            "required": False,
+            "config_keys": ["access_levels", "category_permissions"],
+            "validation": {},
+            "next_step_hint": "Set up role-based access to different knowledge categories"
+        }
+    ],
+    "workflows": [
+        {
+            "id": "workflow_designer",
+            "name": "Configure Workflow Designer",
+            "description": "Set up visual workflow designer and templates",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["designer_settings", "default_templates", "approval_chains"],
+            "validation": {},
+            "next_step_hint": "Configure the workflow designer with standard templates for common business processes"
+        },
+        {
+            "id": "approval_routing",
+            "name": "Set Up Approval Routing",
+            "description": "Configure multi-level approval chains and routing rules",
+            "type": SetupStepType.WORKFLOW,
+            "required": True,
+            "config_keys": ["approval_levels", "routing_rules", "escalation_policies"],
+            "validation": {
+                "min_approval_levels": 1
+            },
+            "next_step_hint": "Define approval levels, routing logic, and escalation rules for different workflow types"
+        },
+        {
+            "id": "event_triggers",
+            "name": "Configure Event Triggers",
+            "description": "Set up event-driven automation triggers",
+            "type": SetupStepType.INTEGRATION,
+            "required": False,
+            "config_keys": ["trigger_events", "webhook_endpoints", "scheduling_rules"],
+            "validation": {},
+            "next_step_hint": "Configure which events trigger workflows and set up webhook integrations"
+        }
+    ],
+    "templates": [
+        {
+            "id": "template_library",
+            "name": "Initialize Template Library",
+            "description": "Set up initial document templates",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["template_categories", "default_templates", "access_controls"],
+            "validation": {},
+            "next_step_hint": "Create template categories and upload initial document templates"
+        },
+        {
+            "id": "generation_settings",
+            "name": "Configure AI Generation",
+            "description": "Set up AI content generation parameters",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["ai_model_settings", "generation_limits", "quality_thresholds"],
+            "validation": {},
+            "next_step_hint": "Configure AI model settings, generation limits, and quality controls"
+        },
+        {
+            "id": "export_formats",
+            "name": "Set Export Formats",
+            "description": "Configure supported export formats and settings",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["export_formats", "formatting_rules", "branding_settings"],
+            "validation": {},
+            "next_step_hint": "Set up export formats (PDF, Word, Excel) and branding templates"
+        }
+    ],
+    "rules": [
+        {
+            "id": "rule_categories",
+            "name": "Define Rule Categories",
+            "description": "Set up business rule categories and hierarchy",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["rule_categories", "hierarchy", "inheritance_rules"],
+            "validation": {},
+            "next_step_hint": "Create rule categories for different business domains (finance, HR, operations)"
+        },
+        {
+            "id": "policy_engine",
+            "name": "Configure Policy Engine",
+            "description": "Set up policy enforcement and compliance rules",
+            "type": SetupStepType.CONFIGURATION,
+            "required": True,
+            "config_keys": ["policy_rules", "enforcement_levels", "exception_handling"],
+            "validation": {},
+            "next_step_hint": "Define policy rules, enforcement levels, and exception handling procedures"
+        },
+        {
+            "id": "audit_settings",
+            "name": "Configure Audit Trail",
+            "description": "Set up audit logging for rule execution",
+            "type": SetupStepType.CONFIGURATION,
+            "required": False,
+            "config_keys": ["audit_levels", "retention_period", "reporting_settings"],
+            "validation": {},
+            "next_step_hint": "Configure what rule executions to audit and retention policies"
+        }
+    ]
 }
 
 

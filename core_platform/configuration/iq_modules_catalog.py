@@ -33,6 +33,7 @@ class PlatformLayer(str, Enum):
 
 # Complete IQ Modules Catalog
 IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
+    # Platform Modules - Core Infrastructure
     {
         "id": "foundation",
         "name": "Foundation",
@@ -86,6 +87,347 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
             }
         ]
     },
+    {
+        "id": "governance",
+        "name": "Governance",
+        "description": "Roles, permissions, policies, and compliance",
+        "slug": "account/governance",
+        "icon": "shield-check",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "Role definitions and assignments",
+            "Permission management",
+            "Policy configuration",
+            "Audit trail and activity logs",
+            "Compliance reporting",
+            "Security controls"
+        ],
+        "required_permissions": [
+            "role.read",
+            "audit.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "manage-roles",
+                "label": "Manage Roles",
+                "icon": "crown",
+                "href": "/{slug}/account/roles",
+                "required_permission": "role.read"
+            },
+            {
+                "id": "view-audit-logs",
+                "label": "Audit Logs",
+                "icon": "eye",
+                "href": "/{slug}/account/audit",
+                "required_permission": "audit.read"
+            }
+        ]
+    },
+    # Platform Modules - AI Infrastructure
+    {
+        "id": "knowledge",
+        "name": "Knowledge",
+        "description": "AI-governed organizational knowledge base and document intelligence",
+        "slug": "knowledge",
+        "icon": "book-open",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "Document ingestion and processing",
+            "Knowledge graph creation",
+            "Semantic search and retrieval",
+            "Source verification and citations",
+            "Knowledge freshness tracking"
+        ],
+        "required_permissions": [
+            "knowledge.read",
+            "knowledge.manage"
+        ],
+        "quick_actions": [
+            {
+                "id": "knowledge-base",
+                "label": "Knowledge Base",
+                "icon": "database",
+                "href": "/{slug}/knowledge/base",
+                "required_permission": "knowledge.read"
+            },
+            {
+                "id": "document-upload",
+                "label": "Upload Documents",
+                "icon": "upload",
+                "href": "/{slug}/knowledge/upload",
+                "required_permission": "knowledge.manage"
+            }
+        ]
+    },
+    {
+        "id": "training",
+        "name": "Training",
+        "description": "Continuous AI improvement through review, feedback, and recommendations",
+        "slug": "training",
+        "icon": "refresh-cw",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "User feedback collection",
+            "Response quality review",
+            "Training data curation",
+            "Model improvement recommendations",
+            "Learning from corrections"
+        ],
+        "required_permissions": [
+            "ai.training.read",
+            "ai.feedback.manage"
+        ],
+        "quick_actions": [
+            {
+                "id": "review-feedback",
+                "label": "Review Feedback",
+                "icon": "message-square",
+                "href": "/{slug}/training/feedback",
+                "required_permission": "ai.feedback.manage"
+            },
+            {
+                "id": "training-recommendations",
+                "label": "Recommendations",
+                "icon": "lightbulb",
+                "href": "/{slug}/training/recommendations",
+                "required_permission": "ai.training.read"
+            }
+        ]
+    },
+    {
+        "id": "trust",
+        "name": "Trust",
+        "description": "AI safety, bias detection, and security compliance",
+        "slug": "trust",
+        "icon": "shield",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "AI hallucination detection",
+            "Bias and fairness monitoring",
+            "Model confidence scoring",
+            "Security and compliance",
+            "Data privacy protection"
+        ],
+        "required_permissions": [
+            "security.read",
+            "ai.trust.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "ai-trust-dashboard",
+                "label": "AI Trust",
+                "icon": "cpu",
+                "href": "/{slug}/trust/ai",
+                "required_permission": "ai.trust.read"
+            },
+            {
+                "id": "security-dashboard",
+                "label": "Security",
+                "icon": "shield",
+                "href": "/{slug}/trust/security",
+                "required_permission": "security.read"
+            }
+        ]
+    },
+    {
+        "id": "monitor",
+        "name": "Monitor",
+        "description": "AI performance, usage patterns, and response quality tracking",
+        "slug": "monitor",
+        "icon": "activity",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.ESSENTIALS,
+        "features": [
+            "AI response time tracking",
+            "Token usage and costs",
+            "Model performance metrics",
+            "User interaction patterns",
+            "Quality score monitoring"
+        ],
+        "required_permissions": [
+            "monitoring.read",
+            "ai.metrics.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "ai-performance",
+                "label": "AI Performance",
+                "icon": "activity",
+                "href": "/{slug}/monitor/ai-performance",
+                "required_permission": "ai.metrics.read"
+            },
+            {
+                "id": "usage-analytics",
+                "label": "Usage Analytics",
+                "icon": "bar-chart",
+                "href": "/{slug}/monitor/usage",
+                "required_permission": "monitoring.read"
+            }
+        ]
+    },
+    # Platform Modules - Automation
+    {
+        "id": "workflows",
+        "name": "Workflows",
+        "description": "AI-driven workflow automation and intelligent process orchestration",
+        "slug": "workflows",
+        "icon": "git-branch",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.PRODUCTIVITY,
+        "features": [
+            "Visual workflow designer",
+            "AI-powered decision routing",
+            "Multi-level approval chains",
+            "Event-driven automation",
+            "Process optimization recommendations"
+        ],
+        "required_permissions": [
+            "workflow.read",
+            "workflow.manage"
+        ],
+        "quick_actions": [
+            {
+                "id": "workflow-designer",
+                "label": "Workflow Designer",
+                "icon": "git-branch",
+                "href": "/{slug}/workflows/designer",
+                "required_permission": "workflow.manage"
+            },
+            {
+                "id": "active-workflows",
+                "label": "Active Workflows",
+                "icon": "activity",
+                "href": "/{slug}/workflows/active",
+                "required_permission": "workflow.read"
+            }
+        ]
+    },
+    {
+        "id": "templates",
+        "name": "Templates",
+        "description": "Smart templates and AI-powered document generation",
+        "slug": "templates",
+        "icon": "file-text",
+        "status": ModuleStatus.COMING_SOON,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.PRODUCTIVITY,
+        "features": [
+            "Dynamic document templates",
+            "AI content generation",
+            "Form builders with validation",
+            "Multi-format exports",
+            "Version control for templates"
+        ],
+        "required_permissions": [
+            "template.read",
+            "template.manage"
+        ],
+        "quick_actions": [
+            {
+                "id": "template-library",
+                "label": "Template Library",
+                "icon": "layers",
+                "href": "/{slug}/templates/library",
+                "required_permission": "template.read"
+            },
+            {
+                "id": "create-template",
+                "label": "Create Template",
+                "icon": "plus-square",
+                "href": "/{slug}/templates/new",
+                "required_permission": "template.manage"
+            }
+        ]
+    },
+    {
+        "id": "rules",
+        "name": "Rules",
+        "description": "Business rules engine for policy enforcement and compliance",
+        "slug": "rules",
+        "icon": "sliders",
+        "status": ModuleStatus.COMING_SOON,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.PRODUCTIVITY,
+        "features": [
+            "Rule builder interface",
+            "Conditional logic execution",
+            "Policy enforcement automation",
+            "Compliance rule management",
+            "Audit trail for rule execution"
+        ],
+        "required_permissions": [
+            "rule.read",
+            "rule.manage"
+        ],
+        "quick_actions": [
+            {
+                "id": "rule-builder",
+                "label": "Rule Builder",
+                "icon": "settings",
+                "href": "/{slug}/rules/builder",
+                "required_permission": "rule.manage"
+            },
+            {
+                "id": "active-rules",
+                "label": "Active Rules",
+                "icon": "check-square",
+                "href": "/{slug}/rules/active",
+                "required_permission": "rule.read"
+            }
+        ]
+    },
+    # Platform Modules - Extensions
+    {
+        "id": "integrations_insights",
+        "name": "Integrations & Insights",
+        "description": "External connections, analytics, and business intelligence",
+        "slug": "integrations",
+        "icon": "trending-up",
+        "status": ModuleStatus.ACTIVE,
+        "category": ModuleCategory.PLATFORM,
+        "layer": PlatformLayer.INTEGRATIONS,
+        "features": [
+            "API management and webhooks",
+            "Third-party connectors",
+            "Data synchronization",
+            "Custom dashboards and analytics",
+            "Real-time metrics and KPIs",
+            "Report builder and visualization",
+            "Business intelligence tools",
+            "Export and scheduled reports"
+        ],
+        "required_permissions": [
+            "system.config",
+            "telemetry.read"
+        ],
+        "quick_actions": [
+            {
+                "id": "view-dashboards",
+                "label": "Dashboards",
+                "icon": "grid",
+                "href": "/{slug}/insights/dashboards",
+                "required_permission": "telemetry.read"
+            },
+            {
+                "id": "manage-integrations",
+                "label": "Integrations",
+                "icon": "plug",
+                "href": "/{slug}/integrations",
+                "required_permission": "system.config"
+            }
+        ]
+    },
+    # Product Modules - Domain-Specific AI Assistants
     {
         "id": "capex",
         "name": "CapExIQ",
@@ -156,104 +498,6 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
                 "icon": "message-square",
                 "href": "/{slug}/knowledge/ask",
                 "required_permission": None  # No permission required
-            }
-        ]
-    },
-    {
-        "id": "governance",
-        "name": "Governance",
-        "description": "Roles, permissions, policies, and compliance",
-        "slug": "account/governance",
-        "icon": "shield-check",
-        "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PLATFORM,
-        "layer": PlatformLayer.ESSENTIALS,
-        "features": [
-            "Role definitions and assignments",
-            "Permission management",
-            "Policy configuration",
-            "Audit trail and activity logs",
-            "Compliance reporting",
-            "Security controls"
-        ],
-        "required_permissions": [
-            "role.read",
-            "audit.read"
-        ],
-        "quick_actions": [
-            {
-                "id": "manage-roles",
-                "label": "Manage Roles",
-                "icon": "crown",
-                "href": "/{slug}/account/roles",
-                "required_permission": "role.read"
-            },
-            {
-                "id": "view-audit-logs",
-                "label": "Audit Logs",
-                "icon": "eye",
-                "href": "/{slug}/account/audit",
-                "required_permission": "audit.read"
-            }
-        ]
-    },
-    {
-        "id": "automation",
-        "name": "Automation",
-        "description": "Chat, templates, rules, and workflow automation",
-        "slug": "automation",
-        "icon": "zap",
-        "status": ModuleStatus.COMING_SOON,
-        "category": ModuleCategory.PLATFORM,
-        "layer": PlatformLayer.PRODUCTIVITY,
-        "features": [
-            "AI-powered chat assistant",
-            "Document templates and generation",
-            "Business rules engine",
-            "Workflow automation",
-            "Scheduled tasks and triggers",
-            "Process automation"
-        ],
-        "required_permissions": [],
-        "quick_actions": []
-    },
-    {
-        "id": "integrations_insights",
-        "name": "Integrations & Insights",
-        "description": "External connections, analytics, and business intelligence",
-        "slug": "integrations",
-        "icon": "trending-up",
-        "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PLATFORM,
-        "layer": PlatformLayer.INTEGRATIONS,
-        "features": [
-            "API management and webhooks",
-            "Third-party connectors",
-            "Data synchronization",
-            "Custom dashboards and analytics",
-            "Real-time metrics and KPIs",
-            "Report builder and visualization",
-            "Business intelligence tools",
-            "Export and scheduled reports"
-        ],
-        "required_permissions": [
-            "system.config",
-            "telemetry.read"
-        ],
-        "quick_actions": [
-            {
-                "id": "view-dashboards",
-                "label": "Dashboards",
-                "icon": "grid",
-                "href": "/{slug}/insights/dashboards",
-                "required_permission": "telemetry.read"
-            },
-            {
-                "id": "manage-integrations",
-                "label": "Integrations",
-                "icon": "plug",
-                "href": "/{slug}/integrations",
-                "required_permission": "system.config"
             }
         ]
     }
