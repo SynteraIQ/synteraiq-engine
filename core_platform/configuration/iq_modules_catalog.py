@@ -198,74 +198,62 @@ IQ_MODULES_CATALOG: List[Dict[str, Any]] = [
         ]
     },
     {
-        "id": "workflows",
-        "name": "Workflows",
-        "description": "Orchestrate tasks & approvals",
-        "slug": "workflows",
-        "icon": "workflow",
+        "id": "automation",
+        "name": "Automation",
+        "description": "Chat, templates, rules, and workflow automation",
+        "slug": "automation",
+        "icon": "zap",
         "status": ModuleStatus.COMING_SOON,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.PRODUCTIVITY,
         "features": [
-            "Visual workflow designer",
-            "Automated task routing",
-            "Multi-level approvals",
-            "SLA management",
-            "Email notifications",
-            "Workflow analytics"
+            "AI-powered chat assistant",
+            "Document templates and generation",
+            "Business rules engine",
+            "Workflow automation",
+            "Scheduled tasks and triggers",
+            "Process automation"
         ],
         "required_permissions": [],
         "quick_actions": []
     },
     {
-        "id": "integrations",
-        "name": "Integrations",
-        "description": "Connect with external systems",
+        "id": "integrations_insights",
+        "name": "Integrations & Insights",
+        "description": "External connections, analytics, and business intelligence",
         "slug": "integrations",
-        "icon": "plug",
+        "icon": "trending-up",
         "status": ModuleStatus.ACTIVE,
         "category": ModuleCategory.PLATFORM,
         "layer": PlatformLayer.INTEGRATIONS,
         "features": [
-            "API management",
-            "Webhook configuration",
-            "Data synchronization",
+            "API management and webhooks",
             "Third-party connectors",
-            "OAuth management",
-            "Integration monitoring"
+            "Data synchronization",
+            "Custom dashboards and analytics",
+            "Real-time metrics and KPIs",
+            "Report builder and visualization",
+            "Business intelligence tools",
+            "Export and scheduled reports"
         ],
         "required_permissions": [
-            "system.config"
-        ],
-        "quick_actions": []
-    },
-    {
-        "id": "analytics",
-        "name": "Analytics",
-        "description": "Business intelligence and reporting",
-        "slug": "analytics",
-        "icon": "bar-chart",
-        "status": ModuleStatus.ACTIVE,
-        "category": ModuleCategory.PLATFORM,
-        "layer": PlatformLayer.PRODUCTIVITY,
-        "features": [
-            "Custom dashboards",
-            "Real-time metrics",
-            "Report builder",
-            "Data visualization",
-            "Export capabilities",
-            "Scheduled reports"
-        ],
-        "required_permissions": [
+            "system.config",
             "telemetry.read"
         ],
         "quick_actions": [
             {
                 "id": "view-dashboards",
-                "label": "View Dashboards",
+                "label": "Dashboards",
                 "icon": "grid",
-                "href": "/{slug}/analytics/dashboards",
+                "href": "/{slug}/insights/dashboards",
                 "required_permission": "telemetry.read"
+            },
+            {
+                "id": "manage-integrations",
+                "label": "Integrations",
+                "icon": "plug",
+                "href": "/{slug}/integrations",
+                "required_permission": "system.config"
             }
         ]
     }

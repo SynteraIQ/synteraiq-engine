@@ -179,27 +179,41 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "validation": {}
         }
     ],
-    "integrations": [
+    "integrations_insights": [
+        {
+            "id": "data_sources",
+            "name": "Connect Data Sources",
+            "description": "Configure connections to data sources for analytics",
+            "type": SetupStepType.INTEGRATION,
+            "required": True,
+            "config_keys": ["source_connections", "refresh_schedule"],
+            "validation": {
+                "min_data_sources": 1
+            },
+            "next_step_hint": "Connect your primary data sources (ERP, CRM, databases) to enable analytics"
+        },
         {
             "id": "api_credentials",
             "name": "Configure API Access",
             "description": "Set up API keys and webhook endpoints",
             "type": SetupStepType.INTEGRATION,
-            "required": True,
+            "required": False,
             "config_keys": ["api_keys", "webhook_urls", "rate_limits"],
-            "validation": {}
+            "validation": {},
+            "next_step_hint": "Generate API keys for external systems to integrate with your platform"
         },
         {
-            "id": "external_systems",
-            "name": "Connect External Systems",
-            "description": "Configure connections to ERP, CRM, and other systems",
-            "type": SetupStepType.INTEGRATION,
+            "id": "dashboard_templates",
+            "name": "Select Dashboard Templates",
+            "description": "Choose and customize dashboard templates",
+            "type": SetupStepType.CONFIGURATION,
             "required": False,
-            "config_keys": ["system_connections", "sync_settings"],
-            "validation": {}
+            "config_keys": ["selected_templates", "customizations"],
+            "validation": {},
+            "next_step_hint": "Select pre-built dashboard templates or create custom ones for your KPIs"
         }
     ],
-    "workflows": []  # Coming soon - no setup steps yet
+    "automation": []  # Coming soon - no setup steps yet
 }
 
 

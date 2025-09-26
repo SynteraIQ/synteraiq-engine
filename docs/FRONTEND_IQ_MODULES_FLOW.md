@@ -12,9 +12,8 @@ IQ Modules are managed at the **Account Level** but Product modules require a **
 ### Platform Modules (Account-wide)
 - **Foundation** - Tenant isolation, organizational structure, and user management (always enabled)
 - **Governance** - Roles, permissions, policies, and compliance
-- **Analytics** - Business intelligence
-- **Integrations** - External connections
-- **Workflows** - Task automation (coming soon)
+- **Integrations & Insights** - External connections, analytics, and business intelligence
+- **Automation** - Chat, templates, rules, and workflow automation (coming soon)
 
 ## User Journey
 
@@ -259,6 +258,22 @@ The **Governance** module manages access control and compliance:
 - **Policies**: Rules and compliance settings
 - **Audit Trail**: Activity tracking
 - **Security**: Access control settings
+
+### Integrations & Insights Module
+The **Integrations & Insights** module combines external connections with analytics:
+- **Integrations**: API management, webhooks, third-party connectors
+- **Data Sync**: Real-time synchronization with external systems
+- **Analytics**: Custom dashboards, KPIs, and metrics
+- **Business Intelligence**: Report builder, data visualization
+- **Insights**: Predictive analytics and trend analysis
+
+### Automation Module (Coming Soon)
+The **Automation** module will provide intelligent automation capabilities:
+- **AI Chat**: Conversational AI assistant for users
+- **Templates**: Document and process templates
+- **Rules Engine**: Business rules and conditional logic
+- **Workflow Automation**: Automated processes and approvals
+- **Scheduled Tasks**: Triggers and scheduled automation
 
 ### Account Admin Permission Set
 Account Admin has 25 essential permissions:
