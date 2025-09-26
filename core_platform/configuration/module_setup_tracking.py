@@ -32,6 +32,18 @@ class SetupStepType(str, Enum):
 MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
     "capex": [
         {
+            "id": "capex_admin_role",
+            "name": "Assign CapEx Administrator",
+            "description": "Create or invite a CapEx Admin who will manage approvals and budgets",
+            "type": SetupStepType.PERMISSIONS,
+            "required": True,
+            "config_keys": ["capex_admin_user_id", "role_assigned"],
+            "validation": {
+                "has_capex_admin": True
+            },
+            "next_step_hint": "Workspace Admin should create a new user with CapEx Admin role or invite an existing user and assign the CapEx Admin role"
+        },
+        {
             "id": "approval_workflow",
             "name": "Configure Approval Workflow",
             "description": "Set up multi-level approval chains and routing rules",
@@ -41,7 +53,8 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "validation": {
                 "min_approval_levels": 1,
                 "max_approval_levels": 10
-            }
+            },
+            "next_step_hint": "CapEx Admin should define approval levels based on proposal amounts and department structures"
         },
         {
             "id": "budget_categories",
@@ -52,7 +65,8 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "config_keys": ["categories", "budget_limits", "fiscal_year"],
             "validation": {
                 "min_categories": 1
-            }
+            },
+            "next_step_hint": "CapEx Admin should define budget categories like IT, Facilities, Equipment, and set annual limits for each"
         },
         {
             "id": "department_mapping",
@@ -63,7 +77,8 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "config_keys": ["department_budgets", "approver_mapping"],
             "validation": {
                 "all_departments_mapped": True
-            }
+            },
+            "next_step_hint": "Map each department to its budget allocation and assign department heads as approvers"
         },
         {
             "id": "aop_import",
@@ -72,7 +87,8 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "type": SetupStepType.DATA_IMPORT,
             "required": False,
             "config_keys": ["aop_file_id", "import_date", "fiscal_year"],
-            "validation": {}
+            "validation": {},
+            "next_step_hint": "Upload your AOP Excel file to establish baseline budgets for all departments and projects"
         },
         {
             "id": "notification_settings",
@@ -81,7 +97,8 @@ MODULE_SETUP_REQUIREMENTS: Dict[str, List[Dict[str, Any]]] = {
             "type": SetupStepType.CONFIGURATION,
             "required": False,
             "config_keys": ["notification_channels", "approval_reminders", "escalation_alerts"],
-            "validation": {}
+            "validation": {},
+            "next_step_hint": "Configure when to send approval reminders and escalation alerts to keep proposals moving"
         }
     ],
     "field": [
@@ -216,6 +233,7 @@ def get_module_setup_status(workspace_settings: Dict[str, Any], module_id: str) 
     completed_steps = []
     pending_steps = []
     missing_required_steps = []
+    next_step = None
 
     for step in requirements:
         step_config = module_config.get(step["id"], {})
@@ -225,7 +243,9 @@ def get_module_setup_status(workspace_settings: Dict[str, Any], module_id: str) 
             "id": step["id"],
             "name": step["name"],
             "required": step["required"],
-            "status": step_status
+            "status": step_status,
+            "description": step.get("description", ""),
+            "next_step_hint": step.get("next_step_hint", "")
         }
 
         if step_status == SetupStepStatus.COMPLETED:
@@ -237,6 +257,10 @@ def get_module_setup_status(workspace_settings: Dict[str, Any], module_id: str) 
             pending_steps.append(step_info)
             if step["required"]:
                 missing_required_steps.append(step_info)
+
+            # Set the next step if not already set (first pending step)
+            if next_step is None and step_status != SetupStepStatus.IN_PROGRESS:
+                next_step = step_info
 
     total_steps = len(requirements)
     required_steps = [s for s in requirements if s["required"]]
@@ -256,7 +280,8 @@ def get_module_setup_status(workspace_settings: Dict[str, Any], module_id: str) 
         "required_steps_count": len(required_steps),
         "completed_steps": completed_steps,
         "pending_steps": pending_steps,
-        "missing_required_steps": missing_required_steps
+        "missing_required_steps": missing_required_steps,
+        "next_step": next_step
     }
 
 
@@ -327,7 +352,8 @@ def get_setup_checklist(module_id: str) -> List[Dict[str, Any]]:
             "type": step["type"],
             "required": step["required"],
             "config_keys": step.get("config_keys", []),
-            "validation": step.get("validation", {})
+            "validation": step.get("validation", {}),
+            "next_step_hint": step.get("next_step_hint", "")
         })
 
     return checklist

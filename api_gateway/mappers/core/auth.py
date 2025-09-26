@@ -23,7 +23,8 @@ class AuthMapper:
         account_data: Dict[str, Any],
         workspace_data: Optional[Dict[str, Any]],
         account_status: Optional[str] = None,
-        include_iq_modules: bool = True
+        include_iq_modules: bool = True,
+        iq_modules_data: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
         Transform login result to response dictionary
@@ -36,6 +37,7 @@ class AuthMapper:
             workspace_data: Workspace information (optional - can be None)
             account_status: Account status
             include_iq_modules: Whether to include IQ modules catalog
+            iq_modules_data: Pre-fetched IQ modules data (optional - if provided, will use this instead of fetching)
 
         Returns:
             Dictionary with login response data
@@ -71,32 +73,37 @@ class AuthMapper:
 
         # Include IQ modules catalog if requested
         if include_iq_modules:
-            from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+            # If pre-fetched IQ modules data is provided, use it
+            if iq_modules_data:
+                response["iq_modules"] = iq_modules_data
+            else:
+                # Fall back to basic catalog without deployment info (for backward compatibility)
+                from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
 
-            # Get user permissions from token payload
-            user_permissions = token_payload.get("permissions", []) if token_payload else []
+                # Get user permissions from token payload
+                user_permissions = token_payload.get("permissions", []) if token_payload else []
 
-            # Prepare workspace settings
-            workspace_settings = {}
-            workspace_enabled_modules = []
-            if workspace_data and workspace_data.get("settings"):
-                workspace_settings = workspace_data.get("settings", {})
-                workspace_enabled_modules = workspace_settings.get("iq_modules", [])
+                # Prepare workspace settings
+                workspace_settings = {}
+                workspace_enabled_modules = []
+                if workspace_data and workspace_data.get("settings"):
+                    workspace_settings = workspace_data.get("settings", {})
+                    workspace_enabled_modules = workspace_settings.get("iq_modules", [])
 
-            # Get catalog with access control fields
-            catalog = get_iq_modules_catalog(
-                user_permissions=user_permissions,
-                workspace_settings=workspace_settings
-            )
+                # Get catalog with access control fields
+                catalog = get_iq_modules_catalog(
+                    user_permissions=user_permissions,
+                    workspace_settings=workspace_settings
+                )
 
-            # Add workspace context
-            catalog["workspace_context"] = {
-                "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
-                "enabled_modules": workspace_enabled_modules,
-                "account_slug": account_data.get("slug", "")
-            }
+                # Add workspace context
+                catalog["workspace_context"] = {
+                    "workspace_id": str(workspace_data.get("id", "")) if workspace_data else None,
+                    "enabled_modules": workspace_enabled_modules,
+                    "account_slug": account_data.get("slug", "")
+                }
 
-            response["iq_modules"] = catalog
+                response["iq_modules"] = catalog
 
         return response
 
@@ -192,4 +199,5 @@ class AuthMapper:
             "access_token": access_token,
             "token_type": token_type
         }
+
 

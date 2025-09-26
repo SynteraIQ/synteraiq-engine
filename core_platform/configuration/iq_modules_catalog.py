@@ -286,7 +286,8 @@ def get_iq_modules_catalog(
                 "missing_required_steps": [
                     {"id": step["id"], "name": step["name"]}
                     for step in setup_status_data.get("missing_required_steps", [])
-                ]
+                ],
+                "next_step": setup_status_data.get("next_step")  # Include next step with hint
             }
 
         # Build module response with access control fields

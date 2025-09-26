@@ -312,7 +312,8 @@ async def get_iq_modules_catalog(
                     "workspace_slug": workspace.slug,
                     "is_current": workspace.id == current_user.workspace_id,
                     "setup_complete": setup_status.get("is_complete", False),
-                    "setup_progress": setup_status.get("progress_percentage", 0)
+                    "setup_progress": setup_status.get("progress_percentage", 0),
+                    "next_step": setup_status.get("next_step")  # Include next step info
                 })
 
     # Get user permissions from current_user

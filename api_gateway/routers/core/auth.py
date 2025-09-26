@@ -40,6 +40,111 @@ security = HTTPBearer()
 
 
 # ============================================================================
+# Helper Functions
+# ============================================================================
+
+async def get_iq_modules_with_deployments(
+    session: AsyncSession,
+    account_id: str,
+    workspace_id: Optional[str],
+    user_permissions: list
+) -> Dict[str, Any]:
+    """
+    Helper function to fetch IQ modules catalog with deployment information.
+    Used by login and /me endpoints.
+    """
+    from core_platform.configuration.iq_modules_catalog import get_iq_modules_catalog
+    from core_platform.configuration.module_setup_tracking import get_module_setup_status
+    from core_platform.repositories.core.workspace import WorkspaceRepository
+
+    # Fetch all workspaces for the account to track module deployments
+    workspace_repo = WorkspaceRepository(session)
+    all_workspaces, _, _ = await workspace_repo.find_by_account_with_pagination(
+        account_id,
+        page=1,
+        page_size=100  # Get up to 100 workspaces
+    )
+
+    # Get current workspace settings if user is in a workspace context
+    workspace_settings = {}
+    current_workspace_name = None
+    current_workspace_slug = None
+
+    if workspace_id:
+        for workspace in all_workspaces:
+            if str(workspace.id) == str(workspace_id):
+                current_workspace_name = workspace.name
+                current_workspace_slug = workspace.slug
+                if hasattr(workspace, 'settings') and workspace.settings:
+                    workspace_settings = dict(workspace.settings)
+                break
+
+    # Get IQ modules catalog with access control
+    catalog = get_iq_modules_catalog(
+        user_permissions=user_permissions,
+        workspace_settings=workspace_settings
+    )
+
+    # Build module deployments across all workspaces
+    module_deployments = {}  # module_id -> list of workspace info
+
+    for workspace in all_workspaces:
+        if hasattr(workspace, 'settings') and workspace.settings:
+            enabled_modules = workspace.settings.get('iq_modules', [])
+            for module_id in enabled_modules:
+                if module_id not in module_deployments:
+                    module_deployments[module_id] = []
+
+                # Get setup status for this module in this workspace
+                setup_status = get_module_setup_status(workspace.settings, module_id)
+
+                module_deployments[module_id].append({
+                    "workspace_id": str(workspace.id),
+                    "workspace_name": workspace.name,
+                    "workspace_slug": workspace.slug,
+                    "is_current": str(workspace.id) == str(workspace_id) if workspace_id else False,
+                    "setup_complete": setup_status.get("is_complete", False),
+                    "setup_progress": setup_status.get("progress_percentage", 0),
+                    "next_step": setup_status.get("next_step")  # Include next step info
+                })
+
+    # Enhance catalog modules with deployment information
+    for module in catalog["modules"]:
+        module_id = module["id"]
+
+        # Add workspace requirement for product modules
+        if module["category"] == "product":
+            module["requires_workspace"] = True
+        else:
+            module["requires_workspace"] = False
+
+        # Add deployment information
+        module["deployments"] = module_deployments.get(module_id, [])
+        module["deployment_count"] = len(module["deployments"])
+        module["is_deployed"] = module_id in module_deployments
+
+        # Mark module as enabled if it's deployed in ANY workspace
+        # This fixes the issue where Account Admin without current workspace sees modules as not enabled
+        if module["is_deployed"]:
+            module["enabled"] = True
+
+    # Add workspace context
+    catalog["workspace_context"] = {
+        "account_has_workspaces": len(all_workspaces) > 0,
+        "total_workspaces": len(all_workspaces),
+        "current_workspace": {
+            "id": str(workspace_id) if workspace_id else None,
+            "name": current_workspace_name,
+            "slug": current_workspace_slug,
+            "enabled_modules": workspace_settings.get('iq_modules', [])
+        } if workspace_id else None,
+        "account_slug": None  # Will be set by caller if available
+    }
+
+    return catalog
+
+
+# ============================================================================
 # Auth Endpoints
 # ============================================================================
 
@@ -135,14 +240,32 @@ async def login(
             }
         )
 
-        # Transform to response using mapper
+        # Get IQ modules with deployment information
+        # Extract user permissions from the auth result
+        from core_platform.services.token_service import decode_token
+        token_payload = decode_token(auth_result["access_token"])
+        user_permissions = token_payload.get("permissions", []) if token_payload else []
+
+        iq_modules = await get_iq_modules_with_deployments(
+            session=session,
+            account_id=str(auth_result["account"]["id"]),
+            workspace_id=str(auth_result["workspace"]["id"]) if auth_result.get("workspace") else None,
+            user_permissions=user_permissions
+        )
+
+        # Set account slug in workspace context
+        if iq_modules.get("workspace_context"):
+            iq_modules["workspace_context"]["account_slug"] = auth_result["account"].get("slug")
+
+        # Transform to response using mapper with IQ modules
         return AuthMapper.to_login_response(
             access_token=auth_result["access_token"],
             refresh_token=auth_result.get("refresh_token", ""),
             user_data=auth_result["user"],
             account_data=auth_result["account"],
             workspace_data=auth_result["workspace"],
-            account_status=auth_result.get("account_status")
+            account_status=auth_result.get("account_status"),
+            iq_modules_data=iq_modules
         )
 
     except HTTPException:
@@ -246,9 +369,9 @@ async def get_current_user_info(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get current user information.
+    Get current user information with IQ modules.
 
-    Returns user profile and account memberships.
+    Returns user profile, account memberships, and IQ modules catalog.
     """
     handler = ServiceHandler(session, current_user)
 
@@ -272,6 +395,22 @@ async def get_current_user_info(
         roles=roles,
         account_info=account_info
     )
+
+    # Get IQ modules with deployment information
+    user_permissions = getattr(current_user, 'permissions', [])
+    iq_modules = await get_iq_modules_with_deployments(
+        session=session,
+        account_id=str(current_user.account_id),
+        workspace_id=str(current_user.workspace_id) if current_user.workspace_id else None,
+        user_permissions=user_permissions
+    )
+
+    # Set account slug in workspace context
+    if iq_modules.get("workspace_context"):
+        iq_modules["workspace_context"]["account_slug"] = current_user.account_slug if hasattr(current_user, 'account_slug') else None
+
+    # Include IQ modules in response
+    response_data["iq_modules"] = iq_modules
 
     return handler.success_response(
         data=response_data,
